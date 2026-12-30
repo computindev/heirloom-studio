@@ -78,13 +78,13 @@ export function ProjectView({id,view}:{id:string,view:string}){
  const p=data?.projects.find(x=>x.id===id)
  const {submit,error,busy}=useCommand()
  if(!p)return <p>{data||isError?'Proyecto no disponible.':'Cargando…'}</p>
- const run=(action:'ingest'|'render'|'cancel'|'retry')=>submit({action,projectId:id,commandId:crypto.randomUUID(),expectedRevision:p.revision})
+ const run=(action:'ingest'|'render'|'cancel'|'retry',engine?:'ffmpeg'|'bloodshot')=>submit({action,engine,projectId:id,commandId:crypto.randomUUID(),expectedRevision:p.revision})
  return <><a className="back" href="/"><ArrowLeft size={16}/> Mis proyectos</a><div className="row"><h1>{p.name}</h1><span className="badge">{p.mode==='fixture'?'IA simulada · ':p.mode==='automatic'?'Gemini · ':''}Versión {p.revision}</span></div>
  <nav>{tabs.map(([path,title])=><a key={path} href={url(p,path==='index'?'':path)} aria-current={path===view?'page':undefined}>{title}</a>)}</nav>
  {pending(p)&&<div className="notice row"><div>{status(p)} · {p.run.progress}%<progress value={p.run.progress} max="100"/></div><button onClick={()=>run('cancel')}>Cancelar</button></div>}
  {['failed','cancelled'].includes(p.run.status)&&<div className="notice row"><span role="alert">{p.run.error||'Trabajo cancelado'}</span><button onClick={()=>run('retry')}>Reintentar</button></div>}
  {error&&<p role="alert">{error}</p>}
- {view==='index'&&<section className="summary"><Thumb p={p}/><div className="stack"><h2>{status(p)}</h2><p>{p.catalog?.clips.length??0} clips · {time(p.edl?.durationFrames??p.targetFrames)} · FFmpeg</p>
+ {view==='index'&&<section className="summary"><Thumb p={p}/><div className="stack"><h2>{status(p)}</h2><p>{p.catalog?.clips.length??0} clips · {time(p.edl?.durationFrames??p.targetFrames)} · {p.run.effective??p.engine??'ffmpeg'}</p>
  <small>{data?.music.find(x=>x.id===p.musicId)?.label}</small>
  {p.grid&&<small>Ritmo · {p.grid.method==='none'?'Sin pulso fiable':p.grid.method==='manual'?'Manual':'Estimado'} · {p.grid.beats.length} pulsos</small>}
  <div className="actions">{p.edl&&<a className="btn primary" href={url(p,'director')}><Clapperboard/> Editar montaje</a>}{p.output&&<a href={url(p,'preview')} className="btn"><Play/> Reproducir</a>}</div>
@@ -93,7 +93,9 @@ export function ProjectView({id,view}:{id:string,view:string}){
  {view==='director'&&p.edl&&p.catalog&&<Director key={p.revision} p={p}/>}
  {view==='preview'&&p.output&&<section className="summary"><video key={p.output.id} controls playsInline autoPlay src={media(p,p.output.id)}/><div className="stack"><h2>Versión {p.output.revision}</h2>
  {p.output.revision!==p.revision&&<strong>Última exportación válida · Hay cambios pendientes</strong>}
- <p>FFmpeg · 1080p · 30 fps · {p.output.frames} frames</p>
+ <label>Motor de exportación<select disabled={pending(p)||busy} value={p.engine??'ffmpeg'} onChange={e=>run('render',e.target.value as 'bloodshot'|'ffmpeg')}><option value="ffmpeg">FFmpeg</option><option disabled={!data?.bloodshot} value="bloodshot">Bloodshot · {data?.bloodshot?'experimental':'desactivado'}</option></select></label>
+ {p.run.fallback&&<small>Se usó FFmpeg · {p.run.fallback}</small>}
+ <p>{p.run.effective??'ffmpeg'}{p.run.backend?' ('+p.run.backend+')':''} · 1080p · 30 fps · {p.output.frames} frames</p>
  {p.qa?.final&&p.output.revision===p.revision&&<small>{p.qa.final.lufs} LUFS · {p.qa.final.peakDbtp} dBTP · {((p.run.elapsed??0)/1000).toFixed(1)} s de proceso</small>}
  <details><summary>Detalles del procesamiento</summary>
  {Object.entries(p.timings??{}).map(([k,t])=><small key={k}>{k} · {(t/1000).toFixed(1)} s</small>)}

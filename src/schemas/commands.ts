@@ -10,11 +10,11 @@ S.Struct({...base,action:S.Literal('edit'),cutId:Id,change:S.Union([
  S.Struct({op:S.Literal('replace'),clipId:Id,start:S.Natural}),
  S.Struct({op:S.Literal('audio'),keep:S.Boolean})
 ])}),
-S.Struct({...base,action:S.Literals(['cancel','retry','render','ingest'])})
+S.Struct({...base,engine:S.optional(S.Literals(['ffmpeg','bloodshot'])),action:S.Literals(['cancel','retry','render','ingest'])})
 ])
 export type Command=typeof Command.Type
 export type Source={id:string,label:string}
 export type Status='queued'|'running'|'failed'|'cancelled'|'succeeded'
-export type Run={id:string,status:Status,stage:string,progress:number,error?:string,elapsed?:number,attempt?:string,lease?:number}
-export type Project={mode?:'manual'|'automatic'|'fixture',consent?:boolean,tempo?:{bpm:number,first:number},grid?:typeof BeatGrid.Type,changes?:{cutId:string,requested:number,actual:number}[],usage?:{model:string,input:number,output:number,cost:number|null}[],timings?:Record<string,number>,id:string,name:string,folderId:string,musicId:string,targetFrames:number,revision:number,updated:number,run:Run,catalog?:Catalog,edl?:Edl,qa?:QaReport,excluded:string[],output?:{revision:number,id:string,frames:number},musicFrames?:number}
-export type Library={projects:Project[],folders:Source[],music:Source[]}
+export type Run={fallback?:string,effective?:string,backend?:string,id:string,status:Status,stage:string,progress:number,error?:string,elapsed?:number,attempt?:string,lease?:number}
+export type Project={engine?:'bloodshot'|'ffmpeg',mode?:'manual'|'automatic'|'fixture',consent?:boolean,tempo?:{bpm:number,first:number},grid?:typeof BeatGrid.Type,changes?:{cutId:string,requested:number,actual:number}[],usage?:{model:string,input:number,output:number,cost:number|null}[],timings?:Record<string,number>,id:string,name:string,folderId:string,musicId:string,targetFrames:number,revision:number,updated:number,run:Run,catalog?:Catalog,edl?:Edl,qa?:QaReport,excluded:string[],output?:{revision:number,id:string,frames:number},musicFrames?:number}
+export type Library={bloodshot:boolean,projects:Project[],folders:Source[],music:Source[]}

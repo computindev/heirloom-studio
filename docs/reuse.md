@@ -29,3 +29,5 @@ Los JPEG de public/demo son fotografías de Unsplash usadas bajo [su licencia](h
 | artist-reel-engine 243500d · PcmEnergyAccumulator, suggestAudioCut | src/server/media/rhythm.ts y src/server/editorial/direct.ts portan la suma de cuadrados por canal, la subida de energía y el desempate por distancia e instante. Se usan ventanas de 10 ms y una tolerancia de tres frames. Se añadieron tests a 100 BPM y en silencio. |
 | proedit-mcp-server 17cd343 · compileEditorialFramework y computeArcAlignment | Se adaptó el esquema narrativo al prompt familiar, sin usar los objetivos de marketing. |
 | fauna-internal f8d9f62 · openai-provider y pricing | src/server/effect/services/ai.ts adapta el patrón de control de consumo y precios a Gemini, detrás de la capa AiService. |
+
+El adaptador de Bloodshot usa la CLI 0.1.1 y [la referencia de proyectos de vídeo](https://github.com/anomalyco/bloodshot/blob/c3530b73bd98bf59b1ab304aa0fc8658951fb281/skills/bloodshot/references/footage.md). El ejecutable y sus bibliotecas no se redistribuyen con la app.

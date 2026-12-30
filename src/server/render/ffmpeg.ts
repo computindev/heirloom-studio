@@ -30,7 +30,7 @@ function metrics(log:string){
  return JSON.parse(match[0]) as Record<string,string>
 }
 const loud='loudnorm=I=-14:TP=-1.5:LRA=11:print_format=json'
-export function FfmpegEngineLive(p:Project,tmp:string){
+export function FfmpegEngineLive(p:Project,tmp:string,picture?:string){
  const file=(id:string)=>artifact(p,id)
  async function still(plan:RenderPlan,frame:number,signal:AbortSignal){
  for(const c of plan.edl.acts.flat()){
@@ -49,7 +49,7 @@ export function FfmpegEngineLive(p:Project,tmp:string){
  }
  async function render(plan:RenderPlan,signal:AbortSignal){
  const cuts=plan.edl.acts.flat(),total=plan.edl.durationFrames
- const id=hash([cuts,plan.musicId,'render-v1'])+'.mp4'
+ const id=hash([cuts,plan.musicId,picture?'bs-v1':'render-v1'])+'.mp4'
  if(existsSync(file(id)))return id
  const video:string[]=[],audio:string[]=[],vg:string[]=[],ag:string[]=[],audible:boolean[]=[]
  for(const [i,c] of cuts.entries()){
@@ -79,7 +79,8 @@ export function FfmpegEngineLive(p:Project,tmp:string){
  if(!Number.isFinite(Number(m.input_i)))throw Error('La mezcla está en silencio.')
  const filter=loud+':linear=true:measured_I='+m.input_i+':measured_TP='+m.input_tp+':measured_LRA='+m.input_lra+':measured_thresh='+m.input_thresh+':offset='+m.target_offset
  vg.push(concat('v')+':v=1:a=0[out]')
- await ff([...video,'-i',mix,'-filter_complex',vg.join(';'),'-map','[out]','-map',cuts.length+':a','-af',filter,'-ar','48000','-ac','2','-c:a','aac','-b:a','192k','-c:v','libx264','-preset','veryfast','-threads','3','-crf','19','-pix_fmt','yuv420p','-r','30','-movflags','+faststart',join(tmp,id)],signal)
+ if(picture)await ff(['-i',picture,'-i',mix,'-map','0:v','-map','1:a','-c:v','copy','-af',filter,'-ar','48000','-ac','2','-c:a','aac','-b:a','192k','-movflags','+faststart',join(tmp,id)],signal)
+ else await ff([...video,'-i',mix,'-filter_complex',vg.join(';'),'-map','[out]','-map',cuts.length+':a','-af',filter,'-ar','48000','-ac','2','-c:a','aac','-b:a','192k','-c:v','libx264','-preset','veryfast','-threads','3','-crf','19','-pix_fmt','yuv420p','-r','30','-movflags','+faststart',join(tmp,id)],signal)
  renameSync(join(tmp,id),file(id))
  return id
  }

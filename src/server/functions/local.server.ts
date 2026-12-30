@@ -8,7 +8,7 @@ export function local(request:Request){
 }
 export async function list(){
  local(getRequest())
- return {projects:projects(),...sources()}
+ return {bloodshot:process.env.BLOODSHOT_ENABLED==='true',projects:projects(),...sources()}
 }
 export async function submit(raw:unknown){
  local(getRequest())

@@ -6,7 +6,7 @@ export function execute(bin:string,args:string[],signal?:AbortSignal){
  const spawner=yield* ChildProcessSpawner.ChildProcessSpawner
  const proc=yield* spawner.spawn(ChildProcess.make(bin,args,{forceKillAfter:'2 seconds',stdin:'ignore'}))
  const [code,out,err]=yield* Effect.all([proc.exitCode,...[proc.stdout,proc.stderr].map(stream=>Stream.runFold(stream,()=>'',(s,buf)=>(s+Buffer.from(buf).toString()).slice(-262144))) ] as const,{concurrency:'unbounded'})
- if(code!==0){if(process.env.DEBUG_MEDIA)console.warn(err);return yield* Effect.fail(new Error('Error de procesamiento multimedia.'))}
+ if(code!==0){if(process.env.DEBUG_MEDIA)console.warn(err,out);return yield* Effect.fail(new Error('Error de procesamiento multimedia.'))}
  return {out:out!,err:err!}
  })
  return Effect.runPromise(Effect.scoped(operation).pipe(Effect.timeout('15 minutes'),Effect.provide(NodeServices.layer)),{signal})

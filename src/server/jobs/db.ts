@@ -90,7 +90,7 @@ export function command(raw:unknown){
  let p:Project
  if(a.action==='create'){
  if(a.mode==='automatic'&&!a.consent)throw Error('Se requiere autorización para los proveedores externos.')
- p={mode:a.mode??'manual',consent:a.consent??false,tempo:a.tempo,id:randomUUID(),name:a.name.trim(),musicId:a.musicId,folderId:a.folderId,revision:1,updated:Date.now(),targetFrames:a.targetFrames,run:queued(),excluded:[]}
+ p={engine:process.env.RENDER_ENGINE==='bloodshot'?'bloodshot':'ffmpeg',mode:a.mode??'manual',consent:a.consent??false,tempo:a.tempo,id:randomUUID(),name:a.name.trim(),musicId:a.musicId,folderId:a.folderId,revision:1,updated:Date.now(),targetFrames:a.targetFrames,run:queued(),excluded:[]}
  if(!p.name)throw Error('Escribe un nombre.')
  sourcePaths(p)
  }else{
@@ -104,6 +104,7 @@ export function command(raw:unknown){
  if(p.edl.durationFrames>(p.musicFrames??0))throw Error('La selección supera la duración de la pista.')
  p.revision++;p.qa=undefined;p.changes=undefined
  }else if(pending(p))throw Error('Ya hay un trabajo en curso.')
+ if(a.action==='render'&&a.engine)p.engine=a.engine
  if(a.action==='ingest') {p.revision++;p.grid=undefined;p.catalog=undefined;p.edl=undefined;p.qa=undefined}
  if(pending(p)){transition(p.run,'cancelled');saveRun(p.run)}
  p.run=queued()

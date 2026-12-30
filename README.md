@@ -42,3 +42,11 @@ Los modos se eligen al crear un proyecto. La demostración de IA es local y usa 
 La estimación opcional de costes usa un objeto JSON `PRICES_PER_MILLION` con claves iguales a los identificadores de modelo y valores con campos numéricos `input` y `output` en USD por millón de tokens. Sin precio se muestra «coste desconocido». Los precios, el cupo y la disponibilidad de modelos dependen de tu cuenta.
 
 El análisis de pulsos es una heurística para pistas de tempo estable. Si no hay confianza mantiene los límites. También puedes indicar BPM y el segundo del primer pulso. El control de nitidez usa el filtro blurdetect de FFmpeg y señala las muestras dudosas en naranja. No identifica personas ni verifica automáticamente que sus caras queden dentro del encuadre. La corrección automática solo se aplica a cortes sin bloquear cuando mejora el número de muestras dudosas sin cambiar la duración.
+
+## Bloodshot experimental
+
+La exportación predeterminada funciona sin Bloodshot. Para probar el segundo motor, instala [Bloodshot v0.1.1](https://github.com/anomalyco/bloodshot/releases/tag/v0.1.1) y comprueba `bloodshot --version`. En Linux x64 necesita las bibliotecas compartidas de FFmpeg 8. Usa un ejecutable o un lanzador local en `BLOODSHOT_PATH` que encuentre sus propias bibliotecas y los binarios ffmpeg y ffprobe. Deja `RENDER_ENGINE=ffmpeg` para empezar. Activa `BLOODSHOT_ENABLED=true`, reinicia web y worker, y elige Bloodshot desde Vista previa. El selector inicia otra exportación.
+
+El adaptador compila el plan en un proyecto JSON con tiempos de corte absolutos. Usa `project still` y `project render --no-audio`. La CLI 0.1.1 puede elegir FFmpeg internamente. El backend se registra por separado del adaptador. Se conserva la imagen exportada y se incorpora la mezcla común con FFmpeg. Si falla el adaptador se vuelven a generar las muestras con el motor base y se informa el motivo. Un fallo de QA no provoca un segundo render automático con otro motor.
+
+Para ejecutar el contraste real, define las dos variables de Bloodshot en la shell antes de ejecutar `pnpm test:integration`. Sin activación, Vitest omite únicamente esa prueba opcional. La prueba compara las muestras y nueve fotogramas decodificados, la duración y el nivel de audio. No acredita equivalencia para todos los teléfonos o codecs.

@@ -13,7 +13,8 @@ import {analyze} from '../../media/rhythm'
 import {assess} from '../../media/visual'
 import {ff,probe} from '../../media/process'
 import {assemble,compile,validate,hash} from '../../editorial/bounds'
-import {FfmpegEngineLive,verify} from '../../render/ffmpeg'
+import {withEngine} from '../../render/bloodshot'
+import {verify} from '../../render/ffmpeg'
 
 export async function processJob(p:Project,stop=new AbortController()){
  const start=Date.now()
@@ -81,7 +82,8 @@ export async function processJob(p:Project,stop=new AbortController()){
  if(edl.durationFrames>p.musicFrames)throw Error('La música dura '+(p.musicFrames/30).toFixed(1)+' s. Elige una duración menor.')
  stage('Revisando encuadres',45,true)
  let plan=S.decodeUnknownSync(RenderPlan)({edl,musicId,mixId:hash([musicId,edl.acts]),width:1920,height:1080,sources:cat.clips.map(x=>({clipId:x.clipId,sourceId:x.clipId+'.mov'}))})
- const id=yield* Effect.gen(function*(){
+ let corrected=false
+ const id=yield* withEngine(p,tmp,engineName=>Effect.gen(function*(){
  const engine=yield* RenderEngine
  for(let pass=0;pass<=1;pass++){
  const checks=[]
@@ -95,8 +97,8 @@ export async function processJob(p:Project,stop=new AbortController()){
  }
  t+=n
  }
- p.qa=S.decodeUnknownSync(QaReport)({version:1,revision:p.revision,engine:'ffmpeg',adjusted:pass===1,checks,final:null})
- if(pass||!automatic)break
+ p.qa=S.decodeUnknownSync(QaReport)({version:1,revision:p.revision,engine:engineName,adjusted:corrected,checks,final:null})
+ if(pass||corrected||!automatic)break
  const issue=checks.find(x=>x.status==='review'&&x.reason.startsWith('Desenfoque'))
  if(!issue)break
  const candidate=structuredClone(plan.edl)
@@ -114,13 +116,13 @@ export async function processJob(p:Project,stop=new AbortController()){
  shifted.push({...check,stillId,...yield* Effect.promise(s=>assess(p,stillId,s))})
  }
  if(shifted.filter(c=>c.status==='review').length>=checks.slice(pos,pos+3).filter(c=>c.status==='review').length)break
- p.edl=candidate
+ corrected=true;p.edl=candidate
  plan={...plan,edl:candidate,mixId:hash([musicId,candidate.acts])}
  }
  
  stage('Exportando MP4',70,true)
  return yield* engine.render(plan)
- }).pipe(Effect.provide(FfmpegEngineLive(p,tmp)))
+ }))
  stage('Verificando salida',92)
  const path=yield* Effect.gen(function*(){return yield* (yield* WorkspaceStorage).localFile(id)}).pipe(Effect.provide(WorkspaceStorageLive(p)))
  const final=yield* Effect.promise(s=>verify(path,edl.durationFrames,s))
