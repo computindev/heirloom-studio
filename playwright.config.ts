@@ -1,0 +1,6 @@
+import {defineConfig} from '@playwright/test'
+import {existsSync} from 'node:fs'
+import {fixture} from './tests/fixtures'
+const env=process.env.HS_TEST_ENV?JSON.parse(process.env.HS_TEST_ENV):fixture()
+process.env.HS_TEST_ENV=JSON.stringify(env)
+export default defineConfig({testDir:'tests',testMatch:'**/*.spec.ts',timeout:120000,expect:{timeout:60000},use:{baseURL:'http://127.0.0.1:3157',launchOptions:{executablePath:existsSync('/usr/bin/chromium')?'/usr/bin/chromium':undefined}},webServer:{command:'pnpm exec concurrently -k "pnpm exec vite --host 127.0.0.1 --port 3157 --strictPort" "pnpm worker"',url:'http://127.0.0.1:3157',env,timeout:90000}})

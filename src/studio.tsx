@@ -1,0 +1,142 @@
+import {useState, useRef, useEffect, type ReactNode} from 'react'
+import {useQuery,useQueryClient} from '@tanstack/react-query'
+import {useForm} from '@tanstack/react-form'
+import {getCoreRowModel,useReactTable,flexRender,type ColumnDef} from '@tanstack/react-table'
+import {ArrowLeft,Plus,LayoutGrid,List,Play,Clock3,Film,ArrowUpRight,Folder,Check,Clapperboard,ChevronRight,X,Volume2,VolumeX,Download,Scissors,RefreshCw,ArrowUp,ArrowDown,Trash2,Image,Eye,AudioLines,PencilLine,Layers,Search} from 'lucide-react'
+import {library,send} from './server/functions/api'
+import type {Command,Library,Project} from './schemas/commands'
+import type {Catalog,Edl,Draft} from './schemas/contracts'
+const media=(p:Project,id:string)=>'/api/media/'+p.id+'/'+id
+const url=(p:Project,path='')=>'/projects/'+p.id+(path?'/'+path:'')
+const pending=(p:Project)=>['queued','running'].includes(p.run.status)
+const time=(frames:number)=>[Math.floor(frames/1800),Math.floor(frames/30)%60].map(x=>String(x).padStart(2,'0')).join(':')
+const poster=(p:Project)=>p.catalog&&media(p,p.catalog.clips[0].keyframeIds[1])
+const status=(p:Project)=>({queued:'En cola',running:p.run.stage,failed:'Error',cancelled:'Cancelado',succeeded:'Listo'})[p.run.status]
+function useLibrary(){
+ return useQuery({queryKey:['library'],queryFn:()=>library(),refetchInterval:q=>q.state.data?.projects.some(pending)?1500:false})
+}
+function useCommand(){
+ const q=useQueryClient()
+ const [error,setError]=useState(''),[busy,setBusy]=useState(false)
+ async function submit(data:Command){
+ setBusy(true);setError('')
+ try{
+ const r=await send({data})
+ if(!r.ok){setError(r.error);return}
+ await q.invalidateQueries({queryKey:['library']})
+ return r
+ }catch{setError('No se pudo conectar al estudio.')}finally{setBusy(false)}
+ }
+ return {submit,error,busy}
+}
+function Modal({children,close}:{children:ReactNode,close:()=>void}){
+ const ref=useRef<HTMLDialogElement>(null)
+ useEffect(()=>{ref.current?.showModal()},[])
+ return <dialog ref={ref} onCancel={close} onClick={e=>{if(e.target===ref.current)close()}}><div className="modal stack"><button className="icon close" aria-label="Cerrar" onClick={close}><X/></button>{children}</div></dialog>
+}
+function Create({data,close}:{data:Library,close:()=>void}){
+ const {submit,busy,error}=useCommand()
+ const form=useForm({defaultValues:{name:'',folderId:data.folders[0]?.id||'',musicId:data.music[0]?.id||'',seconds:30},onSubmit:async({value:v})=>{
+ const r=await submit({action:'create',commandId:crypto.randomUUID(),name:v.name,folderId:v.folderId,musicId:v.musicId,targetFrames:Math.round(v.seconds*30)})
+ if(r)location.assign('/projects/'+r.projectId)
+ }})
+ return <Modal close={close}><h2>Nuevo proyecto</h2><form className="stack" onSubmit={e=>{e.preventDefault();form.handleSubmit()}}>
+ <form.Field name="name">{f=><label>Nombre del proyecto<input required maxLength={90} placeholder="Mi película" value={f.state.value} onChange={e=>f.handleChange(e.target.value)}/></label>}</form.Field>
+ {(['folderId','musicId'] as const).map(k=><form.Field key={k} name={k}>{f=><label>{k==='folderId'?'Carpeta de vídeos':'Pista musical'}<select required value={f.state.value} onChange={e=>f.handleChange(e.target.value)}>{(k==='folderId'?data.folders:data.music).map(x=><option key={x.id} value={x.id}>{x.label}</option>)}</select></label>}</form.Field>)}
+ <small>Coloca las carpetas de vídeos y los archivos WAV o MP3 directamente en imports/ o en tu raíz de importación. Solo se procesarán en este equipo.</small>
+ <form.Field name="seconds">{f=><label>Duración en segundos<input required type="number" min="1.5" step="0.1" max="600" value={f.state.value||''} onChange={e=>f.handleChange(+e.target.value)}/></label>}</form.Field>
+ {error&&<p role="alert">{error}</p>}<button disabled={busy} className="primary">Crear montaje <ChevronRight/></button></form></Modal>
+}
+function Thumb({p}:{p:Project}){return <div className="thumb">{poster(p)?<img src={poster(p)} alt=""/>:<Film/>}<span className="stamp">{time(p.edl?.durationFrames??p.targetFrames)}</span></div>}
+export function Home(){
+ const {data,isError}=useLibrary()
+ const [create,setCreate]=useState(false),[list,setList]=useState(false),[term,setTerm]=useState('')
+ if(!data)return <p>{isError?'No se pudo abrir el estudio local.':'Cargando proyectos…'}</p>
+ const [p,...rest]=data.projects
+ const visible=rest.filter(x=>x.name.toLowerCase().includes(term.toLowerCase()))
+ return <><div className="row heading"><h1>Mis proyectos</h1><button className="primary" onClick={()=>setCreate(true)}><Plus size={19}/> Nuevo proyecto</button></div>
+ {p?<section className="hero">{poster(p)&&<img src={poster(p)} alt=""/>}<div className="heroText"><div className="eyebrow"><span/> Última edición</div>
+ <h2>{p.name}</h2><div className="meta"><Film/>{p.catalog?.clips.length??0} clips <b/> <Clock3/>{time(p.edl?.durationFrames??p.targetFrames)} <b/> {pending(p)||p.run.status!=='succeeded'?status(p):'1080p'}</div>
+ <div className="actions"><a className="btn light" href={url(p,p.edl?'director':'')}><Clapperboard/> {p.edl?'Editar montaje':'Abrir proyecto'}</a>
+ {p.output&&<a href={url(p,'preview')} className="btn glass"><Play fill="currentColor"/> Reproducir</a>}</div></div>
+ {p.output&&<a className="play" href={url(p,'preview')} aria-label="Ver película"><Play size={30} fill="currentColor"/></a>}
+ </section>:<section className="empty"><Folder/><h2>Tu primera película</h2><p>Elige una carpeta de vídeos y una pista local para empezar.</p><button onClick={()=>setCreate(true)}>Elegir archivos locales</button></section>}
+ {rest.length>0&&<><div className="row library"><h2>Más proyectos</h2><div className="actions"><label className="search"><Search size={16}/><input aria-label="Buscar proyectos" placeholder="Buscar" value={term} onChange={e=>setTerm(e.target.value)}/></label>
+ <div className="toggle"><button className="icon" aria-label="Cuadrícula" aria-pressed={!list} onClick={()=>setList(false)}><LayoutGrid/></button><button className="icon" aria-label="Lista" aria-pressed={list} onClick={()=>setList(true)}><List/></button></div></div></div>
+ <div className={list?'list':'cards'}>{visible.map(x=><a key={x.id} className="tile" href={url(x)}><Thumb p={x}/><div className="row info"><div><h3>{x.name}</h3><small>{x.catalog?.clips.length??0} clips · {status(x)} · {new Date(x.updated).toLocaleDateString('es-ES',{day:'numeric',month:'short',year:'numeric'})}</small></div><ArrowUpRight/></div></a>)}</div>{!visible.length&&<p>No hay coincidencias.</p>}</>}
+ {create&&<Create data={data} close={()=>setCreate(false)}/>}</>
+}
+const tabs=[['index','Resumen'],['catalog','Clips'],['director','Montaje'],['preview','Vista previa']]
+export function ProjectView({id,view}:{id:string,view:string}){
+ const {data,isError}=useLibrary()
+ const p=data?.projects.find(x=>x.id===id)
+ const {submit,error,busy}=useCommand()
+ if(!p)return <p>{data||isError?'Proyecto no disponible.':'Cargando…'}</p>
+ const run=(action:'ingest'|'render'|'cancel'|'retry')=>submit({action,projectId:id,commandId:crypto.randomUUID(),expectedRevision:p.revision})
+ return <><a className="back" href="/"><ArrowLeft size={16}/> Mis proyectos</a><div className="row"><h1>{p.name}</h1><span className="badge">Versión {p.revision}</span></div>
+ <nav>{tabs.map(([path,title])=><a key={path} href={url(p,path==='index'?'':path)} aria-current={path===view?'page':undefined}>{title}</a>)}</nav>
+ {pending(p)&&<div className="notice row"><div>{status(p)} · {p.run.progress}%<progress value={p.run.progress} max="100"/></div><button onClick={()=>run('cancel')}>Cancelar</button></div>}
+ {['failed','cancelled'].includes(p.run.status)&&<div className="notice row"><span role="alert">{p.run.error||'Trabajo cancelado'}</span><button onClick={()=>run('retry')}>Reintentar</button></div>}
+ {error&&<p role="alert">{error}</p>}
+ {view==='index'&&<section className="summary"><Thumb p={p}/><div className="stack"><h2>{status(p)}</h2><p>{p.catalog?.clips.length??0} clips · {time(p.edl?.durationFrames??p.targetFrames)} · FFmpeg</p>
+ <small>{data?.music.find(x=>x.id===p.musicId)?.label}</small>
+ <div className="actions">{p.edl&&<a className="btn primary" href={url(p,'director')}><Clapperboard/> Editar montaje</a>}{p.output&&<a href={url(p,'preview')} className="btn"><Play/> Reproducir</a>}</div>
+ {!pending(p)&&<div className="actions"><button disabled={busy} onClick={()=>{if(confirm('¿Volver a importar y sustituir la selección actual?'))run('ingest')}}>Reimportar</button>{p.edl&&<button disabled={busy} onClick={()=>run('render')}>Exportar de nuevo</button>}</div>}</div></section>}
+ {view==='catalog'&&p.catalog&&<ClipTable p={p}/>}
+ {view==='director'&&p.edl&&p.catalog&&<Director key={p.revision} p={p}/>}
+ {view==='preview'&&p.output&&<section className="summary"><video key={p.output.id} controls playsInline autoPlay src={media(p,p.output.id)}/><div className="stack"><h2>Versión {p.output.revision}</h2>
+ {p.output.revision!==p.revision&&<strong>Última exportación válida · Hay cambios pendientes</strong>}
+ <p>FFmpeg · 1080p · 30 fps · {p.output.frames} frames</p>
+ {p.qa?.final&&p.output.revision===p.revision&&<small>{p.qa.final.lufs} LUFS · {p.qa.final.peakDbtp} dBTP · {((p.run.elapsed??0)/1000).toFixed(1)} s de proceso</small>}
+ <a className="btn primary" download={p.name+'.mp4'} href={media(p,p.output.id)}><Download/> Descargar MP4</a></div></section>}
+ {view==='preview'&&!p.output&&<p>El vídeo aparecerá aquí después de la verificación.</p>}
+ {p.excluded.length>0&&<p>Archivos excluidos · {p.excluded.join(', ')}</p>}</>
+}
+type Clip=Catalog['clips'][number]
+function ClipTable({p}:{p:Project}){
+ const [clip,set]=useState<Clip>()
+ const columns:ColumnDef<Clip>[]=[
+ {header:'Clip',cell:({row:{original:c}})=><button className="clip" onClick={()=>set(c)}><img src={media(p,c.keyframeIds[1])} alt=""/>{c.description}<Play/></button>},
+ {header:'Duración',cell:({row})=>(row.original.frames/30).toFixed(2)+' s'},
+ {header:'Audio',cell:({row})=>row.original.hasAudio?'Sí':'No'},
+ {header:'Transcripción',cell:({row})=>row.original.transcript?.map(x=>x.text).join(' ')??'Sin analizar'}]
+ const t=useReactTable({data:[...p.catalog!.clips],columns,getCoreRowModel:getCoreRowModel()})
+ return <div className="scroll"><table><thead>{t.getHeaderGroups().map(g=><tr key={g.id}>{g.headers.map(h=><th key={h.id}>{flexRender(h.column.columnDef.header,h.getContext())}</th>)}</tr>)}</thead><tbody>{t.getRowModel().rows.map(r=><tr key={r.id}>{r.getVisibleCells().map(c=><td key={c.id}>{flexRender(c.column.columnDef.cell,c.getContext())}</td>)}</tr>)}</tbody></table>{clip&&<Modal close={()=>set(undefined)}><h2>{clip.description}</h2><video controls autoPlay src={media(p,clip.proxyId)}/></Modal>}</div>
+}
+type Cut=Edl['acts'][number][number]
+function Director({p}:{p:Project}){
+ const {busy,submit,error}=useCommand()
+ const [chosen,choose]=useState<Cut>(),[image,show]=useState('')
+ const clips=p.catalog!.clips,acts=p.edl!.acts
+ const base=()=>({projectId:p.id,commandId:crypto.randomUUID(),expectedRevision:p.revision})
+ const save=async(cut:Cut,change:Extract<Command,{action:'edit'}>['change'])=>{
+ if(await submit({...base(),action:'edit',cutId:cut.cutId,change}))choose(undefined)
+ }
+ const reorder=(i:number,delta:number)=>{
+ const ordered=acts.flat().map(({clipId,inFrame,outFrame,keepOriginalAudio})=>({clipId,inFrame,outFrame,keepOriginalAudio}))
+ const [moved]=ordered.splice(i,1);ordered.splice(i+delta,0,moved)
+ submit({...base(),action:'save',draft:{acts:acts.map(a=>ordered.splice(0,a.length))}})
+ }
+ return <><div className="row"><h2>Tres actos · {(p.edl!.durationFrames/30).toFixed(1)} s</h2>{p.output&&<a className="btn primary" href={url(p,'preview')}><Play/> Ver vídeo</a>}</div>
+ {error&&!chosen&&<p role="alert">{error}</p>}
+ {acts.map((a,i)=><section key={i} className="act"><h3>0{i+1} · {['Apertura','Desarrollo','Cierre'][i]}</h3>
+ {a.map(x=>{
+ const n=acts.flat().indexOf(x),clip=clips.find(c=>c.clipId===x.clipId)!
+ const stills=p.qa?.checks.filter(y=>y.cutId===x.cutId).map(y=>y.stillId)??clip.keyframeIds
+ return <div className="cut" key={x.cutId}><div className="frames">{stills.map(id=><button key={id} aria-label="Ampliar fotograma" onClick={()=>show(media(p,id))}><img src={media(p,id)} alt=""/></button>)}</div>
+ <div><strong>{clip.description}</strong><small>{(x.inFrame/30).toFixed(2)} – {(x.outFrame/30).toFixed(2)} s</small></div>
+ <div className="actions"><button disabled={busy||n===0} className="icon" aria-label="Subir" onClick={()=>reorder(n,-1)}><ArrowUp/></button><button disabled={busy||n===acts.flat().length-1} className="icon" aria-label="Bajar" onClick={()=>reorder(n,1)}><ArrowDown/></button>
+ <button disabled={!clip.hasAudio||busy} onClick={()=>save(x,{op:'audio',keep:!x.keepOriginalAudio})}>{x.keepOriginalAudio?<Volume2/>:<VolumeX/>}{!clip.hasAudio?'Sin audio':x.keepOriginalAudio?'Quitar audio':'Mantener audio'}</button>
+ <button onClick={()=>choose(x)}><Scissors/> Editar corte</button></div></div>
+ })}</section>)}
+ {image&&<Modal close={()=>show('')}><img src={image} alt="Fotograma"/></Modal>}
+ {chosen&&<Modal close={()=>choose(undefined)}><h2>Editar corte</h2><CutForm cut={chosen} clips={clips} save={save} busy={busy}/>{error&&<p role="alert">{error}</p>}</Modal>}</>
+}
+function CutForm({cut,clips,save,busy}:{cut:Cut,clips:Catalog['clips'],save:(x:Cut,c:Extract<Command,{action:'edit'}>['change'])=>void,busy:boolean}){
+ const f=useForm({defaultValues:{clip:cut.clipId,start:cut.inFrame,frames:15}})
+ return <><f.Field name="frames">{v=><label>Frames que quitar (30 por segundo)<input type="number" min="1" max={cut.outFrame-cut.inFrame-15} value={v.state.value} onChange={e=>v.handleChange(+e.target.value)}/></label>}</f.Field>
+ <button disabled={busy||cut.outFrame-cut.inFrame<=15} onClick={()=>save(cut,{op:'shorten',frames:f.state.values.frames})}>Acortar</button>
+ <f.Field name="clip">{v=><label>Clip de reemplazo<select value={v.state.value} onChange={e=>v.handleChange(e.target.value)}>{clips.map(c=><option value={c.clipId} key={c.clipId}>{c.description} · {c.frames} frames</option>)}</select></label>}</f.Field>
+ <f.Field name="start">{v=><label>Frame inicial<input type="number" min="0" value={v.state.value} onChange={e=>v.handleChange(+e.target.value)}/></label>}</f.Field>
+ <button disabled={busy} className="primary" onClick={()=>save(cut,{op:'replace',clipId:f.state.values.clip,start:f.state.values.start})}>Cambiar clip</button></>
+}

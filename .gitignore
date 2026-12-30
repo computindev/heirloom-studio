@@ -1,0 +1,10 @@
+node_modules/
+dist/
+.env
+workspace/
+imports/
+.tanstack/
+.output/
+test-results/
+playwright-report/
+*.log

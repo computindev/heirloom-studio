@@ -1,0 +1,36 @@
+# Heirloom Studio
+
+Editor local para armar películas familiares en tres actos. El servidor TanStack Start y el worker de Effect son procesos distintos. Pueden trabajar con el navegador cerrado. Las rutas se resuelven en el equipo que ejecuta Node.
+
+## Inicio
+
+Usa Node 24, pnpm 11, FFmpeg y FFprobe en el PATH. Probado en Linux con FFmpeg 7.1, libx264, AAC y loudnorm. Usa un volumen local con soporte de SQLite y enlaces duros. Instala Chromium para las pruebas de navegador, o ejecuta `pnpm exec playwright install chromium`.
+
+```sh
+pnpm install --frozen-lockfile
+pnpm check:media
+pnpm demo
+pnpm dev
+```
+
+Abre http://127.0.0.1:3000. El comando opcional de demostración crea cuatro proyectos con dos clips de cuatro segundos, ruido y tono de prueba. Espera a que termine antes de arrancar la web. En una carpeta vacía tarda alrededor de un minuto en una máquina de cuatro núcleos. Necesita espacio para las fuentes y los intermedios. Las imágenes se incluyen en el repositorio y no hay que descargar medios para generar la demo.
+
+Para trabajar con tus vídeos, coloca la música directamente en `imports/` y los clips en una subcarpeta, por ejemplo `imports/vacaciones/A.mov` y `imports/pista.wav`. Puedes cambiar las rutas en una copia de `.env.example` llamada `.env`. No expongas el servidor de desarrollo a Internet. Usa carpetas distintas para originales y trabajo. El procesamiento manual se realiza sin claves de IA.
+
+En **Nuevo proyecto** elige nombre, carpeta, pista y duración que quepa en los medios. Usa 6 s para la demo. La primera selección local reparte el metraje por orden de archivo. En **Clips** puedes reproducir los proxies. En **Montaje** usa las flechas para reordenar, selecciona un fotograma para verlo ampliado y prueba **Editar corte → Acortar** con 15 frames. **Vista previa** mostrará la siguiente versión de 5,5 s cuando termine la verificación. La pista original se puede alternar si está disponible. Las ventanas de la misma fuente no pueden solaparse.
+
+En `workspace/<id>/output/final.mp4` se encuentra la última exportación válida. La base `workspace/jobs.sqlite` registra órdenes y revisiones. Si el worker se interrumpe, al reiniciarlo con `pnpm worker` puede tardar hasta 15 s en recuperar la reserva. Evita ejecutar dos workers simultáneamente. Al cancelar se conserva la salida anterior. Reimportar reinicia la selección. Para archivar, detén ambos procesos y copia juntos el workspace y las fuentes. Para reiniciar en limpio usa una nueva raíz de trabajo. No borres artefactos sueltos referenciados por la base.
+
+## Pruebas
+
+Detén el servidor de desarrollo antes de arrancar Playwright para evitar conflictos con Vite. Las pruebas usan medios sintéticos y directorios temporales independientes.
+
+```sh
+pnpm typecheck
+pnpm test
+pnpm test:integration
+pnpm test:e2e
+pnpm build
+```
+
+Consulta [el encargo](docs/spec.md) y [la procedencia de código y medios](docs/reuse.md). El formato de salida es 1920 × 1080 a 30 fps. Los clips HDR se excluyen con diagnóstico. La verificación de LUFS se realiza después de la codificación. Las señales de prueba no representan una valoración de calidad artística.

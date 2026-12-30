@@ -1,0 +1,20 @@
+import { Schema as S } from 'effect'
+import {Draft, type Catalog,type Edl,type QaReport} from './contracts'
+const Id=S.NonEmptyString.check(S.isMaxLength(100))
+const base={projectId:Id,commandId:Id,expectedRevision:S.Natural}
+export const Command=S.Union([
+S.Struct({action:S.Literal('create'),commandId:Id,name:Id,folderId:Id,musicId:Id,targetFrames:S.Int.check(S.isBetween({minimum:45,maximum:18000}))}),
+S.Struct({...base,action:S.Literal('save'),draft:Draft}),
+S.Struct({...base,action:S.Literal('edit'),cutId:Id,change:S.Union([
+ S.Struct({op:S.Literal('shorten'),frames:S.Int.check(S.isGreaterThan(0))}),
+ S.Struct({op:S.Literal('replace'),clipId:Id,start:S.Natural}),
+ S.Struct({op:S.Literal('audio'),keep:S.Boolean})
+])}),
+S.Struct({...base,action:S.Literals(['cancel','retry','render','ingest'])})
+])
+export type Command=typeof Command.Type
+export type Source={id:string,label:string}
+export type Status='queued'|'running'|'failed'|'cancelled'|'succeeded'
+export type Run={id:string,status:Status,stage:string,progress:number,error?:string,elapsed?:number,attempt?:string,lease?:number}
+export type Project={id:string,name:string,folderId:string,musicId:string,targetFrames:number,revision:number,updated:number,run:Run,catalog?:Catalog,edl?:Edl,qa?:QaReport,excluded:string[],output?:{revision:number,id:string,frames:number},musicFrames?:number}
+export type Library={projects:Project[],folders:Source[],music:Source[]}
