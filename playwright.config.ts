@@ -14,9 +14,9 @@ export default defineConfig({
   use: {
     baseURL: "http://127.0.0.1:3157",
     launchOptions: {
-      executablePath: existsSync("/usr/bin/chromium")
-        ? "/usr/bin/chromium"
-        : undefined,
+      executablePath:
+        process.env.PLAYWRIGHT_CHROME_PATH ||
+        (existsSync("/usr/bin/chromium") ? "/usr/bin/chromium" : undefined),
     },
   },
   webServer: {

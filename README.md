@@ -4,7 +4,7 @@ Editor local para armar películas familiares en tres actos. El servidor TanStac
 
 ## Inicio
 
-Usa Node 24, pnpm 11, FFmpeg y FFprobe en el PATH. Probado en Linux con FFmpeg 7.1, libx264, AAC y loudnorm. Usa un volumen local con soporte de SQLite y enlaces duros. Instala Chromium para las pruebas de navegador, o ejecuta `pnpm exec playwright install chromium`.
+Usa Node 24, pnpm 11, FFmpeg y FFprobe en el PATH. Probado en Linux con FFmpeg 7.1, libx264, AAC y loudnorm. Usa un volumen local con soporte de SQLite y enlaces duros. Para las pruebas de navegador usa Chrome o Chromium con soporte H.264 y AAC. Si el ejecutable no está en `/usr/bin/chromium`, indica su ruta en `PLAYWRIGHT_CHROME_PATH`, por ejemplo `PLAYWRIGHT_CHROME_PATH="$(command -v google-chrome)" pnpm test:e2e`.
 
 ```sh
 pnpm install --frozen-lockfile
