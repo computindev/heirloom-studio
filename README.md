@@ -50,3 +50,11 @@ La exportación predeterminada funciona sin Bloodshot. Para probar el segundo mo
 El adaptador compila el plan en un proyecto JSON con tiempos de corte absolutos. Usa `project still` y `project render --no-audio`. La CLI 0.1.1 puede elegir FFmpeg internamente. El backend se registra por separado del adaptador. Se conserva la imagen exportada y se incorpora la mezcla común con FFmpeg. Si falla el adaptador se vuelven a generar las muestras con el motor base y se informa el motivo. Un fallo de QA no provoca un segundo render automático con otro motor.
 
 Para ejecutar el contraste real, define las dos variables de Bloodshot en la shell antes de ejecutar `pnpm test:integration`. Sin activación, Vitest omite únicamente esa prueba opcional. La prueba compara las muestras y nueve fotogramas decodificados, la duración y el nivel de audio. No acredita equivalencia para todos los teléfonos o codecs.
+
+### Cambios sin perder la edición
+
+En **Resumen** puedes revisar los fotogramas, volver a exportar o cambiar de pista. **Actualizar catálogo** verifica las fuentes y aprovecha la caché de las que no cambiaron. Si una fuente usada desapareció o cambió de contenido se protege el montaje activo. **Reimportar** vuelve a construir la selección previa confirmación. **Proponer otro montaje** genera una alternativa que puedes descartar o aceptar. Pedir otra propuesta en modo automático puede generar cargos. Las acciones del resumen respetan las dependencias del pipeline. Los tiempos corresponden al intento más reciente y los tokens al acumulado del proyecto.
+
+Los tests del SDK interceptan las solicitudes con respuestas locales. No necesitan una cuenta de Google, ni prueban que un modelo específico esté habilitado. Para verificar tu integración real, usa primero clips de prueba que puedas compartir y comprueba el modelo, la transcripción y la selección sugerida antes de importar vídeos personales.
+
+Consulta la [validación local](docs/verification.md) para ver la cobertura y las limitaciones de las pruebas.

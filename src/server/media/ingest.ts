@@ -1,64 +1,188 @@
-import {createReadStream,existsSync,renameSync,readFileSync} from 'node:fs'
-import {createHash} from 'node:crypto'
-import {join} from 'node:path'
-import {Effect,Layer,Schema as S} from 'effect'
-import {artifact,atomic,inside,root} from '../jobs/db'
-import type {Project} from '../../schemas/commands'
-import {Asset,MediaProbe,IngestError,WorkspaceStorage,StorageError} from '../effect/services'
-import {hash} from '../editorial/bounds'
-import {ff,probe} from './process'
+import {
+  createReadStream,
+  existsSync,
+  renameSync,
+  readFileSync,
+} from "node:fs";
+import { createHash } from "node:crypto";
+import { join } from "node:path";
+import { Effect, Layer, Schema as S } from "effect";
+import { artifact, atomic, inside, root } from "../jobs/db";
+import type { Project } from "../../schemas/commands";
+import {
+  Asset,
+  MediaProbe,
+  IngestError,
+  WorkspaceStorage,
+  StorageError,
+} from "../effect/services";
+import { hash } from "../editorial/bounds";
+import { ff, probe } from "./process";
 
-export async function fingerprint(file:string,signal?:AbortSignal){
- const h=createHash('sha256')
- for await(const chunk of createReadStream(file,{signal}))h.update(chunk)
- return h.digest('hex')
+export async function fingerprint(file: string, signal?: AbortSignal) {
+  const h = createHash("sha256");
+  for await (const chunk of createReadStream(file, { signal })) h.update(chunk);
+  return h.digest("hex");
 }
-export function WorkspaceStorageLive(p:Project){
- const attempt=<A>(op:()=>A)=>Effect.try({try:op,catch:()=>new StorageError({reason:'Artefacto local no disponible.'})})
- const path=(id:string)=>inside(root,artifact(p,id))
- return Layer.succeed(WorkspaceStorage)({
- readJson:id=>attempt(()=>JSON.parse(readFileSync(path(id),'utf8')) as unknown),
- putJson:value=>attempt(()=>{const id=hash(value)+'.json';atomic(artifact(p,id),value);return id}),
- localFile:id=>attempt(()=>path(id))
- })
+export function WorkspaceStorageLive(p: Project) {
+  const attempt = <A>(op: () => A) =>
+    Effect.try({
+      try: op,
+      catch: () =>
+        new StorageError({ reason: "Artefacto local no disponible." }),
+    });
+  const path = (id: string) => inside(root, artifact(p, id));
+  return Layer.succeed(WorkspaceStorage)({
+    readJson: (id) =>
+      attempt(() => JSON.parse(readFileSync(path(id), "utf8")) as unknown),
+    putJson: (value) =>
+      attempt(() => {
+        const id = hash(value) + ".json";
+        atomic(artifact(p, id), value);
+        return id;
+      }),
+    localFile: (id) => attempt(() => path(id)),
+  });
 }
 
-export function MediaProbeLive(p:Project,dir:string,tmp:string){
- async function ingest(name:string,signal:AbortSignal){
- const path=inside(dir,join(dir,name))
- const sourceHash=await fingerprint(path,signal)
- const clipId=hash([sourceHash,'norm-v1'])
- const index=artifact(p,clipId+'.json')
- if(existsSync(index)){
- const cached=S.decodeUnknownSync(Asset)(JSON.parse(readFileSync(index,'utf8')))
- if([cached.proxyId,...cached.keyframeIds,clipId+'.mov',...(cached.wavId?[cached.wavId]:[])].every(id=>existsSync(artifact(p,id))))return cached
- }
- const {video,audio,seconds}=await probe(path,signal)
- if(!video||!Number.isFinite(seconds)||seconds<1.5)throw Error('Corto o ilegible')
- if(['smpte2084','arib-std-b67'].includes(video.color_transfer))throw Error('HDR sin conversión SDR')
- const videoId=clipId+'.mov',proxyId=clipId+'.mp4',wavId=audio?clipId+'.wav':null
- const framePattern=clipId+'-%d.jpg'
- const keyframeIds=[1,2,3].map(i=>clipId+'-'+i+'.jpg')
- const temp=(id:string)=>join(tmp,id)
- const input=['-protocol_whitelist','file,pipe','-xerror','-i',path]
- const encode=['-an','-c:v','libx264','-preset','veryfast','-threads','2','-pix_fmt','yuv420p']
- await ff([...input,'-map','0:V:0','-vf','fps=30,scale=1920:1080:force_original_aspect_ratio=decrease:force_divisible_by=2,pad=1920:1080:(ow-iw)/2:(oh-ih)/2,setsar=1',...encode,'-crf','16',temp(videoId)],signal)
- const frames=Number((await probe(temp(videoId),signal)).video?.nb_frames)
- if(!Number.isInteger(frames)||frames<45)throw Error('Vídeo incompleto')
- const positions=[.15,.5,.85].map(x=>Math.floor(frames*x))
- await ff(['-i',temp(videoId),'-vf','scale=-2:480',...encode,'-crf','25',temp(proxyId),'-vf',"select='"+positions.map(n=>'eq(n,'+n+')').join('+')+"',scale=960:540",'-fps_mode','vfr','-q:v','3',temp(framePattern)],signal)
- if(wavId){
- const offset=Math.round((Number(audio?.start_time||0)-Number(video.start_time||0))*48000)
- const adjust=offset>=0?'adelay='+offset+'S:all=1':'atrim=start_sample='+(-offset)
- await ff([...input,'-map','0:a:0','-af','aresample=48000,'+adjust+',apad,atrim=end_sample='+frames*1600,'-ac','2',temp(wavId)],signal)
- }
- for(const id of [videoId,proxyId,...keyframeIds,...(wavId?[wavId]:[])])renameSync(temp(id),artifact(p,id))
- const asset={clipId,sourceHash,frames,proxyId,wavId,keyframeIds}
- atomic(index,asset)
- return asset
- }
- return Layer.succeed(MediaProbe)({
- ingest:name=>Effect.tryPromise({try:signal=>ingest(name,signal),catch:e=>new IngestError({reason:e instanceof Error?e.message:'Error de lectura'})}),
- analyzeMusic:musicId=>Effect.succeed({musicHash:musicId,method:'none' as const,confidence:null,beats:[],onsets:[]})
- })
+export function MediaProbeLive(p: Project, dir: string, tmp: string) {
+  async function ingest(name: string, signal: AbortSignal) {
+    const path = inside(dir, join(dir, name));
+    const sourceHash = await fingerprint(path, signal);
+    const clipId = hash([sourceHash, "norm-v1"]);
+    const index = artifact(p, clipId + ".json");
+    if (existsSync(index)) {
+      const cached = S.decodeUnknownSync(Asset)(
+        JSON.parse(readFileSync(index, "utf8")),
+      );
+      if (
+        [
+          cached.proxyId,
+          ...cached.keyframeIds,
+          clipId + ".mov",
+          ...(cached.wavId ? [cached.wavId] : []),
+        ].every((id) => existsSync(artifact(p, id)))
+      )
+        return cached;
+    }
+    const { video, audio, seconds } = await probe(path, signal);
+    if (!video || !Number.isFinite(seconds) || seconds < 1.5)
+      throw Error("Corto o ilegible");
+    if (["smpte2084", "arib-std-b67"].includes(video.color_transfer))
+      throw Error("HDR sin conversión SDR");
+    const videoId = clipId + ".mov",
+      proxyId = clipId + ".mp4",
+      wavId = audio ? clipId + ".wav" : null;
+    const framePattern = clipId + "-%d.jpg";
+    const keyframeIds = [1, 2, 3].map((i) => clipId + "-" + i + ".jpg");
+    const temp = (id: string) => join(tmp, hash(name) + id);
+    const input = ["-protocol_whitelist", "file,pipe", "-xerror", "-i", path];
+    const encode = [
+      "-an",
+      "-c:v",
+      "libx264",
+      "-preset",
+      "veryfast",
+      "-threads",
+      "2",
+      "-pix_fmt",
+      "yuv420p",
+    ];
+    await ff(
+      [
+        ...input,
+        "-map",
+        "0:V:0",
+        "-vf",
+        "fps=30,scale=1920:1080:force_original_aspect_ratio=decrease:force_divisible_by=2,pad=1920:1080:(ow-iw)/2:(oh-ih)/2,setsar=1",
+        ...encode,
+        "-crf",
+        "16",
+        temp(videoId),
+      ],
+      signal,
+    );
+    const frames = Number(
+      (await probe(temp(videoId), signal)).video?.nb_frames,
+    );
+    if (!Number.isInteger(frames) || frames < 45)
+      throw Error("Vídeo incompleto");
+    const positions = [0.15, 0.5, 0.85].map((x) => Math.floor(frames * x));
+    await ff(
+      [
+        "-i",
+        temp(videoId),
+        "-vf",
+        "scale=-2:480",
+        ...encode,
+        "-crf",
+        "25",
+        temp(proxyId),
+        "-vf",
+        "select='" +
+          positions.map((n) => "eq(n," + n + ")").join("+") +
+          "',scale=960:540",
+        "-fps_mode",
+        "vfr",
+        "-q:v",
+        "3",
+        temp(framePattern),
+      ],
+      signal,
+    );
+    if (wavId) {
+      const offset = Math.round(
+        (Number(audio?.start_time || 0) - Number(video.start_time || 0)) *
+          48000,
+      );
+      const adjust =
+        offset >= 0
+          ? "adelay=" + offset + "S:all=1"
+          : "atrim=start_sample=" + -offset;
+      await ff(
+        [
+          ...input,
+          "-map",
+          "0:a:0",
+          "-af",
+          "aresample=48000," +
+            adjust +
+            ",apad,atrim=end_sample=" +
+            frames * 1600,
+          "-ac",
+          "2",
+          temp(wavId),
+        ],
+        signal,
+      );
+    }
+    for (const id of [
+      videoId,
+      proxyId,
+      ...keyframeIds,
+      ...(wavId ? [wavId] : []),
+    ])
+      renameSync(temp(id), artifact(p, id));
+    const asset = { clipId, sourceHash, frames, proxyId, wavId, keyframeIds };
+    atomic(index, asset);
+    return asset;
+  }
+  return Layer.succeed(MediaProbe)({
+    ingest: (name) =>
+      Effect.tryPromise({
+        try: (signal) => ingest(name, signal),
+        catch: (e) =>
+          new IngestError({
+            reason: e instanceof Error ? e.message : "Error de lectura",
+          }),
+      }),
+    analyzeMusic: (musicId) =>
+      Effect.succeed({
+        musicHash: musicId,
+        method: "none" as const,
+        confidence: null,
+        beats: [],
+        onsets: [],
+      }),
+  });
 }

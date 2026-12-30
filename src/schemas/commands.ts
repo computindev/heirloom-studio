@@ -1,20 +1,112 @@
-import { Schema as S } from 'effect'
-import {Draft, type BeatGrid,type Catalog,type Edl,type QaReport} from './contracts'
-const Id=S.NonEmptyString.check(S.isMaxLength(100))
-const base={projectId:Id,commandId:Id,expectedRevision:S.Natural}
-export const Command=S.Union([
-S.Struct({action:S.Literal('create'),commandId:Id,mode:S.optional(S.Literals(['manual','automatic','fixture'])),consent:S.optional(S.Boolean),tempo:S.optional(S.Struct({bpm:S.Finite.check(S.isBetween({minimum:40,maximum:240})),first:S.Finite.check(S.isBetween({minimum:0,maximum:600}))})),name:Id,folderId:Id,musicId:Id,targetFrames:S.Int.check(S.isBetween({minimum:45,maximum:18000}))}),
-S.Struct({...base,action:S.Literal('save'),draft:Draft}),
-S.Struct({...base,action:S.Literal('edit'),cutId:Id,change:S.Union([
- S.Struct({op:S.Literal('shorten'),frames:S.Int.check(S.isGreaterThan(0))}),
- S.Struct({op:S.Literal('replace'),clipId:Id,start:S.Natural}),
- S.Struct({op:S.Literal('audio'),keep:S.Boolean})
-])}),
-S.Struct({...base,engine:S.optional(S.Literals(['ffmpeg','bloodshot'])),action:S.Literals(['cancel','retry','render','ingest'])})
-])
-export type Command=typeof Command.Type
-export type Source={id:string,label:string}
-export type Status='queued'|'running'|'failed'|'cancelled'|'succeeded'
-export type Run={fallback?:string,effective?:string,backend?:string,id:string,status:Status,stage:string,progress:number,error?:string,elapsed?:number,attempt?:string,lease?:number}
-export type Project={engine?:'bloodshot'|'ffmpeg',mode?:'manual'|'automatic'|'fixture',consent?:boolean,tempo?:{bpm:number,first:number},grid?:typeof BeatGrid.Type,changes?:{cutId:string,requested:number,actual:number}[],usage?:{model:string,input:number,output:number,cost:number|null}[],timings?:Record<string,number>,id:string,name:string,folderId:string,musicId:string,targetFrames:number,revision:number,updated:number,run:Run,catalog?:Catalog,edl?:Edl,qa?:QaReport,excluded:string[],output?:{revision:number,id:string,frames:number},musicFrames?:number}
-export type Library={bloodshot:boolean,projects:Project[],folders:Source[],music:Source[]}
+import { Schema as S } from "effect";
+import {
+  Draft,
+  type BeatGrid,
+  type Catalog,
+  type Edl,
+  type QaReport,
+} from "./contracts";
+const Id = S.NonEmptyString.check(S.isMaxLength(100));
+const base = { projectId: Id, commandId: Id, expectedRevision: S.Natural };
+export const Command = S.Union([
+  S.Struct({
+    action: S.Literal("create"),
+    commandId: Id,
+    mode: S.optional(S.Literals(["manual", "automatic", "fixture"])),
+    consent: S.optional(S.Boolean),
+    tempo: S.optional(
+      S.Struct({
+        bpm: S.Finite.check(S.isBetween({ minimum: 40, maximum: 240 })),
+        first: S.Finite.check(S.isBetween({ minimum: 0, maximum: 600 })),
+      }),
+    ),
+    name: Id,
+    folderId: Id,
+    musicId: Id,
+    targetFrames: S.Int.check(S.isBetween({ minimum: 45, maximum: 18000 })),
+  }),
+  S.Struct({ ...base, action: S.Literal("music"), musicId: Id }),
+  S.Struct({ ...base, action: S.Literal("save"), draft: Draft }),
+  S.Struct({
+    ...base,
+    action: S.Literal("edit"),
+    cutId: Id,
+    change: S.Union([
+      S.Struct({
+        op: S.Literal("shorten"),
+        frames: S.Int.check(S.isGreaterThan(0)),
+      }),
+      S.Struct({ op: S.Literal("replace"), clipId: Id, start: S.Natural }),
+      S.Struct({ op: S.Literal("audio"), keep: S.Boolean }),
+    ]),
+  }),
+  S.Struct({
+    ...base,
+    engine: S.optional(S.Literals(["ffmpeg", "bloodshot"])),
+    action: S.Literals([
+      "cancel",
+      "retry",
+      "render",
+      "ingest",
+      "index",
+      "direct",
+      "qa",
+      "accept",
+      "discard",
+    ]),
+  }),
+]);
+export type Command = typeof Command.Type;
+export type Source = { id: string; label: string };
+export type Status =
+  "queued" | "running" | "failed" | "cancelled" | "succeeded";
+export type Run = {
+  operation?: string;
+  fallback?: string;
+  effective?: string;
+  backend?: string;
+  id: string;
+  status: Status;
+  stage: string;
+  progress: number;
+  error?: string;
+  elapsed?: number;
+  attempt?: string;
+  lease?: number;
+};
+export type Project = {
+  proposal?: Edl;
+  engine?: "bloodshot" | "ffmpeg";
+  mode?: "manual" | "automatic" | "fixture";
+  consent?: boolean;
+  tempo?: { bpm: number; first: number };
+  grid?: typeof BeatGrid.Type;
+  changes?: { cutId: string; requested: number; actual: number }[];
+  usage?: {
+    model: string;
+    input: number;
+    output: number;
+    cost: number | null;
+  }[];
+  timings?: Record<string, number>;
+  id: string;
+  name: string;
+  folderId: string;
+  musicId: string;
+  targetFrames: number;
+  revision: number;
+  updated: number;
+  run: Run;
+  catalog?: Catalog;
+  edl?: Edl;
+  qa?: QaReport;
+  excluded: string[];
+  output?: { revision: number; id: string; frames: number };
+  musicFrames?: number;
+};
+export type Library = {
+  bloodshot: boolean;
+  projects: Project[];
+  folders: Source[];
+  music: Source[];
+};

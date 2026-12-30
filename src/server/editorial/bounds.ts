@@ -1,62 +1,164 @@
-import {Schema as S} from 'effect'
-import { Edl,Draft,type Catalog } from '../../schemas/contracts'
-import type {Command} from '../../schemas/commands'
-import {EdlValidationError} from '../effect/services'
-import {createHash} from 'node:crypto'
-export const hash=(data:unknown)=>createHash('sha256').update(JSON.stringify(data)).digest('hex')
-function fail(reason:string):never {throw new EdlValidationError({reason})}
+import { Schema as S } from "effect";
+import { Edl, Draft, type Catalog } from "../../schemas/contracts";
+import type { Command } from "../../schemas/commands";
+import { EdlValidationError } from "../effect/services";
+import { createHash } from "node:crypto";
+export const hash = (data: unknown) =>
+  createHash("sha256").update(JSON.stringify(data)).digest("hex");
+function fail(reason: string): never {
+  throw new EdlValidationError({ reason });
+}
 // Adapted from validateClipBounds (Reels) and validateRangeWithinDuration (ProEdit).
-export function validate(e:Edl,c:Catalog){
- const cuts=e.acts.flat()
- const ids=new Set<string>()
- if(c.clips.length!==new Set(c.clips.map(x=>x.clipId)).size||hash(c)!==e.catalogHash)fail('El catálogo cambió.')
- let total=0
- for(const cut of cuts){
- const clip=c.clips.find(x=>x.clipId===cut.clipId)
- if(!clip||ids.has(cut.cutId))fail('Clip o corte desconocido o repetido.')
- ids.add(cut.cutId)
- if(cut.inFrame<0||cut.outFrame-cut.inFrame<15||cut.outFrame>clip.frames)fail('El corte debe durar al menos 0,5 s y caber en el clip.')
- if(cut.keepOriginalAudio&&!clip.hasAudio)fail('El clip no tiene audio original.')
- if(cuts.some(b=>b!==cut&&b.clipId===cut.clipId&&cut.inFrame<b.outFrame&&cut.outFrame>b.inFrame))fail('El tramo elegido ya se usa en otro corte.')
- total+=cut.outFrame-cut.inFrame
- }
- if(total!==e.durationFrames)fail('Duración incoherente.')
- return e
+export function validate(e: Edl, c: Catalog) {
+  const cuts = e.acts.flat();
+  const ids = new Set<string>();
+  if (
+    c.clips.length !== new Set(c.clips.map((x) => x.clipId)).size ||
+    hash(c) !== e.catalogHash
+  )
+    fail("El catálogo cambió.");
+  let total = 0;
+  for (const cut of cuts) {
+    const clip = c.clips.find((x) => x.clipId === cut.clipId);
+    if (!clip || ids.has(cut.cutId))
+      fail("Clip o corte desconocido o repetido.");
+    ids.add(cut.cutId);
+    if (
+      cut.inFrame < 0 ||
+      cut.outFrame - cut.inFrame < 15 ||
+      cut.outFrame > clip.frames
+    )
+      fail("El corte debe durar al menos 0,5 s y caber en el clip.");
+    if (cut.keepOriginalAudio && !clip.hasAudio)
+      fail("El clip no tiene audio original.");
+    if (
+      cuts.some(
+        (b) =>
+          b !== cut &&
+          b.clipId === cut.clipId &&
+          cut.inFrame < b.outFrame &&
+          cut.outFrame > b.inFrame,
+      )
+    )
+      fail("El tramo elegido ya se usa en otro corte.");
+    total += cut.outFrame - cut.inFrame;
+  }
+  if (total !== e.durationFrames) fail("Duración incoherente.");
+  return e;
 }
-export function compile(d:typeof Draft.Type,c:Catalog,revision:number,locked=true){
- const acts=d.acts.map((a,i)=>a.map((cut,j)=>({...cut,locked,cutId:i+'-'+j})))
- return validate(S.decodeUnknownSync(Edl)({version:1,revision,fps:30,acts,catalogHash:hash(c),beatsHash:hash([]),durationFrames:acts.flat().reduce((n,x)=>n+x.outFrame-x.inFrame,0)}),c)
+export function compile(
+  d: typeof Draft.Type,
+  c: Catalog,
+  revision: number,
+  locked = true,
+) {
+  const acts = d.acts.map((a, i) =>
+    a.map((cut, j) => ({ ...cut, locked, cutId: i + "-" + j })),
+  );
+  return validate(
+    S.decodeUnknownSync(Edl)({
+      version: 1,
+      revision,
+      fps: 30,
+      acts,
+      catalogHash: hash(c),
+      beatsHash: hash([]),
+      durationFrames: acts
+        .flat()
+        .reduce((n, x) => n + x.outFrame - x.inFrame, 0),
+    }),
+    c,
+  );
 }
-export function edit(e:Edl,c:Catalog,input:Extract<Command,{action:'edit'}>){
- const a=input.change
- if(!e.acts.flat().some(x=>x.cutId===input.cutId))fail('Corte desconocido.')
- const acts=e.acts.map(act=>act.map(x=>{
- if(x.cutId!==input.cutId)return x
- const patch=a.op==='audio'?{keepOriginalAudio:a.keep}:a.op==='shorten'?{outFrame:x.outFrame-a.frames}:{clipId:a.clipId,inFrame:a.start,outFrame:a.start+x.outFrame-x.inFrame,keepOriginalAudio:x.keepOriginalAudio&&!!c.clips.find(b=>b.clipId===a.clipId)?.hasAudio}
- return {...x,...patch,locked:true}
- }))
- return validate(S.decodeUnknownSync(Edl)({...e,revision:e.revision+1,acts,durationFrames:e.durationFrames-(a.op==='shorten'?a.frames:0)}),c)
+export function edit(
+  e: Edl,
+  c: Catalog,
+  input: Extract<Command, { action: "edit" }>,
+) {
+  const a = input.change;
+  if (!e.acts.flat().some((x) => x.cutId === input.cutId))
+    fail("Corte desconocido.");
+  const acts = e.acts.map((act) =>
+    act.map((x) => {
+      if (x.cutId !== input.cutId) return x;
+      const patch =
+        a.op === "audio"
+          ? { keepOriginalAudio: a.keep }
+          : a.op === "shorten"
+            ? { outFrame: x.outFrame - a.frames }
+            : {
+                clipId: a.clipId,
+                inFrame: a.start,
+                outFrame: a.start + x.outFrame - x.inFrame,
+                keepOriginalAudio:
+                  x.keepOriginalAudio &&
+                  !!c.clips.find((b) => b.clipId === a.clipId)?.hasAudio,
+              };
+      return { ...x, ...patch, locked: true };
+    }),
+  );
+  return validate(
+    S.decodeUnknownSync(Edl)({
+      ...e,
+      revision: e.revision + 1,
+      acts,
+      durationFrames: e.durationFrames - (a.op === "shorten" ? a.frames : 0),
+    }),
+    c,
+  );
 }
 // Seed a manual, fully editable assembly. Split long selections until there are three acts.
-export function assemble(c:Catalog){
- if(c.clips.length===2&&c.targetFrames===180&&c.clips.every(x=>x.frames>=120)){const cut=(i:number,start:number)=>({clipId:c.clips[i].clipId,inFrame:start,outFrame:start+60,keepOriginalAudio:i===1&&c.clips[i].hasAudio});return {acts:[[cut(0,0)],[cut(1,0)],[cut(0,60)]]}}
- const n=c.targetFrames<60?1:Math.min(c.clips.length,Math.floor(c.targetFrames/15))
- const remaining=c.clips.slice(0,n).map(x=>x.frames)
- if(remaining.reduce((a,b)=>a+b,0)<c.targetFrames)fail('Falta metraje. Reduce la duración objetivo.')
- let left=c.targetFrames
- const lengths=remaining.map(()=>0)
- while(left>0){
- const active=remaining.filter(x=>x>0).length
- const step=Math.max(1,Math.floor(left/active))
- remaining.forEach((cap,i)=>{const m=Math.min(step,cap,left); lengths[i]+=m; remaining[i]-=m; left-=m})
- }
- const cuts=lengths.map((outFrame,i)=>({clipId:c.clips[i].clipId,inFrame:0,outFrame,keepOriginalAudio:false}))
- while(cuts.length<3){
- const a=cuts.reduce((x,y)=>y.outFrame-y.inFrame>x.outFrame-x.inFrame?y:x)
- const end=a.outFrame
- a.outFrame=a.inFrame+Math.floor((end-a.inFrame)/(4-cuts.length))
- cuts.push({...a,inFrame:a.outFrame,outFrame:end})
- }
- const acts=[cuts.slice(0,Math.ceil(cuts.length/3)),cuts.slice(Math.ceil(cuts.length/3),Math.ceil(2*cuts.length/3)),cuts.slice(Math.ceil(2*cuts.length/3))]
- return {acts}
+export function assemble(c: Catalog) {
+  if (
+    c.clips.length === 2 &&
+    c.targetFrames === 180 &&
+    c.clips.every((x) => x.frames >= 120)
+  ) {
+    const cut = (i: number, start: number) => ({
+      clipId: c.clips[i].clipId,
+      inFrame: start,
+      outFrame: start + 60,
+      keepOriginalAudio: i === 1 && c.clips[i].hasAudio,
+    });
+    return { acts: [[cut(0, 0)], [cut(1, 0)], [cut(0, 60)]] };
+  }
+  const n =
+    c.targetFrames < 60
+      ? 1
+      : Math.min(c.clips.length, Math.floor(c.targetFrames / 15));
+  const remaining = c.clips.slice(0, n).map((x) => x.frames);
+  if (remaining.reduce((a, b) => a + b, 0) < c.targetFrames)
+    fail("Falta metraje. Reduce la duración objetivo.");
+  let left = c.targetFrames;
+  const lengths = remaining.map(() => 0);
+  while (left > 0) {
+    const active = remaining.filter((x) => x > 0).length;
+    const step = Math.max(1, Math.floor(left / active));
+    remaining.forEach((cap, i) => {
+      const m = Math.min(step, cap, left);
+      lengths[i] += m;
+      remaining[i] -= m;
+      left -= m;
+    });
+  }
+  const cuts = lengths.map((outFrame, i) => ({
+    clipId: c.clips[i].clipId,
+    inFrame: 0,
+    outFrame,
+    keepOriginalAudio: false,
+  }));
+  while (cuts.length < 3) {
+    const a = cuts.reduce((x, y) =>
+      y.outFrame - y.inFrame > x.outFrame - x.inFrame ? y : x,
+    );
+    const end = a.outFrame;
+    a.outFrame = a.inFrame + Math.floor((end - a.inFrame) / (4 - cuts.length));
+    cuts.push({ ...a, inFrame: a.outFrame, outFrame: end });
+  }
+  const acts = [
+    cuts.slice(0, Math.ceil(cuts.length / 3)),
+    cuts.slice(Math.ceil(cuts.length / 3), Math.ceil((2 * cuts.length) / 3)),
+    cuts.slice(Math.ceil((2 * cuts.length) / 3)),
+  ];
+  return { acts };
 }

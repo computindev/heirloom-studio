@@ -1,137 +1,324 @@
-import 'dotenv/config'
-import { DatabaseSync } from 'node:sqlite'
-import {statSync,existsSync, mkdirSync,readdirSync,realpathSync,writeFileSync,renameSync,linkSync,readFileSync} from 'node:fs'
-import {join,resolve,extname,sep} from 'node:path'
-import {randomUUID} from 'node:crypto'
-import {Schema as S} from 'effect'
-import {Command, type Project, type Run, type Status} from '../../schemas/commands'
-import {compile,edit,hash} from '../editorial/bounds'
-export const root=resolve(process.env.WORKSPACE_ROOT||'workspace')
-export const imports=resolve(process.env.IMPORT_ROOT||'imports')
-for(const dir of [root,imports]) mkdirSync(dir,{recursive:true})
-const db=new DatabaseSync(join(root,'jobs.sqlite'))
+import "dotenv/config";
+import { DatabaseSync } from "node:sqlite";
+import {
+  statSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  realpathSync,
+  writeFileSync,
+  renameSync,
+  linkSync,
+  readFileSync,
+} from "node:fs";
+import { join, resolve, extname, sep } from "node:path";
+import { randomUUID } from "node:crypto";
+import { Schema as S } from "effect";
+import {
+  Command,
+  type Project,
+  type Run,
+  type Status,
+} from "../../schemas/commands";
+import { compile, edit, hash } from "../editorial/bounds";
+export const root = resolve(process.env.WORKSPACE_ROOT || "workspace");
+export const imports = resolve(process.env.IMPORT_ROOT || "imports");
+for (const dir of [root, imports]) mkdirSync(dir, { recursive: true });
+const db = new DatabaseSync(join(root, "jobs.sqlite"));
 db.exec(`PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL;
 CREATE TABLE IF NOT EXISTS projects(id TEXT PRIMARY KEY,data TEXT);
 CREATE TABLE IF NOT EXISTS commands(id TEXT PRIMARY KEY,signature TEXT,receipt TEXT);
 CREATE TABLE IF NOT EXISTS revisions(project TEXT,rev INTEGER,data TEXT,PRIMARY KEY(project,rev));
-CREATE TABLE IF NOT EXISTS runs(id TEXT PRIMARY KEY,data TEXT);`)
-export function inside(base:string,path:string){
- const real=realpathSync(path)
- if(real!==resolve(path)||!real.startsWith(realpathSync(base)+sep))throw Error('Ruta no disponible.')
- return real
+CREATE TABLE IF NOT EXISTS runs(id TEXT PRIMARY KEY,data TEXT);`);
+export function inside(base: string, path: string) {
+  const real = realpathSync(path);
+  if (real !== resolve(path) || !real.startsWith(realpathSync(base) + sep))
+    throw Error("Ruta no disponible.");
+  return real;
 }
-export function sources(){
- const files=readdirSync(imports,{withFileTypes:true})
- const item=(x:{name:string})=>({id:hash(x.name),label:x.name})
- return {folders:files.filter(x=>x.isDirectory()&&!x.name.startsWith('.')).map(item),music:files.filter(x=>x.isFile()&&/\.(wav|mp3)$/i.test(x.name)).map(item)}
+export function sources() {
+  const files = readdirSync(imports, { withFileTypes: true });
+  const item = (x: { name: string }) => ({ id: hash(x.name), label: x.name });
+  return {
+    folders: files
+      .filter((x) => x.isDirectory() && !x.name.startsWith("."))
+      .map(item),
+    music: files
+      .filter((x) => x.isFile() && /\.(wav|mp3)$/i.test(x.name))
+      .map(item),
+  };
 }
-export function sourcePaths(p:Project){
- const {folders,music}=sources()
- const dir=folders.find(x=>x.id===p.folderId)?.label
- const file=music.find(x=>x.id===p.musicId)?.label
- if(!dir||!file)throw Error('No se encontró la carpeta o la pista.')
- return {dir:inside(imports,join(imports,dir)),music:inside(imports,join(imports,file))}
+export function sourcePaths(p: Project) {
+  const { folders, music } = sources();
+  const dir = folders.find((x) => x.id === p.folderId)?.label;
+  const file = music.find((x) => x.id === p.musicId)?.label;
+  if (!dir || !file) throw Error("No se encontró la carpeta o la pista.");
+  return {
+    dir: inside(imports, join(imports, dir)),
+    music: inside(imports, join(imports, file)),
+  };
 }
-export const folder=(p:Project)=>join(root,p.id)
-export const artifact=(p:Project,name:string)=>join(folder(p),'artifacts',name)
-export function mediaFile(p:Project,id:string){
- if(!/^[a-f0-9-]+\.(mp4|jpg)$/.test(id))return
- const allowed=[p.output?.id,...(p.catalog?.clips.flatMap(x=>[x.proxyId,...x.keyframeIds])??[]),...(p.qa?.checks.map(x=>x.stillId)??[])]
- if(!allowed.includes(id))return
- return inside(root,artifact(p,id))
+export const folder = (p: Project) => join(root, p.id);
+export const artifact = (p: Project, name: string) =>
+  join(folder(p), "artifacts", name);
+export function mediaFile(p: Project, id: string) {
+  if (!/^[a-f0-9-]+\.(mp4|jpg)$/.test(id)) return;
+  const allowed = [
+    p.output?.id,
+    ...(p.catalog?.clips.flatMap((x) => [x.proxyId, ...x.keyframeIds]) ?? []),
+    ...(p.qa?.checks.map((x) => x.stillId) ?? []),
+  ];
+  if (!allowed.includes(id)) return;
+  return inside(root, artifact(p, id));
 }
-export function atomic(path:string,obj:unknown){
- const tmp=path+'.'+randomUUID()
- writeFileSync(tmp,JSON.stringify(obj,null,2)); renameSync(tmp,path)
+export function atomic(path: string, obj: unknown) {
+  const tmp = path + "." + randomUUID();
+  writeFileSync(tmp, JSON.stringify(obj, null, 2));
+  renameSync(tmp, path);
 }
-function views(p:Project){
- const dir=folder(p)
- mkdirSync(join(dir,'output'),{recursive:true})
- for(const [name,obj] of Object.entries({'manifest':p,catalog:p.catalog,edl:p.edl,'qa-report':p.qa,beats:p.grid??{method:'none',beats:[],onsets:[],musicHash:p.musicId,confidence:null}}))if(obj)atomic(join(dir,name+'.json'),obj)
- if(p.output){
- const dest=join(dir,'output/final.mp4'),tmp=dest+'.'+randomUUID()
- if(existsSync(dest)&&statSync(dest).ino===statSync(artifact(p,p.output.id)).ino)return;linkSync(artifact(p,p.output.id),tmp);renameSync(tmp,dest)
- }
+function views(p: Project) {
+  const dir = folder(p);
+  mkdirSync(join(dir, "output"), { recursive: true });
+  for (const [name, obj] of Object.entries({
+    manifest: p,
+    catalog: p.catalog,
+    edl: p.edl,
+    "qa-report": p.qa,
+    beats: p.grid ?? {
+      method: "none",
+      beats: [],
+      onsets: [],
+      musicHash: p.musicId,
+      confidence: null,
+    },
+  }))
+    if (obj) atomic(join(dir, name + ".json"), obj);
+  if (p.output) {
+    const dest = join(dir, "output/final.mp4"),
+      tmp = dest + "." + randomUUID();
+    if (
+      existsSync(dest) &&
+      statSync(dest).ino === statSync(artifact(p, p.output.id)).ino
+    )
+      return;
+    linkSync(artifact(p, p.output.id), tmp);
+    renameSync(tmp, dest);
+  }
 }
-export function projects(){return db.prepare('SELECT data FROM projects').all().map(row=>JSON.parse(String(row.data)) as Project).sort((a,b)=>b.updated-a.updated)}
-export function get(id:string):Project{
- const row=db.prepare('SELECT data FROM projects WHERE id=?').get(id)
- if(!row)throw Error('Proyecto inexistente.')
- return JSON.parse(String(row.data))
+export function projects() {
+  return db
+    .prepare("SELECT data FROM projects")
+    .all()
+    .map((row) => JSON.parse(String(row.data)) as Project)
+    .sort((a, b) => b.updated - a.updated);
 }
-function tx<T>(fn:()=>T){
- db.exec('BEGIN IMMEDIATE')
- try{const out=fn();db.exec('COMMIT');return out}catch(e){db.exec('ROLLBACK');throw e}
+export function get(id: string): Project {
+  const row = db.prepare("SELECT data FROM projects WHERE id=?").get(id);
+  if (!row) throw Error("Proyecto inexistente.");
+  return JSON.parse(String(row.data));
 }
-function save(p:Project,checkpoint=false){
- db.prepare('INSERT OR REPLACE INTO projects VALUES(?,?)').run(p.id,JSON.stringify(p))
- db.prepare('INSERT OR REPLACE INTO runs VALUES(?,?)').run(p.run.id,JSON.stringify(p.run))
- if(checkpoint){
- db.prepare('INSERT OR REPLACE INTO revisions VALUES(?,?,?)').run(p.id,p.revision,JSON.stringify(p))
- views(p)
- }
+function tx<T>(fn: () => T) {
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    const out = fn();
+    db.exec("COMMIT");
+    return out;
+  } catch (e) {
+    db.exec("ROLLBACK");
+    throw e;
+  }
 }
-export function restore(){tx(()=>{for(const p of projects())views(p)})}
-const transitions:Record<Status,Status[]>={queued:['running','cancelled'],running:['failed','succeeded','cancelled'],succeeded:[],failed:[],cancelled:[]}
-function transition(run:Run,to:Status){
- if(!transitions[run.status].includes(to))throw Error('Transición inválida.')
- run.status=to
+function save(p: Project, checkpoint = false) {
+  db.prepare("INSERT OR REPLACE INTO projects VALUES(?,?)").run(
+    p.id,
+    JSON.stringify(p),
+  );
+  db.prepare("INSERT OR REPLACE INTO runs VALUES(?,?)").run(
+    p.run.id,
+    JSON.stringify(p.run),
+  );
+  if (checkpoint) {
+    db.prepare("INSERT OR REPLACE INTO revisions VALUES(?,?,?)").run(
+      p.id,
+      p.revision,
+      JSON.stringify(p),
+    );
+    views(p);
+  }
 }
-export const pending=(p:Project)=>['queued','running'].includes(p.run.status)
-function queued():Run{return {id:randomUUID(),status:'queued',stage:'En espera',progress:0}}
-export function command(raw:unknown){
- const a=S.decodeUnknownSync(Command,{onExcessProperty:'error'})(raw)
- return tx(()=>{
- const seen=db.prepare('SELECT * FROM commands WHERE id=?').get(a.commandId)
- if(seen){
- if(seen.signature!==hash(a))throw Error('Esta orden ya se usó para otra operación.')
- return JSON.parse(String(seen.receipt)) as {projectId:string,revision:number,runId:string}
- }
- let p:Project
- if(a.action==='create'){
- if(a.mode==='automatic'&&!a.consent)throw Error('Se requiere autorización para los proveedores externos.')
- p={engine:process.env.RENDER_ENGINE==='bloodshot'?'bloodshot':'ffmpeg',mode:a.mode??'manual',consent:a.consent??false,tempo:a.tempo,id:randomUUID(),name:a.name.trim(),musicId:a.musicId,folderId:a.folderId,revision:1,updated:Date.now(),targetFrames:a.targetFrames,run:queued(),excluded:[]}
- if(!p.name)throw Error('Escribe un nombre.')
- sourcePaths(p)
- }else{
- p=get(a.projectId)
- if(p.revision!==a.expectedRevision)throw Error('La edición cambió. Recarga el proyecto.')
- if(a.action==='cancel')transition(p.run,'cancelled')
- else{
- if(a.action==='edit'||a.action==='save'){
- if(!p.catalog||!p.edl)throw Error('Falta el catálogo.')
- p.edl=a.action==='edit'?edit(p.edl,p.catalog,a):compile(a.draft,p.catalog,p.revision+1)
- if(p.edl.durationFrames>(p.musicFrames??0))throw Error('La selección supera la duración de la pista.')
- p.revision++;p.qa=undefined;p.changes=undefined
- }else if(pending(p))throw Error('Ya hay un trabajo en curso.')
- if(a.action==='render'&&a.engine)p.engine=a.engine
- if(a.action==='ingest') {p.revision++;p.grid=undefined;p.catalog=undefined;p.edl=undefined;p.qa=undefined}
- if(pending(p)){transition(p.run,'cancelled');saveRun(p.run)}
- p.run=queued()
- }
- }
- p.updated=Date.now();save(p,true)
- const receipt={projectId:p.id,revision:p.revision,runId:p.run.id}
- db.prepare('INSERT INTO commands VALUES(?,?,?)').run(a.commandId,hash(a),JSON.stringify(receipt))
- return receipt
- })
+export function restore() {
+  tx(() => {
+    for (const p of projects()) views(p);
+  });
 }
-function saveRun(r:Run){db.prepare('INSERT OR REPLACE INTO runs VALUES(?,?)').run(r.id,JSON.stringify(r))}
-export function claim(id?:string){
- return tx(()=>{
- const p=projects().filter(p=>!id||id===p.id).reverse().find(p=>p.run.status==='queued'||(p.run.status==='running'&&(p.run.lease??0)<Date.now()))
- if(!p)return
- if(p.run.status==='queued')transition(p.run,'running')
- p.run.attempt=randomUUID();p.run.lease=Date.now()+15000;save(p);return p
- })
+const transitions: Record<Status, Status[]> = {
+  queued: ["running", "cancelled"],
+  running: ["failed", "succeeded", "cancelled"],
+  succeeded: [],
+  failed: [],
+  cancelled: [],
+};
+function transition(run: Run, to: Status) {
+  if (!transitions[run.status].includes(to))
+    throw Error("Transición inválida.");
+  run.status = to;
 }
-export function update(p:Project,terminal?:'failed'|'succeeded',checkpoint=false){
- return tx(()=>{
- const old=get(p.id)
- if(old.run.attempt!==p.run.attempt||old.run.status!=='running'||old.revision!==p.revision||old.run.lease!<Date.now())return false
- p.run.lease=Date.now()+15000
- if(terminal)transition(p.run,terminal)
- save(p,checkpoint||!!terminal)
- return true
- })
+export const pending = (p: Project) =>
+  ["queued", "running"].includes(p.run.status);
+function queued(): Run {
+  return {
+    id: randomUUID(),
+    status: "queued",
+    stage: "En espera",
+    progress: 0,
+  };
+}
+export function command(raw: unknown) {
+  const a = S.decodeUnknownSync(Command, { onExcessProperty: "error" })(raw);
+  return tx(() => {
+    const seen = db
+      .prepare("SELECT * FROM commands WHERE id=?")
+      .get(a.commandId);
+    if (seen) {
+      if (seen.signature !== hash(a))
+        throw Error("Esta orden ya se usó para otra operación.");
+      return JSON.parse(String(seen.receipt)) as {
+        projectId: string;
+        revision: number;
+        runId: string;
+      };
+    }
+    let p: Project;
+    if (a.action === "create") {
+      if (a.mode === "automatic" && !a.consent)
+        throw Error("Se requiere autorización para los proveedores externos.");
+      p = {
+        engine:
+          process.env.RENDER_ENGINE === "bloodshot" ? "bloodshot" : "ffmpeg",
+        mode: a.mode ?? "manual",
+        consent: a.consent ?? false,
+        tempo: a.tempo,
+        id: randomUUID(),
+        name: a.name.trim(),
+        musicId: a.musicId,
+        folderId: a.folderId,
+        revision: 1,
+        updated: Date.now(),
+        targetFrames: a.targetFrames,
+        run: queued(),
+        excluded: [],
+      };
+      if (!p.name) throw Error("Escribe un nombre.");
+      sourcePaths(p);
+    } else {
+      p = get(a.projectId);
+      if (p.revision !== a.expectedRevision)
+        throw Error("La edición cambió. Recarga el proyecto.");
+      if (a.action === "cancel") transition(p.run, "cancelled");
+      else {
+        if (a.action === "edit" || a.action === "save") {
+          if (!p.catalog || !p.edl) throw Error("Falta el catálogo.");
+          p.edl =
+            a.action === "edit"
+              ? edit(p.edl, p.catalog, a)
+              : compile(a.draft, p.catalog, p.revision + 1);
+          if (p.edl.durationFrames > (p.musicFrames ?? 0))
+            throw Error("La selección supera la duración de la pista.");
+          p.edl = { ...p.edl, beatsHash: hash(p.grid ?? []) };
+          p.revision++;
+          p.qa = undefined;
+          p.changes = undefined;
+          p.proposal = undefined;
+        } else if (pending(p)) throw Error("Ya hay un trabajo en curso.");
+        if (a.action === "render" && a.engine) p.engine = a.engine;
+        if (a.action === "music") {
+          p.musicId = a.musicId;
+          sourcePaths(p);
+          p.revision++;
+          p.proposal = undefined;
+          p.grid = undefined;
+          p.qa = undefined;
+          if (p.edl) p.edl = { ...p.edl, revision: p.revision };
+        }
+        if (a.action === "ingest") {
+          p.revision++;
+          p.grid = undefined;
+          p.catalog = undefined;
+          p.edl = undefined;
+          p.qa = undefined;
+          p.proposal = undefined;
+        }
+        if (a.action === "accept") {
+          if (!p.proposal || p.proposal.revision !== p.revision + 1)
+            throw Error("No hay propuesta vigente.");
+          p.edl = p.proposal;
+          p.revision++;
+          p.proposal = undefined;
+          p.qa = undefined;
+        }
+        if (a.action === "discard") p.proposal = undefined;
+        if (pending(p)) {
+          transition(p.run, "cancelled");
+          saveRun(p.run);
+        }
+        if (a.action !== "discard") {
+          const operation = a.action === "retry" ? p.run.operation : a.action;
+          p.run = { ...queued(), operation };
+        }
+      }
+    }
+    p.updated = Date.now();
+    save(p, true);
+    const receipt = { projectId: p.id, revision: p.revision, runId: p.run.id };
+    db.prepare("INSERT INTO commands VALUES(?,?,?)").run(
+      a.commandId,
+      hash(a),
+      JSON.stringify(receipt),
+    );
+    return receipt;
+  });
+}
+function saveRun(r: Run) {
+  db.prepare("INSERT OR REPLACE INTO runs VALUES(?,?)").run(
+    r.id,
+    JSON.stringify(r),
+  );
+}
+export function claim(id?: string) {
+  return tx(() => {
+    const p = projects()
+      .filter((p) => !id || id === p.id)
+      .reverse()
+      .find(
+        (p) =>
+          p.run.status === "queued" ||
+          (p.run.status === "running" && (p.run.lease ?? 0) < Date.now()),
+      );
+    if (!p) return;
+    if (p.run.status === "queued") transition(p.run, "running");
+    p.run.attempt = randomUUID();
+    p.run.lease = Date.now() + 15000;
+    save(p);
+    return p;
+  });
+}
+export function update(
+  p: Project,
+  terminal?: "failed" | "succeeded",
+  checkpoint = false,
+) {
+  return tx(() => {
+    const old = get(p.id);
+    if (
+      old.run.attempt !== p.run.attempt ||
+      old.run.status !== "running" ||
+      old.revision !== p.revision ||
+      old.run.lease! < Date.now()
+    )
+      return false;
+    p.run.lease = Date.now() + 15000;
+    if (terminal) transition(p.run, terminal);
+    save(p, checkpoint || !!terminal);
+    return true;
+  });
 }

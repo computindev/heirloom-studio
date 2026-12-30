@@ -1,18 +1,44 @@
-import {getRequest} from '@tanstack/react-start/server'
-import {Effect} from 'effect'
-import {command,projects,sources} from '../jobs/db'
-export function local(request:Request){
- const host=request.headers.get('host')||new URL(request.url).host
- const origin=request.headers.get('origin')
- if(!/^(localhost|127\.0\.0\.1)(:\d+)?$/.test(host)||(origin&&origin!=='http://'+host)||request.headers.get('sec-fetch-site')==='cross-site')throw Error('Solo acceso local')
+import { getRequest } from "@tanstack/react-start/server";
+import { Effect } from "effect";
+import { command, projects, sources } from "../jobs/db";
+export function local(request: Request) {
+  const host = request.headers.get("host") || new URL(request.url).host;
+  const origin = request.headers.get("origin");
+  if (
+    !/^(localhost|127\.0\.0\.1)(:\d+)?$/.test(host) ||
+    (origin && origin !== "http://" + host) ||
+    request.headers.get("sec-fetch-site") === "cross-site"
+  )
+    throw Error("Solo acceso local");
 }
-export async function list(){
- local(getRequest())
- return {bloodshot:process.env.BLOODSHOT_ENABLED==='true',projects:projects(),...sources()}
+export async function list() {
+  local(getRequest());
+  return {
+    bloodshot: process.env.BLOODSHOT_ENABLED === "true",
+    projects: projects(),
+    ...sources(),
+  };
 }
-export async function submit(raw:unknown){
- local(getRequest())
- try{return {ok:true as const,...await Effect.runPromise(Effect.sync(()=>command(raw)))}}
- catch(e){const reason=e instanceof Error&&'reason' in e?String(e.reason):e instanceof Error?e.message:''
- return {ok:false as const,error:reason.length&&reason.length<150&&!reason.includes('/')?reason:'Orden no válida. Revisa los campos.'}}
+export async function submit(raw: unknown) {
+  local(getRequest());
+  try {
+    return {
+      ok: true as const,
+      ...(await Effect.runPromise(Effect.sync(() => command(raw)))),
+    };
+  } catch (e) {
+    const reason =
+      e instanceof Error && "reason" in e
+        ? String(e.reason)
+        : e instanceof Error
+          ? e.message
+          : "";
+    return {
+      ok: false as const,
+      error:
+        reason.length && reason.length < 150 && !reason.includes("/")
+          ? reason
+          : "Orden no válida. Revisa los campos.",
+    };
+  }
 }
