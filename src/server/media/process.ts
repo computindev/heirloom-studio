@@ -2,6 +2,7 @@ import { Effect, Stream } from "effect";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { NodeServices } from "@effect/platform-node";
 export function execute(bin: string, args: string[], signal?: AbortSignal) {
+  signal?.throwIfAborted();
   const operation = Effect.gen(function* () {
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
     const proc = yield* spawner.spawn(
@@ -24,6 +25,16 @@ export function execute(bin: string, args: string[], signal?: AbortSignal) {
       { concurrency: "unbounded" },
     );
     if (code !== 0) {
+      if (
+        /no space left on device|disk quota exceeded|read-only file system|permission denied/i.test(
+          err!,
+        )
+      )
+        return yield* Effect.fail(
+          Object.assign(new Error("Error de almacenamiento."), {
+            code: "MEDIA_STORAGE",
+          }),
+        );
       return yield* Effect.fail(
         new Error("Error de procesamiento multimedia."),
       );
@@ -100,4 +111,22 @@ export async function probe(file: string, signal?: AbortSignal) {
     audio,
     fps: den ? num / den : 0,
   };
+}
+
+export function isStorageFailure(e: unknown) {
+  return (
+    e instanceof Error &&
+    "code" in e &&
+    [
+      "MEDIA_STORAGE",
+      "ENOSPC",
+      "EACCES",
+      "EROFS",
+      "EDQUOT",
+      "EIO",
+      "EMFILE",
+      "ENFILE",
+      "EPERM",
+    ].includes(String(e.code))
+  );
 }

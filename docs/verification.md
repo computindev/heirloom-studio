@@ -6,7 +6,7 @@ Entorno de referencia con Node 24, SQLite local, Chromium, FFmpeg 7.1.5 y FFprob
 
 - **Edición manual.** En Playwright se importan dos clips válidos, uno vertical sin pista y otro con sonido, junto con un archivo corrupto y otro demasiado corto. Se espera el primer render, se abre el catálogo, se edita el primer corte y se cierra la página. La página nueva recupera el MP4 de 165 frames. La medición del archivo fue de −14,06 LUFS integrados y −11,27 dBTP. Se verificaron la duración en Chromium y los rangos HTTP válidos e inválidos.
 - **Automatización.** La integración local procesa 10 vídeos válidos y dos descartes. Al pasar de 200 a 198 frames se conserva el historial de consumo. Se usaron respuestas sintéticas para descripción, segmentos y propuesta editorial. La prueba del SDK sustituye el transporte de red, emula un 429 y comprueba consentimiento, caché y separación de datos entre indexador y Director.
-- **Motores.** Se probó el binario Linux x64 de Bloodshot 0.1.1 con bibliotecas compartidas aisladas de FFmpeg 8.1. La comparación abarca los frames 0, 30, 59, 60, 90, 119, 120, 150 y 179. Los tests comparan el error absoluto medio de los canales RGB a 64 × 36 con umbrales de 8 entre exportaciones y 10 entre muestra y película. También comprueban duración y LUFS. En este entorno el proyecto Bloodshot utiliza internamente FFmpeg. El test falla si el adaptador retrocede al motor base.
+- **Motores en la prueba inicial.** Se probó el binario Linux x64 de Bloodshot 0.1.1 con bibliotecas compartidas aisladas de FFmpeg 8.1. La comparación abarca los frames 0, 30, 59, 60, 90, 119, 120, 150 y 179. Los tests comparan el error absoluto medio de los canales RGB a 64 × 36 con umbrales de 8 entre exportaciones y 10 entre muestra y película. También comprueban duración y LUFS. En este entorno el proyecto Bloodshot utiliza internamente FFmpeg. El test falla si el adaptador retrocede al motor base.
 - **Persistencia.** Se verifica idempotencia de órdenes, sustitución de trabajo, conflictos de revisión, expiración de reserva y protección frente a publicaciones tardías. El informe de revisión y las miniaturas se sirven por ID, sin entregar una ruta de sistema al reproductor.
 
 ## Grado de validación
@@ -44,3 +44,19 @@ El recorrido automático de `tests/local.spec.ts` abrió las cinco rutas. De onc
 | Respuestas simuladas acumuladas | 12 | 12 |
 
 Se compararon ambos catálogos y el historial de uso completo. Coincidieron y la segunda ejecución omitió la indexación. FFprobe confirmó H.264 de 1920 × 1080 y AAC estéreo a 48 kHz. El SHA-256 de la descarga coincidió con el control final de la segunda revisión (`e697620c73f01b35c24632c5021d8b13d98b9837dae3b0193a08c72175c47113`). Los tiempos dependen del equipo y de la carga. Las pruebas usan señales de audio sintéticas y no evalúan la calidad artística.
+
+## Fase 3 · Segundo motor
+
+### Prueba local con los dos binarios
+
+Se ejecutó `pnpm test:engines` con FFmpeg 7.1.5 y Bloodshot 0.1.1 en Linux x64, con bibliotecas de FFmpeg 8.1 aisladas para Bloodshot. La CLI validó el proyecto y devolvió una revisión para contrastar las muestras y la película. En este flujo se emplean los comandos de proyecto de la versión publicada. No hace falta generar un ejecutable por vídeo. Bloodshot informó de que su backend era FFmpeg. El adaptador completó el proceso sin activar la recuperación. Esta prueba cubre la integración con la CLI en Linux y no acredita otros backends.
+
+- **Montaje de prueba.** Tres cortes de 53, 69 y 58 fotogramas, con entradas distintas de cero, una fuente rotada 90° y mezcla externa. Se comprueban los fotogramas a ambos lados de los cortes y nueve muestras por motor. Se compara cada uno de los 180 fotogramas decodificados a 64 × 36. El error absoluto medio RGB por fotograma debe quedar por debajo de 8 sobre 255 entre películas y por debajo de 10 entre cada muestra y su fotograma. El PCM estéreo decodificado a 48 kHz coincidió byte a byte. El máximo error medio entre películas fue 0,105 y los máximos para las muestras fueron 1,086 con FFmpeg y 7,959 con Bloodshot.
+- **Lago di Braies.** En una copia aislada, el primer intento con vídeos derivados de fotos de rango completo produjo `yuvj420p` y el control técnico lo rechazó. Tras convertir a rango de vídeo durante la ingesta, las dos exportaciones de la misma edición pasaron la verificación de H.264, 1920 × 1080, 30 fps, 180 frames y AAC estéreo. El máximo error medio por fotograma fue 0,526 sobre 255. El PCM coincidió íntegramente. Ambos MP4 midieron −14,04 LUFS y −7,88 dBTP.
+- **Navegador.** Con Bloodshot activado, Chromium creó el proyecto, acortó un corte y seleccionó el segundo motor. Al recargar, la vista previa conservó la versión 0.1.1, el backend y los 165 fotogramas. En el CI sin binario se comprueba el selector deshabilitado.
+
+### Pruebas de recuperación
+
+Las capas de prueba provocan fallos al generar una muestra, al renderizar y al fallar ambos motores. Verifican limpieza de temporales, repetición de muestras y conservación de ambos motivos. También comprueban que la interrupción, los errores de almacenamiento, la edición inválida y el rechazo de QA no disparan el segundo motor. La integración usa FFmpeg real para verificar que se conserva el resultado publicado al volver a ejecutar solo QA.
+
+FFmpeg sigue siendo el motor predeterminado. La prueba opcional contra Gemini sigue pendiente por falta de credenciales. Las comprobaciones de IA sin red se describen en la fase 2.

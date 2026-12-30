@@ -3,9 +3,13 @@ import { renameSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import type { Project } from "../../schemas/commands";
 import type { RenderPlan, Edl } from "../../schemas/contracts";
-import { RenderEngine, FfmpegRenderError } from "../effect/services";
+import {
+  RenderEngine,
+  FfmpegRenderError,
+  StorageError,
+} from "../effect/services";
 import { artifact } from "../jobs/db";
-import { ff, probe } from "../media/process";
+import { ff, probe, isStorageFailure } from "../media/process";
 import { fingerprint } from "../media/ingest";
 import { hash } from "../editorial/bounds";
 
@@ -36,7 +40,7 @@ export function FfmpegEngineLive(p: Project, tmp: string, picture?: string) {
     for (const c of plan.edl.acts.flat()) {
       const length = c.outFrame - c.inFrame;
       if (frame < length) {
-        const id = hash([c.clipId, frame + c.inFrame, "still1"]) + ".jpg";
+        const id = hash([c.clipId, frame + c.inFrame, "still2"]) + ".jpg";
         if (!existsSync(file(id))) {
           await ff(
             [
@@ -63,8 +67,19 @@ export function FfmpegEngineLive(p: Project, tmp: string, picture?: string) {
   async function render(plan: RenderPlan, signal: AbortSignal) {
     const cuts = plan.edl.acts.flat(),
       total = plan.edl.durationFrames;
+    const version = await ff(["-version"], signal);
+    const ffmpegVersion = version.out.match(/^ffmpeg version (\S+)/)?.[1];
+    if (!ffmpegVersion) throw Error("Versión de FFmpeg desconocida.");
+    if (!picture) p.run.engineVersion = ffmpegVersion;
     const id =
-      hash([cuts, plan.musicId, picture ? "bs-v1" : "render-v1"]) + ".mp4";
+      hash([
+        "render-v2",
+        cuts,
+        plan.musicId,
+        plan.mixId,
+        ffmpegVersion,
+        picture ? ["bloodshot", p.run.engineVersion, p.run.backend] : "ffmpeg",
+      ]) + ".mp4";
     if (existsSync(file(id))) return id;
     const video: string[] = [],
       audio: string[] = [],
@@ -263,9 +278,11 @@ export function FfmpegEngineLive(p: Project, tmp: string, picture?: string) {
     Effect.tryPromise({
       try: task,
       catch: (e) =>
-        new FfmpegRenderError({
-          reason: e instanceof Error ? e.message : "Error al exportar.",
-        }),
+        isStorageFailure(e)
+          ? new StorageError({ reason: "Error de almacenamiento." })
+          : new FfmpegRenderError({
+              reason: e instanceof Error ? e.message : "Error al exportar.",
+            }),
     });
   return Layer.succeed(RenderEngine)({
     render: (plan) => wrap((s) => render(plan, s)),

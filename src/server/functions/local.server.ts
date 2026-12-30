@@ -1,5 +1,6 @@
 import { getRequest } from "@tanstack/react-start/server";
 import { Effect } from "effect";
+import { bloodshotAvailability } from "../render/runtime";
 import { command, projects, sources } from "../jobs/db";
 export function local(request: Request) {
   const host = request.headers.get("host") || new URL(request.url).host;
@@ -13,9 +14,11 @@ export function local(request: Request) {
 }
 export async function list() {
   local(getRequest());
+  const bloodshotIssue = await bloodshotAvailability();
   return {
+    bloodshotIssue: bloodshotIssue ?? null,
     gemini: !!process.env.GOOGLE_GENERATIVE_AI_API_KEY?.trim(),
-    bloodshot: process.env.BLOODSHOT_ENABLED === "true",
+    bloodshot: !bloodshotIssue,
     projects: projects(),
     ...sources(),
   };

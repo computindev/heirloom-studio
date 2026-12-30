@@ -1,11 +1,12 @@
 import { Effect, Layer } from "effect";
-import { existsSync, renameSync } from "node:fs";
+import { existsSync, renameSync, mkdtempSync, rmSync, statSync } from "node:fs";
 import { relative, join } from "node:path";
 import type { RenderPlan } from "../../schemas/contracts";
 import type { Project } from "../../schemas/commands";
 import { artifact, atomic } from "../jobs/db";
 import { hash } from "../editorial/bounds";
-import { execute, ff } from "../media/process";
+import { bloodshotBin, bloodshotVersion, checkBloodshot } from "./runtime";
+import { execute, ff, isStorageFailure } from "../media/process";
 import {
   BloodshotRenderError,
   RenderEngine,
@@ -37,31 +38,80 @@ export function projectJson(plan: RenderPlan, dir: string, p: Project) {
   return { version: 1, size: [1920, 1080], rate: "30", media, clips };
 }
 export function BloodshotEngineLive(p: Project, tmp: string) {
-  const bin = process.env.BLOODSHOT_PATH || "bloodshot";
+  const bin = bloodshotBin();
   const picture = join(tmp, "picture.mp4");
-  let checked = false;
+  let validated: { key: string; revision: string } | undefined;
+  const project = join(tmp, "bloodshot.json");
+  const checkReceipt = (
+    raw: string,
+    plan: RenderPlan,
+    path: string,
+    frame?: number,
+  ) => {
+    const info = JSON.parse(raw);
+    const start = frame ?? 0;
+    const length = frame === undefined ? plan.edl.durationFrames : 1;
+    if (
+      info.ok !== true ||
+      info.revision !== validated?.revision ||
+      info.frames !== length ||
+      info.range?.[0] !== start ||
+      info.range?.[1] !== start + length ||
+      info.size?.[0] !== plan.width ||
+      info.size?.[1] !== plan.height ||
+      info.rate !== "30" ||
+      info.codec !== (frame === undefined ? "h264" : "png") ||
+      typeof info.engine !== "string" ||
+      !/^[a-z0-9_-]{1,40}$/i.test(info.engine) ||
+      !info.bytes ||
+      statSync(path).size !== info.bytes
+    )
+      throw Error("receipt");
+    return info.engine as string;
+  };
   const run = (plan: RenderPlan, frame?: number) =>
     Effect.tryPromise({
       try: async (signal) => {
-        if (process.env.BLOODSHOT_ENABLED !== "true")
-          throw new Error("disabled");
-        if (!checked) {
-          const version = await execute(bin, ["--version"], signal);
-          if (!/\b0\.1\.1\b/.test(version.out + version.err))
-            throw new Error("version");
-          checked = true;
+        const document = projectJson(plan, tmp, p);
+        const key = hash(document);
+        if (!validated) {
+          const reason = await checkBloodshot(signal);
+          if (reason) throw new BloodshotRenderError({ reason });
+          p.run.engineVersion = bloodshotVersion;
         }
-        const project = join(tmp, "bloodshot.json");
-        atomic(project, projectJson(plan, tmp, p));
+        if (validated?.key !== key) {
+          atomic(project, document);
+          const info = JSON.parse(
+            (await execute(bin, ["project", "validate", project], signal)).out,
+          );
+          if (
+            info.ok !== true ||
+            info.frames !== plan.edl.durationFrames ||
+            info.rate !== "30" ||
+            info.size?.[0] !== plan.width ||
+            info.size?.[1] !== plan.height ||
+            info.clips !== document.clips.length ||
+            !/^[0-9a-f]{64}$/.test(info.revision)
+          )
+            throw Error("project");
+          validated = { key, revision: info.revision };
+        }
         if (frame !== undefined) {
-          const id = hash(["bloodshot-0.1.1", plan.edl.acts, frame]) + ".jpg";
+          const id =
+            hash([
+              "bloodshot-still-v2",
+              bloodshotVersion,
+              validated.revision,
+              frame,
+            ]) + ".jpg";
           if (!existsSync(artifact(p, id))) {
             const png = join(tmp, id + ".png");
-            await execute(
+            const shot = await execute(
               bin,
               ["project", "still", project, "--at", "f" + frame, "-o", png],
               signal,
             );
+            checkReceipt(shot.out, plan, png, frame);
             await ff(
               ["-i", png, "-frames:v", "1", "-q:v", "3", join(tmp, id)],
               signal,
@@ -84,27 +134,18 @@ export function BloodshotEngineLive(p: Project, tmp: string) {
           ],
           signal,
         );
-        const info = JSON.parse(receipt.out);
-        if (!info.ok || info.frames !== plan.edl.durationFrames)
-          throw Error("receipt");
-        p.run.backend = String(info.engine);
+        p.run.backend = checkReceipt(receipt.out, plan, picture);
         return picture;
       },
       catch: (e) => {
-        if (
-          e instanceof Error &&
-          "code" in e &&
-          ["ENOSPC", "EACCES", "EROFS"].includes(String(e.code))
-        )
+        if (e instanceof BloodshotRenderError) return e;
+        if (isStorageFailure(e))
           return new StorageError({ reason: "Error de almacenamiento." });
-        const reason =
-          e instanceof Error && e.message === "version"
-            ? "Se requiere Bloodshot 0.1.1."
-            : !checked
-              ? "Bloodshot no disponible."
-              : frame === undefined
-                ? "Falló el render de Bloodshot."
-                : "Falló una muestra de Bloodshot.";
+        const reason = !validated
+          ? "No se pudo validar el proyecto de Bloodshot."
+          : frame === undefined
+            ? "Falló el render de Bloodshot."
+            : "Falló una muestra de Bloodshot.";
         return new BloodshotRenderError({ reason });
       },
     });
@@ -126,15 +167,36 @@ export function withEngine<A, E>(
   task: (
     name: "bloodshot" | "ffmpeg",
   ) => Effect.Effect<A, E | BloodshotRenderError, RenderEngine>,
+  engines = { ffmpeg: FfmpegEngineLive, bloodshot: BloodshotEngineLive },
 ) {
+  p.run.fallback = undefined;
+  p.run.engineVersion = undefined;
+  p.run.backend = undefined;
   const ffmpeg = () => {
+    p.run.engineVersion = undefined;
+    p.run.backend = undefined;
     p.run.effective = "ffmpeg";
-    return task("ffmpeg").pipe(Effect.provide(FfmpegEngineLive(p, tmp)));
+    return task("ffmpeg").pipe(Effect.provide(engines.ffmpeg(p, tmp)));
   };
   if (p.engine !== "bloodshot") return ffmpeg();
   p.run.effective = "bloodshot";
-  return task("bloodshot").pipe(
-    Effect.provide(BloodshotEngineLive(p, tmp)),
+  const attempt = Effect.scoped(
+    Effect.gen(function* () {
+      const isolated = yield* Effect.acquireRelease(
+        Effect.try({
+          try: () => mkdtempSync(join(tmp, "bloodshot-")),
+          catch: () =>
+            new StorageError({ reason: "No se pudo preparar el render." }),
+        }),
+        (dir) =>
+          Effect.sync(() => rmSync(dir, { recursive: true, force: true })),
+      );
+      return yield* task("bloodshot").pipe(
+        Effect.provide(engines.bloodshot(p, isolated)),
+      );
+    }),
+  );
+  return attempt.pipe(
     Effect.catchTag("BloodshotRenderError", (err) => {
       p.run.fallback = (err as BloodshotRenderError).reason;
       return ffmpeg();
