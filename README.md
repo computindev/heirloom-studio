@@ -47,9 +47,21 @@ El análisis de pulsos es una heurística para pistas de tempo estable. Si no ha
 
 La exportación predeterminada funciona sin Bloodshot. Para probar el segundo motor, instala [Bloodshot v0.1.1](https://github.com/anomalyco/bloodshot/releases/tag/v0.1.1) y comprueba `bloodshot --version`. En Linux x64 necesita las bibliotecas compartidas de FFmpeg 8. Usa un ejecutable o un lanzador local en `BLOODSHOT_PATH` que encuentre sus propias bibliotecas y los binarios ffmpeg y ffprobe. Deja `RENDER_ENGINE=ffmpeg` para empezar. Activa `BLOODSHOT_ENABLED=true`, reinicia web y worker, y elige Bloodshot desde Vista previa. El selector inicia otra exportación.
 
-El adaptador compila el plan en un proyecto JSON con tiempos de corte absolutos. Usa `project still` y `project render --no-audio`. La CLI 0.1.1 puede elegir FFmpeg internamente. El backend se registra por separado del adaptador. Se conserva la imagen exportada y se incorpora la mezcla común con FFmpeg. Si falla el adaptador se vuelven a generar las muestras con el motor base y se informa el motivo. Un fallo de QA no provoca un segundo render automático con otro motor.
+El adaptador compila el plan en un proyecto JSON con tiempos de corte absolutos. Valida el documento con `project validate` y usa `project still` y `project render --no-audio`. La CLI 0.1.1 puede elegir FFmpeg internamente. El backend se registra por separado del adaptador. Se conserva la imagen exportada y se incorpora la mezcla común con FFmpeg. Si falla el adaptador se vuelven a generar las muestras con el motor base y se informa el motivo. Un fallo de QA no provoca un segundo render automático con otro motor.
 
-Para ejecutar el contraste real, define las dos variables de Bloodshot en la shell antes de ejecutar `pnpm test:integration`. Sin activación, Vitest omite únicamente esa prueba opcional. La prueba compara las muestras y nueve fotogramas decodificados, la duración y el nivel de audio. No acredita equivalencia para todos los teléfonos o codecs.
+Para verificar el segundo motor antes de activarlo, configura la ruta al ejecutable y lanza la prueba de contrato. La prueba exige la versión exacta y falla si la exportación usa la recuperación con FFmpeg.
+
+```sh
+export BLOODSHOT_PATH=/ruta/al/ejecutable/bloodshot
+pnpm test:engines
+BLOODSHOT_ENABLED=true pnpm test:e2e
+```
+
+El selector comprueba el binario y conserva el resultado durante 15 segundos. El worker lo comprueba otra vez al iniciar el intento. En **Vista previa** el motor, la versión, el backend, las mediciones y el aviso de recuperación corresponden al MP4 disponible. Los guarda el worker en `manifest.json` bajo `output.receipt`. Los proyectos antiguos recibirán esos datos en su siguiente exportación.
+
+Con la configuración predeterminada, `pnpm test:integration` ejecuta el contrato de FFmpeg y las pruebas de recuperación funcionan sin instalar Bloodshot. La prueba adicional con el binario compara cada fotograma de una secuencia de seis segundos, la orientación, nueve muestras por motor y el audio PCM completo. La verificación cubre la plataforma y los medios probados.
+
+Si un proyecto antiguo con vídeos de rango completo falla en el control técnico, usa **Resumen → Actualizar catálogo** y vuelve a exportar. La nueva ingesta convierte el rango de color y conserva los identificadores de los cortes.
 
 ### Cambios sin perder la edición
 

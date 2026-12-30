@@ -45,6 +45,18 @@ test("crear, revisar, acortar, cerrar y recuperar la revisión exportada", async
       next.locator("video").evaluate((v) => (v as HTMLVideoElement).duration),
     )
     .toBeCloseTo(5.5, 1);
+  const selector = next.getByLabel("Motor de exportación");
+  if (process.env.BLOODSHOT_ENABLED === "true") {
+    await selector.selectOption("bloodshot");
+    await expect(next.getByText(/bloodshot 0\.1\.1.*backend/)).toBeVisible({
+      timeout: 90000,
+    });
+    await next.reload();
+    await expect(next.getByText(/bloodshot 0\.1\.1.*backend/)).toBeVisible();
+    await expect(next.getByText(/165 frames/)).toBeVisible();
+  } else {
+    await expect(selector.locator('option[value="bloodshot"]')).toBeDisabled();
+  }
 });
 
 test("diez vídeos, eventos, tres actos, corrección y descarga del MP4 nuevo", async ({

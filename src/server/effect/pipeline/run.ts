@@ -396,7 +396,23 @@ export async function processJob(p: Project, stop = new AbortController()) {
     p.qa = S.decodeUnknownSync(QaReport)({ ...p.qa, final });
     if (!final.passed)
       throw Error("La exportación no supera el control técnico.");
-    p.output = { id, frames: final.frames, revision: p.revision };
+    if (!p.run.effective || !p.run.engineVersion)
+      throw Error("Falta identificar el motor de exportación.");
+    p.output = {
+      id,
+      frames: final.frames,
+      revision: p.revision,
+      receipt: {
+        requested: p.engine ?? "ffmpeg",
+        effective: p.run.effective,
+        version: p.run.engineVersion,
+        backend: p.run.backend,
+        fallback: p.run.fallback,
+        mixId: plan.mixId,
+        elapsed: Date.now() - start,
+        final,
+      },
+    };
   });
   try {
     await Effect.runPromise(Effect.scoped(work), { signal: stop.signal });

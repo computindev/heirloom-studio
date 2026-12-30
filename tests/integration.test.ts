@@ -55,7 +55,8 @@ test("FFmpeg, recuperación de reserva, cancelación, QA y publicación", async 
   expect(get(p.id).output?.revision).toBe(1);
   const revised = claim()!;
   await processJob(revised);
-  expect(get(p.id).output?.revision).toBe(2);
+  const afterEdit = get(p.id);
+  expect(afterEdit.output?.revision).toBe(2);
   expect(get(p.id).qa?.final?.sha256).not.toBe(p.qa?.final?.sha256);
   command({
     projectId: p.id,
@@ -83,9 +84,29 @@ test("FFmpeg, recuperación de reserva, cancelación, QA y publicación", async 
   const binary = process.env.BLOODSHOT_PATH;
   process.env.BLOODSHOT_PATH = join(env.WORKSPACE_ROOT, "missing");
   await processJob(claim()!);
-  if (binary) process.env.BLOODSHOT_PATH = binary;
   expect(get(p.id).run.effective).toBe("ffmpeg");
-  expect(get(p.id).run.fallback).toBeTruthy();
+  const recovered = get(p.id);
+  expect(recovered.run.fallback).toBeTruthy();
+  expect(recovered.output?.receipt).toMatchObject({
+    requested: "bloodshot",
+    effective: "ffmpeg",
+    fallback: recovered.run.fallback,
+  });
+  expect(recovered.qa?.engine).toBe("ffmpeg");
+  expect(recovered.qa?.checks).toEqual(afterEdit.qa?.checks);
+  expect(recovered.output?.receipt?.final.passed).toBe(true);
+  // A later QA-only job must not rewrite the published engine or final measurements.
+  command({
+    projectId: p.id,
+    expectedRevision: 2,
+    action: "qa",
+    commandId: "review-only",
+  });
+  await processJob(claim()!);
+  expect(get(p.id).qa?.final).toBeNull();
+  expect(get(p.id).output).toEqual(recovered.output);
+  if (binary) process.env.BLOODSHOT_PATH = binary;
+  else delete process.env.BLOODSHOT_PATH;
   const oversized = command({ ...order, commandId: "long", targetFrames: 930 });
   await processJob(claim(oversized.projectId)!);
   const failed = get(oversized.projectId);

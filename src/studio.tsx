@@ -432,6 +432,10 @@ export function ProjectView({ id, view }: { id: string; view: string }) {
   const { submit, error, busy } = useCommand();
   if (!p)
     return <p>{data || isError ? "Proyecto no disponible." : "Cargando…"}</p>;
+  const receipt = p.output?.receipt;
+  const sameRevision = p.output && p.output.revision === p.revision;
+  const legacyQa = sameRevision && p.qa?.final?.passed ? p.qa : undefined;
+  const final = receipt?.final ?? legacyQa?.final;
   const available = Math.min(
     p.musicFrames ?? p.targetFrames,
     p.catalog?.clips.reduce((n, c) => n + c.frames, 0) ?? p.targetFrames,
@@ -537,7 +541,11 @@ export function ProjectView({ id, view }: { id: string; view: string }) {
             <p>
               {p.catalog?.clips.length ?? 0} clips ·{" "}
               {time(p.edl?.durationFrames ?? p.targetFrames)} ·{" "}
-              {p.run.effective ?? p.engine ?? "ffmpeg"}
+              {receipt?.effective ??
+                legacyQa?.engine ??
+                p.run.effective ??
+                p.engine ??
+                "ffmpeg"}
             </p>
             <small>{data?.music.find((x) => x.id === p.musicId)?.label}</small>
             {p.grid && (
@@ -678,7 +686,8 @@ export function ProjectView({ id, view }: { id: string; view: string }) {
           />
           <div className="stack">
             <h2>Versión {p.output.revision}</h2>
-            {p.output.revision !== p.revision && (
+            {(!sameRevision ||
+              (pending(p) && p.run.operation === "render")) && (
               <strong>
                 Última exportación válida · Hay cambios pendientes
               </strong>
@@ -694,20 +703,31 @@ export function ProjectView({ id, view }: { id: string; view: string }) {
               >
                 <option value="ffmpeg">FFmpeg</option>
                 <option disabled={!data?.bloodshot} value="bloodshot">
-                  Bloodshot · {data?.bloodshot ? "experimental" : "desactivado"}
+                  Bloodshot ·{" "}
+                  {data?.bloodshot ? "experimental" : "no disponible"}
                 </option>
               </select>
             </label>
-            {p.run.fallback && <small>Se usó FFmpeg · {p.run.fallback}</small>}
-            <p>
-              {p.run.effective ?? "ffmpeg"}
-              {p.run.backend ? " (" + p.run.backend + ")" : ""} · 1080p · 30 fps
-              · {p.output.frames} frames
-            </p>
-            {p.qa?.final && p.output.revision === p.revision && (
+            {data?.bloodshotIssue && <small>{data.bloodshotIssue}</small>}
+            {receipt?.fallback && (
               <small>
-                {p.qa.final.lufs} LUFS · {p.qa.final.peakDbtp} dBTP ·{" "}
-                {((p.run.elapsed ?? 0) / 1000).toFixed(1)} s de proceso
+                Se usó FFmpeg en lugar de Bloodshot. {receipt.fallback}
+              </small>
+            )}
+            {p.run.status === "failed" && p.run.fallback && (
+              <small>Último intento · {p.run.fallback}</small>
+            )}
+            <p>
+              {receipt?.effective ?? legacyQa?.engine ?? "Motor sin registrar"}{" "}
+              {receipt?.version}
+              {receipt?.backend && " (backend " + receipt.backend + ")"} · 1080p
+              · 30 fps · {p.output.frames} frames
+            </p>
+            {final && (
+              <small>
+                {final.lufs} LUFS · {final.peakDbtp} dBTP
+                {receipt &&
+                  " · " + (receipt.elapsed / 1000).toFixed(1) + " s de proceso"}
               </small>
             )}
             <details>

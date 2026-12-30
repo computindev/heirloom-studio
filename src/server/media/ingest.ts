@@ -51,7 +51,8 @@ export function MediaProbeLive(p: Project, dir: string, tmp: string) {
     const path = inside(dir, join(dir, name));
     const sourceHash = await fingerprint(path, signal);
     const clipId = hash([sourceHash, "norm-v1"]);
-    const index = artifact(p, clipId + ".json");
+    // Invalidate older full-range proxies without changing IDs used by saved edits.
+    const index = artifact(p, clipId + "-3.json");
     if (existsSync(index)) {
       const cached = S.decodeUnknownSync(Asset)(
         JSON.parse(readFileSync(index, "utf8")),
@@ -94,7 +95,7 @@ export function MediaProbeLive(p: Project, dir: string, tmp: string) {
         "-map",
         "0:V:0",
         "-vf",
-        "fps=30,scale=1920:1080:force_original_aspect_ratio=decrease:force_divisible_by=2,pad=1920:1080:(ow-iw)/2:(oh-ih)/2,setsar=1",
+        "fps=30,scale=1920:1080:force_original_aspect_ratio=decrease:force_divisible_by=2:out_range=tv,format=yuv420p,pad=1920:1080:(ow-iw)/2:(oh-ih)/2,setsar=1",
         ...encode,
         "-crf",
         "16",

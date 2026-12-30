@@ -72,7 +72,8 @@ export type Run = {
   completedClips?: number;
   totalClips?: number;
   fallback?: string;
-  effective?: string;
+  effective?: "ffmpeg" | "bloodshot";
+  engineVersion?: string;
   backend?: string;
   id: string;
   status: Status;
@@ -130,11 +131,27 @@ export type Project = {
   edl?: Edl;
   qa?: QaReport;
   excluded: string[];
-  output?: { revision: number; id: string; frames: number };
+  output?: {
+    revision: number;
+    id: string;
+    frames: number;
+    // Older projects only persisted the artifact reference.
+    receipt?: {
+      requested: "ffmpeg" | "bloodshot";
+      effective: "ffmpeg" | "bloodshot";
+      version: string;
+      backend?: string;
+      fallback?: string;
+      mixId: string;
+      elapsed: number;
+      final: NonNullable<QaReport["final"]>;
+    };
+  };
   musicFrames?: number;
 };
 export type Library = {
   bloodshot: boolean;
+  bloodshotIssue: string | null;
   gemini: boolean;
   projects: Project[];
   folders: Source[];
