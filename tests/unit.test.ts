@@ -1,6 +1,6 @@
 import { test, expect } from "vitest";
 import { Schema as S } from "effect";
-import { Catalog, Draft } from "../src/schemas/contracts";
+import { Catalog, Draft, Edl } from "../src/schemas/contracts";
 import { assemble, compile, edit } from "../src/server/editorial/bounds";
 import { ducking, gain } from "../src/server/render/ffmpeg";
 import { readdirSync, readFileSync } from "node:fs";
@@ -108,4 +108,62 @@ test("el pulso anterior gana el empate sin deriva y se respetan bloqueos", () =>
   expect(snapped.edl.acts[0][0].outFrame).toBe(58);
   expect(snapped.edl.durationFrames).toBe(180);
   expect(snapToBeat(e, grid, cat).edl.acts).toEqual(e.acts);
+});
+
+import {
+  visualChanges,
+  representativeFrames,
+} from "../src/server/media/visual";
+import { costUsd } from "../src/server/effect/services/config";
+import { hash } from "../src/server/editorial/bounds";
+test("muestreo RGB a 4 Hz detecta el corte, conserva cobertura y rechaza frames parciales", () => {
+  const black = Buffer.alloc(32 * 18 * 3 * 4);
+  const white = Buffer.alloc(black.length, 255);
+  const rgb = Buffer.concat([black, white, black]);
+  expect(visualChanges(rgb)).toEqual([
+    { frame: 30, score: 1 },
+    { frame: 60, score: 1 },
+  ]);
+  expect(visualChanges(black)).toEqual([]);
+  expect(representativeFrames(rgb, 90)).toEqual([13, 33, 45, 63, 76]);
+  expect(() => visualChanges(black.subarray(1))).toThrow();
+});
+test("sin precio no atribuye coste cero", () =>
+  expect(costUsd("inventado", 1, 1)).toBeNull());
+test("el ajuste no atraviesa frases aunque falte el indicador de voz", () => {
+  const catalog = S.decodeUnknownSync(Catalog)({
+    ...cat,
+    clips: [
+      clips[0],
+      { ...clips[1], transcript: [{ inFrame: 0, outFrame: 12, text: "Hola" }] },
+    ],
+  });
+  const draft = structuredClone(e);
+  Object.assign(draft, { catalogHash: hash(catalog) });
+  for (const cut of draft.acts.flat()) Object.assign(cut, { locked: false });
+  Object.assign(draft.acts[1][0], { inFrame: 10, outFrame: 70 });
+  const grid = {
+    musicHash: "m",
+    method: "manual" as const,
+    confidence: null,
+    onsets: [],
+    beats: [58],
+  };
+  const result = snapToBeat(draft, grid, catalog);
+  expect(result.changes[0]).toMatchObject({
+    actual: 60,
+    reason: "Frase protegida",
+  });
+  expect(() =>
+    snapToBeat(draft, { ...grid, beats: [60, 60] }, catalog),
+  ).toThrow();
+});
+test("las ventanas contiguas comparten una sola atenuación, sin deriva", () => {
+  const acts = Array.from({ length: 3 }, () =>
+    Array.from({ length: 30 }, () => ({ ...e.acts[1][0], outFrame: 17 })),
+  );
+  const plan = S.decodeUnknownSync(Edl)({ ...e, acts, durationFrames: 1530 });
+  expect(ducking(plan, Array(90).fill(true))).toEqual([
+    { start: 0, end: 1530 },
+  ]);
 });

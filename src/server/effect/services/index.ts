@@ -30,6 +30,8 @@ export const Asset = S.Struct({
   proxyId: S.NonEmptyString,
   wavId: S.NullOr(S.NonEmptyString),
   keyframeIds: S.Array(S.NonEmptyString),
+  sampleFrames: S.optional(S.Array(S.Natural)),
+  audioOffsetSamples: S.optional(S.Int),
 });
 type Fx<A, E> = Effect.Effect<A, E>;
 type AI<A> = Fx<A, AiError | AiRateLimitError | StorageError>;

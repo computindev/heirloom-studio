@@ -37,7 +37,7 @@ Consulta [el encargo](docs/spec.md) y [la procedencia de código y medios](docs/
 
 ## Automatización
 
-Los modos se eligen al crear un proyecto. La demostración de IA es local y usa respuestas sintéticas identificadas en pantalla. El modo automático exige marcar la autorización y configurar `GOOGLE_GENERATIVE_AI_API_KEY` en el worker. Usa los modelos configurados en .env para describir tres imágenes por clip, extraer segmentos del WAV y seleccionar cortes. La pista musical se analiza en local. Usa solo material con permiso para enviarlo a Gemini. Con clips largos se puede superar el límite del proveedor, en cuyo caso habrá que reducir su duración o usar el modo manual. Los fallos de validación se indican en el resumen.
+Los modos se eligen al crear un proyecto. La demostración de IA es local y usa respuestas sintéticas identificadas en pantalla. El modo automático exige marcar la autorización y configurar `GOOGLE_GENERATIVE_AI_API_KEY` en el worker. Usa los modelos configurados en .env para describir de tres a cinco imágenes por clip, extraer segmentos del WAV y seleccionar cortes. La pista musical se analiza en local. Usa solo material con permiso para enviarlo a Gemini. Con clips largos se puede superar el límite del proveedor, en cuyo caso habrá que reducir su duración o usar el modo manual. Los fallos de validación se indican en el resumen.
 
 La estimación opcional de costes usa un objeto JSON `PRICES_PER_MILLION` con claves iguales a los identificadores de modelo y valores con campos numéricos `input` y `output` en USD por millón de tokens. Sin precio se muestra «coste desconocido». Los precios, el cupo y la disponibilidad de modelos dependen de tu cuenta.
 
@@ -58,3 +58,14 @@ En **Resumen** puedes revisar los fotogramas, volver a exportar o cambiar de pis
 Los tests del SDK interceptan las solicitudes con respuestas locales. No necesitan una cuenta de Google, ni prueban que un modelo específico esté habilitado. Para verificar tu integración real, usa primero clips de prueba que puedas compartir y comprueba el modelo, la transcripción y la selección sugerida antes de importar vídeos personales.
 
 Consulta la [validación local](docs/verification.md) para ver la cobertura y las limitaciones de las pruebas.
+
+### Probar la fase 2
+
+1. Inicia el estudio con `pnpm dev`. En **Nuevo proyecto**, selecciona una carpeta de 10–30 clips, una pista y una duración compatible. **Demostración · IA simulada** permite probar todo en local. Los textos, las puntuaciones y los eventos de audio son ejemplos fijos. El sonido que se reproduce es el original. En **Automático · Gemini** el formulario exige clave y autorización.
+2. Sigue el contador de clips en **Resumen**. Si la pista o los vídeos son demasiado cortos, usa **Ajustar a … y continuar**. Si falla el análisis, **Clips → Reintentar este clip** recupera solo el pendiente. **Reintentar pendientes** procesa los que faltan. La dirección espera a tener el catálogo completo.
+3. En **Clips** pulsa una frase, voz o risa para escuchar el proxy desde ese instante. «Sin analizar» indica que falta una medición, «No detectada» que la lista está vacía. «Sin pista» identifica clips sin audio. En proyectos antiguos, **Actualizar catálogo** genera los proxies con audio y el nuevo muestreo. En modo Gemini esto puede generar cargos por el cambio de muestras y de versión.
+4. En **Montaje** revisa los tres actos y los avisos. Acorta un corte. En **Vista previa → Detalles del procesamiento** compara solicitudes, tokens, coste y tiempos antes y después. La edición vuelve a verificar y exportar sin pedir otra propuesta ni repetir el análisis. Descarga el MP4 cuando la versión exportada coincida con la del proyecto.
+
+Los límites `AI_CONCURRENCY` y `MEDIA_CONCURRENCY` aceptan 1–4 y usan 2 por defecto. `AI_TIMEOUT_MS` limita cada intento, con 120000 ms por defecto. El worker procesa una exportación a la vez. Las pruebas de navegador necesitan FFmpeg con libx265 para crear la muestra de HEVC.
+
+`pnpm test:e2e` genera las fuentes de prueba y descarga la segunda revisión en `test-results/`. Para la comprobación **facturable y opcional** de Gemini configura la clave y los modelos en `.env` y ejecuta `HS_ALLOW_LIVE_GEMINI=true pnpm test:gemini`. Esta prueba envía solo datos derivados de clips sintéticos creados en una carpeta temporal y comprueba la edición sin llamadas nuevas. No accede a la biblioteca personal. La suite ordinaria funciona sin red y sin claves.

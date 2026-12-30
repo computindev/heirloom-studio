@@ -25,6 +25,12 @@ export const Command = S.Union([
     musicId: Id,
     targetFrames: S.Int.check(S.isBetween({ minimum: 45, maximum: 18000 })),
   }),
+  S.Struct({
+    ...base,
+    action: S.Literal("shorterTarget"),
+    targetFrames: S.Int.check(S.isBetween({ minimum: 45, maximum: 18000 })),
+  }),
+  S.Struct({ ...base, action: S.Literal("retryClip"), clipId: Id }),
   S.Struct({ ...base, action: S.Literal("music"), musicId: Id }),
   S.Struct({ ...base, action: S.Literal("save"), draft: Draft }),
   S.Struct({
@@ -62,6 +68,9 @@ export type Status =
   "queued" | "running" | "failed" | "cancelled" | "succeeded";
 export type Run = {
   operation?: string;
+  retryClipId?: string;
+  completedClips?: number;
+  totalClips?: number;
   fallback?: string;
   effective?: string;
   backend?: string;
@@ -75,14 +84,34 @@ export type Run = {
   lease?: number;
 };
 export type Project = {
+  indexErrors?: Record<string, string>;
+  evidence?: Record<
+    string,
+    {
+      sampleFrames: readonly number[];
+      sampling: string;
+      audioOffsetSamples: number;
+      provider: "fixture" | "google" | "local";
+      promptVersion?: string;
+      visionModel?: string;
+      audioModel?: string;
+    }
+  >;
+  proposalChanges?: Project["changes"];
   proposal?: Edl;
   engine?: "bloodshot" | "ffmpeg";
   mode?: "manual" | "automatic" | "fixture";
   consent?: boolean;
   tempo?: { bpm: number; first: number };
   grid?: typeof BeatGrid.Type;
-  changes?: { cutId: string; requested: number; actual: number }[];
+  changes?: {
+    cutId: string;
+    requested: number;
+    actual: number;
+    reason?: string;
+  }[];
   usage?: {
+    stage?: "audio" | "vision" | "director";
     model: string;
     input: number;
     output: number;
@@ -106,6 +135,7 @@ export type Project = {
 };
 export type Library = {
   bloodshot: boolean;
+  gemini: boolean;
   projects: Project[];
   folders: Source[];
   music: Source[];

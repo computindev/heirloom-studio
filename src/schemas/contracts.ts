@@ -70,6 +70,15 @@ export const QaReport = S.Struct({
   revision: Length,
   engine: Engine,
   adjusted: S.Boolean,
+  adjustment: S.optional(
+    S.Struct({
+      cutId: Id,
+      beforeIn: Frame,
+      afterIn: Frame,
+      warningsBefore: Frame,
+      warningsAfter: Frame,
+    }),
+  ),
   checks: S.Array(
     S.Struct({
       cutId: Id,

@@ -1,9 +1,10 @@
 import { defineConfig } from "@playwright/test";
 import { existsSync } from "node:fs";
-import { fixture } from "./tests/fixtures";
+import { fixture, tenClips } from "./tests/fixtures";
 const env = process.env.HS_TEST_ENV
   ? JSON.parse(process.env.HS_TEST_ENV)
   : fixture();
+if (!process.env.HS_TEST_ENV) tenClips(env);
 process.env.HS_TEST_ENV = JSON.stringify(env);
 export default defineConfig({
   testDir: "tests",

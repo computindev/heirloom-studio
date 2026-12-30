@@ -27,3 +27,39 @@ export async function assess(p: Project, id: string, signal: AbortSignal) {
   atomic(path, result);
   return result;
 }
+
+// Adapted from artist-reel-engine sampleVisualEvidence. The worker writes
+// complete RGB24 frames to its scoped temp directory instead of a pipe.
+export const visualMethod = "rgb-sample-delta-v1";
+const frameBytes = 32 * 18 * 3;
+export function visualChanges(rgb: Buffer) {
+  if (rgb.length % frameBytes) throw Error("Muestra RGB incompleta.");
+  const changes: { frame: number; score: number }[] = [];
+  for (let start = frameBytes; start < rgb.length; start += frameBytes) {
+    let delta = 0;
+    for (let j = start; j < start + frameBytes; j++)
+      delta += Math.abs(rgb[j] - rgb[j - frameBytes]);
+    const score = delta / (frameBytes * 255);
+    if (score >= 0.22)
+      changes.push({
+        frame: Math.round(((start / frameBytes) * 30) / 4),
+        score,
+      });
+  }
+  return changes;
+}
+
+export function representativeFrames(rgb: Buffer, frames: number) {
+  const picks = [0.15, 0.5, 0.85].map((x) => Math.floor(frames * x));
+  const changes = visualChanges(rgb).sort(
+    (a, b) => b.score - a.score || a.frame - b.frame,
+  );
+  for (const { frame } of changes) {
+    // Sample just inside the new shot. Keep a spread across the entire clip.
+    const candidate = frame + 3;
+    if (candidate < frames && picks.every((n) => Math.abs(n - candidate) >= 5))
+      picks.push(candidate);
+    if (picks.length === 5) break;
+  }
+  return picks.sort((a, b) => a - b);
+}

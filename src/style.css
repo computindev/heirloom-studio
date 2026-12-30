@@ -691,3 +691,32 @@ dialog {
 .clip img {
   max-width: none;
 }
+.event {
+  align-items: baseline;
+  padding: 6px 0;
+  color: #ac371a;
+  font-size: 13px;
+  min-height: 32px;
+  text-align: left;
+  white-space: normal;
+  background: none;
+  border: none;
+}
+.event span {
+  min-width: 78px;
+  overflow-wrap: anywhere;
+}
+.event svg {
+  width: 12px;
+  height: 12px;
+  flex: none;
+}
+.event:hover {
+  text-decoration: underline;
+}
+.retryClip {
+  margin-top: 8px;
+}
+.retryClip button {
+  margin-top: 6px;
+}

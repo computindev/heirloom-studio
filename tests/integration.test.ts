@@ -86,5 +86,60 @@ test("FFmpeg, recuperación de reserva, cancelación, QA y publicación", async 
   if (binary) process.env.BLOODSHOT_PATH = binary;
   expect(get(p.id).run.effective).toBe("ffmpeg");
   expect(get(p.id).run.fallback).toBeTruthy();
+  const oversized = command({ ...order, commandId: "long", targetFrames: 930 });
+  await processJob(claim(oversized.projectId)!);
+  const failed = get(oversized.projectId);
+  expect(failed.run.status).toBe("failed");
+  expect(failed.musicFrames).toBe(300);
+  expect(failed.usage).toEqual([]);
+  command({
+    action: "shorterTarget",
+    commandId: "reduce",
+    projectId: failed.id,
+    expectedRevision: 1,
+    targetFrames: 180,
+  });
+  await processJob(claim(failed.id)!);
+  expect(get(failed.id).output).toMatchObject({ revision: 2, frames: 180 });
   rmSync(dirname(env.WORKSPACE_ROOT), { recursive: true, force: true });
+});
+
+test("la interrupción detiene FFmpeg durante una decodificación real", async () => {
+  const { mkdtempSync, existsSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { setTimeout: pause } = await import("node:timers/promises");
+  const { ff } = await import("../src/server/media/process");
+  const dir = mkdtempSync(join(tmpdir(), "hs-abort-"));
+  const log = join(dir, "progress.txt");
+  const stop = new AbortController();
+  try {
+    const job = ff(
+      [
+        "-stats_period",
+        "0.1",
+        "-progress",
+        log,
+        "-re",
+        "-f",
+        "lavfi",
+        "-i",
+        "testsrc2=d=15:s=160x90:r=30",
+        "-f",
+        "null",
+        "-",
+      ],
+      stop.signal,
+    );
+    await expect
+      .poll(() => existsSync(log) && statSync(log).size > 0, { timeout: 5000 })
+      .toBe(true);
+    stop.abort();
+    await expect(job).rejects.toBeDefined();
+    const size = statSync(log).size;
+    await pause(450);
+    expect(statSync(log).size).toBe(size);
+  } finally {
+    stop.abort();
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

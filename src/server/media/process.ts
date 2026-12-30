@@ -73,6 +73,9 @@ export async function probe(file: string, signal?: AbortSignal) {
   type Track = {
     codec_type: string;
     codec_name: string;
+    channels?: number;
+    sample_rate?: string;
+    pix_fmt?: string;
     width: number;
     height: number;
     nb_frames: string;

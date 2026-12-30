@@ -192,6 +192,13 @@ export function command(raw: unknown) {
     if (a.action === "create") {
       if (a.mode === "automatic" && !a.consent)
         throw Error("Se requiere autorización para los proveedores externos.");
+      if (
+        a.mode === "automatic" &&
+        !process.env.GOOGLE_GENERATIVE_AI_API_KEY?.trim()
+      )
+        throw Error(
+          "Configura la clave de Gemini antes de iniciar el modo automático.",
+        );
       p = {
         engine:
           process.env.RENDER_ENGINE === "bloodshot" ? "bloodshot" : "ffmpeg",
@@ -230,6 +237,27 @@ export function command(raw: unknown) {
           p.changes = undefined;
           p.proposal = undefined;
         } else if (pending(p)) throw Error("Ya hay un trabajo en curso.");
+        if (a.action === "shorterTarget") {
+          if (
+            p.edl ||
+            a.targetFrames >= p.targetFrames ||
+            Object.keys(p.indexErrors ?? {}).length
+          )
+            throw Error(
+              "Solo puedes acortar el objetivo antes del primer montaje y con el análisis completo.",
+            );
+          p.revision++;
+          p.targetFrames = a.targetFrames;
+          p.grid = undefined;
+          p.proposal = undefined;
+          if (p.catalog)
+            p.catalog = { ...p.catalog, targetFrames: a.targetFrames };
+        }
+        if (
+          a.action === "retryClip" &&
+          !Object.hasOwn(p.indexErrors ?? {}, a.clipId)
+        )
+          throw Error("El clip no tiene un análisis pendiente.");
         if (a.action === "render" && a.engine) p.engine = a.engine;
         if (a.action === "music") {
           p.musicId = a.musicId;
@@ -244,6 +272,8 @@ export function command(raw: unknown) {
           p.revision++;
           p.grid = undefined;
           p.catalog = undefined;
+          p.indexErrors = undefined;
+          p.evidence = undefined;
           p.edl = undefined;
           p.qa = undefined;
           p.proposal = undefined;
@@ -252,18 +282,29 @@ export function command(raw: unknown) {
           if (!p.proposal || p.proposal.revision !== p.revision + 1)
             throw Error("No hay propuesta vigente.");
           p.edl = p.proposal;
+          p.changes = p.proposalChanges;
           p.revision++;
           p.proposal = undefined;
           p.qa = undefined;
         }
         if (a.action === "discard") p.proposal = undefined;
+        if (!p.proposal) p.proposalChanges = undefined;
         if (pending(p)) {
           transition(p.run, "cancelled");
           saveRun(p.run);
         }
         if (a.action !== "discard") {
-          const operation = a.action === "retry" ? p.run.operation : a.action;
-          p.run = { ...queued(), operation };
+          const operation =
+            a.action === "retry"
+              ? Object.keys(p.indexErrors ?? {}).length
+                ? "retryIndex"
+                : p.run.operation
+              : a.action;
+          p.run = {
+            ...queued(),
+            operation,
+            retryClipId: a.action === "retryClip" ? a.clipId : undefined,
+          };
         }
       }
     }
