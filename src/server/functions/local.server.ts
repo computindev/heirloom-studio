@@ -14,6 +14,7 @@ export function local(request: Request) {
 export async function list() {
   local(getRequest());
   return {
+    gemini: !!process.env.GOOGLE_GENERATIVE_AI_API_KEY?.trim(),
     bloodshot: process.env.BLOODSHOT_ENABLED === "true",
     projects: projects(),
     ...sources(),

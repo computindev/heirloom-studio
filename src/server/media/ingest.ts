@@ -17,6 +17,7 @@ import {
   StorageError,
 } from "../effect/services";
 import { hash } from "../editorial/bounds";
+import { representativeFrames } from "./visual";
 import { ff, probe } from "./process";
 
 export async function fingerprint(file: string, signal?: AbortSignal) {
@@ -56,6 +57,7 @@ export function MediaProbeLive(p: Project, dir: string, tmp: string) {
         JSON.parse(readFileSync(index, "utf8")),
       );
       if (
+        cached.sampleFrames &&
         [
           cached.proxyId,
           ...cached.keyframeIds,
@@ -71,14 +73,12 @@ export function MediaProbeLive(p: Project, dir: string, tmp: string) {
     if (["smpte2084", "arib-std-b67"].includes(video.color_transfer))
       throw Error("HDR sin conversión SDR");
     const videoId = clipId + ".mov",
-      proxyId = clipId + ".mp4",
+      proxyId = clipId + "-2.mp4",
       wavId = audio ? clipId + ".wav" : null;
-    const framePattern = clipId + "-%d.jpg";
-    const keyframeIds = [1, 2, 3].map((i) => clipId + "-" + i + ".jpg");
+    const framePattern = clipId + "-2-%d.jpg";
     const temp = (id: string) => join(tmp, hash(name) + id);
     const input = ["-protocol_whitelist", "file,pipe", "-xerror", "-i", path];
     const encode = [
-      "-an",
       "-c:v",
       "libx264",
       "-preset",
@@ -107,31 +107,9 @@ export function MediaProbeLive(p: Project, dir: string, tmp: string) {
     );
     if (!Number.isInteger(frames) || frames < 45)
       throw Error("Vídeo incompleto");
-    const positions = [0.15, 0.5, 0.85].map((x) => Math.floor(frames * x));
-    await ff(
-      [
-        "-i",
-        temp(videoId),
-        "-vf",
-        "scale=-2:480",
-        ...encode,
-        "-crf",
-        "25",
-        temp(proxyId),
-        "-vf",
-        "select='" +
-          positions.map((n) => "eq(n," + n + ")").join("+") +
-          "',scale=960:540",
-        "-fps_mode",
-        "vfr",
-        "-q:v",
-        "3",
-        temp(framePattern),
-      ],
-      signal,
-    );
+    let offset = 0;
     if (wavId) {
-      const offset = Math.round(
+      offset = Math.round(
         (Number(audio?.start_time || 0) - Number(video.start_time || 0)) *
           48000,
       );
@@ -147,7 +125,7 @@ export function MediaProbeLive(p: Project, dir: string, tmp: string) {
           "-af",
           "aresample=48000," +
             adjust +
-            ",apad,atrim=end_sample=" +
+            ",asetpts=PTS-STARTPTS,apad,atrim=end_sample=" +
             frames * 1600,
           "-ac",
           "2",
@@ -156,6 +134,53 @@ export function MediaProbeLive(p: Project, dir: string, tmp: string) {
         signal,
       );
     }
+    const rgb = temp("samples.rgb");
+    await ff(
+      [
+        "-i",
+        temp(videoId),
+        "-vf",
+        "fps=4:start_time=0:round=near,scale=32:18:flags=area,format=rgb24",
+        "-threads",
+        "1",
+        "-f",
+        "rawvideo",
+        rgb,
+      ],
+      signal,
+    );
+    const positions = representativeFrames(readFileSync(rgb), frames);
+    const keyframeIds = positions.map(
+      (_, i) => clipId + "-2-" + (i + 1) + ".jpg",
+    );
+    await ff(
+      [
+        "-i",
+        temp(videoId),
+        ...(wavId ? ["-i", temp(wavId)] : []),
+        "-map",
+        "0:v:0",
+        ...(wavId ? ["-map", "1:a:0", "-c:a", "aac", "-b:a", "96k"] : []),
+        "-vf",
+        "scale=-2:480",
+        ...encode,
+        "-crf",
+        "25",
+        temp(proxyId),
+        "-map",
+        "0:v:0",
+        "-vf",
+        "select='" +
+          positions.map((n) => "eq(n," + n + ")").join("+") +
+          "',scale=960:540",
+        "-fps_mode",
+        "vfr",
+        "-q:v",
+        "3",
+        temp(framePattern),
+      ],
+      signal,
+    );
     for (const id of [
       videoId,
       proxyId,
@@ -163,7 +188,16 @@ export function MediaProbeLive(p: Project, dir: string, tmp: string) {
       ...(wavId ? [wavId] : []),
     ])
       renameSync(temp(id), artifact(p, id));
-    const asset = { clipId, sourceHash, frames, proxyId, wavId, keyframeIds };
+    const asset = {
+      sampleFrames: positions,
+      audioOffsetSamples: offset,
+      clipId,
+      sourceHash,
+      frames,
+      proxyId,
+      wavId,
+      keyframeIds,
+    };
     atomic(index, asset);
     return asset;
   }

@@ -290,6 +290,12 @@ export async function verify(
   const passed =
     codec === "h264" &&
     audio?.codec_name === "aac" &&
+    audio.channels === 2 &&
+    audio.sample_rate === "48000" &&
+    video.pix_fmt === "yuv420p" &&
+    Math.abs(Number(video.start_time) - Number(audio.start_time)) <= 1 / 30 &&
+    Math.abs(Number(video.duration) - Number(audio.duration)) <= 1 / 30 &&
+    Number.isFinite(peakDbtp) &&
     fps === 30 &&
     width === 1920 &&
     height === 1080 &&

@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect, type ReactNode } from "react";
+import { useMemo, useState, useRef, useEffect, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useForm } from "@tanstack/react-form";
 import {
@@ -55,7 +55,7 @@ function useLibrary() {
     queryKey: ["library"],
     queryFn: () => library(),
     refetchInterval: (q) =>
-      q.state.data?.projects.some(pending) ? 1500 : false,
+      q.state.data?.projects.some(pending) ? 2000 : false,
   });
 }
 function useCommand() {
@@ -216,7 +216,19 @@ function Create({ data, close }: { data: Library; close: () => void }) {
             <option value="fixture">Demostración · IA simulada</option>
           </select>
         </label>
-        {mode === "automatic" && (
+        {mode === "fixture" && (
+          <small>
+            Los eventos y textos son ejemplos simulados. El audio del vídeo se
+            conserva y el procesamiento es local.
+          </small>
+        )}
+        {mode === "automatic" && !data.gemini && (
+          <p role="alert">
+            Falta la clave de Gemini. Configúrala en .env y reinicia el estudio
+            o elige la demostración local.
+          </p>
+        )}
+        {mode === "automatic" && data.gemini && (
           <label className="consent">
             <input
               required
@@ -258,7 +270,10 @@ function Create({ data, close }: { data: Library; close: () => void }) {
           </div>
         </details>
         {error && <p role="alert">{error}</p>}
-        <button disabled={busy} className="primary">
+        <button
+          disabled={busy || (mode === "automatic" && !data.gemini)}
+          className="primary"
+        >
           Crear montaje <ChevronRight />
         </button>
       </form>
@@ -417,6 +432,10 @@ export function ProjectView({ id, view }: { id: string; view: string }) {
   const { submit, error, busy } = useCommand();
   if (!p)
     return <p>{data || isError ? "Proyecto no disponible." : "Cargando…"}</p>;
+  const available = Math.min(
+    p.musicFrames ?? p.targetFrames,
+    p.catalog?.clips.reduce((n, c) => n + c.frames, 0) ?? p.targetFrames,
+  );
   const run = (
     action:
       | "ingest"
@@ -467,7 +486,13 @@ export function ProjectView({ id, view }: { id: string; view: string }) {
       {pending(p) && (
         <div className="notice row">
           <div>
-            {status(p)} · {p.run.progress}%
+            {status(p)}{" "}
+            {p.run.totalClips != null && (
+              <span>
+                · {p.run.completedClips} de {p.run.totalClips}
+              </span>
+            )}{" "}
+            · {p.run.progress}%
             <progress value={p.run.progress} max="100" />
           </div>
           <button onClick={() => run("cancel")}>Cancelar</button>
@@ -476,9 +501,33 @@ export function ProjectView({ id, view }: { id: string; view: string }) {
       {["failed", "cancelled"].includes(p.run.status) && (
         <div className="notice row">
           <span role="alert">{p.run.error || "Trabajo cancelado"}</span>
-          <button onClick={() => run("retry")}>Reintentar</button>
+          <button disabled={busy} onClick={() => run("retry")}>
+            {Object.keys(p.indexErrors ?? {}).length
+              ? "Reintentar pendientes"
+              : "Reintentar"}
+          </button>
         </div>
       )}
+      {p.run.status === "failed" &&
+        !p.edl &&
+        available >= 45 &&
+        available < p.targetFrames &&
+        !Object.keys(p.indexErrors ?? {}).length && (
+          <button
+            disabled={busy}
+            onClick={() =>
+              submit({
+                action: "shorterTarget",
+                targetFrames: available,
+                expectedRevision: p.revision,
+                commandId: crypto.randomUUID(),
+                projectId: id,
+              })
+            }
+          >
+            Ajustar a {(available / 30).toFixed(2)} s y continuar
+          </button>
+        )}
       {error && <p role="alert">{error}</p>}
       {view === "index" && (
         <section className="summary">
@@ -546,7 +595,12 @@ export function ProjectView({ id, view }: { id: string; view: string }) {
             <button disabled={busy || !p.catalog} onClick={() => run("index")}>
               Actualizar catálogo
             </button>
-            <button disabled={busy || !p.catalog} onClick={() => run("direct")}>
+            <button
+              disabled={
+                busy || !p.catalog || !!Object.keys(p.indexErrors ?? {}).length
+              }
+              onClick={() => run("direct")}
+            >
               Proponer otro montaje
             </button>
             <button disabled={busy || !p.edl} onClick={() => run("qa")}>
@@ -663,6 +717,24 @@ export function ProjectView({ id, view }: { id: string; view: string }) {
                   {k} · {(t / 1000).toFixed(1)} s
                 </small>
               ))}
+              {(["audio", "vision", "director"] as const).map((stage) => {
+                const usage = p.usage?.filter((u) => u.stage === stage);
+                if (!usage?.length) return null;
+                return (
+                  <small key={stage}>
+                    {
+                      {
+                        vision: "Visión",
+                        audio: "Audio",
+                        director: "Director",
+                      }[stage]
+                    }{" "}
+                    · {[...new Set(usage.map((x) => x.model))].join(", ")} ·{" "}
+                    {usage.length} solicitudes ·{" "}
+                    {usage.reduce((n, x) => n + x.input + x.output, 0)} tokens
+                  </small>
+                );
+              })}
               <small>
                 IA · {p.usage?.reduce((n, x) => n + x.input + x.output, 0) ?? 0}{" "}
                 tokens ·{" "}
@@ -695,16 +767,62 @@ export function ProjectView({ id, view }: { id: string; view: string }) {
 }
 type Clip = Catalog["clips"][number];
 function ClipTable({ p }: { p: Project }) {
-  const [clip, set] = useState<Clip>();
+  const [selected, set] = useState<{ clip: Clip; frame: number }>();
+  const { submit, busy, error } = useCommand();
+  const open = (clip: Clip, frame = 0) => set({ clip, frame });
+  function events(
+    clip: Clip,
+    kind: "voice" | "laughter" | "transcript",
+    label: string,
+  ) {
+    const list = clip[kind];
+    if (!clip.hasAudio) return "Sin pista";
+    if (list === null) return "Sin analizar";
+    if (!list.length) return "No detectada";
+    return list.map((event, i) => (
+      <button
+        className="event"
+        key={i}
+        onClick={() => open(clip, event.inFrame)}
+      >
+        <Play aria-hidden />{" "}
+        <span>
+          {"text" in event ? String(event.text) : label} ·{" "}
+          {(event.inFrame / 30).toFixed(2)} s
+        </span>
+      </button>
+    ));
+  }
   const columns: ColumnDef<Clip>[] = [
     {
       header: "Clip",
       cell: ({ row: { original: c } }) => (
-        <button className="clip" onClick={() => set(c)}>
-          <img src={media(p, c.keyframeIds[1])} alt="" />
-          {c.description}
-          <Play />
-        </button>
+        <>
+          <button className="clip" onClick={() => open(c)}>
+            <img src={media(p, c.keyframeIds[1])} alt="" />
+            {c.description}
+            <Play />
+          </button>
+          {p.indexErrors?.[c.clipId] && (
+            <div className="retryClip">
+              <small>{p.indexErrors[c.clipId]}</small>
+              <button
+                disabled={busy || pending(p)}
+                onClick={() =>
+                  submit({
+                    action: "retryClip",
+                    clipId: c.clipId,
+                    projectId: p.id,
+                    expectedRevision: p.revision,
+                    commandId: crypto.randomUUID(),
+                  })
+                }
+              >
+                Reintentar este clip
+              </button>
+            </div>
+          )}
+        </>
       ),
     },
     {
@@ -717,26 +835,31 @@ function ClipTable({ p }: { p: Project }) {
     },
     { header: "Emoción", cell: ({ row }) => row.original.emotionScore ?? "—" },
     { header: "Calidad", cell: ({ row }) => row.original.visualQuality ?? "—" },
+    { header: "Voz", cell: ({ row }) => events(row.original, "voice", "Voz") },
     {
-      header: "Voz / risas",
-      cell: ({ row }) =>
-        [row.original.voice, row.original.laughter]
-          .map((v) => (v === null ? "?" : v.length ? "Sí" : "No"))
-          .join(" / "),
+      header: "Risas",
+      cell: ({ row }) => events(row.original, "laughter", "Risa"),
     },
     {
       header: "Transcripción",
-      cell: ({ row }) =>
-        row.original.transcript?.map((x) => x.text).join(" ") ?? "Sin analizar",
+      cell: ({ row }) => events(row.original, "transcript", "Frase"),
     },
   ];
+  const rows = useMemo(() => [...p.catalog!.clips], [p.catalog]);
   const t = useReactTable({
-    data: [...p.catalog!.clips],
+    data: rows,
     columns,
     getCoreRowModel: getCoreRowModel(),
   });
   return (
     <div className="scroll">
+      {error && <p role="alert">{error}</p>}
+      {p.mode === "fixture" && (
+        <p className="notice">
+          Eventos y textos simulados. Pulsa un instante para reproducir el audio
+          original.
+        </p>
+      )}
       <table>
         <thead>
           {t.getHeaderGroups().map((g) => (
@@ -761,10 +884,23 @@ function ClipTable({ p }: { p: Project }) {
           ))}
         </tbody>
       </table>
-      {clip && (
+      {selected && (
         <Modal close={() => set(undefined)}>
-          <h2>{clip.description}</h2>
-          <video controls autoPlay src={media(p, clip.proxyId)} />
+          <h2>{selected.clip.description}</h2>
+          <video
+            controls
+            autoPlay
+            playsInline
+            onLoadedMetadata={(e) => {
+              e.currentTarget.currentTime = selected.frame / 30;
+            }}
+            src={media(p, selected.clip.proxyId)}
+          />
+          {p.mode === "fixture" && (
+            <small>
+              Los eventos son simulados. Estás escuchando el clip original.
+            </small>
+          )}
         </Modal>
       )}
     </div>
@@ -831,6 +967,12 @@ function Director({ p }: { p: Project }) {
           {a.map((x) => {
             const n = acts.flat().indexOf(x),
               clip = clips.find((c) => c.clipId === x.clipId)!;
+            const warning = p.qa?.checks.find(
+              (check) => check.cutId === x.cutId && check.status === "review",
+            );
+            const adjustment = p.changes?.find(
+              (change) => change.cutId === x.cutId,
+            );
             const stills =
               p.qa?.checks
                 .filter((y) => y.cutId === x.cutId)
@@ -854,6 +996,14 @@ function Director({ p }: { p: Project }) {
                 </div>
                 <div>
                   <strong>{clip.description}</strong>
+                  {p.qa?.adjustment?.cutId === x.cutId && (
+                    <small>
+                      Encuadre ajustado · {p.qa.adjustment.beforeIn} →{" "}
+                      {p.qa.adjustment.afterIn} f
+                    </small>
+                  )}
+                  {warning && <small>Revisar · {warning.reason}</small>}
+                  {adjustment?.reason && <small>{adjustment.reason}</small>}
                   <small>
                     {(x.inFrame / 30).toFixed(2)} –{" "}
                     {(x.outFrame / 30).toFixed(2)} s

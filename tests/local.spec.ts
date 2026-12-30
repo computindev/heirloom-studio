@@ -46,3 +46,107 @@ test("crear, revisar, acortar, cerrar y recuperar la revisión exportada", async
     )
     .toBeCloseTo(5.5, 1);
 });
+
+test("diez vídeos, eventos, tres actos, corrección y descarga del MP4 nuevo", async ({
+  page,
+}, testInfo) => {
+  test.setTimeout(240000);
+  await page.goto("/");
+  await page.getByText("Nuevo proyecto").click();
+  await page.getByLabel("Nombre del proyecto").fill("Escapada");
+  await page.getByLabel("Carpeta de vídeos").selectOption({ label: "Viaje" });
+  await page.getByLabel("Duración en segundos").fill("10");
+  await page
+    .getByRole("combobox", { name: "Modo", exact: true })
+    .selectOption("fixture");
+  await page.getByText("Crear montaje").click();
+  // The library may already contain another project's play button.
+  await expect(
+    page.getByRole("heading", { name: "Escapada", exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "Listo", exact: true }),
+  ).toBeVisible({
+    timeout: 150000,
+  });
+  const projectUrl = new URL(page.url());
+  const projectId = projectUrl.pathname.split("/")[2];
+  const { readFileSync } = await import("node:fs");
+  const { join } = await import("node:path");
+  const { createHash } = await import("node:crypto");
+  const { WORKSPACE_ROOT } = JSON.parse(process.env.HS_TEST_ENV!);
+  const manifest = () =>
+    JSON.parse(
+      readFileSync(join(WORKSPACE_ROOT, projectId, "manifest.json"), "utf8"),
+    );
+  const first = manifest();
+  expect(first.output).toMatchObject({ revision: 1, frames: 300 });
+  expect(first.qa.final.passed).toBe(true);
+  await expect(page.getByText(/10 clips ·/)).toBeVisible();
+  await expect(page.getByText(/HDR sin conversión SDR/)).toBeVisible();
+  await page.getByText("Clips", { exact: true }).click();
+  await expect(page.locator("tbody tr")).toHaveCount(10);
+  await page.getByRole("button", { name: /Risa · 0.90/ }).click();
+  const proxy = page.locator("dialog video");
+  await expect
+    .poll(() => proxy.evaluate((v) => (v as HTMLVideoElement).currentTime))
+    .toBeGreaterThanOrEqual(0.89);
+  await page.getByLabel("Cerrar").click();
+  await page.getByText("Montaje", { exact: true }).click();
+  await expect(page.locator(".act")).toHaveCount(3);
+  await expect(page.locator(".cut")).toHaveCount(10);
+  await page.getByText("Editar corte").first().click();
+  await page.getByText("Acortar", { exact: true }).click();
+  await expect(page.getByText(/Versión 2/)).toBeVisible();
+  await page.getByText("Vista previa", { exact: true }).click();
+  await expect(page.getByText(/285 frames/)).toBeVisible({ timeout: 90000 });
+  await page.reload();
+  await expect(page.getByText(/285 frames/)).toBeVisible();
+  const video = page.locator("video");
+  await expect
+    .poll(() => video.evaluate((v) => (v as HTMLVideoElement).duration))
+    .toBeCloseTo(9.5, 1);
+  await video.evaluate((v) => {
+    const el = v as HTMLVideoElement;
+    el.pause();
+    el.currentTime = 5;
+  });
+  await expect
+    .poll(() => video.evaluate((v) => (v as HTMLVideoElement).currentTime))
+    .toBeCloseTo(5, 1);
+  const downloading = page.waitForEvent("download");
+  await page.getByText("Descargar MP4").click();
+  const download = await downloading;
+  expect(download.suggestedFilename()).toBe("Escapada.mp4");
+  const path = testInfo.outputPath("revision2.mp4");
+  await download.saveAs(path);
+  const second = manifest();
+  expect(second.catalog).toEqual(first.catalog);
+  expect(second.usage).toEqual(first.usage);
+  expect(second.timings).not.toHaveProperty("Indexando clips");
+  expect(second.output).toMatchObject({ revision: 2, frames: 285 });
+  expect(second.qa.final.passed).toBe(true);
+  expect(second.qa.final.sha256).not.toBe(first.qa.final.sha256);
+  expect(createHash("sha256").update(readFileSync(path)).digest("hex")).toBe(
+    second.qa.final.sha256,
+  );
+  const { execFileSync } = await import("node:child_process");
+  const stream = JSON.parse(
+    execFileSync(
+      "ffprobe",
+      ["-v", "error", "-show_streams", "-of", "json", path],
+      { encoding: "utf8" },
+    ),
+  ).streams;
+  expect(stream[0]).toMatchObject({
+    width: 1920,
+    height: 1080,
+    codec_name: "h264",
+    nb_frames: "285",
+  });
+  expect(stream[1]).toMatchObject({
+    sample_rate: "48000",
+    channels: 2,
+    codec_name: "aac",
+  });
+});

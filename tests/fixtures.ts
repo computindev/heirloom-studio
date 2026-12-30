@@ -28,3 +28,66 @@ export function fixture() {
     WORKSPACE_ROOT: join(dir, "work"),
   };
 }
+
+// Ten distinct inputs, including a rotated smartphone-style clip, HEVC and
+// non-uniform timestamps. The tagged HDR sample must be excluded explicitly.
+export function tenClips(env: ReturnType<typeof fixture>) {
+  const src = join(env.IMPORT_ROOT, "Prueba");
+  const dir = join(env.IMPORT_ROOT, "Viaje");
+  mkdirSync(dir);
+  const create = (file: string, ...args: string[]) =>
+    execFileSync("ffmpeg", [
+      "-loglevel",
+      "error",
+      ...args,
+      join(dir, file + ".mp4"),
+    ]);
+  create(
+    "A",
+    "-display_rotation",
+    "90",
+    "-i",
+    join(src, "B.mp4"),
+    "-c",
+    "copy",
+  );
+  create(
+    "B",
+    "-i",
+    join(src, "A.mp4"),
+    "-c:v",
+    "libx265",
+    "-x265-params",
+    "pools=none:frame-threads=1:log-level=error",
+  );
+  create(
+    "C",
+    "-i",
+    join(src, "B.mp4"),
+    "-an",
+    "-vf",
+    "select='if(lt(t,2),not(mod(n,2)),1)'",
+    "-fps_mode",
+    "vfr",
+  );
+  create(
+    "HDR",
+    "-i",
+    join(src, "B.mp4"),
+    "-an",
+    "-c:v",
+    "libx264",
+    "-x264-params",
+    "colorprim=bt2020:transfer=smpte2084:colormatrix=bt2020nc",
+  );
+  for (let i = 0; i < 7; i++)
+    create(
+      "X" + i,
+      "-f",
+      "lavfi",
+      "-i",
+      "testsrc2=s=160x90:r=30:d=2",
+      "-vf",
+      "hue=h=" + i * 35,
+    );
+}

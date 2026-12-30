@@ -4,8 +4,10 @@ import { generateObject, jsonSchema, type UserContent, APICallError } from "ai";
 import { createGoogleGenerativeAI } from "@ai-sdk/google";
 import { AiError, AiRateLimitError, AiService, type Asset } from "./index";
 import { artifact, atomic } from "../../jobs/db";
-import { hash } from "../../editorial/bounds";
-import { assemble } from "../../editorial/bounds";
+import { fit } from "../../editorial/direct";
+import { exampleAudio, exampleVision } from "./fixtures";
+import { costUsd, limits } from "./config";
+import { hash, assemble } from "../../editorial/bounds";
 import { Draft } from "../../../schemas/contracts";
 import type { Project } from "../../../schemas/commands";
 import { setTimeout as delay } from "node:timers/promises";
@@ -22,13 +24,42 @@ const Vision = S.Struct({
   emotionScore: Score,
   visualQuality: Score,
 });
-const promptVersion = "v1";
+const promptVersion = "v2";
 const google = createGoogleGenerativeAI({
   apiKey: process.env.GOOGLE_GENERATIVE_AI_API_KEY,
 });
 const vision = process.env.VISION_MODEL || "gemini-2.5-flash";
 const transcription = process.env.TRANSCRIPTION_MODEL || vision;
 const director = process.env.DIRECTOR_MODEL || "gemini-2.5-pro";
+
+export function signalModels(mode: Project["mode"], hasAudio: boolean) {
+  if (mode !== "automatic" && mode !== "fixture")
+    return { provider: "local" as const };
+  const mock = mode === "fixture";
+  return {
+    provider: mock ? ("fixture" as const) : ("google" as const),
+    promptVersion,
+    visionModel: mock ? "fixture-vision" : vision,
+    audioModel: hasAudio ? (mock ? "fixture-audio" : transcription) : undefined,
+  };
+}
+
+function validateAudio(audio: typeof Audio.Type, frames: number) {
+  for (const segments of [audio.transcript, audio.voice, audio.laughter]) {
+    let previous = -1;
+    for (const segment of segments ?? []) {
+      if (
+        segment.inFrame < previous ||
+        segment.outFrame <= segment.inFrame ||
+        segment.outFrame > frames
+      )
+        throw new AiError({ reason: "Tiempos de audio inválidos." });
+      previous = segment.inFrame;
+    }
+  }
+  if (audio.transcript?.some((t) => !t.text.trim()))
+    throw new AiError({ reason: "Transcripción vacía en un intervalo." });
+}
 
 export function AiServiceLive(project: Project) {
   const simulate = project.mode === "fixture";
@@ -47,30 +78,45 @@ export function AiServiceLive(project: Project) {
   async function generate<T extends S.ConstraintDecoder<unknown>>(
     schema: T,
     model: string,
-    key: unknown,
+    key: ["audio" | "vision" | "director", ...unknown[]],
     content: UserContent,
     mock: () => unknown,
     signal: AbortSignal,
+    validate: (result: T["Type"]) => void,
   ) {
+    const stage = key[0];
     const path = artifact(
       project,
       hash([project.mode, promptVersion, model, key]) + ".json",
     );
-    const decode = S.decodeUnknownSync(schema, { onExcessProperty: "error" });
+    const decode = (raw: unknown) => {
+      const result = S.decodeUnknownSync(schema, { onExcessProperty: "error" })(
+        raw,
+      ) as T["Type"];
+      validate(result);
+      return result;
+    };
     if (
       existsSync(path) &&
-      !(
-        project.run.operation === "direct" &&
-        model === director &&
-        Array.isArray(key) &&
-        key[0] === "director"
-      )
-    )
-      return decode(JSON.parse(readFileSync(path, "utf8"))) as T["Type"];
+      !(project.run.operation === "direct" && stage === "director")
+    ) {
+      const cached = readFileSync(path, "utf8");
+      try {
+        return decode(JSON.parse(cached));
+      } catch {
+        /* Invalid cache entries cannot be used. Replace only after validation. */
+      }
+    }
     if (simulate) {
       const result = decode(mock());
       atomic(path, result);
-      project.usage!.push({ model: "Simulado", input: 0, output: 0, cost: 0 });
+      project.usage!.push({
+        stage,
+        model: "Simulado",
+        input: 0,
+        output: 0,
+        cost: 0,
+      });
       return result as T["Type"];
     }
     if (!project.consent || !process.env.GOOGLE_GENERATIVE_AI_API_KEY)
@@ -88,20 +134,25 @@ export function AiServiceLive(project: Project) {
             $defs: doc.definitions,
           } as Parameters<typeof jsonSchema>[0]),
           messages: [{ role: "user", content }],
-          abortSignal: AbortSignal.any([signal, AbortSignal.timeout(120000)]),
+          abortSignal: AbortSignal.any([
+            signal,
+            AbortSignal.timeout(limits.timeout),
+          ]),
           maxRetries: 0,
           maxOutputTokens: 8192,
         });
         const input = response.usage.inputTokens ?? 0,
           output = response.usage.outputTokens ?? 0;
-        const rates = JSON.parse(process.env.PRICES_PER_MILLION || "{}")[model];
         project.usage!.push({
+          stage,
           model,
           input,
           output,
-          cost: rates
-            ? (input * rates.input + output * rates.output) / 1e6
-            : null,
+          cost:
+            response.usage.inputTokens == null ||
+            response.usage.outputTokens == null
+              ? null
+              : costUsd(model, input, output),
         });
         const result = decode(response.object);
         atomic(path, result);
@@ -110,6 +161,7 @@ export function AiServiceLive(project: Project) {
         const api = APICallError.isInstance(e) ? e : null;
         const status = api?.statusCode;
         const transient =
+          status === 408 ||
           status === 429 ||
           (!!status && status >= 500) ||
           api?.isRetryable ||
@@ -155,24 +207,15 @@ export function AiServiceLive(project: Project) {
                   data: readFileSync(artifact(project, a.wavId)),
                 },
               ],
-              () => ({ transcript: [], voice: [], laughter: [] }),
+              () => exampleAudio,
               signal,
+              (result) => validateAudio(result, a.frames),
             )
           : { transcript: null, voice: null, laughter: null };
-        for (const segment of [
-          ...(audio.voice ?? []),
-          ...(audio.laughter ?? []),
-          ...(audio.transcript ?? []),
-        ])
-          if (
-            segment.outFrame <= segment.inFrame ||
-            segment.outFrame > a.frames
-          )
-            throw new AiError({ reason: "Tiempos de audio inválidos." });
         const description = await generate(
           Vision,
           vision,
-          ["vision", a.sourceHash, audio.transcript],
+          ["vision", a.sourceHash, a.keyframeIds, audio.transcript],
           [
             {
               type: "text",
@@ -186,11 +229,14 @@ export function AiServiceLive(project: Project) {
             })),
           ],
           () => ({
-            description: "Muestra simulada " + a.clipId.slice(0, 5),
-            emotionScore: 0.5,
-            visualQuality: 0.75,
+            ...exampleVision,
+            description: exampleVision.description + " " + a.clipId.slice(0, 5),
           }),
           signal,
+          (result) => {
+            if (!result.description.trim())
+              throw new AiError({ reason: "Descripción vacía." });
+          },
         );
         return {
           clipId: a.clipId,
@@ -229,6 +275,9 @@ export function AiServiceLive(project: Project) {
           ],
           () => assemble(cat),
           signal,
+          (result) => {
+            fit(result, cat, project.revision);
+          },
         );
       }),
   });

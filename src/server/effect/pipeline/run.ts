@@ -22,7 +22,9 @@ import { AiService } from "../services";
 import { AiServiceLive } from "../services/ai";
 import { fit, snapToBeat } from "../../editorial/direct";
 import { analyze } from "../../media/rhythm";
-import { assess } from "../../media/visual";
+import { limits } from "../services/config";
+import { indexClips } from "./index-clips";
+import { assess, visualMethod } from "../../media/visual";
 import { probe } from "../../media/process";
 import { assemble, validate, hash } from "../../editorial/bounds";
 import { withEngine } from "../../render/bloodshot";
@@ -70,76 +72,114 @@ export async function processJob(p: Project, stop = new AbortController()) {
     if (!track.audio || !Number.isFinite(track.seconds))
       throw Error("Pista incompatible.");
     p.musicFrames = Math.round(track.seconds * 30);
+    if (!p.edl && p.targetFrames > p.musicFrames)
+      throw Error(
+        "La pista solo tiene " +
+          (p.musicFrames / 30).toFixed(1) +
+          " s. Reduce la duración.",
+      );
     const automatic = p.mode === "fixture" || p.mode === "automatic";
     if (!p.grid || p.grid.musicHash !== musicId) {
       p.grid = yield* Effect.promise((s) =>
         analyze(artifact(p, musicId), musicId, tmp, p.targetFrames, s, p.tempo),
       );
     }
-    if (!p.catalog || operation === "index") {
-      stage("Preparando clips", 5);
-      const files = readdirSync(dir, { withFileTypes: true })
-        .filter((x) => x.isFile() && /\.(mp4|m4v|mov|webm|mkv)$/i.test(x.name))
-        .map((x) => x.name)
-        .sort();
-      if (!files.length || files.length > 30)
-        throw Error("Elige una carpeta con 1 a 30 vídeos.");
-      p.excluded = [];
-      let done = 0;
-      const assets = yield* Effect.gen(function* () {
-        const probeService = yield* MediaProbe;
-        return yield* Effect.forEach(
-          files,
-          (name) =>
-            probeService.ingest(name).pipe(
-              Effect.catchTag("IngestError", (e) => {
-                p.excluded.push(name + " · " + e.reason);
-                return Effect.succeed(null);
-              }),
-              Effect.tap(() =>
-                Effect.sync(() =>
-                  stage(
-                    "Preparando clips",
-                    5 + Math.round((35 * ++done) / files.length),
-                  ),
+    const retryIndex =
+      !!p.catalog &&
+      !!Object.keys(p.indexErrors ?? {}).length &&
+      (operation === "retryClip" || operation === "retryIndex");
+    if (!p.catalog || operation === "index" || retryIndex) {
+      let clips: Catalog["clips"][number][] = [];
+      let evidence: Project["evidence"] = {};
+      if (retryIndex) {
+        clips = [...p.catalog!.clips];
+        evidence = p.evidence ?? {};
+      } else {
+        stage("Preparando clips", 5);
+        const files = readdirSync(dir, { withFileTypes: true })
+          .filter(
+            (x) => x.isFile() && /\.(mp4|m4v|mov|webm|mkv)$/i.test(x.name),
+          )
+          .map((x) => x.name)
+          .sort();
+        if (!files.length || files.length > 30)
+          throw Error("Elige una carpeta con 1 a 30 vídeos.");
+        p.excluded = [];
+        let done = 0;
+        p.run.totalClips = files.length;
+        p.run.completedClips = 0;
+        const assets = yield* Effect.gen(function* () {
+          const probeService = yield* MediaProbe;
+          return yield* Effect.forEach(
+            files,
+            (name) =>
+              probeService.ingest(name).pipe(
+                Effect.catchTag("IngestError", (e) => {
+                  p.excluded.push(name + " · " + e.reason);
+                  return Effect.succeed(null);
+                }),
+                Effect.tap(() =>
+                  Effect.sync(() => {
+                    p.run.completedClips = ++done;
+                    stage(
+                      "Preparando clips",
+                      5 + Math.round((30 * done) / files.length),
+                    );
+                  }),
                 ),
               ),
-            ),
-          { concurrency: 2 },
-        );
-      }).pipe(Effect.provide(MediaProbeLive(p, dir, tmp)));
-      let clips: Catalog["clips"][number][] = assets.flatMap((a, i) =>
-        a && assets.findIndex((b) => b?.clipId === a.clipId) === i
-          ? [
-              {
-                clipId: a.clipId,
-                sourceHash: a.sourceHash,
-                frames: a.frames,
-                hasAudio: !!a.wavId,
-                proxyId: a.proxyId,
-                keyframeIds: a.keyframeIds,
-                description: files[i],
-                transcript: null,
-                voice: null,
-                laughter: null,
-                emotionScore: null,
-                visualQuality: null,
-              },
-            ]
-          : [],
-      );
-      if (!clips.length)
-        throw Error("No hay clips utilizables de al menos 1,5 s.");
-      if (automatic) {
-        stage("Indexando clips", 41);
-        clips = yield* Effect.gen(function* () {
-          const ai = yield* AiService;
-          return yield* Effect.forEach(
-            clips,
-            (c) => ai.index(assets.find((a) => a?.clipId === c.clipId)!),
-            { concurrency: 2 },
+            { concurrency: limits.media },
           );
-        }).pipe(Effect.provide(AiServiceLive(p)));
+        }).pipe(Effect.provide(MediaProbeLive(p, dir, tmp)));
+        for (const a of assets)
+          if (a)
+            evidence[a.clipId] = {
+              sampling: visualMethod,
+              sampleFrames: a.sampleFrames ?? [],
+              audioOffsetSamples: a.audioOffsetSamples ?? 0,
+              provider: "local",
+            };
+        clips = assets.flatMap((a, i) =>
+          a && assets.findIndex((b) => b?.clipId === a.clipId) === i
+            ? [
+                {
+                  clipId: a.clipId,
+                  sourceHash: a.sourceHash,
+                  frames: a.frames,
+                  hasAudio: !!a.wavId,
+                  proxyId: a.proxyId,
+                  keyframeIds: a.keyframeIds,
+                  description: automatic ? "Clip " + (i + 1) : files[i],
+                  transcript: null,
+                  voice: null,
+                  laughter: null,
+                  emotionScore: null,
+                  visualQuality: null,
+                },
+              ]
+            : [],
+        );
+        if (!clips.length)
+          throw Error("No hay clips utilizables de al menos 1,5 s.");
+      }
+      let errors: Record<string, string> = {};
+      if (automatic) {
+        const result = yield* indexClips(
+          { ...p, evidence },
+          clips,
+          retryIndex,
+          (done, total) => {
+            p.run.completedClips = done;
+            p.run.totalClips = total;
+            stage(
+              "Indexando clips",
+              36 + Math.round((6 * done) / Math.max(1, total)),
+            );
+          },
+        );
+        clips = result.clips;
+        errors = result.errors;
+        evidence = result.evidence;
       }
       const next = S.decodeUnknownSync(Catalog)({
         version: 1,
@@ -148,17 +188,39 @@ export async function processJob(p: Project, stop = new AbortController()) {
         targetFrames: p.targetFrames,
         clips,
       });
-      if (operation === "index" && p.edl) {
+      if (p.edl) {
         const edl = { ...p.edl, catalogHash: hash(next) };
         validate(edl, next);
         p.edl = edl;
         p.proposal = undefined;
       }
       p.catalog = next;
-      if (operation === "index") return;
+      p.evidence = evidence;
+      p.indexErrors = errors;
+      p.run.completedClips = p.run.totalClips = undefined;
+      const failed = Object.keys(errors).length;
+      if (failed)
+        throw Error(
+          "Análisis pendiente en " +
+            failed +
+            " de " +
+            clips.length +
+            " clips. Reintenta desde Clips.",
+        );
+      if (p.edl && (operation === "index" || retryIndex)) return;
     }
     const cat = S.decodeUnknownSync(Catalog)(p.catalog);
     if (!p.edl || operation === "direct") {
+      if (Object.keys(p.indexErrors ?? {}).length)
+        throw Error("Completa el análisis de los clips antes de dirigir.");
+
+      const available = cat.clips.reduce((n, c) => n + c.frames, 0);
+      if (available < cat.targetFrames)
+        throw Error(
+          "Solo hay " +
+            (available / 30).toFixed(1) +
+            " s de vídeo. Reduce la duración.",
+        );
       stage("Planificando tres actos", 43, true);
       const grid = p.grid;
       const draft = automatic
@@ -174,6 +236,7 @@ export async function processJob(p: Project, stop = new AbortController()) {
       const adjusted = snapToBeat(raw, grid, cat);
       if (operation === "direct") {
         p.proposal = adjusted.edl;
+        p.proposalChanges = adjusted.changes;
         return;
       }
       p.edl = adjusted.edl;
@@ -203,7 +266,8 @@ export async function processJob(p: Project, stop = new AbortController()) {
         sourceId: x.clipId + ".mov",
       })),
     });
-    let corrected = false;
+    let adjustment: QaReport["adjustment"];
+    let attempted = false;
     const id = yield* withEngine(p, tmp, (engineName) =>
       Effect.gen(function* () {
         const engine = yield* RenderEngine;
@@ -225,28 +289,49 @@ export async function processJob(p: Project, stop = new AbortController()) {
             version: 1,
             revision: p.revision,
             engine: engineName,
-            adjusted: corrected,
+            adjusted: !!adjustment,
+            adjustment,
             checks,
             final: null,
           });
-          if (pass || corrected || !automatic || operation === "qa") break;
-          const issue = checks.find(
-            (x) => x.status === "review" && x.reason.startsWith("Desenfoque"),
-          );
+          // A manual change must never silently move a different cut.
+          if (
+            pass ||
+            attempted ||
+            !automatic ||
+            ![
+              "create",
+              "ingest",
+              "retryClip",
+              "retryIndex",
+              "accept",
+              "shorterTarget",
+            ].includes(operation ?? "create")
+          )
+            break;
+          const issue = checks.find((x) => {
+            if (x.status !== "review" || !x.reason.startsWith("Desenfoque"))
+              return false;
+            const cut = plan.edl.acts.flat().find((c) => c.cutId === x.cutId);
+            const clip = cat.clips.find((c) => c.clipId === cut?.clipId);
+            return (
+              cut &&
+              clip &&
+              !cut.locked &&
+              !cut.keepOriginalAudio &&
+              !clip.voice?.length &&
+              !clip.transcript?.length &&
+              (cut.inFrame >= 6 || cut.outFrame + 6 <= clip.frames)
+            );
+          });
           if (!issue) break;
           const candidate = structuredClone(plan.edl);
           const cut = candidate.acts
             .flat()
             .find((x) => x.cutId === issue.cutId);
           const clip = cat.clips.find((c) => c.clipId === cut?.clipId);
-          if (
-            !cut ||
-            !clip ||
-            cut.locked ||
-            cut.keepOriginalAudio ||
-            clip.voice?.length
-          )
-            break;
+          if (!cut || !clip) break;
+          attempted = true;
           const delta =
             cut.outFrame + 6 <= clip.frames ? 6 : cut.inFrame >= 6 ? -6 : 0;
           if (!delta) break;
@@ -278,7 +363,15 @@ export async function processJob(p: Project, stop = new AbortController()) {
               .length
           )
             break;
-          corrected = true;
+          adjustment = {
+            cutId: cut.cutId,
+            beforeIn: cut.inFrame - delta,
+            afterIn: cut.inFrame,
+            warningsBefore: checks
+              .slice(pos, pos + 3)
+              .filter((x) => x.status === "review").length,
+            warningsAfter: shifted.filter((x) => x.status === "review").length,
+          };
           p.edl = candidate;
           plan = {
             ...plan,
