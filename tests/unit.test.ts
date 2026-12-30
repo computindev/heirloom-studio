@@ -33,3 +33,24 @@ test('frontera React y Effect',()=>{
  expect(readFileSync('src/'+file,'utf8')).not.toMatch(/from ['"](effect|node:)/)
  }
 })
+import {detect} from '../src/server/media/rhythm'
+import {snapToBeat} from '../src/server/editorial/direct'
+test('silencio y pulsos medidos a 100 BPM',()=>{
+ const pcm=Buffer.alloc(800*320)
+ expect(detect(pcm,'m').method).toBe('none')
+ for(let i=10;i<800;i+=60)pcm.fill(60,i*320,(i+1)*320)
+ const grid=detect(pcm,'m')
+ expect(grid.method).toBe('estimated')
+ expect(grid.beats.slice(0,4)).toEqual([3,21,39,57])
+})
+test('el pulso anterior gana el empate sin deriva y se respetan bloqueos',()=>{
+ const grid={musicHash:'x',method:'manual' as const,beats:[58,62],onsets:[],confidence:null}
+ const draft=structuredClone(e)
+ const b=draft.acts[1][0]
+ Object.assign(b,{inFrame:10,outFrame:70})
+ for(const cut of draft.acts.flat())Object.assign(cut,{locked:false})
+ const snapped=snapToBeat(draft,grid,cat)
+ expect(snapped.edl.acts[0][0].outFrame).toBe(58)
+ expect(snapped.edl.durationFrames).toBe(180)
+ expect(snapToBeat(e,grid,cat).edl.acts).toEqual(e.acts)
+})

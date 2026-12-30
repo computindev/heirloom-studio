@@ -23,3 +23,9 @@ Los JPEG de public/demo son fotografías de Unsplash usadas bajo [su licencia](h
 - https://images.unsplash.com/photo-1502680390469-be75c86b636f?w=1800&q=85
 - https://images.unsplash.com/photo-1516483638261-f4dbaf036963?w=1800&q=85
 - https://images.unsplash.com/photo-1518837695005-2083093ee35b?w=1800&q=85
+
+| Referencia del análisis automático | Destino y alcance |
+|---|---|
+| artist-reel-engine 243500d · PcmEnergyAccumulator, suggestAudioCut | src/server/media/rhythm.ts y src/server/editorial/direct.ts portan la suma de cuadrados por canal, la subida de energía y el desempate por distancia e instante. Se usan ventanas de 10 ms y una tolerancia de tres frames. Se añadieron tests a 100 BPM y en silencio. |
+| proedit-mcp-server 17cd343 · compileEditorialFramework y computeArcAlignment | Se adaptó el esquema narrativo al prompt familiar, sin usar los objetivos de marketing. |
+| fauna-internal f8d9f62 · openai-provider y pricing | src/server/effect/services/ai.ts adapta el patrón de control de consumo y precios a Gemini, detrás de la capa AiService. |

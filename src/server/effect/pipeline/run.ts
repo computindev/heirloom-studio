@@ -6,14 +6,27 @@ import type {Project} from '../../../schemas/commands'
 import {artifact,folder,sourcePaths,update} from '../../jobs/db'
 import {MediaProbeLive,fingerprint,WorkspaceStorageLive} from '../../media/ingest'
 import {MediaProbe,RenderEngine,WorkspaceStorage} from '../services'
+import {AiService} from '../services'
+import {AiServiceLive} from '../services/ai'
+import {fit,snapToBeat} from '../../editorial/direct'
+import {analyze} from '../../media/rhythm'
+import {assess} from '../../media/visual'
 import {ff,probe} from '../../media/process'
 import {assemble,compile,validate,hash} from '../../editorial/bounds'
 import {FfmpegEngineLive,verify} from '../../render/ffmpeg'
 
 export async function processJob(p:Project,stop=new AbortController()){
  const start=Date.now()
+ let previous=start
+ p.timings={}
+ p.usage??=[]
+ function measure(){
+ const t=Date.now()
+ p.timings![p.run.stage]=(p.timings![p.run.stage]??0)+t-previous
+ previous=t
+ }
  const stage=(name:string,progress:number,checkpoint=false)=>{
- p.run.stage=name;p.run.progress=progress
+ measure();p.run.stage=name;p.run.progress=progress
  if(!update(p,undefined,checkpoint))stop.abort()
  stop.signal.throwIfAborted()
  }
@@ -30,6 +43,10 @@ export async function processJob(p:Project,stop=new AbortController()){
  const track=yield* Effect.promise(s=>probe(artifact(p,musicId),s))
  if(!track.audio||!Number.isFinite(track.seconds))throw Error('Pista incompatible.')
  p.musicFrames=Math.round(track.seconds*30)
+ const automatic=p.mode==='fixture'||p.mode==='automatic'
+ if(!p.grid||p.grid.musicHash!==musicId){
+ p.grid=yield* Effect.promise(s=>analyze(artifact(p,musicId),musicId,tmp,p.targetFrames,s,p.tempo))
+ }
  if(!p.catalog){
  stage('Preparando clips',5)
  const files=readdirSync(dir,{withFileTypes:true}).filter(x=>x.isFile()&&/\.(mp4|m4v|mov|webm|mkv)$/i.test(x.name)).map(x=>x.name).sort()
@@ -40,29 +57,67 @@ export async function processJob(p:Project,stop=new AbortController()){
  const probeService=yield* MediaProbe
  return yield* Effect.forEach(files,name=>probeService.ingest(name).pipe(Effect.catchTag('IngestError',e=>{p.excluded.push(name+' · '+e.reason);return Effect.succeed(null)}),Effect.tap(()=>Effect.sync(()=>stage('Preparando clips',5+Math.round(35*++done/files.length))))),{concurrency:2})
  }).pipe(Effect.provide(MediaProbeLive(p,dir,tmp)))
- const clips=assets.flatMap((a,i)=>a&&assets.findIndex(b=>b?.clipId===a.clipId)===i?[{clipId:a.clipId,sourceHash:a.sourceHash,frames:a.frames,hasAudio:!!a.wavId,proxyId:a.proxyId,keyframeIds:a.keyframeIds,description:files[i],transcript:null,voice:null,laughter:null,emotionScore:null,visualQuality:null}]:[])
+ let clips:Catalog['clips'][number][]=assets.flatMap((a,i)=>a&&assets.findIndex(b=>b?.clipId===a.clipId)===i?[{clipId:a.clipId,sourceHash:a.sourceHash,frames:a.frames,hasAudio:!!a.wavId,proxyId:a.proxyId,keyframeIds:a.keyframeIds,description:files[i],transcript:null,voice:null,laughter:null,emotionScore:null,visualQuality:null}]:[])
  if(!clips.length)throw Error('No hay clips utilizables de al menos 1,5 s.')
+ if(automatic){
+ stage('Indexando clips',41)
+ clips=yield* Effect.gen(function*(){
+ const ai=yield* AiService
+ return yield* Effect.forEach(clips,c=>ai.index(assets.find(a=>a?.clipId===c.clipId)!),{concurrency:2})
+ }).pipe(Effect.provide(AiServiceLive(p)))
+ }
  p.catalog=S.decodeUnknownSync(Catalog)({version:1,projectId:p.id,fps:30,targetFrames:p.targetFrames,clips})
  }
  const cat=S.decodeUnknownSync(Catalog)(p.catalog)
- if(!p.edl)p.edl=compile(assemble(cat),cat,p.revision,false)
+ if(!p.edl){
+ stage('Planificando tres actos',43,true)
+ const grid=p.grid
+ const draft=automatic?yield* Effect.gen(function*(){return yield* (yield* AiService).direct(cat,grid)}).pipe(Effect.provide(AiServiceLive(p))):assemble(cat)
+ const raw=fit(draft,cat,p.revision)
+ const adjusted=snapToBeat(raw,grid,cat)
+ p.edl=adjusted.edl;p.changes=adjusted.changes
+ }
  const edl=validate(S.decodeUnknownSync(Edl)(p.edl),cat)
  if(edl.durationFrames>p.musicFrames)throw Error('La música dura '+(p.musicFrames/30).toFixed(1)+' s. Elige una duración menor.')
  stage('Revisando encuadres',45,true)
- const plan=S.decodeUnknownSync(RenderPlan)({edl,musicId,mixId:hash([musicId,edl.acts]),width:1920,height:1080,sources:cat.clips.map(x=>({clipId:x.clipId,sourceId:x.clipId+'.mov'}))})
+ let plan=S.decodeUnknownSync(RenderPlan)({edl,musicId,mixId:hash([musicId,edl.acts]),width:1920,height:1080,sources:cat.clips.map(x=>({clipId:x.clipId,sourceId:x.clipId+'.mov'}))})
  const id=yield* Effect.gen(function*(){
  const engine=yield* RenderEngine
+ for(let pass=0;pass<=1;pass++){
  const checks=[]
  let t=0
- for(const x of edl.acts.flat()){
+ for(const x of plan.edl.acts.flat()){
  const n=x.outFrame-x.inFrame
  for(const frame of [t,t+Math.floor(n/2),t+n-1]){
  const stillId=yield* engine.still(plan,frame)
- checks.push({cutId:x.cutId,frame,stillId,status:'pass',reason:'Fotograma generado'})
+ const result=yield* Effect.promise(s=>assess(p,stillId,s))
+ checks.push({cutId:x.cutId,frame,stillId,...result})
  }
  t+=n
  }
- p.qa=S.decodeUnknownSync(QaReport)({version:1,revision:p.revision,engine:'ffmpeg',adjusted:false,checks,final:null})
+ p.qa=S.decodeUnknownSync(QaReport)({version:1,revision:p.revision,engine:'ffmpeg',adjusted:pass===1,checks,final:null})
+ if(pass||!automatic)break
+ const issue=checks.find(x=>x.status==='review'&&x.reason.startsWith('Desenfoque'))
+ if(!issue)break
+ const candidate=structuredClone(plan.edl)
+ const cut=candidate.acts.flat().find(x=>x.cutId===issue.cutId)
+ const clip=cat.clips.find(c=>c.clipId===cut?.clipId)
+ if(!cut||!clip||cut.locked||cut.keepOriginalAudio||clip.voice?.length)break
+ const delta=cut.outFrame+6<=clip.frames?6:cut.inFrame>=6?-6:0
+ if(!delta)break
+ Object.assign(cut,{inFrame:cut.inFrame+delta,outFrame:cut.outFrame+delta})
+ try{validate(candidate,cat)}catch{break}
+ const pos=checks.findIndex(c=>c.cutId===issue.cutId)
+ const shifted:typeof checks=[]
+ for(const check of checks.slice(pos,pos+3)){
+ const stillId=yield* engine.still({...plan,edl:candidate},check.frame)
+ shifted.push({...check,stillId,...yield* Effect.promise(s=>assess(p,stillId,s))})
+ }
+ if(shifted.filter(c=>c.status==='review').length>=checks.slice(pos,pos+3).filter(c=>c.status==='review').length)break
+ p.edl=candidate
+ plan={...plan,edl:candidate,mixId:hash([musicId,candidate.acts])}
+ }
+ 
  stage('Exportando MP4',70,true)
  return yield* engine.render(plan)
  }).pipe(Effect.provide(FfmpegEngineLive(p,tmp)))
@@ -75,7 +130,7 @@ export async function processJob(p:Project,stop=new AbortController()){
  })
  try{
  await Effect.runPromise(Effect.scoped(work),{signal:stop.signal})
- p.run.elapsed=Date.now()-start;p.run.stage='Listo';p.run.progress=100;update(p,'succeeded')
+ measure();p.run.elapsed=Date.now()-start;p.run.stage='Listo';p.run.progress=100;update(p,'succeeded')
  }catch(e){
  if(process.env.DEBUG_MEDIA)console.error(e)
  if(stop.signal.aborted)return

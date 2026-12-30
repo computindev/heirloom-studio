@@ -34,3 +34,11 @@ pnpm build
 ```
 
 Consulta [el encargo](docs/spec.md) y [la procedencia de código y medios](docs/reuse.md). El formato de salida es 1920 × 1080 a 30 fps. Los clips HDR se excluyen con diagnóstico. La verificación de LUFS se realiza después de la codificación. Las señales de prueba no representan una valoración de calidad artística.
+
+## Automatización
+
+Los modos se eligen al crear un proyecto. La demostración de IA es local y usa respuestas sintéticas identificadas en pantalla. El modo automático exige marcar la autorización y configurar `GOOGLE_GENERATIVE_AI_API_KEY` en el worker. Usa los modelos configurados en .env para describir tres imágenes por clip, extraer segmentos del WAV y seleccionar cortes. La pista musical se analiza en local. Usa solo material con permiso para enviarlo a Gemini. Con clips largos se puede superar el límite del proveedor, en cuyo caso habrá que reducir su duración o usar el modo manual. Los fallos de validación se indican en el resumen.
+
+La estimación opcional de costes usa un objeto JSON `PRICES_PER_MILLION` con claves iguales a los identificadores de modelo y valores con campos numéricos `input` y `output` en USD por millón de tokens. Sin precio se muestra «coste desconocido». Los precios, el cupo y la disponibilidad de modelos dependen de tu cuenta.
+
+El análisis de pulsos es una heurística para pistas de tempo estable. Si no hay confianza mantiene los límites. También puedes indicar BPM y el segundo del primer pulso. El control de nitidez usa el filtro blurdetect de FFmpeg y señala las muestras dudosas en naranja. No identifica personas ni verifica automáticamente que sus caras queden dentro del encuadre. La corrección automática solo se aplica a cortes sin bloquear cuando mejora el número de muestras dudosas sin cambiar la duración.

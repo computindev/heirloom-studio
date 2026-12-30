@@ -47,7 +47,7 @@ export function atomic(path:string,obj:unknown){
 function views(p:Project){
  const dir=folder(p)
  mkdirSync(join(dir,'output'),{recursive:true})
- for(const [name,obj] of Object.entries({'manifest':p,catalog:p.catalog,edl:p.edl,'qa-report':p.qa,beats:{method:'none',beats:[],onsets:[],musicHash:p.musicId,confidence:null}}))if(obj)atomic(join(dir,name+'.json'),obj)
+ for(const [name,obj] of Object.entries({'manifest':p,catalog:p.catalog,edl:p.edl,'qa-report':p.qa,beats:p.grid??{method:'none',beats:[],onsets:[],musicHash:p.musicId,confidence:null}}))if(obj)atomic(join(dir,name+'.json'),obj)
  if(p.output){
  const dest=join(dir,'output/final.mp4'),tmp=dest+'.'+randomUUID()
  if(existsSync(dest)&&statSync(dest).ino===statSync(artifact(p,p.output.id)).ino)return;linkSync(artifact(p,p.output.id),tmp);renameSync(tmp,dest)
@@ -89,7 +89,8 @@ export function command(raw:unknown){
  }
  let p:Project
  if(a.action==='create'){
- p={id:randomUUID(),name:a.name.trim(),musicId:a.musicId,folderId:a.folderId,revision:1,updated:Date.now(),targetFrames:a.targetFrames,run:queued(),excluded:[]}
+ if(a.mode==='automatic'&&!a.consent)throw Error('Se requiere autorización para los proveedores externos.')
+ p={mode:a.mode??'manual',consent:a.consent??false,tempo:a.tempo,id:randomUUID(),name:a.name.trim(),musicId:a.musicId,folderId:a.folderId,revision:1,updated:Date.now(),targetFrames:a.targetFrames,run:queued(),excluded:[]}
  if(!p.name)throw Error('Escribe un nombre.')
  sourcePaths(p)
  }else{
@@ -101,9 +102,9 @@ export function command(raw:unknown){
  if(!p.catalog||!p.edl)throw Error('Falta el catálogo.')
  p.edl=a.action==='edit'?edit(p.edl,p.catalog,a):compile(a.draft,p.catalog,p.revision+1)
  if(p.edl.durationFrames>(p.musicFrames??0))throw Error('La selección supera la duración de la pista.')
- p.revision++;p.qa=undefined
+ p.revision++;p.qa=undefined;p.changes=undefined
  }else if(pending(p))throw Error('Ya hay un trabajo en curso.')
- if(a.action==='ingest') {p.revision++;p.catalog=undefined;p.edl=undefined;p.qa=undefined}
+ if(a.action==='ingest') {p.revision++;p.grid=undefined;p.catalog=undefined;p.edl=undefined;p.qa=undefined}
  if(pending(p)){transition(p.run,'cancelled');saveRun(p.run)}
  p.run=queued()
  }
