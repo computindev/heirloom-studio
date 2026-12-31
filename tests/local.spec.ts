@@ -445,3 +445,65 @@ test("ajuste a un fotograma, bucle, mezcla y recuperación en la misma pestaña"
   await expect(page.getByText(/180 frames/)).toBeVisible({ timeout: 70000 });
   await expect(page.getByText("Ver en TV", { exact: true })).toBeVisible();
 });
+
+test("Conexiones · prueba de Gemini y montaje de una foto y un vídeo de Picker con transporte sintético", async ({
+  page,
+  context,
+}) => {
+  test.setTimeout(180000);
+  await page.goto("/");
+  await page.getByRole("button", { name: "Conexiones" }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByText("En el entorno")).toHaveCount(2);
+  await expect(dialog).not.toContainText(
+    /test-google-local|test-only|test-local/,
+  );
+  await dialog.getByRole("button", { name: "Probar Gemini" }).click();
+  await expect(dialog.getByRole("status")).toContainText("tres pruebas", {
+    timeout: 20000,
+  });
+  await expect(dialog.getByText("Probado", { exact: true })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await page.getByText("Nuevo proyecto").click();
+  await page
+    .getByRole("button", { name: "Importar desde Google Fotos" })
+    .click();
+  const link = page.getByRole("link", { name: "Abrir Google Fotos" });
+  await expect(link).toBeVisible();
+  const auth = new URL((await link.getAttribute("href"))!);
+  const cb = new URL(auth.searchParams.get("redirect_uri")!);
+  cb.searchParams.set("state", auth.searchParams.get("state")!);
+  cb.searchParams.set("code", "test-picker");
+  await context.route("https://photos.google.com/**", (route) =>
+    route.fulfill({ body: "Selección simulada", contentType: "text/plain" }),
+  );
+  const picker = await context.newPage();
+  await picker.goto(cb.href);
+  await expect(picker).toHaveURL(
+    "https://photos.google.com/picker/fixture/autoclose",
+  );
+  await picker.close();
+  await expect(dialog.getByText("Google Fotos · 2 archivos")).toBeVisible();
+  await expect(page.getByLabel("Duración en segundos")).toHaveValue("4.5");
+  await expect(page.getByLabel(/Incluir fotos/)).toBeChecked();
+  await page.getByLabel("Nombre del proyecto").fill("Colores de prueba");
+  await page
+    .getByRole("combobox", { name: "Modo", exact: true })
+    .selectOption("automatic");
+  const share = page.getByLabel(/Autorizo enviar muestras/);
+  const limited = page.getByLabel(/Confirmo que mi proyecto de Gemini/);
+  await expect(share).not.toBeChecked();
+  await share.check();
+  await expect(limited).not.toBeChecked();
+  await page.getByRole("button", { name: "Crear montaje" }).click();
+  await expect(dialog).toBeVisible();
+  await limited.check();
+  await page.getByRole("button", { name: "Crear montaje" }).click();
+  await expect(
+    page.getByRole("heading", { name: "Listo", exact: true }),
+  ).toBeVisible({ timeout: 90000 });
+  await page.getByText("Vista previa", { exact: true }).click();
+  await expect(page.getByText(/135 frames/)).toBeVisible();
+  await page.getByText("Detalles del procesamiento").click();
+  await expect(page.getByText(/IA · 40 tokens/)).toBeVisible();
+});

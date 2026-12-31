@@ -9,6 +9,7 @@ export default defineConfig({
     fs: {
       deny: [
         "**/.env*",
+        "**/client_secret*.json",
         process.cwd() + "/workspace/**",
         "**/imports/**",
         "**/.git/**",

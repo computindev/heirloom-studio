@@ -1,4 +1,4 @@
-import "dotenv/config";
+import { geminiSetting } from "../src/server/google/credentials";
 import { test, expect, vi } from "vitest";
 import { fixture, tenClips } from "./fixtures";
 import { dirname } from "node:path";
@@ -8,8 +8,8 @@ import { rmSync } from "node:fs";
 test.skipIf(process.env.HS_ALLOW_LIVE_GEMINI !== "true")(
   "Gemini en vivo con diez vídeos sintéticos",
   async () => {
-    if (!process.env.GOOGLE_GENERATIVE_AI_API_KEY?.trim())
-      throw Error("Falta GOOGLE_GENERATIVE_AI_API_KEY");
+    if (!geminiSetting().value)
+      throw Error("Configura Gemini en Conexiones o en el entorno.");
     const env = fixture();
     vi.stubEnv("IMPORT_ROOT", env.IMPORT_ROOT);
     vi.stubEnv("WORKSPACE_ROOT", env.WORKSPACE_ROOT);

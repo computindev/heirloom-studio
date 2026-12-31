@@ -1,9 +1,10 @@
+import { albumLength } from "../../album";
 import { createWriteStream } from "node:fs";
-import { mkdtemp, rename, rm } from "node:fs/promises";
+import { mkdtemp, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { pipeline } from "node:stream/promises";
 import { hash } from "../editorial/bounds";
-import { imports } from "../jobs/db";
+import { imports, pickerMarker } from "../jobs/db";
 
 const api = "https://photospicker.googleapis.com/v1/";
 export class PickerError extends Error {}
@@ -39,9 +40,13 @@ async function authorized(
   });
   if (!response.ok)
     throw new PickerError(
-      response.status === 401 || response.status === 403
-        ? "Google no autorizó el acceso. Revisa el permiso y vuelve a conectar."
-        : "Google Fotos no pudo completar el pedido. Vuelve a intentarlo.",
+      response.status === 403
+        ? "Google denegó el acceso. Habilita Google Photos Picker API en el proyecto del cliente OAuth y revisa el permiso."
+        : response.status === 401
+          ? "La autorización de Fotos venció. Vuelve a conectar."
+          : response.status === 429
+            ? "Google Fotos alcanzó el límite de solicitudes. Espera antes de reintentar."
+            : "Google Fotos no pudo completar el pedido. Vuelve a intentarlo.",
     );
   return response;
 }
@@ -183,9 +188,21 @@ export async function importSelection(
         signal,
       );
     }
+    await writeFile(join(tmp, pickerMarker), "", { flag: "wx", mode: 0o600 });
     signal.throwIfAborted();
     await rename(tmp, join(imports, label));
-    return { folderId: hash(label), photos, count: items.length };
+    const stills = items.filter((i) => i.type === "PHOTO").length;
+    const videos = items.length - stills;
+    return {
+      folderId: hash(label),
+      photos,
+      count: items.length,
+      album: {
+        photos: stills,
+        videos,
+        seconds: albumLength(stills, Array(videos).fill(null)),
+      },
+    };
   } finally {
     await rm(tmp, { force: true, recursive: true });
   }

@@ -25,3 +25,11 @@ export const screenFilm = createServerFn({ method: "POST" })
     const { present } = await import("./tv.server");
     return present(getRequest(), data);
   });
+
+export const googleAction = createServerFn({ method: "POST" })
+  .validator((action: import("../../schemas/google").GoogleAction) => action)
+  .handler(async ({ data }) => {
+    const { getRequest } = await import("@tanstack/react-start/server");
+    const { manageGoogle } = await import("./google.server");
+    return manageGoogle(getRequest(), data);
+  });

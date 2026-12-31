@@ -37,7 +37,7 @@ Consulta [el encargo](docs/spec.md) y [la procedencia de código y medios](docs/
 
 ## Automatización
 
-Los modos se eligen al crear un proyecto. La demostración de IA es local y usa respuestas sintéticas identificadas en pantalla. El modo automático exige marcar la autorización y configurar `GOOGLE_GENERATIVE_AI_API_KEY` en el worker. Usa los modelos configurados en .env para describir de tres a cinco imágenes por clip, extraer segmentos del WAV y seleccionar cortes. La pista musical se analiza en local. Usa solo material con permiso para enviarlo a Gemini. Con clips largos se puede superar el límite del proveedor, en cuyo caso habrá que reducir su duración o usar el modo manual. Los fallos de validación se indican en el resumen.
+Los modos se eligen al crear un proyecto. La demostración de IA es local y usa respuestas sintéticas identificadas en pantalla. El modo automático exige marcar la autorización y configurar la clave en [Conexiones](docs/google-fotos.md) o en el entorno del servidor y el worker. Usa los modelos de Gemini para describir de tres a cinco imágenes por clip, extraer segmentos del WAV y seleccionar cortes. La pista musical se analiza en local. Usa solo material con permiso para enviarlo a Gemini. Con clips largos se puede superar el límite del proveedor, en cuyo caso habrá que reducir su duración o usar el modo manual. Los fallos de validación se indican en el resumen.
 
 La estimación opcional de costes usa un objeto JSON `PRICES_PER_MILLION` con claves iguales a los identificadores de modelo y valores con campos numéricos `input` y `output` en USD por millón de tokens. Sin precio se muestra «coste desconocido». Los precios, el cupo y la disponibilidad de modelos dependen de tu cuenta.
 
@@ -80,7 +80,7 @@ Consulta la [validación local](docs/verification.md) para ver la cobertura y la
 
 Los límites `AI_CONCURRENCY` y `MEDIA_CONCURRENCY` aceptan 1–4 y usan 2 por defecto. `AI_TIMEOUT_MS` limita cada intento, con 120000 ms por defecto. El worker procesa una exportación a la vez. Las pruebas de navegador necesitan FFmpeg con libx265 para crear la muestra de HEVC.
 
-`pnpm test:e2e` genera las fuentes de prueba y descarga la segunda revisión en `test-results/`. Para la comprobación **facturable y opcional** de Gemini configura la clave y los modelos en `.env` y ejecuta `HS_ALLOW_LIVE_GEMINI=true pnpm test:gemini`. Esta prueba envía solo datos derivados de clips sintéticos creados en una carpeta temporal y comprueba la edición sin llamadas nuevas. No accede a la biblioteca personal. La suite ordinaria funciona sin red y sin claves.
+`pnpm test:e2e` genera las fuentes de prueba y descarga la segunda revisión en `test-results/`. Para la comprobación **facturable y opcional** de Gemini configura la clave en el Llavero o en el entorno y ejecuta `HS_ALLOW_LIVE_GEMINI=true pnpm test:gemini`. Esta prueba envía solo datos derivados de clips sintéticos creados en una carpeta temporal y comprueba la edición sin llamadas nuevas. No accede a la biblioteca personal. La suite ordinaria funciona sin red y sin claves.
 
 ## Fases 4 a 6 · Editar material del teléfono
 
@@ -136,9 +136,9 @@ La primera apertura descomprime el estudio por versión en `~/Library/Applicatio
 
 Consulta la [propuesta de Heirloom TV](docs/roadmap-tv.md) y las pruebas de aceptación para la aplicación de televisión. En Vista previa elige **Ver en TV** para usar AirPlay desde la app de Mac o pantalla completa con HDMI.
 
-## Google Fotos
+## Google Fotos y Gemini
 
-En **Nuevo proyecto** puedes [importar una selección con Google Photos Picker](docs/google-fotos.md). Requiere OAuth local. Para probar el HDR original usa los archivos de cámara.
+En **Mis proyectos → Conexiones** puedes guardar en el Llavero del Mac el JSON del cliente OAuth y la clave de Google AI Studio. [Sigue la guía de configuración y prueba](docs/google-fotos.md). **Probar Gemini** comprueba imagen, audio y montaje con datos ficticios y puede consumir cuota. En **Nuevo proyecto** puedes importar desde Google Fotos y editar en local. El análisis externo requiere una autorización independiente. Para probar el HDR original usa los archivos de cámara.
 
 ## Crear una película con tus fotos y vídeos
 

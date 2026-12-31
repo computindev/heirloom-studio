@@ -21,11 +21,14 @@ export default defineConfig({
   },
   webServer: {
     command:
-      'pnpm exec concurrently -k "pnpm exec vite --bypass-lock --host 127.0.0.1 --port 3157 --strictPort" "pnpm worker"',
+      'pnpm exec concurrently -k "node --import ./tests/google-transport.mjs node_modules/vite/bin/vite.js --bypass-lock --host 127.0.0.1 --port 3157 --strictPort" "node --import ./tests/google-transport.mjs --import tsx src/server/jobs/worker.ts"',
     url: "http://127.0.0.1:3157",
     env: {
       ...env,
       GOOGLE_PHOTOS_CLIENT_ID: "test-local",
+      GOOGLE_PHOTOS_CLIENT_TYPE: "web",
+      GOOGLE_GENERATIVE_AI_API_KEY: "test-google-local",
+      GEMINI_API_KEY: "",
       GOOGLE_PHOTOS_CLIENT_SECRET: "test-only",
     },
     timeout: 90000,

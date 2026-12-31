@@ -1,3 +1,5 @@
+import { GoogleConnections } from "./google-connections";
+import { configured, type GoogleAction } from "./schemas/google";
 import { moods, type measureAlbum } from "./album";
 import { scoreFor } from "./scores";
 import { Screening } from "./screening";
@@ -14,6 +16,7 @@ import {
   type ColumnDef,
 } from "@tanstack/react-table";
 import {
+  Cable,
   ArrowLeft,
   Plus,
   LayoutGrid,
@@ -90,7 +93,9 @@ function useCommand() {
 function Modal({
   children,
   close,
+  blocked,
 }: {
+  blocked?: boolean;
   children: ReactNode;
   close: () => void;
 }) {
@@ -101,13 +106,21 @@ function Modal({
   return (
     <dialog
       ref={ref}
-      onCancel={close}
+      onCancel={(e) => {
+        e.preventDefault();
+        if (!blocked) close();
+      }}
       onClick={(e) => {
-        if (e.target === ref.current) close();
+        if (!blocked && e.target === ref.current) close();
       }}
     >
       <div className="modal stack">
-        <button className="icon close" aria-label="Cerrar" onClick={close}>
+        <button
+          className="icon close"
+          aria-label="Cerrar"
+          disabled={blocked}
+          onClick={close}
+        >
           <X />
         </button>
         {children}
@@ -115,7 +128,16 @@ function Modal({
     </dialog>
   );
 }
-function Create({ data, close }: { data: Library; close: () => void }) {
+function Create({
+  data,
+  close,
+  settings,
+}: {
+  data: Library;
+  close: () => void;
+  settings: () => void;
+}) {
+  const gemini = configured(data.google.gemini);
   const { submit, busy, error } = useCommand();
   const [mode, setMode] = useState<NonNullable<Project["mode"]>>("manual");
   const [style, setStyle] = useState<NonNullable<Project["style"]>>("classic");
@@ -123,7 +145,7 @@ function Create({ data, close }: { data: Library; close: () => void }) {
   const [interpret, listen] = useState(false);
   const [adapt, autoScore] = useState(true);
   const available =
-    mode === "automatic" ? data.gemini : mode === "manual" && data.whisper;
+    mode === "automatic" ? gemini : mode === "manual" && data.whisper;
   const interpretDialogue = !!(available && protectVoices && interpret);
   const [transition, setTransition] = useState("cut");
   const [album, setAlbum] =
@@ -134,6 +156,11 @@ function Create({ data, close }: { data: Library; close: () => void }) {
   const [format, setFormat] = useState<Format>("wide");
   const [photos, setPhotos] = useState(false);
   const [consent, allow] = useState(false);
+  const [limitedUse, confirmLimits] = useState(false);
+  function resetConsent() {
+    allow(false);
+    confirmLimits(false);
+  }
   const [bpm, setBpm] = useState(""),
     [first, setFirst] = useState("0");
   const form = useForm({
@@ -165,6 +192,7 @@ function Create({ data, close }: { data: Library; close: () => void }) {
         interpretDialogue,
         adaptScore: interpretDialogue && adapt && !!scoreFor(v.musicId),
         consent: mode === "automatic" && consent,
+        limitedUse: mode === "automatic" && limitedUse,
         tempo:
           !scoreFor(v.musicId) && bpm
             ? { bpm: Number(bpm), first: Number(first) }
@@ -192,6 +220,8 @@ function Create({ data, close }: { data: Library; close: () => void }) {
         }}
       >
         <ImportPanel
+          ready={configured(data.google.photos)}
+          settings={settings}
           onBusy={setImporting}
           onImported={(folder, music, withPhotos, measured) => {
             if (folder) {
@@ -204,7 +234,7 @@ function Create({ data, close }: { data: Library; close: () => void }) {
                 form.setFieldValue("musicId", "walzer-tender");
             }
             if (music) form.setFieldValue("musicId", music);
-            allow(false);
+            resetConsent();
           }}
         />
         {album && (
@@ -289,7 +319,7 @@ function Create({ data, close }: { data: Library; close: () => void }) {
                   onChange={(e) => {
                     f.handleChange(e.target.value);
                     if (k === "folderId") setAlbum(undefined);
-                    allow(false);
+                    resetConsent();
                   }}
                 >
                   {(k === "folderId" ? data.folders : data.music).map((x) => (
@@ -335,7 +365,7 @@ function Create({ data, close }: { data: Library; close: () => void }) {
             onChange={(e) => {
               setPhotos(e.target.checked);
               setAlbum(undefined);
-              allow(false);
+              resetConsent();
             }}
           />
           Incluir fotos JPG, PNG y WebP · 4 s por foto
@@ -401,7 +431,7 @@ function Create({ data, close }: { data: Library; close: () => void }) {
             onChange={(e) => {
               setMode(e.target.value as typeof mode);
               listen(false);
-              allow(false);
+              resetConsent();
             }}
           >
             <option value="manual">Manual · sin conexión</option>
@@ -507,13 +537,12 @@ function Create({ data, close }: { data: Library; close: () => void }) {
             conserva y el procesamiento es local.
           </small>
         )}
-        {mode === "automatic" && !data.gemini && (
-          <p role="alert">
-            Falta la clave de Gemini. Configúrala en .env y reinicia el estudio
-            o elige la demostración local.
-          </p>
+        {mode === "automatic" && !gemini && (
+          <button type="button" onClick={settings} disabled={importing}>
+            Configurar Gemini
+          </button>
         )}
-        {mode === "automatic" && data.gemini && (
+        {mode === "automatic" && gemini && (
           <label className="consent">
             <input
               required
@@ -521,10 +550,41 @@ function Create({ data, close }: { data: Library; close: () => void }) {
               checked={consent}
               onChange={(e) => allow(e.target.checked)}
             />
-            Autorizo enviar muestras, audio de clips, transcripciones y catálogo
-            a Google Gemini para analizar y seleccionar cortes. Puede generar
-            costes. La música permanece local.
+            <span>
+              Autorizo enviar muestras, audio de clips, transcripciones y
+              catálogo a Google Gemini para analizar y seleccionar cortes. Puede
+              generar costes. La música permanece local.
+              <small>
+                El nivel gratuito puede usar tus datos para mejorar modelos.
+                Para contenido privado, revisa las condiciones de tu cuenta o
+                elige Manual.
+              </small>
+            </span>
           </label>
+        )}
+        {mode === "automatic" && gemini && (
+          <form.Subscribe selector={(s) => s.values.folderId}>
+            {(id) =>
+              data.folders.find((x) => x.id === id)?.fromGoogle ? (
+                <label className="consent">
+                  <input
+                    required
+                    type="checkbox"
+                    checked={limitedUse}
+                    onChange={(e) => confirmLimits(e.target.checked)}
+                  />
+                  <span>
+                    Confirmo que mi proyecto de Gemini excluye el entrenamiento
+                    con el material de Google Fotos.
+                    <small>
+                      Si tienes dudas, elige Manual para conservar los archivos
+                      en tu equipo.
+                    </small>
+                  </span>
+                </label>
+              ) : null
+            }
+          </form.Subscribe>
         )}
         <form.Subscribe selector={(s) => s.values.musicId}>
           {(id) =>
@@ -562,7 +622,7 @@ function Create({ data, close }: { data: Library; close: () => void }) {
         </form.Subscribe>
         {error && <p role="alert">{error}</p>}
         <button
-          disabled={importing || busy || (mode === "automatic" && !data.gemini)}
+          disabled={importing || busy || (mode === "automatic" && !gemini)}
           className="primary"
         >
           Crear montaje <ChevronRight />
@@ -583,6 +643,9 @@ function Thumb({ p }: { p: Project }) {
 }
 export function Home() {
   const { data, isError } = useLibrary();
+  const [connections, setConnections] = useState(false);
+  const [pendingGoogle, signing] = useState<GoogleAction>();
+  const settings = () => setConnections(true);
   const [create, setCreate] = useState(false),
     [list, setList] = useState(false),
     [term, setTerm] = useState("");
@@ -600,9 +663,15 @@ export function Home() {
     <>
       <div className="row heading">
         <h1>Mis proyectos</h1>
-        <button className="primary" onClick={() => setCreate(true)}>
-          <Plus size={19} /> Nuevo proyecto
-        </button>
+        <div className="actions homeActions">
+          <button aria-label="Conexiones" title="Conexiones" onClick={settings}>
+            <Cable />
+            <span>Conexiones</span>
+          </button>
+          <button className="primary" onClick={() => setCreate(true)}>
+            <Plus size={19} /> Nuevo proyecto
+          </button>
+        </div>
       </div>
       {p ? (
         <section className="hero">
@@ -709,7 +778,22 @@ export function Home() {
           {!visible.length && <p>No hay coincidencias.</p>}
         </>
       )}
-      {create && <Create data={data} close={() => setCreate(false)} />}
+      {create && (
+        <Create
+          data={data}
+          close={() => setCreate(false)}
+          settings={settings}
+        />
+      )}
+      {connections && (
+        <Modal close={() => setConnections(false)} blocked={!!pendingGoogle}>
+          <GoogleConnections
+            status={data.google}
+            pending={pendingGoogle}
+            setPending={signing}
+          />
+        </Modal>
+      )}
     </>
   );
 }

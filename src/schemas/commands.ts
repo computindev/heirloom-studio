@@ -26,6 +26,7 @@ export const Command = S.Union([
     commandId: Id,
     mode: S.optional(S.Literals(["manual", "automatic", "fixture"])),
     consent: S.optional(S.Boolean),
+    limitedUse: S.optional(S.Boolean),
     tempo: S.optional(
       S.Struct({
         bpm: S.Finite.check(S.isBetween({ minimum: 40, maximum: 240 })),
@@ -90,7 +91,7 @@ export const Command = S.Union([
   }),
 ]);
 export type Command = typeof Command.Type;
-export type Source = { id: string; label: string };
+export type Source = { id: string; label: string; fromGoogle?: boolean };
 export type Status =
   "queued" | "running" | "failed" | "cancelled" | "succeeded";
 export type Run = {
@@ -150,6 +151,7 @@ export type Project = {
   engine?: "bloodshot" | "ffmpeg";
   mode?: "manual" | "automatic" | "fixture";
   consent?: boolean;
+  limitedUse?: boolean;
   tempo?: { bpm: number; first: number };
   grid?: typeof BeatGrid.Type;
   changes?: {
@@ -205,7 +207,7 @@ export type Library = {
   whisper?: boolean;
   bloodshot: boolean;
   bloodshotIssue: string | null;
-  gemini: boolean;
+  google: import("./google").GoogleStatus;
   projects: Project[];
   folders: Source[];
   music: Source[];

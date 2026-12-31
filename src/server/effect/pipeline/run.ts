@@ -20,7 +20,14 @@ import { join, extname } from "node:path";
 import { Effect, Schema as S } from "effect";
 import { Catalog, Edl, QaReport, RenderPlan } from "../../../schemas/contracts";
 import type { Project } from "../../../schemas/commands";
-import { artifact, folder, sourcePaths, update } from "../../jobs/db";
+import {
+  artifact,
+  folder,
+  fromGoogle,
+  limitedUseNotice,
+  sourcePaths,
+  update,
+} from "../../jobs/db";
 import {
   MediaProbeLive,
   fingerprint,
@@ -138,7 +145,15 @@ export async function processJob(p: Project, stop = new AbortController()) {
       !!p.catalog &&
       !!Object.keys(p.indexErrors ?? {}).length &&
       (operation === "retryClip" || operation === "retryIndex");
-    if (!p.catalog || operation === "index" || retryIndex) {
+    const willIndex = !p.catalog || operation === "index" || retryIndex;
+    if (
+      p.mode === "automatic" &&
+      !p.limitedUse &&
+      fromGoogle(dir) &&
+      (willIndex || !p.edl || operation === "direct")
+    )
+      throw Error(limitedUseNotice);
+    if (willIndex) {
       let clips: Catalog["clips"][number][] = [];
       let evidence: Project["evidence"] = {};
       if (retryIndex) {
