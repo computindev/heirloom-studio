@@ -1,6 +1,7 @@
 import { DialoguePanel } from "./dialogue-panel";
 import { recover, recoveryKey } from "./draft";
 import { scoreFor } from "./scores";
+import { cutawayWindow } from "./cutaway";
 import { clippedSpeech } from "./phrasing";
 import { replaceAt } from "./cutting";
 import { attenuation, bedVolume, musicPauses } from "./mix";
@@ -74,6 +75,18 @@ export function Preview({
   const cuts = draft.acts.flat(),
     cut = cuts[at],
     clip = p.catalog!.clips.find((c) => c.clipId === cut.clipId)!;
+  // Show only a frame from the active shot while the browser opens a new
+  // proxy. A neighbouring moment in the same recording may be private.
+  const still = clip.photo
+    ? clip.keyframeIds[0]
+    : clip.keyframeIds.find((_, i) => {
+        const t = p.evidence?.[clip.clipId]?.sampleFrames?.[i];
+        return t != null && t >= cut.inFrame && t < cut.outFrame;
+      });
+  const photo = cut.cutawayPhotoId
+    ? p.catalog!.clips.find((c) => c.clipId === cut.cutawayPhotoId && c.photo)
+    : undefined;
+  const windowOnScreen = photo && cutawayWindow(cut, photo.frames);
   const start = cuts.slice(0, at).reduce((n, c) => n + lengthOf(c), 0);
   const total = cuts.reduce((n, x) => n + lengthOf(x), 0);
   // For a longer Walzer draft, audition the existing score from its
@@ -209,9 +222,19 @@ export function Preview({
           playsInline
           muted={mute || !cut.keepOriginalAudio}
           preload="auto"
+          poster={still ? media(p, still) : undefined}
           src={media(p, clip.proxyId)}
           aria-label="Prueba de montaje"
         />
+        {photo && windowOnScreen && (
+          <img
+            key={photo.clipId}
+            className="cutawayStill"
+            src={media(p, photo.keyframeIds[1])}
+            alt={"Foto sobre la grabación · " + photo.description}
+            hidden={frame < windowOnScreen.start || frame >= windowOnScreen.end}
+          />
+        )}
         {activeTitle && <strong>{activeTitle}</strong>}
         <span>
           {loop ? "En bucle" : "Prueba local"} · {at + 1}/{cuts.length}
@@ -291,12 +314,12 @@ export function Workbench({
     finish: p.finish ?? initial,
     missing: [],
   };
-  const [stack, history] = useState([original]),
+  const [stack, history] = useState([{ edit: original, selection: 0 }]),
     [cursor, setCursor] = useState(0);
   const [at, jump] = useState(0),
     [text, type] = useState(""),
     [request, ask] = useState("");
-  const active = stack[cursor],
+  const active = stack[cursor].edit,
     cuts = active.acts.flat(),
     finish = active.finish;
   const options = useMemo(() => ideas(p, request), [p, request]);
@@ -391,7 +414,13 @@ export function Workbench({
     return () => window.removeEventListener("beforeunload", warn);
   }, [changed, saved, older, dirty]);
   function commit(next: Revision, target = 0) {
-    const updates = [...stack.slice(0, cursor + 1), next];
+    // Remember the shot that was visible before each operation, including a
+    // manual jump since the last edit. Undo and redo restore that view too.
+    const updates = [
+      ...stack.slice(0, cursor),
+      { edit: active, selection: at },
+      { edit: next, selection: target },
+    ];
     if (updates.length > 80) updates.splice(1, 1);
     history(updates);
     setCursor(updates.length - 1);
@@ -521,7 +550,7 @@ export function Workbench({
             aria-label="Deshacer"
             onClick={() => {
               setCursor(cursor - 1);
-              jump(0);
+              jump(stack[cursor - 1].selection);
             }}
           >
             <Undo2 />
@@ -531,7 +560,7 @@ export function Workbench({
             aria-label="Rehacer"
             onClick={() => {
               setCursor(cursor + 1);
-              jump(0);
+              jump(stack[cursor + 1].selection);
             }}
           >
             <Redo2 />
@@ -745,7 +774,14 @@ export function Workbench({
                 onChange={(e) => finishWith({ duckDb: Number(e.target.value) })}
               >
                 <option value={20}>Priorizar las voces · −20 dB</option>
+                <option value={18}>Íntima · −18 dB</option>
                 <option value={14}>Equilibrada · −14 dB</option>
+                {finish.duckDb !== undefined &&
+                  ![0, 7, 14, 18, 20].includes(finish.duckDb) && (
+                    <option value={finish.duckDb}>
+                      Personalizada · −{finish.duckDb} dB
+                    </option>
+                  )}
                 <option value={7}>Ambiente y música · −7 dB</option>
                 <option value={0}>Música constante · 0 dB</option>
               </select>
@@ -768,9 +804,21 @@ export function Workbench({
                 <option value={18}>Lejano · −18 dB</option>
               </select>
             </label>
+            <label className="ambienceCheck">
+              <input
+                type="checkbox"
+                checked={!!finish.softenAmbience}
+                onChange={(e) =>
+                  finishWith({ softenAmbience: e.currentTarget.checked })
+                }
+              />
+              Suavizar el ambiente al exportar
+            </label>
             <small>
-              La mezcla se aplica donde coinciden música y sonido original
-              audible. La pista vuelve suavemente después de cada pausa.
+              En las tomas analizadas sin voces ni risas detectadas, esta opción
+              suaviza las entradas y salidas y reduce los sonidos fuertes. La
+              mezcla se aplica donde coinciden música y sonido original audible.
+              La pista vuelve suavemente después de cada pausa.
             </small>
           </div>
         )}

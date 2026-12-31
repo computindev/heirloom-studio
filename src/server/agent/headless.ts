@@ -192,8 +192,11 @@ function summary(p: Project, permissions: Permissions) {
     operation: run.operation ?? "create",
     stage: text(run.stage.split(" · ")[0]),
     progress: run.progress,
+    frameProgress: run.frameProgress,
     completedClips: run.completedClips,
     totalClips: run.totalClips,
+    stories: p.stories?.map((s) => ({ id: s.id, kind: s.kind })),
+    chosenStory: p.chosenStory,
     proposalId: p.proposalId,
     proposalSource: p.proposalSource,
     proposalFromRevision: p.proposalFromRevision,
@@ -237,6 +240,7 @@ function mix(f: Project["finish"], { labels }: Permissions) {
     dissolve: f?.dissolve ?? false,
     crossfade: f?.crossfade ?? false,
     sourceReduction: f?.sourceReduction ?? 0,
+    ...(f?.softenAmbience ? { softenAmbience: true } : {}),
     duckDb: f?.duckDb ?? 14,
     ...(labels
       ? { title: text(f?.title ?? ""), credit: text(f?.credit ?? "") }
@@ -260,6 +264,12 @@ function project(p: Project, permissions: Permissions) {
         outFrame: c.outFrame,
         keepOriginalAudio: c.keepOriginalAudio,
         muteMusic: !!c.muteMusic,
+        ...(c.cutawayPhotoId
+          ? {
+              cutawayPhotoId: c.cutawayPhotoId,
+              cutawayPhotoAlias: aliases.get(c.cutawayPhotoId),
+            }
+          : {}),
         locked: c.locked,
       })),
     );
@@ -278,6 +288,11 @@ function project(p: Project, permissions: Permissions) {
     ),
     finish: mix(p.finish, permissions),
     acts: p.edl && cuts(p.edl),
+    stories: p.stories?.map((s) => ({
+      id: s.id,
+      kind: s.kind,
+      acts: cuts(s.edl),
+    })),
     proposal: p.proposal && {
       revision: p.proposal.revision,
       durationFrames: p.proposal.durationFrames,

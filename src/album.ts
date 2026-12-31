@@ -1,3 +1,9 @@
+// The optional soundtrack never counts as a photograph or video.
+export const mixedAlbumLimit = 230;
+export const videoAlbumLimit = 30;
+export const albumLimit = (includesPhotos: boolean) =>
+  includesPhotos ? mixedAlbumLimit : videoAlbumLimit;
+
 // A suggestion only. The worker verifies the actual frame count after import.
 export function albumLength(photos: number, videos: (number | null)[]) {
   const seconds = videos.reduce<number>((total, duration) => {

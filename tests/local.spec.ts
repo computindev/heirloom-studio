@@ -6,6 +6,8 @@ test("crear, revisar, acortar, cerrar y recuperar la revisión exportada", async
   await page.goto("/");
   await page.getByText("Nuevo proyecto").click();
   await page.getByLabel("Nombre del proyecto").fill("Recuerdos");
+  await page.getByLabel("Carpeta de vídeos").selectOption({ label: "Prueba" });
+  await page.getByLabel("Pista musical").selectOption({ label: "Test.wav" });
   await page.getByLabel("Duración en segundos").fill("6");
   await page.getByText("Crear montaje").click();
   await expect(page.getByText("Editar montaje")).toBeVisible();
@@ -844,6 +846,11 @@ test("el director prepara en local y con Gemini, y el estudio recibe la propuest
     ratio: 0.9,
   });
   expect(await d.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+  await expect(
+    d.getByRole("button", { name: "Pasar a revisión" }),
+  ).toBeInViewport({ ratio: 0.99 });
+  await d.getByText(/Cerrar comparación/).click();
+  await expect(message).toBeInViewport();
   await page.setViewportSize({ width: 1250, height: 820 });
   expect(state()).toEqual(before);
   await d.getByRole("button", { name: "Pasar a revisión" }).click();

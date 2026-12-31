@@ -417,7 +417,11 @@ test("la crónica recorre todo el álbum aunque el montaje sea corto", () => {
 
 import { albumLength } from "../src/album";
 import { review, roll, slip, handles } from "../src/cutting";
-import { edgeFades } from "../src/server/render/ffmpeg";
+import {
+  edgeFades,
+  ambientEdge,
+  ambienceReduction,
+} from "../src/server/render/ffmpeg";
 import { attenuation } from "../src/mix";
 test("una selección mixta propone tiempo conservador y admite códecs sin metadatos", () => {
   expect(albumLength(3, [])).toBe(9);
@@ -537,7 +541,17 @@ test("la envolvente ignora silencio y picos aislados sin atribuir voz al ambient
   expect(acts[1][0].keepOriginalAudio).toBe(false);
 });
 
-import { mixPasses } from "../src/server/render/ffmpeg";
+import { mixPasses, mixTrim } from "../src/server/render/ffmpeg";
+test("el ajuste de ganancia usa el margen real de AAC y conserva la dinámica", () => {
+  // A dynamic 180 s mix with a sharp field recording and soft score. Changing
+  // the target a second time drove its true peak back up to -0.17 dBTP.
+  expect(mixTrim(-14.7, 0.15)).toBeUndefined();
+  expect(mixTrim(-15.09, -3.37)).toBe(1.09);
+  expect(mixTrim(-13.2, -0.84)).toBe(-0.81);
+  expect(mixTrim(-19, -11)).toBeUndefined();
+  expect(mixTrim(-15.2, -1.05)).toBeUndefined();
+  expect(mixTrim(-Infinity, -4)).toBeUndefined();
+});
 test("el control de AAC mide picos tras comprimir sin relajar el umbral", () => {
   expect(mixPasses(-14.47, -0.88)).toBe(false);
   expect(mixPasses(-15, -1)).toBe(true);
@@ -1313,4 +1327,37 @@ test("la petición de un gesto y un cambio de música se cumplen en la misma tom
   });
   expect(changed.acts[0][0].inFrame).toBeLessThanOrEqual(54);
   expect(changed.acts[0][0].outFrame).toBeGreaterThanOrEqual(55);
+});
+
+test("el fundido del ambiente deja intactas la conversación y una risa en el borde", () => {
+  const scene = e.acts[1][0];
+  const field = { ...cat.clips[1], voice: [], laughter: [], transcript: [] };
+  expect(ambientEdge(scene, field)).toBe(true);
+  expect(ambienceReduction(-46)).toBe(0);
+  expect(ambienceReduction(-26)).toBe(4);
+  expect(ambienceReduction(-18)).toBe(10);
+  expect(ambienceReduction(Number.NaN)).toBe(0);
+  expect(ambientEdge(scene, cat.clips[1])).toBe(false);
+  expect(ambientEdge({ ...scene, muteMusic: true }, field)).toBe(false);
+  expect(
+    ambientEdge(scene, { ...field, voice: [{ inFrame: 2, outFrame: 32 }] }),
+  ).toBe(false);
+  expect(
+    ambientEdge(scene, { ...field, laughter: [{ inFrame: 57, outFrame: 60 }] }),
+  ).toBe(false);
+  expect(
+    ambientEdge(scene, { ...field, laughter: [{ inFrame: 60, outFrame: 70 }] }),
+  ).toBe(true);
+  expect(edgeFades([scene], 0, true)).toContain("ns=9600");
+  expect(edgeFades([scene], 0, false)).toContain("ns=576");
+});
+
+test("la exportación muestra solo fotogramas completos, incluso con datos parciales", async () => {
+  const { frameProgress } = await import("../src/server/media/process");
+  const steps: number[] = [];
+  const read = frameProgress(300, (n) => steps.push(n));
+  read("fra");
+  read("me=   12\nfps=30\nstream_0_0_q=22.0\nframe=7\nframe=12\nfr");
+  read("ame=33\r\nframe=1e6\nframe=300\nprogress=end\n");
+  expect(steps).toEqual([12, 33, 300]);
 });

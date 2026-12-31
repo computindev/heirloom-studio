@@ -86,13 +86,13 @@ Los límites `AI_CONCURRENCY` y `MEDIA_CONCURRENCY` aceptan 1–4 y usan 2 por d
 
 ## Fases 4 a 6 · Editar material del teléfono
 
-En **Nuevo proyecto**, arrastra vídeos o elige archivos. Se copian por streaming en una carpeta nueva de la biblioteca. Una pista WAV o MP3 incluida se guarda en la raíz y queda seleccionada. Se admiten hasta 30 vídeos o hasta 200 elementos al incluir fotos, con menos de 8 GB por archivo. Para evitar duplicar originales grandes, sigue disponible la selección de carpetas de `imports/`. Las fotos JPG, PNG y WebP aportan hasta cuatro segundos cada una. HEIC no se admite en esta versión.
+En **Nuevo proyecto**, arrastra vídeos o elige archivos. Se copian por streaming en una carpeta nueva de la biblioteca. Una pista WAV o MP3 incluida se guarda en la raíz y queda seleccionada. Se admiten hasta 30 vídeos o hasta 230 elementos al incluir fotos, con menos de 8 GB por archivo. Para evitar duplicar originales grandes, sigue disponible la selección de carpetas de `imports/`. Las fotos JPG, PNG y WebP aportan hasta cuatro segundos cada una. HEIC no se admite en esta versión.
 
 Elige estilo, formato y duración al crear el proyecto. **Íntimo** busca planos más largos y **Dinámico** favorece los cambios de imagen. Ambos reparten las tomas en tres actos y evitan firmas visuales repetidas mientras haya alternativas suficientes. El ajuste al pulso protege intervalos de voz y risas. Al mezclar orientaciones, los perfiles creativos y la salida vertical conservan el primer plano completo y extienden el fondo con desenfoque. No hay seguimiento facial. Se normaliza desde la fuente al tamaño del proyecto. Un archivo pequeño se amplía en 4K sin recuperar detalle ausente.
 
 La línea de tiempo de **Montaje** lleva a cada corte. En **Editar corte**, pide «otra toma», «más movimiento», «más calma», «mantén el audio» o «sin audio». La interpretación es local y se limita a estas intenciones y a eventos catalogados. «Busca una risa», «una sonrisa», «un abrazo» o «una conversación» requieren evidencia. La selección se presenta como propuesta de la misma duración. Puedes descartarla. En automático, Gemini solo recibe muestras con consentimiento. Los eventos visuales se limitan a las imágenes muestreadas. La demostración usa datos simulados.
 
-**Vista previa** conserva enlaces a las cinco últimas exportaciones distintas del proyecto para comparar y descargar. Los detalles distinguen generación y reutilización. La estimación de tiempo es aproximada y depende del progreso por etapa. Un MP4 verificado se comprueba por huella y se vuelve a decodificar incluso en una repetición.
+**Vista previa** conserva enlaces a las cinco últimas exportaciones distintas del proyecto para comparar y descargar. Los detalles distinguen generación y reutilización. Cuando el motor informa fotogramas, el progreso de codificación y comprobación se muestra con los valores reales de cada etapa. Un MP4 verificado se comprueba por huella y se vuelve a decodificar incluso en una repetición.
 
 ### Lanzador para macOS
 
@@ -146,13 +146,21 @@ En **Mis proyectos → Conexiones** puedes guardar en el Llavero del Mac el JSON
 
 ## Crear una película con tus fotos y vídeos
 
+El álbum admite hasta 230 elementos con fotografías, o 30 vídeos si no incluye fotos. Puedes añadir además un archivo musical. Para probar tres minutos escribe **180** en **Duración en segundos**. Si eliges una pista propia, comprueba que alcance esa duración.
+
+En **Manual · sin conexión** marca **Quiero elegir la historia antes de exportar** y pulsa **Descubrir historias**. Podrás probar distintos montajes antes de gastar tiempo en la exportación. Para escuchar una conversación desde el principio activa **Cuidar las voces**. Si Studio encuentra un fragmento completo y suficiente material, **Una voz para empezar** lo sitúa en la segunda toma sin música. La detección puede equivocarse. Escucha también los sonidos de fondo. Con Whisper instalado, **Interpretar conversaciones** permite elegir español o inglés y conserva una transcripción local.
+
+Después de exportar, prueba a escribir «Hazla más íntima, incluye más fotos y conserva la voz original en la segunda escena». [Comparar el cambio y elegir otra foto](docs/director.md#una-foto-mientras-sigue-hablando). [Qué se comprobó con material de archivo](docs/validation/first-film.md).
+
+### Ajustes de la película
+
 1. En **Nuevo proyecto**, selecciona tus fotos JPEG, PNG o WebP y tus vídeos. Si solo arrastras fotografías, Studio ajusta la duración inicial cuando aún no la has editado. En una carpeta ya existente marca **Incluir fotos**.
 2. En **Pista musical**, elige tu WAV o MP3 o una emoción de Walzer. Puedes escuchar doce segundos antes de crear el proyecto. **Ternura** deja espacio entre las notas, **Alegría** destaca el movimiento y **Nostalgia** usa un registro más grave. Los temas son composiciones originales de síntesis local, sin llamadas externas. El número de compases y el pulso se adaptan a la duración y la pieza resuelve al final. El ajuste manual de BPM se reserva para las pistas propias.
 3. Elige la transición entre los tres actos. **Corte directo** conserva el impulso de la acción. **Encadenado suave** mezcla imágenes durante un máximo de 0,4 s sin cambiar la duración ni revelar material descartado. **Fundido a negro** marca una pausa. Para introducir la película puedes activar el título en el primer montaje.
 4. En **Montaje → Color, fundidos y títulos** ajusta el acabado y el crédito. La previsualización utiliza copias ligeras y el resultado de la transición se comprueba en el MP4 exportado. En **Resumen** puedes cambiar de música y conservar la exportación anterior para comparar.
 5. En **Vista previa → Ver en TV**, usa el reproductor de la app de Mac con AirPlay o reproduce a pantalla completa en tu monitor o televisor. La selección de la TV requiere un dispositivo compatible.
 
-El motor [Walzer](https://github.com/DominikScholz/walzer) está fijado a `walzerjs@0.2.0` por su interfaz WASM. Las muestras de `public/music` se regeneran con `pnpm exec tsx scripts/music-previews.ts`. No se descargan instrumentos ni se evalúan programas enviados por usuarios. Al actualizar el paquete, comprobar las pruebas de audio, la duración del PCM, los encadenados en ambos motores y la generación de una película sin pista importada.
+El motor [Walzer](https://github.com/DominikScholz/walzer) está fijado a `walzerjs@0.2.0` para componer la partitura. Un instrumento local sintetiza la resonancia de las cuerdas y la sala en estéreo a 48 kHz. Las pistas que ya guardaste con tu película se mantienen hasta que decidas cambiarlas. Las muestras de `public/music` se regeneran con `pnpm exec tsx scripts/music-previews.ts`. No se descargan instrumentos ni se evalúan programas enviados por usuarios. Al actualizar el paquete, comprobar las pruebas de audio, la duración del PCM, los encadenados en ambos motores y la generación de una película sin pista importada.
 
 ## Edición en familia
 

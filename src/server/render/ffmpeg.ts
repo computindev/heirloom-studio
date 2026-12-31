@@ -1,22 +1,47 @@
 import { attenuation, musicPauses, downFrames, upFrames } from "../../mix";
+import { pictureCuts } from "../../cutaway";
 import { finishFilters } from "./finish";
 import { findRender, sampleHit } from "./cache";
 import { Layer, Effect } from "effect";
 import { renameSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import type { Project } from "../../schemas/commands";
-import type { RenderPlan, Edl } from "../../schemas/contracts";
+import type { RenderPlan, Edl, Catalog } from "../../schemas/contracts";
 import {
   RenderEngine,
   FfmpegRenderError,
   StorageError,
 } from "../effect/services";
 import { artifact } from "../jobs/db";
-import { ff, probe, isStorageFailure } from "../media/process";
+import { ff, probe, isStorageFailure, frameProgress } from "../media/process";
 import { fingerprint } from "../media/ingest";
 import { hash } from "../editorial/bounds";
 
 export const gain = attenuation();
+
+// An unscanned microphone might carry words. A detected exchange, a
+// deliberate music pause and a laugh keep the original edge treatment.
+export function ambientEdge(
+  cut: Edl["acts"][number][number],
+  clip?: Catalog["clips"][number],
+) {
+  if (
+    !clip ||
+    !cut.keepOriginalAudio ||
+    cut.muteMusic ||
+    !Array.isArray(clip.voice)
+  )
+    return false;
+  return ![
+    ...clip.voice,
+    ...(clip.transcript ?? []),
+    ...(clip.laughter ?? []),
+  ].some((e) => e.inFrame < cut.outFrame && e.outFrame > cut.inFrame);
+}
+export function ambienceReduction(meanDb: number) {
+  // Attenuate only. An exceptionally quiet ambience should stay quiet.
+  return Number.isFinite(meanDb) ? Math.min(10, Math.max(0, meanDb + 30)) : 0;
+}
 
 // Ramps are sample-based so a half-second cut still keeps its full duration.
 // Preserve a continuous recording across two adjacent editorial regions.
@@ -115,6 +140,15 @@ export function mixPasses(integrated: number, peak: number) {
     peak <= -1
   );
 }
+// A different loudnorm target can change the whole dynamic gain envelope.
+// When the decoded AAC has headroom, correct the level on the same PCM
+// envelope instead. Leave room for reconstruction and always remeasure.
+export function mixTrim(integrated: number, peak: number) {
+  if (!Number.isFinite(integrated) || !Number.isFinite(peak)) return;
+  const gain = Math.min(-14 - integrated, -1.65 - peak);
+  if (Math.abs(gain) > 3 || Math.abs(integrated + gain + 14) > 0.8) return;
+  return Number(gain.toFixed(2));
+}
 export async function encodeMix(
   mix: string,
   dest: string,
@@ -127,31 +161,50 @@ export async function encodeMix(
     );
   let target = -14,
     ceiling = -2.1;
+  let reuse: { envelope: string; gain: number } | undefined;
+  let inputLevel: number | undefined;
   for (let pass = 0; pass < 3; pass++) {
-    const profile =
-      "loudnorm=I=" +
-      target.toFixed(2) +
-      ":TP=" +
-      ceiling.toFixed(2) +
-      ":LRA=11:print_format=json";
-    const m = await read(mix, profile);
-    if (!Number.isFinite(Number(m.input_i)))
-      throw Error("La mezcla está en silencio.");
+    let envelope: string;
+    if (reuse) envelope = reuse.envelope;
+    else if (pass && frames <= 90 && inputLevel !== undefined) {
+      // Below a three-second loudness window, loudnorm can return the same
+      // peak-limited mix for every target. Retry from the measured PCM with
+      // sample-compensated lookahead. Decode and check it as usual.
+      envelope =
+        "aresample=48000,volume=" +
+        (-13.7 - inputLevel).toFixed(2) +
+        "dB,alimiter=limit=0.68:attack=5:release=70:level=false:latency=true";
+    } else {
+      const profile =
+        "loudnorm=I=" +
+        target.toFixed(2) +
+        ":TP=" +
+        ceiling.toFixed(2) +
+        ":LRA=11:print_format=json";
+      const m = await read(mix, profile);
+      if (!Number.isFinite(Number(m.input_i)))
+        throw Error("La mezcla está en silencio.");
+      inputLevel = Number(m.input_i);
+      envelope =
+        profile +
+        ":linear=true:measured_I=" +
+        m.input_i +
+        ":measured_TP=" +
+        m.input_tp +
+        ":measured_LRA=" +
+        m.input_lra +
+        ":measured_thresh=" +
+        m.input_thresh +
+        ":offset=" +
+        m.target_offset +
+        ",aresample=48000";
+    }
     const filter =
-      profile +
-      ":linear=true:measured_I=" +
-      m.input_i +
-      ":measured_TP=" +
-      m.input_tp +
-      ":measured_LRA=" +
-      m.input_lra +
-      ":measured_thresh=" +
-      m.input_thresh +
-      ":offset=" +
-      m.target_offset +
+      envelope +
+      (reuse ? ",volume=" + reuse.gain + "dB" : "") +
       // Dynamic loudnorm can offset timestamps when flushing its last blocks.
       // Restore the exact timeline after resampling, before AAC and QA.
-      ",aresample=48000,apad,atrim=end_sample=" +
+      ",apad,atrim=end_sample=" +
       frames * 1600 +
       ",asetpts=N/SR/TB";
     await ff(
@@ -177,6 +230,12 @@ export async function encodeMix(
       peak = Number(report.input_tp);
     if (mixPasses(integrated, peak)) return;
     if (!Number.isFinite(integrated) || !Number.isFinite(peak)) break;
+    const gain = mixTrim(integrated, peak);
+    if (!reuse && gain != null && gain !== 0) {
+      reuse = { envelope, gain };
+      continue;
+    }
+    reuse = undefined;
     if (peak > -1) ceiling = Math.max(-6, ceiling - (peak + 1.65));
     target = Math.max(-16, Math.min(-12, target - 14 - integrated));
   }
@@ -187,7 +246,7 @@ export async function encodeMix(
 export function FfmpegEngineLive(p: Project, tmp: string, picture?: string) {
   const file = (id: string) => artifact(p, id);
   async function still(plan: RenderPlan, frame: number, signal: AbortSignal) {
-    for (const c of plan.edl.acts.flat()) {
+    for (const c of pictureCuts(plan.edl.acts.flat(), plan.sources)) {
       const length = c.outFrame - c.inFrame;
       if (frame < length) {
         const id =
@@ -203,7 +262,7 @@ export function FfmpegEngineLive(p: Project, tmp: string, picture?: string) {
               "-ss",
               String((c.inFrame + frame) / 30),
               "-i",
-              file(c.clipId + ".mov"),
+              file(c.sourceId),
               "-frames:v",
               "1",
               "-q:v",
@@ -233,7 +292,8 @@ export function FfmpegEngineLive(p: Project, tmp: string, picture?: string) {
       vg: string[] = [],
       ag: string[] = [],
       audible: boolean[] = [];
-    for (const [i, c] of cuts.entries()) {
+    const pictures = pictureCuts(cuts, plan.sources);
+    for (const [i, c] of pictures.entries()) {
       const length = c.outFrame - c.inFrame;
       video.push(
         "-ss",
@@ -241,7 +301,7 @@ export function FfmpegEngineLive(p: Project, tmp: string, picture?: string) {
         "-threads",
         "1",
         "-i",
-        file(c.clipId + ".mov"),
+        file(c.sourceId),
       );
       vg.push(
         "[" +
@@ -252,6 +312,24 @@ export function FfmpegEngineLive(p: Project, tmp: string, picture?: string) {
           i +
           "]",
       );
+    }
+    for (const [i, c] of cuts.entries()) {
+      const length = c.outFrame - c.inFrame;
+      const connected =
+        (cuts[i - 1]?.keepOriginalAudio &&
+          cuts[i - 1].clipId === c.clipId &&
+          cuts[i - 1].outFrame === c.inFrame) ||
+        (cuts[i + 1]?.keepOriginalAudio &&
+          cuts[i + 1].clipId === c.clipId &&
+          cuts[i + 1].inFrame === c.outFrame);
+      const ambient =
+        !!p.finish?.softenAmbience &&
+        !connected &&
+        ambientEdge(
+          c,
+          p.catalog?.clips.find((x) => x.clipId === c.clipId),
+        );
+      let reduction = 0;
       if (c.keepOriginalAudio) {
         const wav = file(c.clipId + ".wav");
         const args = [
@@ -267,6 +345,10 @@ export function FfmpegEngineLive(p: Project, tmp: string, picture?: string) {
           signal,
         );
         audible[i] = Number(err.match(/max_volume: ([-.\d]+)/)?.[1]) > -50;
+        if (ambient)
+          reduction = ambienceReduction(
+            Number(err.match(/mean_volume: ([-.\d]+)/)?.[1]),
+          );
         audio.push(...args);
       } else
         audio.push(
@@ -283,7 +365,12 @@ export function FfmpegEngineLive(p: Project, tmp: string, picture?: string) {
           ":a]apad,atrim=end_sample=" +
           length * 1600 +
           ",asetpts=PTS-STARTPTS" +
-          edgeFades(cuts, i, p.finish?.duckDb === 7 && !c.muteMusic) +
+          (reduction ? ",volume=" + attenuation(reduction) : "") +
+          edgeFades(
+            cuts,
+            i,
+            ambient || (p.finish?.duckDb === 7 && !c.muteMusic),
+          ) +
           "[a" +
           i +
           "]",
@@ -299,10 +386,14 @@ export function FfmpegEngineLive(p: Project, tmp: string, picture?: string) {
         "+0.15-t)/0.15)))",
     );
     const alpha = maximum(ramps);
-    const concat = (k: string) =>
-      cuts.map((_, i) => "[" + k + i + "]").join("") +
-      "concat=n=" +
-      cuts.length;
+    const concat = (k: "v" | "a") => {
+      const segments = k === "v" ? pictures : cuts;
+      return (
+        segments.map((_, i) => "[" + k + i + "]").join("") +
+        "concat=n=" +
+        segments.length
+      );
+    };
     ag.push(
       concat("a") +
         ":v=0:a=1,volume=" +
@@ -352,6 +443,10 @@ export function FfmpegEngineLive(p: Project, tmp: string, picture?: string) {
     await encodeMix(mix, track, total, signal);
     const look = finishFilters(p.finish, plan, tmp);
     vg.push(concat("v") + ":v=1:a=0" + (look ? "," + look : "") + "[out]");
+    const onFrame = frameProgress(total, (done) => {
+      p.run.frameProgress = { done, total };
+      p.run.progress = 70 + Math.floor((21 * done) / total);
+    });
     if (picture)
       await ff(
         [
@@ -388,6 +483,7 @@ export function FfmpegEngineLive(p: Project, tmp: string, picture?: string) {
           join(tmp, id),
         ],
         signal,
+        onFrame,
       );
     else
       await ff(
@@ -400,7 +496,7 @@ export function FfmpegEngineLive(p: Project, tmp: string, picture?: string) {
           "-map",
           "[out]",
           "-map",
-          cuts.length + ":a",
+          pictures.length + ":a",
           "-c:a",
           "copy",
           "-c:v",
@@ -420,6 +516,7 @@ export function FfmpegEngineLive(p: Project, tmp: string, picture?: string) {
           join(tmp, id),
         ],
         signal,
+        onFrame,
       );
     renameSync(join(tmp, id), file(id));
     return id;
@@ -444,12 +541,18 @@ export async function verify(
   expected: number,
   signal?: AbortSignal,
   target: { width: number; height: number } = { width: 1920, height: 1080 },
+  notify?: (frame: number) => void,
 ) {
   const { video, audio, fps } = await probe(path, signal);
   if (!video) throw Error("No se encontró imagen.");
   const m = metrics(
-    (await ff(["-xerror", "-i", path, "-af", loud, "-f", "null", "-"], signal))
-      .err,
+    (
+      await ff(
+        ["-xerror", "-i", path, "-af", loud, "-f", "null", "-"],
+        signal,
+        notify ? frameProgress(expected, notify) : undefined,
+      )
+    ).err,
   );
   const lufs = Number(m.input_i),
     peakDbtp = Number(m.input_tp),

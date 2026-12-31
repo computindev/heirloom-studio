@@ -107,7 +107,7 @@ const scenes: [RegExp, string][] = [
 ];
 
 const shotRef =
-  /\b(?:(?:en|de|para|on|in|for|of) )?(?:(?:la|el|the) )?(?:(?:toma|plano|corte|shot|cut)\s*(?:numero |number |#\s*)?(\d+|uno|dos|tres|one|two|three)\b(?![.,]\d)|(primer[ao]?|segund[ao]|tercer[ao]?|ultim[ao]|first|second|third|last) (?:toma|plano|corte|shot|cut)\b)/;
+  /\b(?:(?:en|de|para|on|in|for|of) )?(?:(?:la|el|the) )?(?:(?:toma|plano|corte|escena|shot|cut|scene)\s*(?:numero |number |#\s*)?(\d+|uno|dos|tres|one|two|three)\b(?![.,]\d)|(primer[ao]?|segund[ao]|tercer[ao]?|ultim[ao]|first|second|third|last) (?:toma|plano|corte|escena|shot|cut|scene)\b)/;
 
 function position(word: string, count: number) {
   if (/^(?:ultim[ao]|last|final|end)$/.test(word)) return count;
@@ -169,6 +169,38 @@ function actionFor(
     .replace(/\s+/g, " ")
     .trim()
     .replace(/^:\s*/, "");
+  if (
+    /^(?:(?:conserva|manten|guarda|keep|preserve) )?(?:(?:la|su|the|their|her|his) )?(?:voz original|original voice)$/.test(
+      text,
+    )
+  )
+    return a("scene", "con audio");
+  if (
+    /^(?:muestra|pon|agrega|anade|incluye|show|add|include) (?:(?:una|a) )?(?:foto(?:grafia)?|photo(?:graph)?)(?: (?:sobre (?:la |su )?voz|over (?:the |her |his )?voice))?$/.test(
+      text,
+    )
+  )
+    return a("cutaway");
+  if (
+    /^(?:retira|quita|elimina|remove) (?:(?:la|the) )?(?:foto(?:grafia)?|photo(?:graph)?)$/.test(
+      text,
+    )
+  )
+    return a("cutaway", "quitar");
+  if (
+    !target &&
+    /^(?:(?:incluye|incluye algunas|pon|agrega|anade|usa|include|add|use) )?(?:mas (?:fotos|fotografias)|more (?:photos|photographs|pictures))$/.test(
+      s,
+    )
+  )
+    return a("photos");
+  if (
+    !target &&
+    /^(?:(?:hazl[ao]|haz (?:que sea|el montaje)|make (?:it|this|the film)) )?(?:mas intim[ao]|more intimate)$/.test(
+      s,
+    )
+  )
+    return a("intimate");
   const destination = text.match(
     /^(?:mueve|pasa|move) (?:al? |to )?(?:la |the )?(?:(?:posicion|position|toma|shot) )?(inicio|principio|final|start|end|first|last|uno|dos|tres|one|two|three|#?\d+)$/,
   );
@@ -275,6 +307,29 @@ export function localPlan(raw: string, focus: number, count: number): Plan {
     if (action.op === "move") selected = action.amount;
     else if (action.op === "scene") selected = action.shot;
     actions.push(action);
+  }
+  // The recording a person explicitly names is the first one to illustrate.
+  // Moving a shot or trimming it remains strictly order-sensitive.
+  if (
+    actions.some((a) => a.op === "photos") &&
+    actions.every(
+      (a) =>
+        a.op === "photos" ||
+        a.op === "intimate" ||
+        (a.op === "scene" && a.text === "con audio"),
+    )
+  ) {
+    const voice = actions.find((a) => a.op === "scene");
+    if (voice)
+      return {
+        reply: "",
+        actions: [
+          ...actions.filter((a) => a.op !== "photos"),
+          ...actions
+            .filter((a) => a.op === "photos")
+            .map((a) => ({ ...a, shot: voice.shot })),
+        ],
+      };
   }
   return { reply: "", actions };
 }

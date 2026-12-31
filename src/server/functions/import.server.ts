@@ -1,3 +1,4 @@
+import { albumLimit, mixedAlbumLimit } from "../../album";
 import Busboy from "@fastify/busboy";
 import { createWriteStream } from "node:fs";
 import { mkdtemp, rename, rm, link, unlink } from "node:fs/promises";
@@ -35,7 +36,11 @@ export async function receive(request: Request) {
   try {
     const parser = new Busboy({
       headers: { "content-type": request.headers.get("content-type")! },
-      limits: { fields: 0, files: 201, fileSize: 8 * 1024 ** 3 },
+      limits: {
+        fields: 0,
+        files: mixedAlbumLimit + 1,
+        fileSize: 8 * 1024 ** 3,
+      },
     });
     const reject = () => {
       invalid = true;
@@ -49,7 +54,7 @@ export async function receive(request: Request) {
         name !== "media" ||
         (track
           ? !!music
-          : media >= 200 ||
+          : media >= mixedAlbumLimit ||
             (!photo &&
               ![".mov", ".mp4", ".m4v", ".mkv", ".webm"].includes(ext)))
       ) {
@@ -84,7 +89,8 @@ export async function receive(request: Request) {
       { signal },
     );
     await Promise.all(writes);
-    if (invalid || (!music && !media) || (!photos && media > 30)) throw Error();
+    if (invalid || (!music && !media) || media > albumLimit(photos))
+      throw Error();
     if (music) {
       await link(join(tmp, "track"), join(imports, music));
       linked = true;

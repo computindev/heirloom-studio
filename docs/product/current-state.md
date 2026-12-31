@@ -1,0 +1,26 @@
+# A family film worth replaying
+
+Heirloom should help a family rediscover a voice, a ritual or a place, turn it into a film they can direct together and keep it independently for years. A strong signal is a family voluntarily playing the story again. We have no human evidence of that yet. Measure time to a playable export, recovery and reuse with controlled local trials. Personal viewing history stays private.
+
+## Starting point · 31 December 2026
+
+Inventory of main through [the conversational director](https://github.com/computindev/heirloom-studio/pull/17) at `1587944` and the first-film candidate. No open issues, closed standalone issues or competing PRs surfaced in the initial GitHub search. The first 17 PRs cover local editing, optional providers, the Mac launcher and TV output. Start from the [original scope](../spec.md), [reuse map](../reuse.md) and [test record](../verification.md). The repository has strict TypeScript, Prettier, Vitest and Playwright. No separate lint task was configured.
+
+| Job and value | Working path and evidence | Gap that matters |
+| --- | --- | --- |
+| 01, 04, 11 · Rediscover a forgotten moment | Clip search matches text, speech and recorded signals inside one project. [PR 16](https://github.com/computindev/heirloom-studio/pull/16) | A shared folder or similar image alone cannot establish a relationship across years. Show evidence and let the owner reject a connection. |
+| 02, 03 · Make a first film and preserve its voices | Local FFmpeg and Bloodshot 0.1.1, stills, original sound, optional local speech detection, [dialogue controls](../conversaciones.md). A 12 s synthetic cut became a 14.5 s cut with three recognizable Spanish lines. | [Two three-minute films](../validation/first-film.md) used a 230-item upload and a voice under a photo. Improve the even rhythm of adjacent stills and check how the result feels to people. |
+| 05 · Direct and reverse an edit | [Chat](../director.md), [MCP and CLI](../agentes-cli.md) share the same proposed edit. Quick comparison uses proxies. | The export kept scene two in sync. A photo chosen by file proximity may be unrelated. Keep replacement and undo easy. |
+| 06, 07 · Watch together or from another home | [AirPlay and HDMI](../roadmap-tv.md) depend on an active sender. | Independent pairing, scoped access and revocation need a separate playback surface. No physical TV result yet. |
+| 08, 10 · Contribute and continue a story | Approved revisions can be compared and recovered as proposals. | Add a chapter without overwriting prior versions. A relative's story needs attribution and explicit permission. |
+| 09, 12 · Keep ownership without administration | Local media, SQLite checkpoints, exportable MP4, SRT and WebVTT. Google Photos copies just the approved selection. | Restore a portable export in a clean offline environment. Public source alone does not grant an open-source license. The owner must choose the license. |
+
+## Working constraints
+
+The development machine has a four-core CPU quota, 16 GiB memory and initially 22 GiB free disk. No GPU device was visible. FFmpeg, ffprobe, MediaInfo, ImageMagick, local Whisper and Chromium are available. Use a single large rendering job at a time and separate workspace roots. Real Apple devices, family feedback and live OAuth or paid model calls remain separate verification tasks. Test only with controlled fixtures or individually licensed media, without third-party music.
+
+TanStack Start and Query own the human surface. Typed commands in Effect enter a local SQLite queue. A renewable 15 s lease, unique attempt and per-asset cache support interruption. The deterministic 30 fps edit feeds the renderer. Preserve that boundary for tools and conversational direction. Keep optional model credentials server-side. No source upload, tracking or recurring jobs are implied by these tests.
+
+## What to prove first
+
+Start with the [execution ledger](../autonomous/execution-ledger.md). Each entry links a user outcome, existing behavior, failure case, implementation and evidence. Apply the [29 Impatient Programming rules](https://impatientprogramming.org/rules/) through small reviewed merges, an executable example before changing behavior, independent inspection and a usable demonstration. Record disagreement between metrics and creative judgment. Human feedback remains a separate result.

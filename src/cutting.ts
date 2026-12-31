@@ -48,11 +48,11 @@ export function rollLimits(cuts: Piece[], i: number, frames: number) {
   const continuous = a.clipId === b.clipId && a.outFrame === b.inFrame;
   return {
     min: -Math.min(
-      lengthOf(a) - 15,
+      lengthOf(a) - (a.cutawayPhotoId ? 60 : 15),
       continuous ? Infinity : handles(cuts, i + 1, 0).before,
     ),
     max: Math.min(
-      lengthOf(b) - 15,
+      lengthOf(b) - (b.cutawayPhotoId ? 60 : 15),
       continuous ? Infinity : handles(cuts, i, frames).after,
     ),
   };

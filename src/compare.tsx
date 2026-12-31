@@ -21,6 +21,7 @@ function finishDescription(look: Look) {
     look.credit && "Crédito «" + look.credit + "»",
     "Música con voces " + reduction(look.duckDb ?? 14),
     "Sonido original " + reduction(look.sourceReduction ?? 0),
+    look.softenAmbience && "Ambiente suave al exportar",
   ]
     .filter(Boolean)
     .join(" · ");
@@ -48,6 +49,7 @@ export function CompareEdits({
         a.clipId !== c.clipId ||
         a.inFrame !== c.inFrame ||
         a.outFrame !== c.outFrame ||
+        a.cutawayPhotoId !== c.cutawayPhotoId ||
         a.keepOriginalAudio !== c.keepOriginalAudio ||
         !!a.muteMusic !== !!c.muteMusic
         ? [i]
@@ -129,6 +131,7 @@ export function CompareEdits({
               ? "Audio original"
               : "Sin audio original"}{" "}
             · {cuts[selected].muteMusic ? "Sin música" : "Con música"}
+            {cuts[selected].cutawayPhotoId && " · Foto sobre la grabación"}
             {at >= cuts.length && " · Esta versión termina antes"}
           </small>
           <Preview

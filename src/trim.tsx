@@ -88,6 +88,12 @@ export function Trim({ p, acts, at, apply }: { at: number } & Editor) {
   const cuts = acts.flat(),
     c = cuts[at],
     clip = p.catalog!.clips.find((x) => x.clipId === c.clipId)!;
+  const photos = useMemo(
+    () =>
+      p.catalog!.clips.filter((x) => x.photo && !x.hasAudio && x.frames >= 30),
+    [p.catalog],
+  );
+  const chosenPhoto = photos.find((x) => x.clipId === c.cutawayPhotoId);
   const h = handles(cuts, at, clip.frames);
   const voices = (clip.voice?.length ? clip.voice : clip.transcript) ?? [];
   const levels = p.evidence?.[c.clipId]?.levels;
@@ -173,6 +179,7 @@ export function Trim({ p, acts, at, apply }: { at: number } & Editor) {
         {clip.hasAudio && (
           <button
             aria-pressed={c.keepOriginalAudio}
+            disabled={!!c.cutawayPhotoId}
             onClick={() =>
               apply(
                 replaceAt(acts, at, {
@@ -192,6 +199,57 @@ export function Trim({ p, acts, at, apply }: { at: number } & Editor) {
           </button>
         )}
       </div>
+      {clip.hasAudio &&
+        c.keepOriginalAudio &&
+        lengthOf(c) >= 60 &&
+        photos.length > 0 && (
+          <div className="voicePhoto">
+            <label>
+              Foto sobre la voz
+              <select
+                aria-label="Foto sobre la voz"
+                value={c.cutawayPhotoId ?? ""}
+                onChange={(event) => {
+                  const { cutawayPhotoId: oldPhoto, ...recording } = c;
+                  const id = event.currentTarget.value;
+                  if (id === oldPhoto) return;
+                  apply(
+                    replaceAt(
+                      acts,
+                      at,
+                      id ? { ...recording, cutawayPhotoId: id } : recording,
+                    ),
+                    at,
+                  );
+                }}
+              >
+                <option value="">Solo el vídeo</option>
+                {photos.map((x, i) => (
+                  <option key={x.clipId} value={x.clipId}>
+                    {i + 1} · {x.description}
+                  </option>
+                ))}
+              </select>
+            </label>
+            {chosenPhoto ? (
+              <>
+                <img
+                  src={"/api/media/" + p.id + "/" + chosenPhoto.keyframeIds[1]}
+                  alt={chosenPhoto.description}
+                />
+                <small>
+                  La voz continúa bajo la foto. Elige «Solo el vídeo» para poder
+                  silenciarla.
+                </small>
+              </>
+            ) : (
+              <small>
+                La foto aparece a mitad de la toma sin cortar el sonido
+                original.
+              </small>
+            )}
+          </div>
+        )}
       {!clip.photo && (
         <Steps
           name="Desplazar fragmento"

@@ -1,3 +1,4 @@
+import { albumLimit } from "../../../album";
 import { suggestedScore } from "../../../dialogue";
 import { readyForAssembly } from "../../../assembly";
 import { transcribe } from "../../media/transcribe";
@@ -5,6 +6,7 @@ import { phrase } from "../../../phrasing";
 import { localVoices } from "../../media/speech";
 import { scoreFor } from "../../../scores";
 import { writeScore } from "../../media/score";
+import { pictureCuts } from "../../../cutaway";
 import { preparePhoto } from "../../media/photo";
 import { formats } from "../../../schemas/formats";
 import { publishRender } from "../../render/cache";
@@ -45,6 +47,7 @@ import { limits } from "../services/config";
 import { indexClips } from "./index-clips";
 import { assess, visualMethod } from "../../media/visual";
 import { probe } from "../../media/process";
+import { discoverStories } from "../../editorial/discovery";
 import { storyDraft, protectSound } from "../../editorial/story";
 import { validate, hash } from "../../editorial/bounds";
 import { withEngine } from "../../render/bloodshot";
@@ -65,10 +68,7 @@ export async function processJob(p: Project, stop = new AbortController()) {
     measure();
     p.run.stage = name;
     p.run.progress = progress;
-    if (progress >= 10 && progress < 100)
-      p.run.eta = Math.round(
-        ((Date.now() - start) * (100 - progress)) / progress / 1000,
-      );
+    p.run.frameProgress = undefined;
     if (!update(p, undefined, checkpoint)) stop.abort();
     stop.signal.throwIfAborted();
   };
@@ -196,11 +196,12 @@ export async function processJob(p: Project, stop = new AbortController()) {
         const includesPhotos = files.some((file) =>
           /\.(jpe?g|png|webp)$/i.test(file),
         );
-        if (!files.length || files.length > (includesPhotos ? 200 : 30))
+        const maxItems = albumLimit(includesPhotos);
+        if (!files.length || files.length > maxItems)
           throw Error(
             includesPhotos
-              ? "Elige entre 1 y 200 archivos."
-              : "Elige una carpeta con 1 a 30 vídeos.",
+              ? `Elige entre 1 y ${maxItems} archivos.`
+              : `Elige una carpeta con 1 a ${maxItems} vídeos.`,
           );
         p.excluded = [];
         let done = 0;
@@ -284,11 +285,22 @@ export async function processJob(p: Project, stop = new AbortController()) {
           evidence[clip.clipId].audioModel = "Silero VAD v6 · local";
           if (p.interpretDialogue && voice?.length) {
             stage(
-              "Transcribiendo en español · " + (i + 1) + "/" + recorded.length,
+              (p.speechLanguage === "en"
+                ? "Transcribiendo en inglés · "
+                : "Transcribiendo en español · ") +
+                (i + 1) +
+                "/" +
+                recorded.length,
               p.run.progress,
             );
             const words = yield* Effect.promise((s) =>
-              transcribe(artifact(p, clip.clipId + ".wav"), scanned, tmp, s),
+              transcribe(
+                artifact(p, clip.clipId + ".wav"),
+                scanned,
+                tmp,
+                s,
+                p.speechLanguage,
+              ),
             );
             if (words?.length) {
               scanned.transcript = words;
@@ -358,6 +370,11 @@ export async function processJob(p: Project, stop = new AbortController()) {
             (available / 30).toFixed(1) +
             " s de vídeo. Reduce la duración.",
         );
+      if (p.discover && !p.edl && !automatic) {
+        stage("Buscando historias", 43, true);
+        p.stories = discoverStories(cat, p.grid, p.revision, !!p.protectVoices);
+        return;
+      }
       const proposal = operation === "direct" && !!p.edl;
       stage(
         localAssembly ? "Montando en local" : "Planificando tres actos",
@@ -435,8 +452,15 @@ export async function processJob(p: Project, stop = new AbortController()) {
           (p.musicFrames / 30).toFixed(1) +
           " s. Elige una duración menor.",
       );
-    const used = new Set(edl.acts.flat().map((x) => x.clipId));
-    const selected = cat.clips.filter((c) => used.has(c.clipId));
+    const used = new Set<string>();
+    const inserts = new Set<string>();
+    for (const cut of edl.acts.flat()) {
+      used.add(cut.clipId);
+      if (cut.cutawayPhotoId) inserts.add(cut.cutawayPhotoId);
+    }
+    const selected = cat.clips.filter(
+      (c) => used.has(c.clipId) || inserts.has(c.clipId),
+    );
     const photos = selected.filter((c) => c.photo);
     if (photos.length) {
       stage("Preparando fotos", 44);
@@ -456,6 +480,7 @@ export async function processJob(p: Project, stop = new AbortController()) {
       sources: selected.map((x) => ({
         clipId: x.clipId,
         sourceId: x.clipId + ".mov",
+        ...(inserts.has(x.clipId) ? { photoFrames: x.frames } : {}),
       })),
     });
     let adjustment: QaReport["adjustment"];
@@ -465,7 +490,8 @@ export async function processJob(p: Project, stop = new AbortController()) {
         const engine = yield* RenderEngine;
         for (let pass = 0; pass <= 1; pass++) {
           let t = 0;
-          const samples = plan.edl.acts.flat().flatMap((cut) => {
+          const pictures = pictureCuts(plan.edl.acts.flat(), plan.sources);
+          const samples = pictures.flatMap((cut) => {
             const n = cut.outFrame - cut.inFrame,
               start = t;
             t += n;
@@ -473,14 +499,20 @@ export async function processJob(p: Project, stop = new AbortController()) {
               (frame) => ({ cutId: cut.cutId, frame }),
             );
           });
+          let checked = 0;
           const sample = ({ cutId, frame }: (typeof samples)[number]) =>
             Effect.gen(function* () {
               const stillId = yield* engine.still(plan, frame);
+              const assessment = yield* Effect.promise((s) =>
+                assess(p, stillId, s),
+              );
+              p.run.frameProgress = { done: ++checked, total: samples.length };
+              p.run.progress = 45 + Math.floor((24 * checked) / samples.length);
               return {
                 cutId,
                 frame,
                 stillId,
-                ...(yield* Effect.promise((s) => assess(p, stillId, s))),
+                ...assessment,
               };
             });
           // Validate each new Bloodshot document once before concurrent reads.
@@ -601,7 +633,10 @@ export async function processJob(p: Project, stop = new AbortController()) {
       return yield* (yield* WorkspaceStorage).localFile(id);
     }).pipe(Effect.provide(WorkspaceStorageLive(p)));
     const final = yield* Effect.promise((s) =>
-      verify(path, edl.durationFrames, s, plan),
+      verify(path, edl.durationFrames, s, plan, (done) => {
+        p.run.frameProgress = { done, total: edl.durationFrames };
+        p.run.progress = 92 + Math.floor((7 * done) / edl.durationFrames);
+      }),
     );
     p.qa = S.decodeUnknownSync(QaReport)({ ...p.qa, final });
     if (!final.passed)
@@ -640,8 +675,9 @@ export async function processJob(p: Project, stop = new AbortController()) {
     await Effect.runPromise(Effect.scoped(work), { signal: stop.signal });
     measure();
     p.run.elapsed = Date.now() - start;
-    p.run.stage = "Listo";
+    p.run.stage = p.stories?.length ? "Elige una historia" : "Listo";
     p.run.progress = 100;
+    p.run.frameProgress = undefined;
     update(p, "succeeded");
   } catch (e) {
     if (process.env.DEBUG_MEDIA) console.error(e);

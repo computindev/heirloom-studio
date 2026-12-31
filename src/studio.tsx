@@ -7,6 +7,7 @@ import { recoveryKey } from "./draft";
 import { configured, type GoogleAction } from "./schemas/google";
 import { moods, type measureAlbum } from "./album";
 import { scoreFor } from "./scores";
+import { StoryPicker } from "./story-picker";
 import { Screening } from "./screening";
 import { Workbench } from "./workbench";
 import { VersionHistory } from "./version-history";
@@ -66,7 +67,7 @@ const status = (p: Project) =>
     running: p.run.stage,
     failed: "Error",
     cancelled: "Cancelado",
-    succeeded: "Listo",
+    succeeded: p.stories?.length ? "Elige una historia" : "Listo",
   })[p.run.status];
 function useLibrary() {
   return useQuery({
@@ -170,6 +171,9 @@ function Create({
   const [mode, setMode] = useState<NonNullable<Project["mode"]>>("manual");
   const [style, setStyle] = useState<NonNullable<Project["style"]>>("classic");
   const [protectVoices, care] = useState(true);
+  const [explore, setExplore] = useState(false);
+  const discover = mode === "manual" && explore;
+  const [language, selectLanguage] = useState<"es" | "en">("es");
   const [interpret, listen] = useState(false);
   const [adapt, autoScore] = useState(true);
   const available =
@@ -221,8 +225,16 @@ function Create({
               }
             : undefined,
         protectVoices: protectVoices && mode !== "fixture",
+        discover,
+        speechLanguage:
+          interpretDialogue && mode === "manual" ? language : undefined,
         interpretDialogue,
-        adaptScore: interpretDialogue && adapt && !!scoreFor(v.musicId),
+        adaptScore:
+          !discover &&
+          (mode === "automatic" || language === "es") &&
+          interpretDialogue &&
+          adapt &&
+          !!scoreFor(v.musicId),
         consent: mode === "automatic" && consent,
         limitedUse: mode === "automatic" && limitedUse,
         tempo:
@@ -552,39 +564,62 @@ function Create({
                 Interpretar conversaciones
                 <small>
                   {mode === "manual"
-                    ? "Whisper transcribe en español en tu equipo."
+                    ? "Whisper transcribe en tu equipo sin enviar el audio."
                     : "Usa las frases y el contexto analizado por Gemini."}{" "}
                   Se guarda el texto en el proyecto para elegir qué conservar.
                   Revisa las sugerencias antes de compartir.
                 </small>
               </span>
             </label>
-            {interpretDialogue && (
-              <form.Subscribe selector={(s) => s.values.musicId}>
-                {(id) =>
-                  scoreFor(id) ? (
-                    <label className="consent">
-                      <input
-                        type="checkbox"
-                        checked={adapt}
-                        onChange={(e) => autoScore(e.target.checked)}
-                      />
-                      <span>
-                        Elegir la música según el diálogo
-                        <small>
-                          Walzer podrá cambiar la pista inicial. Si hay dudas,
-                          conserva tu selección.
-                        </small>
-                      </span>
-                    </label>
-                  ) : (
-                    <small>
-                      Se mantiene tu pista. Las voces pueden quedar sin música.
-                    </small>
-                  )
-                }
-              </form.Subscribe>
+            {interpretDialogue && mode === "manual" && (
+              <label>
+                Idioma de las voces
+                <select
+                  value={language}
+                  onChange={(e) =>
+                    selectLanguage(e.target.value === "en" ? "en" : "es")
+                  }
+                >
+                  <option value="es">Español</option>
+                  <option value="en">Inglés</option>
+                </select>
+                {language === "en" && (
+                  <small>
+                    Genera subtítulos en inglés. La lectura del tono emocional
+                    está pensada para el español.
+                  </small>
+                )}
+              </label>
             )}
+            {interpretDialogue &&
+              !discover &&
+              (mode === "automatic" || language === "es") && (
+                <form.Subscribe selector={(s) => s.values.musicId}>
+                  {(id) =>
+                    scoreFor(id) ? (
+                      <label className="consent">
+                        <input
+                          type="checkbox"
+                          checked={adapt}
+                          onChange={(e) => autoScore(e.target.checked)}
+                        />
+                        <span>
+                          Elegir la música según el diálogo
+                          <small>
+                            Walzer podrá cambiar la pista inicial. Si hay dudas,
+                            conserva tu selección.
+                          </small>
+                        </span>
+                      </label>
+                    ) : (
+                      <small>
+                        Se mantiene tu pista. Las voces pueden quedar sin
+                        música.
+                      </small>
+                    )
+                  }
+                </form.Subscribe>
+              )}
           </div>
         )}
         {mode === "manual" && protectVoices && !data.whisper && (
@@ -693,6 +728,22 @@ function Create({
             )
           }
         </form.Subscribe>
+        {mode === "manual" && (
+          <label className="consent care">
+            <input
+              type="checkbox"
+              checked={explore}
+              onChange={(e) => setExplore(e.target.checked)}
+            />
+            <span>
+              Quiero elegir la historia antes de exportar
+              <small>
+                Verás ideas basadas en las fotos y los vídeos del álbum. Podrás
+                probarlas con la pista elegida antes de crear la película.
+              </small>
+            </span>
+          </label>
+        )}
         {error && <p role="alert">{error}</p>}
         <button
           disabled={
@@ -705,7 +756,7 @@ function Create({
           }
           className="primary"
         >
-          Crear montaje <ChevronRight />
+          {discover ? "Descubrir historias" : "Crear montaje"} <ChevronRight />
         </button>
       </form>
     </Modal>
@@ -934,6 +985,11 @@ export function ProjectView({ id, view }: { id: string; view: string }) {
   }, [id, p?.revision]);
   if (!data || !p)
     return <p>{data || isError ? "Proyecto no disponible." : "Cargando…"}</p>;
+  const choosing =
+    !!p.stories?.length &&
+    !p.edl &&
+    !!p.catalog &&
+    p.run.status === "succeeded";
   const receipt = p.output?.receipt;
   const sameRevision = p.output && p.output.revision === p.revision;
   const legacyQa = sameRevision && p.qa?.final?.passed ? p.qa : undefined;
@@ -1012,15 +1068,19 @@ export function ProjectView({ id, view }: { id: string; view: string }) {
         </span>
       </div>
       <nav>
-        {tabs.map(([path, title]) => (
-          <a
-            key={path}
-            href={url(p, path === "index" ? "" : path)}
-            aria-current={path === view ? "page" : undefined}
-          >
-            {title}
-          </a>
-        ))}
+        {tabs
+          .filter(
+            ([path]) => !choosing || path === "index" || path === "catalog",
+          )
+          .map(([path, title]) => (
+            <a
+              key={path}
+              href={url(p, path === "index" ? "" : path)}
+              aria-current={path === view ? "page" : undefined}
+            >
+              {title}
+            </a>
+          ))}
       </nav>
       {pending(p) && (
         <div className="notice row">
@@ -1032,8 +1092,18 @@ export function ProjectView({ id, view }: { id: string; view: string }) {
               </span>
             )}{" "}
             · {p.run.progress}%{" "}
-            {p.run.eta ? " · aprox. " + p.run.eta + " s restantes" : ""}
-            <progress value={p.run.progress} max="100" />
+            {p.run.frameProgress && (
+              <span>
+                {" "}
+                · {p.run.frameProgress.done} de {p.run.frameProgress.total}{" "}
+                fotogramas
+              </span>
+            )}
+            <progress
+              aria-label="Progreso de la película"
+              value={p.run.progress}
+              max="100"
+            />
           </div>
           <button disabled={busy} onClick={() => run("cancel")}>
             Cancelar
@@ -1139,7 +1209,24 @@ export function ProjectView({ id, view }: { id: string; view: string }) {
           <a href={url(p, "director")}>Revisar el borrador en Montaje</a>
         </p>
       )}
-      {view === "index" && (
+      {choosing && view !== "catalog" && (
+        <StoryPicker
+          key={p.run.id}
+          p={p}
+          busy={busy}
+          onChoose={(storyId) =>
+            submit({
+              action: "chooseStory",
+              commandId: crypto.randomUUID(),
+              expectedRevision: p.revision,
+              runId: p.run.id,
+              projectId: p.id,
+              storyId,
+            })
+          }
+        />
+      )}
+      {view === "index" && !choosing && (
         <section className="summary">
           <Thumb p={p} />
           <div className="stack">
@@ -1214,7 +1301,7 @@ export function ProjectView({ id, view }: { id: string; view: string }) {
           </div>
         </section>
       )}
-      {view === "index" && !pending(p) && (
+      {view === "index" && !choosing && !pending(p) && (
         <section className="act stack">
           <h3>Procesamiento</h3>
           <div className="actions">
@@ -1437,10 +1524,10 @@ export function ProjectView({ id, view }: { id: string; view: string }) {
           </div>
         </section>
       )}
-      {view === "preview" && !p.output && (
+      {view === "preview" && !choosing && !p.output && (
         <p>El vídeo aparecerá aquí después de la verificación.</p>
       )}
-      {view !== "catalog" && (
+      {!choosing && view !== "catalog" && (
         <VersionHistory
           p={p}
           disabled={busy || pending(p) || drafting}

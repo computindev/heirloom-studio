@@ -36,6 +36,7 @@ function contract(
   p: Project,
   engine: "ffmpeg" | "bloodshot",
   file: (id: string) => string,
+  cutaway = false,
 ) {
   expect(p.run.status, p.run.error).toBe("succeeded");
   expect(p.run.progress).toBe(100);
@@ -67,7 +68,13 @@ function contract(
   const movie = decode(path);
   expect(movie.length).toBe(180 * bytes);
   expect(p.qa!.checks.map((c) => c.frame)).toEqual([
-    0, 26, 52, 53, 87, 121, 122, 151, 179,
+    0,
+    26,
+    52,
+    ...(cutaway ? [53, 61, 69, 70, 87, 103, 104, 113, 121] : [53, 87, 121]),
+    122,
+    151,
+    179,
   ]);
   const errors = p.qa!.checks.map((c) =>
     difference(movie, decode(file(c.stillId)), c.frame, 0),
@@ -106,7 +113,19 @@ test("contrato de motores con orientación, cortes absolutos y mezcla externa", 
       "h264_metadata=video_full_range_flag=1",
       join(dir, "A.mp4"),
     ]);
-    const { command, get, claim, sources, mediaFile, folder } =
+    const photo = join(dir, "E.png");
+    execFileSync("ffmpeg", [
+      "-loglevel",
+      "error",
+      "-f",
+      "lavfi",
+      "-i",
+      "color=c=blue:s=320x180,drawbox=x=20:y=20:w=100:h=60:c=yellow:t=fill",
+      "-frames:v",
+      "1",
+      photo,
+    ]);
+    const { command, get, claim, sources, mediaFile, folder, artifact } =
       await import("../src/server/jobs/db");
     const { processJob } = await import("../src/server/effect/pipeline/run");
     const { folders, music } = sources();
@@ -114,6 +133,7 @@ test("contrato de motores con orientación, cortes absolutos y mezcla externa", 
       action: "create",
       name: "Comparación",
       targetFrames: 180,
+      photos: true,
       folderId: folders[0].id,
       musicId: music[0].id,
       commandId: "create",
@@ -154,7 +174,78 @@ test("contrato de motores con orientación, cortes absolutos y mezcla externa", 
     expect(left(53)).toBeGreaterThan(80);
     expect(left(121)).toBeGreaterThan(80);
     expect(left(122)).toBeLessThan(12);
-    if (process.env.BLOODSHOT_ENABLED !== "true") return;
+    // Verify that the reference mix contains the recording.
+    // Compare the left channel in each frame across both picture changes.
+    const source = decode(join(dir, "B.mp4"), true);
+    for (let frame = 69; frame <= 104; frame++) {
+      let dot = 0,
+        original = 0,
+        rendered = 0;
+      for (let i = 0; i < 1600; i++) {
+        const x = source.readInt16LE(((frame - 53 + 19) * 1600 + i) * 4);
+        const y = one.audio.readInt16LE((frame * 1600 + i) * 4);
+        dot += x * y;
+        original += x * x;
+        rendered += y * y;
+      }
+      expect(dot / Math.sqrt(original * rendered)).toBeGreaterThan(0.9);
+    }
+    const withPhoto = async (current: "ffmpeg" | "bloodshot") => {
+      const cutawayPhotoId = clips.find((x) => x.photo)!.clipId;
+      // Simulate a photo never selected by the first assembly.
+      rmSync(artifact(a, cutawayPhotoId + ".mov"), { force: true });
+      command({
+        action: "save",
+        projectId,
+        commandId: "photo",
+        expectedRevision: 2,
+        draft: {
+          acts: [
+            [pick(0, 3, 56)],
+            [{ ...pick(1, 19, 88), cutawayPhotoId }],
+            [pick(0, 60, 118)],
+          ],
+        },
+      });
+      const still = decode(photo);
+      const compare = async (engine: "ffmpeg" | "bloodshot") => {
+        const result = await run();
+        expect(result.edl!.acts[1][0]).toMatchObject({
+          cutawayPhotoId,
+          ...pick(1, 19, 88),
+        });
+        const output = contract(
+          result,
+          engine,
+          (id) => mediaFile(result, id)!,
+          true,
+        );
+        expect(output.audio.equals(one.audio)).toBe(true);
+        // The whole 69-frame recording still plays. Only frames 70–103 change.
+        for (let i = 0; i < 180; i++) {
+          const error =
+            i >= 70 && i < 104
+              ? difference(output.movie, still, i, 0)
+              : difference(output.movie, one.movie, i);
+          expect(error, engine + " frame " + i).toBeLessThan(8);
+        }
+      };
+      await compare(current);
+      if (current === "bloodshot") {
+        command({
+          action: "render",
+          projectId,
+          commandId: "ff-photo",
+          expectedRevision: 3,
+          engine: "ffmpeg",
+        });
+        await compare("ffmpeg");
+      }
+    };
+    if (process.env.BLOODSHOT_ENABLED !== "true") {
+      await withPhoto("ffmpeg");
+      return;
+    }
     const rerender = (id: string) =>
       command({
         action: "render",
@@ -197,6 +288,7 @@ test("contrato de motores con orientación, cortes absolutos y mezcla externa", 
     expect(repeated.output?.id).toBe(b.output?.id);
     expect(repeated.output?.receipt?.version).toBe(b.output?.receipt?.version);
     expect(repeated.qa?.checks).toEqual(b.qa?.checks);
+    await withPhoto("bloodshot");
   } finally {
     rmSync(dirname(env.WORKSPACE_ROOT), { recursive: true, force: true });
   }

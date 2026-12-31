@@ -12,6 +12,7 @@ export const Finish = S.Struct({
   color: S.Literals(["natural", "sun", "silver"]),
   dissolve: S.Boolean,
   crossfade: S.optional(S.Boolean),
+  softenAmbience: S.optional(S.Boolean),
   sourceReduction: S.optional(S.Literals([0, 6, 12, 18])),
   duckDb: S.optional(S.Int.check(S.isBetween({ minimum: 0, maximum: 24 }))),
   title: S.String.check(S.isMaxLength(44)),
@@ -34,6 +35,8 @@ export const Command = S.Union([
   S.Struct({
     action: S.Literal("create"),
     protectVoices: S.optional(S.Boolean),
+    discover: S.optional(S.Boolean),
+    speechLanguage: S.optional(S.Literals(["es", "en"])),
     interpretDialogue: S.optional(S.Boolean),
     adaptScore: S.optional(S.Boolean),
     commandId: Id,
@@ -56,6 +59,12 @@ export const Command = S.Union([
     targetFrames: S.Int.check(S.isBetween({ minimum: 45, maximum: 18000 })),
   }),
   restoreVersion,
+  S.Struct({
+    ...base,
+    action: S.Literal("chooseStory"),
+    storyId: Id,
+    runId: Id,
+  }),
   S.Struct({
     ...base,
     action: S.Literal("shorterTarget"),
@@ -132,7 +141,7 @@ export type Run = {
   error?: string;
   elapsed?: number;
   started?: number;
-  eta?: number;
+  frameProgress?: { done: number; total: number };
   reuse?: boolean;
   stillHits?: number;
   stillCount?: number;
@@ -140,7 +149,18 @@ export type Run = {
   attempt?: string;
   lease?: number;
 };
+export type StoryOption = {
+  id: string;
+  kind: "sequence" | "voice" | "photos" | "pulse" | "years";
+  title: string;
+  detail: string;
+  edl: Edl;
+};
 export type Project = {
+  discover?: boolean;
+  speechLanguage?: "es" | "en";
+  stories?: StoryOption[];
+  chosenStory?: StoryOption["kind"];
   fromGooglePhotos?: boolean;
   localAssembly?: boolean;
   protectVoices?: boolean;

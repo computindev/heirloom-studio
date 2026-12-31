@@ -280,6 +280,8 @@ export function suggestScene(
       "Prueba «otra toma», «más movimiento», «busca una risa» o «sin audio».",
     );
   }
+  if (cut.cutawayPhotoId)
+    throw Error("Quita la foto de la toma antes de sustituir la grabación.");
   const others = edl.acts.flat().filter((x) => x !== cut);
   const requestedAudio = !mute && (sound || kind === "voz" || kind === "risa");
   const score = (c: Clip) =>

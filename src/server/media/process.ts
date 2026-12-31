@@ -37,7 +37,31 @@ export type Track = {
 import { Effect, Stream } from "effect";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { NodeServices } from "@effect/platform-node";
-export function execute(bin: string, args: string[], signal?: AbortSignal) {
+// FFmpeg writes newline-delimited records to -progress. A stream chunk may
+// end halfway through a line. Only emit new, whole, bounded frame counts.
+export function frameProgress(total: number, notify: (frame: number) => void) {
+  let rest = "",
+    previous = 0;
+  return (text: string) => {
+    const lines = (rest + text).split(/\r?\n/);
+    rest = lines.pop()!.slice(-128);
+    for (const line of lines) {
+      const match = /^frame=\s*(\d+)$/.exec(line);
+      if (!match) continue;
+      const frame = Number(match[1]);
+      if (frame > previous && frame <= total) {
+        previous = frame;
+        notify(frame);
+      }
+    }
+  };
+}
+export function execute(
+  bin: string,
+  args: string[],
+  signal?: AbortSignal,
+  onOutput?: (chunk: string) => void,
+) {
   signal?.throwIfAborted();
   const operation = Effect.gen(function* () {
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
@@ -50,11 +74,15 @@ export function execute(bin: string, args: string[], signal?: AbortSignal) {
     const [code, out, err] = yield* Effect.all(
       [
         proc.exitCode,
-        ...[proc.stdout, proc.stderr].map((stream) =>
+        ...[proc.stdout, proc.stderr].map((stream, index) =>
           Stream.runFold(
             stream,
             () => "",
-            (s, buf) => (s + Buffer.from(buf).toString()).slice(-262144),
+            (s, buf) => {
+              const text = Buffer.from(buf).toString();
+              if (!index) onOutput?.(text);
+              return (s + text).slice(-262144);
+            },
           ),
         ),
       ] as const,
@@ -85,7 +113,11 @@ export function execute(bin: string, args: string[], signal?: AbortSignal) {
     { signal },
   );
 }
-export const ff = (args: string[], signal?: AbortSignal) =>
+export const ff = (
+  args: string[],
+  signal?: AbortSignal,
+  onOutput?: (chunk: string) => void,
+) =>
   execute(
     process.env.FFMPEG_PATH || "ffmpeg",
     [
@@ -97,9 +129,11 @@ export const ff = (args: string[], signal?: AbortSignal) =>
       "2",
       "-filter_complex_threads",
       "2",
+      ...(onOutput ? ["-progress", "pipe:1"] : []),
       ...args,
     ],
     signal,
+    onOutput,
   );
 export async function probe(file: string, signal?: AbortSignal, photo = false) {
   const { out } = await execute(

@@ -87,6 +87,9 @@ export function interpretSpanish(raw: string, hints: Tone[] = []): Tone {
   const has = (key: Tone) => hints.includes(key);
   if (
     has("delicate") ||
+    /\b(?:(?:do not|don t|dont|stop) (?:record|recording|film|filming|post|share)(?: me| us| this| that| it)?|please (?:stop filming|turn (?:it|the camera) off)|keep (?:it|this|that) private)\b/.test(
+      t,
+    ) ||
     /\b(te extrano|te echamos de menos|me haces falta|nos hace falta|ya no esta con nosotros|me duele|tengo miedo|lo siento mucho|fallecio|murio|no (?:quiero|puedo) hablar|no (?:me )?grabes|no lo compartas)\b/.test(
       t,
     )
