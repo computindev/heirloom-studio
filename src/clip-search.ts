@@ -1,0 +1,189 @@
+import type { Project } from "./schemas/commands";
+import type { Catalog } from "./schemas/contracts";
+
+type Clip = Catalog["clips"][number];
+type Source = Pick<Project, "catalog" | "edl" | "indexErrors" | "evidence">;
+type Span = { inFrame: number; outFrame: number };
+type Event = "voice" | "laughter" | "transcript" | "sonrisa" | "abrazo";
+
+export type ClipFilters = {
+  text?: string;
+  moment?: "all" | Event | "gestures";
+  media?: "all" | "photo" | "video";
+  usage?: "all" | "used" | "unused";
+  pending?: boolean;
+  order?: "original" | "longest" | "shortest" | "timeline";
+};
+
+export type ClipHit = {
+  clipId: string;
+  kind: Event | "description";
+  inFrame: number;
+  outFrame?: number;
+  text: string;
+};
+
+// Names, punctuation and decomposed accents vary between phones and transcripts.
+function fold(text: string) {
+  return text
+    .normalize("NFD")
+    .replace(/\p{M}/gu, "")
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, " ")
+    .trim();
+}
+
+function valid(c: Clip, s: Span) {
+  return (
+    Number.isSafeInteger(s.inFrame) &&
+    Number.isSafeInteger(s.outFrame) &&
+    s.inFrame >= 0 &&
+    s.inFrame < s.outFrame &&
+    s.outFrame <= c.frames
+  );
+}
+
+// Keep every timed occurrence, but only one row for each matching clip.
+// Event filters select clips. Within one clip an exact quote takes precedence
+// over a description or an unrelated event elsewhere in the recording.
+function occurrences(
+  c: Clip,
+  query: string,
+  moment: ClipFilters["moment"],
+  samples?: readonly number[],
+): ClipHit[] {
+  const { clipId, description } = c;
+  const lines =
+    c.hasAudio && (query || moment === "voice" || moment === "transcript")
+      ? (c.transcript ?? []).filter((t) => valid(c, t) && t.text.trim())
+      : [];
+  const quotes = lines
+    .filter((t) => query && fold(t.text).includes(query))
+    .map(({ inFrame, outFrame, text }) => ({
+      clipId,
+      kind: "transcript" as const,
+      inFrame,
+      outFrame,
+      text,
+    }));
+  if (query && !quotes.length && !fold(description).includes(query)) return [];
+
+  const events: ClipHit[] = [];
+  function add(kind: Event, s: Span, text = description) {
+    if (valid(c, s))
+      events.push({
+        clipId,
+        kind,
+        inFrame: s.inFrame,
+        outFrame: s.outFrame,
+        text,
+      });
+  }
+  if (moment && moment !== "all") {
+    if (moment === "voice" || moment === "transcript") {
+      const voice =
+        c.hasAudio && moment === "voice"
+          ? (c.voice ?? []).filter((v) => valid(c, v))
+          : [];
+      for (const v of voice) add("voice", v);
+      // A timed transcript also supports speech when there is no matching VAD interval.
+      for (const line of lines)
+        if (
+          !voice.some(
+            (v) => v.inFrame < line.outFrame && v.outFrame > line.inFrame,
+          )
+        )
+          add("transcript", line, line.text);
+    } else if (moment === "laughter") {
+      if (c.hasAudio) for (const e of c.laughter ?? []) add("laughter", e);
+    } else {
+      for (const e of c.moments ?? [])
+        if (
+          (moment === "gestures" || e.kind === moment) &&
+          e.outFrame === e.inFrame + 1 &&
+          (!samples || samples.includes(e.inFrame))
+        )
+          add(e.kind, e);
+    }
+    if (!events.length) return [];
+  }
+  if (quotes.length) return quotes.sort((a, b) => a.inFrame - b.inFrame);
+  if (events.length) return events.sort((a, b) => a.inFrame - b.inFrame);
+  return [{ clipId, kind: "description", inFrame: 0, text: description }];
+}
+
+export function searchClips(source: Source, filters: ClipFilters = {}) {
+  const clips = source.catalog?.clips ?? [];
+  const query = fold(filters.text ?? "");
+  const timeline = new Map<string, number>();
+  for (const cut of source.edl?.acts.flat() ?? [])
+    if (!timeline.has(cut.clipId)) timeline.set(cut.clipId, timeline.size);
+  const order = filters.order;
+  let pending = 0;
+  const results = clips.flatMap((clip, position) => {
+    const failed = Object.hasOwn(source.indexErrors ?? {}, clip.clipId);
+    if (failed) pending++;
+    if (filters.pending && !failed) return [];
+    if (
+      (filters.media === "photo" && !clip.photo) ||
+      (filters.media === "video" && clip.photo)
+    )
+      return [];
+    const index = timeline.get(clip.clipId);
+    if (
+      filters.usage &&
+      filters.usage !== "all" &&
+      (!source.edl || (index !== undefined) !== (filters.usage === "used"))
+    )
+      return [];
+    const hits = occurrences(
+      clip,
+      query,
+      filters.moment,
+      source.evidence?.[clip.clipId]?.sampleFrames,
+    );
+    if (!hits.length) return [];
+    const rank =
+      order === "longest"
+        ? -clip.frames
+        : order === "shortest"
+          ? clip.frames
+          : order === "timeline"
+            ? (index ?? timeline.size)
+            : position;
+    return [{ clip, position, rank, hits }];
+  });
+  results.sort((a, b) => a.rank - b.rank || a.position - b.position);
+  return {
+    total: clips.length,
+    pending,
+    rows: results.map((r) => r.clip),
+    hits: results.flatMap((r) => r.hits),
+  };
+}
+
+// A sampled gesture is only evidence for one frame. Give viewers context
+// without changing the timestamps or the evidence stored in the catalog.
+export function previewRange(
+  clip: Clip,
+  frame: number,
+  outFrame?: number,
+): Span {
+  const start =
+    Number.isSafeInteger(frame) && frame >= 0 && frame < clip.frames
+      ? frame
+      : 0;
+  const end =
+    outFrame !== undefined && valid(clip, { inFrame: start, outFrame })
+      ? outFrame
+      : clip.frames;
+  if (
+    end === start + 1 &&
+    clip.moments?.some((m) => m.inFrame === start && m.outFrame === end)
+  )
+    return {
+      inFrame: Math.max(0, start - 15),
+      outFrame: Math.min(clip.frames, end + 30),
+    };
+  return { inFrame: start, outFrame: end };
+}

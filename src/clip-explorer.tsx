@@ -1,0 +1,342 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  ChevronLeft,
+  ChevronRight,
+  CircleAlert,
+  Play,
+  RotateCcw,
+  Search,
+} from "lucide-react";
+import type { Catalog } from "./schemas/contracts";
+import type { Project } from "./schemas/commands";
+import {
+  previewRange,
+  searchClips,
+  type ClipFilters,
+  type ClipHit,
+} from "./clip-search";
+import "./clip-explorer.css";
+
+type Clip = Catalog["clips"][number];
+type Open = (clip: Clip, frame: number, outFrame?: number) => void;
+const labels = {
+  voice: "Voz",
+  laughter: "Risa",
+  transcript: "Frase",
+  sonrisa: "Sonrisa",
+  abrazo: "Abrazo",
+  description: "Descripción",
+};
+const seconds = (frame: number) =>
+  (frame / 30).toFixed(2).replace(".", ",") + " s";
+
+export function useClipExplorer(p: Project, open: Open) {
+  const [filters, set] = useState<ClipFilters>({});
+  const [position, move] = useState(0);
+  const input = useRef<HTMLInputElement>(null);
+  const { catalog, edl, indexErrors, evidence } = p;
+  const { rows, hits, total, pending } = useMemo(
+    () => searchClips({ catalog, edl, indexErrors, evidence }, filters),
+    [catalog, edl, indexErrors, evidence, filters],
+  );
+  const active =
+    !!filters.text?.trim() || (!!filters.moment && filters.moment !== "all");
+  const at = Math.min(position, Math.max(0, hits.length - 1));
+  const match = active ? hits[at] : undefined;
+  const clipNumber =
+    match && catalog
+      ? catalog.clips.findIndex((clip) => clip.clipId === match.clipId) + 1
+      : undefined;
+  const reset =
+    active ||
+    filters.pending ||
+    (filters.media && filters.media !== "all") ||
+    (filters.usage && filters.usage !== "all") ||
+    (filters.order && filters.order !== "original");
+
+  function update(patch: ClipFilters) {
+    set((current) => ({ ...current, ...patch }));
+    move(0);
+  }
+  function jump(hit: ClipHit) {
+    const clip = rows.find((c) => c.clipId === hit.clipId);
+    if (clip) open(clip, hit.inFrame, hit.outFrame);
+  }
+  function openClip(clip: Clip) {
+    if (!match) return open(clip, 0);
+    const first =
+      match.clipId === clip.clipId
+        ? match
+        : hits.find((h) => h.clipId === clip.clipId);
+    if (first) jump(first);
+    else open(clip, 0);
+  }
+  const controls = (
+    <section
+      role="search"
+      aria-label="Buscar momentos en los clips"
+      className="clipExplorer"
+    >
+      <div className="finderFields">
+        <label className="finderText">
+          <Search size={18} aria-hidden />
+          <input
+            type="search"
+            autoComplete="off"
+            ref={input}
+            aria-label="Buscar en descripciones y frases"
+            placeholder="Buscar clips y frases"
+            value={filters.text ?? ""}
+            onChange={(e) => update({ text: e.currentTarget.value })}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && !e.nativeEvent.isComposing && match) {
+                e.preventDefault();
+                jump(match);
+              }
+            }}
+          />
+        </label>
+        <select
+          aria-label="Momento"
+          value={filters.moment ?? "all"}
+          onChange={(e) =>
+            update({ moment: e.currentTarget.value as ClipFilters["moment"] })
+          }
+        >
+          <option value="all">Momentos</option>
+          <option value="voice">Voz</option>
+          <option value="transcript">Frases</option>
+          <option value="laughter">Risas</option>
+          <option value="gestures">Gestos</option>
+          <option value="sonrisa">Sonrisas</option>
+          <option value="abrazo">Abrazos</option>
+        </select>
+        <select
+          aria-label="Tipo de archivo"
+          value={filters.media ?? "all"}
+          onChange={(e) =>
+            update({ media: e.currentTarget.value as ClipFilters["media"] })
+          }
+        >
+          <option value="all">Fotos y vídeos</option>
+          <option value="photo">Fotos</option>
+          <option value="video">Vídeos</option>
+        </select>
+        <select
+          aria-label="Uso en el montaje"
+          disabled={!edl}
+          value={filters.usage ?? "all"}
+          onChange={(e) =>
+            update({ usage: e.currentTarget.value as ClipFilters["usage"] })
+          }
+        >
+          <option value="all">{edl ? "Todos los clips" : "Sin montaje"}</option>
+          <option value="used">En el montaje</option>
+          <option value="unused">Sin usar</option>
+        </select>
+        <select
+          aria-label="Orden de clips"
+          value={filters.order ?? "original"}
+          onChange={(e) =>
+            update({ order: e.currentTarget.value as ClipFilters["order"] })
+          }
+        >
+          <option value="original">Orden original</option>
+          <option value="longest">Más largos</option>
+          <option value="shortest">Más cortos</option>
+          <option value="timeline" disabled={!edl}>
+            Por aparición
+          </option>
+        </select>
+      </div>
+      <div className="finderStatus">
+        <span role="status" aria-live="polite" aria-atomic="true">
+          {rows.length} de {total} {total === 1 ? "clip" : "clips"}
+          {!rows.length && " · Sin coincidencias"}
+        </span>
+        {(pending > 0 || filters.pending) && (
+          <button
+            type="button"
+            aria-pressed={!!filters.pending}
+            onClick={() => update({ pending: !filters.pending })}
+          >
+            <CircleAlert aria-hidden />
+            Análisis pendiente · {pending}
+          </button>
+        )}
+        {reset && (
+          <button
+            type="button"
+            className="finderReset"
+            onClick={() => {
+              set({});
+              move(0);
+              input.current?.focus();
+            }}
+          >
+            <RotateCcw aria-hidden />
+            Restablecer
+          </button>
+        )}
+      </div>
+      {match && (
+        <div className="finderResult">
+          <button
+            type="button"
+            className="finderJump"
+            onClick={() => jump(match)}
+            title={match.text}
+          >
+            <Play aria-hidden size={17} />
+            <span>
+              <small>
+                Clip {clipNumber} · {labels[match.kind]}
+                {match.kind !== "description" && " · " + seconds(match.inFrame)}
+              </small>
+              <span>
+                {match.kind === "transcript"
+                  ? "«" + match.text + "»"
+                  : match.text}
+              </span>
+            </span>
+          </button>
+          {hits.length > 1 && (
+            <div
+              className="finderPager"
+              role="group"
+              aria-label="Recorrer coincidencias"
+            >
+              <button
+                type="button"
+                aria-label="Coincidencia anterior"
+                disabled={!at}
+                onClick={() => move(at - 1)}
+              >
+                <ChevronLeft aria-hidden />
+              </button>
+              <span aria-live="polite">
+                {at + 1} de {hits.length}
+              </span>
+              <button
+                type="button"
+                aria-label="Coincidencia siguiente"
+                disabled={at === hits.length - 1}
+                onClick={() => move(at + 1)}
+              >
+                <ChevronRight aria-hidden />
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+    </section>
+  );
+  return { rows, controls, openClip };
+}
+
+type Preview = { src: string; clip: Clip; frame: number; outFrame?: number };
+export function ClipPreview(props: Preview) {
+  return (
+    <Player
+      key={[props.src, props.frame, props.outFrame].join("/")}
+      {...props}
+    />
+  );
+}
+function Player({ clip, src, frame, outFrame }: Preview) {
+  const player = useRef<HTMLVideoElement>(null);
+  const range = previewRange(clip, frame, outFrame);
+  const start = range.inFrame / 30;
+  const end = range.outFrame / 30;
+  const [limited, setLimited] = useState(outFrame !== undefined);
+  const [ended, setEnded] = useState(false);
+
+  useEffect(() => {
+    const video = player.current!;
+    let timer: number | undefined;
+    const clear = () => window.clearTimeout(timer);
+    function check() {
+      clear();
+      if (!limited || video.paused || video.seeking || !video.playbackRate)
+        return;
+      const left = end - video.currentTime;
+      if (left <= 0.001) {
+        video.pause();
+        if (video.currentTime > end) video.currentTime = end;
+        setEnded(true);
+      } else {
+        // Native timeupdate events can be a quarter second apart.
+        timer = window.setTimeout(
+          check,
+          Math.max(5, (1000 * left) / video.playbackRate),
+        );
+      }
+    }
+    const events = ["playing", "timeupdate", "seeked", "ratechange"] as const;
+    for (const event of events) video.addEventListener(event, check);
+    video.addEventListener("pause", clear);
+    check();
+    return () => {
+      clear();
+      for (const event of events) video.removeEventListener(event, check);
+      video.removeEventListener("pause", clear);
+    };
+  }, [limited, end]);
+  useEffect(() => {
+    const video = player.current!;
+    return () => video.pause();
+  }, []);
+
+  function play(repeat: boolean) {
+    const video = player.current!;
+    if (repeat) video.currentTime = start;
+    setEnded(false);
+    setLimited(repeat);
+    void video.play().catch(() => {
+      /* Native controls remain available. */
+    });
+  }
+  return (
+    <>
+      <video
+        ref={player}
+        controls
+        playsInline
+        autoPlay
+        src={src}
+        onLoadedMetadata={(e) => {
+          e.currentTarget.currentTime = start;
+        }}
+        onEnded={() => setEnded(true)}
+        onPlay={(e) => {
+          const v = e.currentTarget;
+          if (
+            limited &&
+            (v.currentTime < start || v.currentTime >= end - 0.001)
+          )
+            v.currentTime = start;
+          setEnded(false);
+        }}
+      />
+      {outFrame !== undefined && (
+        <div className="clipExcerpt">
+          <span role="status">
+            {limited
+              ? `${ended ? "Fin del momento" : "Momento"} · ${seconds(range.inFrame)} – ${seconds(range.outFrame)}`
+              : `Clip completo · ${seconds(clip.frames)}`}
+          </span>
+          <button type="button" onClick={() => play(true)}>
+            <RotateCcw aria-hidden />
+            Repetir
+          </button>
+          {limited && range.outFrame < clip.frames && (
+            <button type="button" onClick={() => play(false)}>
+              <Play aria-hidden />
+              Seguir con el clip
+            </button>
+          )}
+        </div>
+      )}
+    </>
+  );
+}
