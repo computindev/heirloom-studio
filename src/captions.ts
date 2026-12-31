@@ -82,6 +82,9 @@ export function captionsFor(p: Project): Caption[] {
           "delicate"
       )
         continue;
+      // Whisper can round consecutive boundaries to the same video frame.
+      // Limit display adjustments to this already approved exchange.
+      const start = cues.length;
       let index = at;
       const seen = new Set<string>();
       for (const line of group) {
@@ -96,9 +99,32 @@ export function captionsFor(p: Project): Caption[] {
         const key = [line.inFrame, line.outFrame, text].join("/");
         if (seen.has(key)) continue;
         seen.add(key);
+        const inFrame = line.inFrame + offsets[at];
+        const outFrame = line.outFrame + offsets[at];
+        const prev = cues.length > start ? cues.at(-1) : undefined;
+        if (prev && prev.cutId === cuts[index].cutId) {
+          const gap = inFrame - prev.outFrame;
+          // A one-syllable caption followed immediately by a reaction
+          // is unreadable as a separate flash. Keep both words, the first
+          // onset and final release. Never join two clips or long lines.
+          if (
+            gap >= -1 &&
+            gap <= 2 &&
+            (prev.outFrame - prev.inFrame < 12 || outFrame - inFrame < 12) &&
+            prev.text.length + text.length + 1 <= 72 &&
+            outFrame - prev.inFrame <= 180 &&
+            inFrame >= prev.inFrame &&
+            outFrame > prev.outFrame
+          ) {
+            prev.text += " " + text;
+            prev.outFrame = outFrame;
+            continue;
+          }
+          if (gap === -1 && prev.inFrame < inFrame) prev.outFrame = inFrame;
+        }
         cues.push({
-          inFrame: line.inFrame + offsets[at],
-          outFrame: line.outFrame + offsets[at],
+          inFrame,
+          outFrame,
           cutId: cuts[index].cutId,
           text,
         });

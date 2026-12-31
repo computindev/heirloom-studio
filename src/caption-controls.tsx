@@ -25,10 +25,12 @@ export function CaptionControls({
   video,
   cues,
   revision,
+  language,
 }: {
   video: RefObject<HTMLVideoElement | null>;
   cues: readonly Caption[];
   revision: number;
+  language?: "en" | "es";
 }) {
   const panel = useId();
   const [enabled, enable] = useState(false);
@@ -47,8 +49,13 @@ export function CaptionControls({
     if (!player || !enabled) return;
     const track = document.createElement("track");
     track.kind = "captions";
-    track.label = "Español";
-    track.srclang = "es";
+    track.label =
+      language === "en"
+        ? "English"
+        : language === "es"
+          ? "Español"
+          : "Subtítulos";
+    if (language) track.srclang = language;
     track.src = fileUrl(cues, "vtt");
     track.default = true;
     track.onerror = () => {
@@ -67,7 +74,7 @@ export function CaptionControls({
       track.remove();
       URL.revokeObjectURL(track.src);
     };
-  }, [video, cues, enabled]);
+  }, [video, cues, enabled, language]);
 
   useEffect(() => {
     const player = video.current;

@@ -210,3 +210,35 @@ test("genera WebVTT y SRT numerado, sin marcas ni saltos introducidos por el tex
       "\r\n\r\n2\r\n00:00:01,167 --> 00:00:02,000\r\n¡Sí!\r\n\r\n",
   );
 });
+
+test("la última sílaba no parpadea antes de una risa y las frases no comparten un fotograma redondeado", () => {
+  const p = captionProject([
+    { inFrame: 38, outFrame: 57, text: "Hoy..." },
+    { inFrame: 56, outFrame: 74, text: "...salimos." },
+    { inFrame: 80, outFrame: 83, text: "Ah." },
+    { inFrame: 83, outFrame: 104, text: "(risas)" },
+  ]);
+  const original = structuredClone(p);
+  const cues = captionsFor(p);
+  expect(cues).toEqual([
+    { cutId: "B", inFrame: 48, outFrame: 66, text: "Hoy..." },
+    { cutId: "B", inFrame: 66, outFrame: 84, text: "...salimos." },
+    { cutId: "C", inFrame: 90, outFrame: 114, text: "Ah. (risas)" },
+  ]);
+  expect(captionFile(cues, "srt")).toContain("00:00:03,000 --> 00:00:03,800");
+  expect(searchCaptions(cues, "risas")).toEqual([cues[2]]);
+  expect(p).toEqual(original);
+});
+
+test("el ajuste de lectura no atribuye palabras a otro corte ni alarga un silencio", () => {
+  const p = captionProject([
+    { inFrame: 70, outFrame: 75, text: "Ya." },
+    { inFrame: 75, outFrame: 80, text: "Sí." },
+    { inFrame: 86, outFrame: 103, text: "Ahora." },
+  ]);
+  expect(captionsFor(p).map((c) => [c.cutId, c.text])).toEqual([
+    ["B", "Ya."],
+    ["C", "Sí."],
+    ["C", "Ahora."],
+  ]);
+});
