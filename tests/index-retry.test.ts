@@ -114,8 +114,26 @@ test("Gemini con transporte grabado recupera solo el clip pendiente y descarta u
     expect(second.edl).toBeUndefined();
     expect(calls).toEqual({ audio: 2, vision: 2, director: 1 });
     command({ ...base, commandId: "three", action: "retry" });
+    expect(get(projectId).run.operation).toBeUndefined();
+    command({ ...base, commandId: "stop", action: "cancel" });
+    command({ ...base, commandId: "local", action: "localAssembly" });
+    command({ ...base, commandId: "stop-local", action: "cancel" });
+    command({ ...base, commandId: "first", action: "direct" });
+    const visual = await import("../src/server/media/visual");
+    const assess = vi
+      .spyOn(visual, "assess")
+      .mockRejectedValueOnce(new Error("Interrupción del control de imagen"));
+    const interrupted = await run();
+    assess.mockRestore();
+    expect(interrupted.run.status).toBe("failed");
+    expect(interrupted.edl?.revision).toBe(1);
+    expect(interrupted.output).toBeUndefined();
+    expect(calls.director).toBe(2);
+    command({ ...base, commandId: "resume", action: "retry" });
     const third = await run();
     expect(third.run.status, third.run.error).toBe("succeeded");
+    expect(third.output?.revision).toBe(1);
+    expect(third.proposal).toBeUndefined();
     expect(third.qa?.final?.passed).toBe(true);
     expect(calls).toEqual({ audio: 2, vision: 2, director: 2 });
     expect(() =>

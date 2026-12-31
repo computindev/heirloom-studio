@@ -348,6 +348,10 @@ export function command(raw: unknown) {
         }
         if (a.action !== "discard" && a.action !== "scene") {
           let operation: string | undefined = a.action;
+          // Only an explicit alternative may skip the cached director and
+          // return a proposal. A first cut can already exist on disk when a
+          // worker resumes after a checkpoint or the user retries the export.
+          if (a.action === "direct" && !p.edl) operation = "firstDirection";
           if (a.action === "retry") {
             operation = p.run.operation;
             if (Object.keys(p.indexErrors ?? {}).length)
