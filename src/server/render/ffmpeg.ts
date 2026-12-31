@@ -1,7 +1,7 @@
 import { attenuation, musicPauses, downFrames, upFrames } from "../../mix";
 import { pictureCuts } from "../../cutaway";
 import { finishFilters } from "./finish";
-import { findRender, sampleHit } from "./cache";
+import { findRender, sampleHit, keepMovie } from "./cache";
 import { Layer, Effect } from "effect";
 import { renameSync, existsSync } from "node:fs";
 import { join } from "node:path";
@@ -34,6 +34,7 @@ export function ambientEdge(
     return false;
   return ![
     ...clip.voice,
+    ...(clip.reservedVoice ?? []),
     ...(clip.transcript ?? []),
     ...(clip.laughter ?? []),
   ].some((e) => e.inFrame < cut.outFrame && e.outFrame > cut.inFrame);
@@ -518,8 +519,7 @@ export function FfmpegEngineLive(p: Project, tmp: string, picture?: string) {
         signal,
         onFrame,
       );
-    renameSync(join(tmp, id), file(id));
-    return id;
+    return keepMovie(p, join(tmp, id), signal);
   }
   const wrap = (task: (signal: AbortSignal) => Promise<string>) =>
     Effect.tryPromise({

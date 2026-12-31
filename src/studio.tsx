@@ -8,6 +8,7 @@ import { configured, type GoogleAction } from "./schemas/google";
 import { moods, type measureAlbum } from "./album";
 import { scoreFor } from "./scores";
 import { StoryPicker } from "./story-picker";
+import { Portable, RecoverCopy } from "./portable";
 import { Screening } from "./screening";
 import { Workbench } from "./workbench";
 import { VersionHistory } from "./version-history";
@@ -909,6 +910,7 @@ export function Home() {
           {!visible.length && <p>No hay coincidencias.</p>}
         </>
       )}
+      <RecoverCopy />
       {create && (
         <Create
           data={data}
@@ -1279,7 +1281,7 @@ export function ProjectView({ id, view }: { id: string; view: string }) {
             {!pending(p) && (
               <div className="actions">
                 <button
-                  disabled={busy || drafting}
+                  disabled={busy || drafting || p.archive?.originals === false}
                   onClick={() => {
                     if (
                       confirm(
@@ -1304,9 +1306,17 @@ export function ProjectView({ id, view }: { id: string; view: string }) {
       {view === "index" && !choosing && !pending(p) && (
         <section className="act stack">
           <h3>Procesamiento</h3>
+          {p.archive?.originals === false && (
+            <small>
+              Esta copia conserva el montaje sin los archivos importados. Puedes
+              editar y exportar con las copias de edición.
+            </small>
+          )}
           <div className="actions">
             <button
-              disabled={busy || drafting || !p.catalog}
+              disabled={
+                busy || drafting || !p.catalog || p.archive?.originals === false
+              }
               onClick={() => run("index")}
             >
               Actualizar catálogo
@@ -1521,6 +1531,7 @@ export function ProjectView({ id, view }: { id: string; view: string }) {
             >
               <Download /> Descargar MP4
             </a>
+            <Portable key={p.output.id + "-" + p.revision} p={p} />
           </div>
         </section>
       )}
@@ -1692,31 +1703,59 @@ function ClipTable({ p }: { p: Project }) {
 type Cut = Edl["acts"][number][number];
 function History({ p }: { p: Project }) {
   const [id, select] = useState("");
-  const old = p.history?.find((x) => x.id === id);
-  if (!p.history?.length) return null;
+  const label = (o: NonNullable<Project["output"]>) =>
+    "r" + o.revision + "-" + o.id;
+  const key = p.output && label(p.output);
+  const films = new Map(
+    [...(p.history ?? []), ...(p.archive?.films ?? [])]
+      .filter((o) => label(o) !== key)
+      .map((o) => [label(o), o] as const),
+  );
+  const old = films.get(id);
+  const captions = old && p.archive?.captionFilms?.includes(id);
+  const caption = (ext: string) => media(p, id.replace(/\.mp4$/, "." + ext));
+  if (!films.size) return null;
   return (
     <div className="stack">
       <label>
         Comparar con otra exportación
         <select value={id} onChange={(e) => select(e.target.value)}>
           <option value="">Solo versión actual</option>
-          {p.history.map((x) => (
-            <option key={x.id} value={x.id}>
-              Versión {x.revision} · {x.receipt?.effective ?? "anterior"} ·{" "}
-              {(x.frames / 30).toFixed(2)} s
-            </option>
-          ))}
+          {[...films.values()]
+            .sort((a, b) => b.revision - a.revision)
+            .map((x) => (
+              <option key={label(x)} value={label(x)}>
+                Versión {x.revision} · {x.receipt?.effective ?? "anterior"} ·{" "}
+                {(x.frames / 30).toFixed(2)} s
+              </option>
+            ))}
         </select>
       </label>
       {old && (
         <>
-          <video
-            key={old.id}
-            controls
-            playsInline
-            muted
-            src={media(p, old.id)}
-          />
+          <video key={id} controls playsInline muted src={media(p, old.id)}>
+            {captions && (
+              <track
+                kind="captions"
+                src={caption("vtt")}
+                label="Subtítulos guardados"
+              />
+            )}
+          </video>
+          {captions && (
+            <div className="actions">
+              {["srt", "vtt"].map((ext) => (
+                <a
+                  key={ext}
+                  className="btn"
+                  download={p.name + "-v" + old.revision + "." + ext}
+                  href={caption(ext)}
+                >
+                  Subtítulos {ext.toUpperCase()}
+                </a>
+              ))}
+            </div>
+          )}
           <a
             className="btn"
             download={p.name + "-v" + old.revision + ".mp4"}

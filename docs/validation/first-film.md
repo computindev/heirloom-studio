@@ -46,3 +46,17 @@ The alternate instrument was auditioned separately so timbre and edit changes ca
 The editor stores one optional photograph on an audible shot. The renderers split picture intervals only. This avoids creating a second audio timeline, changing caption timing or opening an unselected microphone. The owner can replace or remove the photograph. Reconsider multiple inserts and adjustable windows when the fixed middle interval obscures expressions or a family asks for precise timing.
 
 Discovery uses explicit signals, order and material coverage. It cannot establish a tradition or identify people by itself. No private library, remote model, live OAuth, paid API, cloud storage, television hardware or human satisfaction was tested in this trial. Spanish dialogue, synthetic clips and Bloodshot have separate checks. The long films here used FFmpeg.
+
+## Third listening pass and standalone replay
+
+Revision C keeps B's picture decisions and changes the instrument, using a fresh generation of the same built-in score. The accepted file SHA-256 is `e42803e86974f1046cf60e14c641b3d21d6dcbad82aa80f258cb8f60a860e786`. It has 5,400 frames, −14.00 LUFS and −2.44 dBTP. All 41 picture midpoints traced to their intended sources. The full three minutes were auditioned in six 30-second sections. An overview and samples on both sides of every transition were inspected. The interview breath and laugh survived. Roaring water at 70 and 144 seconds still enters abruptly. Try quieter onsets without altering a voice or the sunset birds. The mechanical run of four-second photos and premature nighttime insert remain.
+
+A second offline Chromium run played the three standalone downloads at normal speed, with sound enabled and no simultaneous film encoding. Each ended and reported 5,400 total frames. The following figures record browser presentation on the shared Linux host. The cause of dropped frames has not been isolated.
+
+| Film | Wall seconds | Browser-reported dropped frames | Waiting events |
+| --- | ---: | ---: | ---: |
+| A | 180.55 | 41 | 1 |
+| B | 180.97 | 109 | 1 |
+| C | 184.02 | 359 | 2 |
+
+The [portable-project trial](offline-project.md) checks that all three films and the exact edit history remain accessible without the initial Studio instance.

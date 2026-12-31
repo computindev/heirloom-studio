@@ -1,0 +1,82 @@
+# Portable local projects
+
+## Guardar y recuperar una película
+
+1. En **Vista previa → Guardar una copia privada** elige si deseas añadir los archivos importados y las transcripciones. Ambas opciones empiezan desmarcadas. Pulsa **Crear copia en este equipo** y espera a **Copia verificada**.
+2. Pulsa **Copiar ruta**. En Finder pulsa ⇧⌘G y pega la ruta. Lleva la carpeta completa a un segundo disco privado. Una copia en el mismo equipo no te protege si se pierde el equipo.
+3. Para volver a editar en este Mac o en otro, abre **Mis proyectos → Recuperar una copia**. Copia la carpeta completa del respaldo dentro de la ubicación que indica el estudio. Pulsa **Actualizar lista**, elige la copia y comprueba el nombre y el número de versión.
+4. Pulsa **Recuperar como proyecto nuevo** y luego **Ver película recuperada**. La copia se verifica de nuevo antes de añadir la película a tu biblioteca. Los cambios se guardan en un proyecto independiente. En **Comparar con otra exportación** puedes ver y descargar una película anterior y los subtítulos guardados. La recuperación inicia en modo local y no concede acceso a otras personas ni pantallas.
+
+La ubicación habitual es `~/Heirloom/Copias`. Para usar otra, define `HEIRLOOM_BACKUP_ROOT` en el archivo `.env` y reinicia el estudio. Usa una carpeta privada que ya exista, con ruta absoluta, fuera del código, la biblioteca y las importaciones. Si está en un disco externo, conéctalo antes de empezar. La aplicación no crea una carpeta alternativa si falta ese disco.
+
+Las copias contienen material privado sin cifrar. Pueden incluir voces que no se oyen en la película, tomas descartadas, títulos, créditos y metadatos. Quien reciba la carpeta podrá consultarlos. Para compartir solo el resultado, usa **Descargar MP4**. Las imágenes que Fotos convierte de HEIC a JPEG se guardan tal como llegaron al estudio. Conserva también los archivos de cámara.
+
+### Biblioteca independiente desde la Terminal
+
+Si prefieres una biblioteca independiente, abre Terminal en la carpeta del código de Heirloom. Copia el identificador que aparece después de `/projects/` en la dirección de la vista previa. Sustituye las rutas en los ejemplos.
+
+Al abrir el estudio desde Finder, la aplicación usa los datos de `~/Developer/heirloom-studio` si contiene el proyecto. En otro caso los busca en `~/Library/Application Support/Heirloom Studio/Biblioteca`. El código del DMG se extrae en `~/Library/Application Support/Heirloom Studio/versions/<versión>`. Con el DMG suele ser más sencillo guardar la copia desde la interfaz. Desde la carpeta del código, para usar la misma biblioteca que Finder en la Terminal, indica las rutas de esa biblioteca, incluidos los cambios de tu `.env`.
+
+```sh
+DATOS="$HOME/Developer/heirloom-studio"
+if [ ! -f "$DATOS/package.json" ]; then
+  DATOS="$HOME/Library/Application Support/Heirloom Studio/Biblioteca"
+fi
+RUTAS="$(node mac/locations.mjs "$DATOS")"
+WORKSPACE_ROOT="$(printf '%s' "$RUTAS" | node -p 'JSON.parse(require("node:fs").readFileSync(0,"utf8")).WORKSPACE_ROOT')"
+IMPORT_ROOT="$(printf '%s' "$RUTAS" | node -p 'JSON.parse(require("node:fs").readFileSync(0,"utf8")).IMPORT_ROOT')"
+export WORKSPACE_ROOT IMPORT_ROOT
+```
+
+```sh
+pnpm archive export ID_DEL_PROYECTO "/ruta/disco/copia-familiar"
+pnpm archive verify "/ruta/disco/copia-familiar"
+```
+
+Abre `RECUPERAR.txt` en la copia. La primera línea de instrucciones indica qué MP4 reproducir. Puedes ver las películas sin instalar Heirloom. Los nombres de archivo empiezan por el número de revisión. Si hay subtítulos, abre el SRT o WebVTT que tenga el mismo nombre que la película.
+
+La copia contiene todo el material editable del catálogo, incluidas las tomas sin usar y su sonido. Para añadir los originales por su huella SHA-256, usa `--include-originals`. Si también quieres conservar el texto privado completo de los clips cuya voz se seleccionó en alguna edición aprobada, añade `--include-transcripts`. Los subtítulos se generan solo para diálogos que admite la vista previa de esa edición. Revisa el contenido antes de compartirlo. Los vídeos, las fotos, los originales y sus metadatos pueden identificar a las personas que aparecen.
+
+```sh
+pnpm archive export ID_DEL_PROYECTO "/ruta/disco/copia-completa" --include-originals --include-transcripts
+pnpm archive restore "/ruta/disco/copia-completa" "/ruta/disco/recuperacion"
+WORKSPACE_ROOT="/ruta/disco/recuperacion/workspace" IMPORT_ROOT="/ruta/disco/recuperacion/imports" pnpm dev
+```
+
+El destino de cada exportación y recuperación debe ser una carpeta nueva con un directorio padre existente. Para montar de nuevo en otro ordenador, utiliza una instalación compatible de Heirloom con sus dependencias locales y FFmpeg. La carpeta recuperada tiene su propia biblioteca. En **Vista previa** puedes reproducir la película. En **Montaje** puedes revisar versiones compatibles, aceptar una edición y exportar de nuevo. Conserva los originales por separado si necesitas volver a importarlos o indexarlos.
+
+Si falla la verificación, conserva la copia y busca los archivos dañados en otro respaldo. Comprueba que los originales recuperados tengan las huellas indicadas en `project.json`. Si la operación se interrumpió y quedó `EN-PROCESO.txt`, repítela en otra carpeta nueva. El trabajo temporal usa una carpeta oculta contigua cuyo nombre empieza por `.heirloom-`. Mantén la copia en almacenamiento privado. Para retirar una copia, elimina la carpeta de esa copia.
+
+## Format and recovery decisions
+
+One local project is the unit of export. Version 1 is a directory of ordinary files. A SQLite read transaction captures the selected project and its revision rows. Completed revisions retain their cuts, frame ranges, locks, photo overlays, original-audio choices, beat grids, style, titles, credits, source checksums and verification receipts. The recorded project update time is carried as Unix milliseconds. Interrupted revisions pointing at another edit's output do not become approved versions.
+
+| Item                          | Contents                                                                                                                                                                                                                                                                                       |
+| ----------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `project.json`                | Versioned UTF-8 manifest, 30 fps edit lists, searchable clip metadata, available source-analysis provenance, recording identities and approved history. Historical exports still in the application's playback history can survive as film-only entries when no matching edit snapshot exists. |
+| `films/`                      | Independent H.264/AAC MP4 files. The receipt's SHA-256 identifies the actual bytes. Optional SRT and WebVTT sidecars belong to specific approved revisions.                                                                                                                                    |
+| `media/`                      | Normalized full-resolution video masters or lossless still masters, proxies, thumbnails, source WAV tracks where available, and the exact music recordings. A source's catalog SHA-256 identifies its original bytes. Derived media have their own entries in `SHA256SUMS`.                    |
+| `originals/`                  | Optional unchanged files from the project's import folders. A digest and media extension replace each original filename. Export requires every catalog source to match when including originals.                                                                                               |
+| `RECUPERAR.txt`, `SHA256SUMS` | Spanish recovery instructions and a standard sorted SHA-256 list covering the manifest, instructions and all payload files.                                                                                                                                                                    |
+
+In Studio, restore assigns a fresh project ID and a separate import folder, recalculates each catalog reference, verifies the payload and uses an insert-only transaction for projects, runs and revisions. The owner never supplies a filesystem path through the browser. Only immediate folders of the configured private directory are offered. No cloud consent or viewing permission travels with a recovery. Old revisions continue to be downloadable even when the current history uses a different limit. Historical subtitle files use both revision and output identity. A recovery without originals explicitly retains its editing masters and refuses reimport.
+
+The CLI reserves a new destination and stages the recovery in a private sibling directory. It verifies each selected payload against the checksum list as it copies, then populates a fresh application database and rebuilds its normal project views. Once complete it publishes the directory with a single rename. It never accepts a manifest path as a destination. An existing directory, a missing dependency, a modified film or music file, a short master, or insufficient disk space prevents a successful export or restore. Manifest and checksum indexes are limited to 128 MiB and 32 MiB. The worker’s project filesystem requires hard-link support. All archive payloads are independent files.
+
+The worker binds new movie identities to the measured output digest in addition to the render plan and backend. Legacy IDs continue to load. An encoder producing different bytes for the same plan cannot replace old cuts. Rebuilt cache entries must still pass the ordinary fingerprint and decode checks.
+
+The restored project opens in manual mode with FFmpeg. Provider consent, account information, credentials, command receipts, failed attempts, pending proposals, transient QA stills, caches and unrelated projects are outside the format. Historical provenance about Google Photos survives. Uncertain provenance remains unknown in the manifest and gets the conservative import-folder marker on recovery. When transcripts are omitted, the archive uses neutral labels, removes transcript wording and preserves only speech intervals to prevent automatic unmuting. Filename-derived and path-like labels are also removed when the owner selects transcripts. Credit text, authored titles, descriptions and approved output bytes retain their personal content. A copied original retains embedded metadata such as EXIF. The archive is plaintext.
+
+Local re-editing uses the normalized masters even if all originals have been disconnected. Re-indexing or re-importing needs original media. Imported music is restored by content hash. A built-in score keeps its selection ID and pinned recording, so the existing worker can regenerate it for a new duration. The application's history picker still applies its ordinary catalog and duration compatibility checks. Every archived revision's assembly and independent film remain in the folder.
+
+Version 1 requires a matching technical verification receipt on each archived movie, including playback history. Older libraries containing receipt-less exports can keep their independent MP4s and their existing full-workspace backups.
+
+The checksum list detects damage or incomplete copies. Anyone able to replace an entire archive can produce a new checksum list. Store a separate copy of the list on trusted media when provenance matters. Unlisted adjacent files are ignored during recovery. Keep independent verified copies before retiring a disk.
+
+## Executable recovery contract
+
+Run `pnpm exec vitest run tests/archive.test.ts --maxWorkers=1` with local FFmpeg and FFprobe. The test builds a short mixed photo/video project with synthetic calibration tones and a controlled transcript. It publishes two revisions, disconnects the source library, decodes both exported films, checks captions and private-data exclusions, restores into a new library, disconnects the recovered originals, and accepts and renders a previous edit through the normal worker. It exports and verifies the resulting third revision. Negative cases cover changed bytes, a valid but too-short master, missing files or originals, an incomplete checksum list, a symlink, a pre-existing destination and insufficient space.
+
+Set `HEIRLOOM_ARCHIVE_PROOF` to a new directory path when running the contract to retain the two approved revisions and the restored third revision as portable archives. The contract covers the local Linux synthetic workflow. Physical disks, macOS recovery, long-term media degradation, actual family collections, multi-household attribution and subjective creative quality require separate evidence.
+
+In the controlled Linux run, both published cuts decoded to 60 frames of 1920 × 1080 H.264 video with stereo AAC. Enabling the calibration tone from one source changed the film checksum from `7cc57c10f1dc…` to `ceca14a89402…`. The restored worker rendered the first approved edit as revision 3 and reproduced its full SHA-256. The two-revision archive contained 21 files (4.41 MB), including both source originals and two caption sidecars. These are observations from one encoding environment.

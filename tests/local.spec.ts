@@ -3,6 +3,7 @@ test("crear, revisar, acortar, cerrar y recuperar la revisión exportada", async
   page,
   context,
 }) => {
+  test.setTimeout(200000);
   await page.goto("/");
   await page.getByText("Nuevo proyecto").click();
   await page.getByLabel("Nombre del proyecto").fill("Recuerdos");
@@ -10,6 +11,12 @@ test("crear, revisar, acortar, cerrar y recuperar la revisión exportada", async
   await page.getByLabel("Pista musical").selectOption({ label: "Test.wav" });
   await page.getByLabel("Duración en segundos").fill("6");
   await page.getByText("Crear montaje").click();
+  // Wait for the new project's first export. Home can still be showing
+  // the previous film's play link while navigation is in flight.
+  await expect(page).toHaveURL(/\/projects\/[\da-f-]+\/?$/);
+  await expect(
+    page.getByRole("heading", { name: "Recuerdos", exact: true }),
+  ).toBeVisible();
   await expect(page.getByText("Editar montaje")).toBeVisible();
   await expect(page.getByText("Reproducir", { exact: true })).toBeVisible();
   await page.getByText("Clips", { exact: true }).click();
@@ -69,6 +76,73 @@ test("crear, revisar, acortar, cerrar y recuperar la revisión exportada", async
       next.locator("video").evaluate((v) => (v as HTMLVideoElement).paused),
     )
     .toBe(true);
+  await next.getByText("Guardar una copia privada").click();
+  const backup = next.getByRole("region", { name: "Copia privada" });
+  const originals = backup.getByLabel("Incluir los archivos importados");
+  await expect(originals).not.toBeChecked();
+  await expect(backup.getByLabel(/Incluir subtítulos/)).not.toBeChecked();
+  await originals.check();
+  await backup
+    .getByRole("button", { name: "Crear copia en este equipo" })
+    .click();
+  await expect(backup.getByText("Copia verificada")).toBeVisible();
+  await expect(backup).toContainText(
+    /2 versiones · [0-9]+ archivos comprobados/,
+  );
+  await expect(backup.locator("code")).toContainText(
+    /Heirloom-\d{4}-\d{2}-\d{2}-v2-/,
+  );
+  await next.setViewportSize({ width: 375, height: 812 });
+  expect(await next.evaluate(() => document.documentElement.scrollWidth)).toBe(
+    375,
+  );
+  await next.setViewportSize({ width: 1280, height: 720 });
+  const backupPath = (await backup.locator("code").innerText())
+    .split("/")
+    .at(-1)!;
+  const other = await context.newPage();
+  await other.setViewportSize({ width: 375, height: 812 });
+  await other.goto("/");
+  // The browser's Internet state does not determine access to loopback.
+  await other.evaluate(() => window.dispatchEvent(new Event("offline")));
+  await other.getByText("Recuperar una copia", { exact: true }).click();
+  await other.getByLabel("Copia guardada").selectOption({ label: backupPath });
+  await expect(
+    other.getByRole("region", { name: "Recuperación local" }),
+  ).toContainText("Recuerdos · Versión 2");
+  expect(await other.evaluate(() => document.documentElement.scrollWidth)).toBe(
+    375,
+  );
+  await other
+    .getByRole("button", { name: "Recuperar como proyecto nuevo" })
+    .click();
+  await other.getByRole("link", { name: "Ver película recuperada" }).click();
+  expect(new URL(other.url()).pathname).not.toBe(new URL(url).pathname);
+  await expect(
+    other.getByRole("heading", { name: "Recuerdos · Recuperada" }),
+  ).toBeVisible();
+  await expect
+    .poll(() =>
+      other
+        .locator("video")
+        .first()
+        .evaluate((v) => (v as HTMLVideoElement).duration),
+    )
+    .toBeCloseTo(5.5, 1);
+  await other
+    .getByLabel("Comparar con otra exportación")
+    .selectOption({ index: 1 });
+  await expect
+    .poll(() =>
+      other
+        .locator("video")
+        .last()
+        .evaluate((v) => (v as HTMLVideoElement).duration),
+    )
+    .toBeCloseTo(6, 1);
+  await other.close();
+  await next.reload();
+  await expect(next.getByText(/165 frames/)).toBeVisible();
   const selector = next.getByLabel("Motor de exportación");
   if (process.env.BLOODSHOT_ENABLED === "true") {
     await selector.selectOption("bloodshot");
@@ -474,6 +548,7 @@ test("ajuste a un fotograma, bucle, mezcla y recuperación en la misma pestaña"
   await page.getByLabel("Pista musical").selectOption("walzer-tender");
   await page.getByLabel("Duración en segundos").fill("6");
   await page.getByRole("button", { name: "Crear montaje" }).click();
+  await expect(page).toHaveURL(/\/projects\/[\da-f-]+\/?$/);
   await expect(page.getByText("Reproducir", { exact: true })).toBeVisible({
     timeout: 90000,
   });

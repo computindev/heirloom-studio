@@ -1,4 +1,5 @@
 import { defineConfig } from "@playwright/test";
+import { dirname } from "node:path";
 import { existsSync } from "node:fs";
 import { fixture, tenClips } from "./tests/fixtures";
 const env = process.env.HS_TEST_ENV
@@ -25,6 +26,7 @@ export default defineConfig({
     url: "http://127.0.0.1:3157",
     env: {
       ...env,
+      HEIRLOOM_BACKUP_ROOT: dirname(env.WORKSPACE_ROOT),
       GOOGLE_PHOTOS_CLIENT_ID: "test-local",
       GOOGLE_PHOTOS_CLIENT_TYPE: "web",
       GOOGLE_GENERATIVE_AI_API_KEY: "test-google-local-analysis",

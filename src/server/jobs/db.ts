@@ -1,3 +1,5 @@
+import { matchesMovie } from "../render/identity";
+import { selectionFiles } from "./selection";
 import { scores, scoreFor } from "../../scores";
 import { readyForAssembly } from "../../assembly";
 import "dotenv/config";
@@ -28,14 +30,21 @@ import {
 } from "../../schemas/commands";
 import { Edl } from "../../schemas/contracts";
 import { compile, edit, hash, validate } from "../editorial/bounds";
-export const root = resolve(process.env.WORKSPACE_ROOT || "workspace");
-export const imports = resolve(process.env.IMPORT_ROOT || "imports");
-for (const dir of [root, imports]) mkdirSync(dir, { recursive: true });
+function localRoot(dir: string) {
+  mkdirSync(resolve(dir), { recursive: true, mode: 0o700 });
+  return realpathSync(resolve(dir));
+}
+export const root = localRoot(process.env.WORKSPACE_ROOT || "workspace");
+export const imports = localRoot(process.env.IMPORT_ROOT || "imports");
 const db = new DatabaseSync(join(root, "jobs.sqlite"));
 db.exec(`PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL;
 CREATE TABLE IF NOT EXISTS projects(id TEXT PRIMARY KEY,data TEXT);
 CREATE TABLE IF NOT EXISTS commands(id TEXT PRIMARY KEY,signature TEXT,receipt TEXT);
 CREATE TABLE IF NOT EXISTS revisions(project TEXT,rev INTEGER,data TEXT,PRIMARY KEY(project,rev));
+CREATE TABLE IF NOT EXISTS published_films(
+  project TEXT,rev INTEGER,movie TEXT,data TEXT,
+  PRIMARY KEY(project,rev,movie)
+);
 CREATE TABLE IF NOT EXISTS runs(id TEXT PRIMARY KEY,data TEXT);`);
 export function inside(base: string, path: string) {
   const real = realpathSync(path);
@@ -54,20 +63,44 @@ export function fromGoogle(dir: string) {
   );
 }
 export function sources() {
-  const files = readdirSync(imports, { withFileTypes: true });
+  const registered = db.prepare("SELECT 1 FROM projects WHERE id=?");
+  const files = readdirSync(imports, { withFileTypes: true }).filter(
+    ({ name }) => {
+      // Recovery stages files before inserting the project. Never select a
+      // half-copied or abandoned recovery as a new project's input.
+      const owner =
+        /^Fuentes recuperadas ([a-f0-9-]{36})$/.exec(name) ??
+        /^([a-f0-9-]{36})-[a-f0-9]{64}\.(?:mp3|wav)$/.exec(name);
+      return !owner || !!registered.get(owner[1]);
+    },
+  );
   const item = (x: { name: string }) => ({ id: hash(x.name), label: x.name });
+  // A recovery must not change which album or soundtrack opens by default.
+  const recovered = (name: string) =>
+    /^(Fuentes recuperadas(?: [a-f0-9-]{36})?$|[a-f0-9-]{36}-[a-f0-9]{64}\.(wav|mp3)$)/.test(
+      name,
+    );
+  files.sort((a, b) => Number(recovered(a.name)) - Number(recovered(b.name)));
+  const music = files.filter((x) => x.isFile() && /\.(wav|mp3)$/i.test(x.name));
   return {
     folders: files
-      .filter((x) => x.isDirectory() && !x.name.startsWith("."))
+      .filter(
+        (x) =>
+          x.isDirectory() &&
+          !x.name.startsWith(".") &&
+          !(
+            recovered(x.name) &&
+            existsSync(join(imports, x.name, ".heirloom-edits-only"))
+          ),
+      )
       .map((x) => ({
         ...item(x),
         fromGoogle: fromGoogle(join(imports, x.name)),
       })),
     music: [
-      ...files
-        .filter((x) => x.isFile() && /\.(wav|mp3)$/i.test(x.name))
-        .map(item),
+      ...music.filter((x) => !recovered(x.name)).map(item),
       ...scores.map(({ id, label }) => ({ id, label })),
+      ...music.filter((x) => recovered(x.name)).map(item),
     ],
   };
 }
@@ -91,10 +124,16 @@ export const artifact = (p: Project, name: string) =>
 export function mediaFile(p: Project, id: string) {
   if (/^[a-f0-9]{64}\.(wav|mp3)$/.test(id) && id === p.grid?.musicHash)
     return inside(root, artifact(p, id));
+  if (/^r[0-9]+-[a-f0-9]{64}\.(srt|vtt)$/.test(id)) {
+    if (p.archive?.captionFilms?.includes(id.replace(/\.(srt|vtt)$/, ".mp4")))
+      return inside(root, artifact(p, id));
+    return;
+  }
   if (!/^[a-f0-9-]+\.(mp4|jpg)$/.test(id)) return;
   const allowed = [
     p.output?.id,
     ...(p.history ?? []).map((o) => o.id),
+    ...(p.archive?.films ?? []).map((o) => o.id),
     ...(p.catalog?.clips.flatMap((x) => [x.proxyId, ...x.keyframeIds]) ?? []),
     ...(p.qa?.checks.map((x) => x.stillId) ?? []),
   ];
@@ -185,8 +224,12 @@ function previousEdit(p: Project, revision: number, data: unknown) {
       !saved.grid ||
       output.receipt.mixId !== hash([saved.grid.musicHash, edl.acts]) ||
       (output.receipt.renderKey &&
-        output.id !==
-          hash([output.receipt.renderKey, output.receipt.backend]) + ".mp4") ||
+        !matchesMovie(
+          output.id,
+          output.receipt.renderKey,
+          output.receipt.backend,
+          output.receipt.final.sha256,
+        )) ||
       !/^[a-f0-9]{64}\.mp4$/.test(output.id)
     )
       return;
@@ -257,6 +300,17 @@ function tx<T>(fn: () => T) {
     throw e;
   }
 }
+// The live comparison menu is deliberately short. A later render through a
+// different engine must not evict this revision's first verified publication.
+function rememberFilm(id: string, o: Project["output"]) {
+  if (!o?.receipt?.final?.passed) return;
+  db.prepare("INSERT OR IGNORE INTO published_films VALUES(?,?,?,?)").run(
+    id,
+    o.revision,
+    o.id,
+    JSON.stringify(o),
+  );
+}
 function save(p: Project, checkpoint = false) {
   if (!p.proposal) {
     p.proposalFinish = undefined;
@@ -277,6 +331,8 @@ function save(p: Project, checkpoint = false) {
     JSON.stringify(p.run),
   );
   if (checkpoint) {
+    rememberFilm(p.id, p.output);
+    for (const o of p.history ?? []) rememberFilm(p.id, o);
     db.prepare("INSERT OR REPLACE INTO revisions VALUES(?,?,?)").run(
       p.id,
       p.revision,
@@ -284,6 +340,38 @@ function save(p: Project, checkpoint = false) {
     );
     views(p);
   }
+}
+// This is an insert-only import boundary. Existing projects, cached access
+// grants, command IDs and active work remain untouched.
+export function registerRecovery(versions: Project[]) {
+  const last = versions.at(-1);
+  if (
+    !last ||
+    versions.some(
+      (p) => p.id !== last.id || !p.output || p.revision !== p.output.revision,
+    )
+  )
+    throw Error("La copia no contiene ediciones completas.");
+  tx(() => {
+    const revis = db.prepare(
+      "INSERT INTO revisions(project,rev,data) VALUES(?,?,?)",
+    );
+    const runs = db.prepare("INSERT INTO runs(id,data) VALUES(?,?)");
+    for (const p of versions) {
+      rememberFilm(p.id, p.output);
+      revis.run(p.id, p.revision, JSON.stringify(p));
+      runs.run(p.run.id, JSON.stringify(p.run));
+    }
+    for (const o of last.archive?.films ?? []) rememberFilm(last.id, o);
+    db.prepare("INSERT INTO projects(id,data) VALUES(?,?)").run(
+      last.id,
+      JSON.stringify(last),
+    );
+    views(last);
+  });
+}
+export function flushNewWorkspace() {
+  db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
 }
 export function restore() {
   tx(() => {
@@ -509,7 +597,29 @@ export function command(raw: unknown) {
           p.qa = undefined;
           if (p.edl) p.edl = { ...p.edl, revision: p.revision };
         }
-        if (a.action === "ingest") {
+        if (a.action === "ingest" || a.action === "index") {
+          if (p.archive && !p.archive.originals)
+            throw Error(
+              "Esta copia solo tiene material de edición. Puedes seguir editando y exportando el montaje.",
+            );
+          const names = selectionFiles(sourceDirectory(p), p.photos, p);
+          if (p.archive && p.catalog) {
+            const found = new Set(names.map((n) => n.split(".")[0]));
+            if (
+              !p.archive.originals ||
+              p.catalog.clips.some(
+                (c) =>
+                  (!p.archive?.originalHashes ||
+                    p.archive.originalHashes.includes(c.sourceHash)) &&
+                  !found.has(c.sourceHash),
+              )
+            )
+              throw Error(
+                "Faltan las fuentes de esta copia. Puedes seguir editando y exportando el montaje.",
+              );
+          }
+        }
+        if (a.action === "ingest" && !p.archive) {
           p.revision++;
           p.grid = undefined;
           p.catalog = undefined;
@@ -632,6 +742,33 @@ function currentAttempt(p: Project, saved: Project) {
     saved.revision === p.revision &&
     (saved.run.lease ?? 0) >= Date.now()
   );
+}
+
+// A full recovery keeps its verified timeline until the last required
+// original has passed verification. Advance the revision in one transaction
+// with the same lease, so a restarted or cancelled worker cannot advance it.
+export function startRecoveredEdit(p: Project) {
+  return tx(() => {
+    const saved = get(p.id);
+    if (
+      !currentAttempt(p, saved) ||
+      !saved.archive?.originals ||
+      saved.run.operation !== "ingest"
+    )
+      return false;
+    p.revision++;
+    p.edl = undefined;
+    p.qa = undefined;
+    p.changes = undefined;
+    p.stories = undefined;
+    p.chosenStory = undefined;
+    p.proposal = undefined;
+    p.localAssembly = undefined;
+    p.run.operation = undefined;
+    p.run.lease = Date.now() + 15000;
+    save(p, true);
+    return true;
+  });
 }
 
 export function update(

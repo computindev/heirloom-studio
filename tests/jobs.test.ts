@@ -205,7 +205,11 @@ test("al restaurar un proyecto incompleto siguen disponibles los demás trabajos
   rmSync(source);
   db.restore();
   expect(db.claim()!.id).toBe(second.projectId);
-  db.command({ ...base, action: "ingest", commandId: "rebuild" });
+  const ingest = { ...base, action: "ingest", commandId: "rebuild" };
+  expect(() => db.command(ingest)).toThrow(/carpeta/);
+  expect(db.get(p.id).edl).toEqual(p.edl);
+  writeFileSync(join(db.sourceDirectory(p), "A.mp4"), "fixture");
+  db.command(ingest);
   db.restore();
   for (const name of files) expect(existsSync(saved(name))).toBe(false);
   expect(readFileSync(saved("output/final.mp4"), "utf8")).toBe("video");

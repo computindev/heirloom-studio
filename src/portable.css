@@ -1,0 +1,80 @@
+.portable {
+  border-top: 1px solid var(--line);
+  padding-top: 1rem;
+}
+.portable section,
+.portable fieldset {
+  display: grid;
+  gap: 0.8rem;
+  min-width: 0;
+}
+.portable summary {
+  line-height: 1.6;
+}
+.portable input {
+  accent-color: var(--accent);
+}
+.portable .receipt {
+  background: #eef3ea;
+  padding: 1rem;
+  border-radius: 12px;
+  min-width: 0;
+}
+.portable strong {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: #28523a;
+}
+.portable svg {
+  width: 18px;
+  height: 18px;
+}
+.portable code {
+  display: block;
+  font-size: 13px;
+  margin-block: 0.75rem;
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+.portable .receipt button {
+  padding-block: 0.5rem;
+}
+.portable small {
+  color: #52544c;
+}
+.portable progress {
+  width: 100%;
+  height: 8px;
+  accent-color: var(--accent);
+}
+.recover {
+  margin-top: 2.5rem;
+}
+.recover section {
+  max-width: 42rem;
+}
+.recover p {
+  font-size: 0.89rem;
+  overflow-wrap: anywhere;
+}
+.recover p code {
+  display: inline;
+  padding: 0.15em 0.3em;
+  background: #ecece7;
+}
+.recover .actions {
+  flex-wrap: wrap;
+  align-items: end;
+}
+.recover .actions label {
+  flex: 1 1 16rem;
+  min-width: 0;
+}
+.recover .receipt button,
+.recover .receipt .btn {
+  margin-top: 1rem;
+}
+.recover strong {
+  overflow-wrap: anywhere;
+}

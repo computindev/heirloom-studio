@@ -3,7 +3,14 @@ import { QueryClient } from "@tanstack/react-query";
 import { setupRouterSsrQueryIntegration } from "@tanstack/react-router-ssr-query";
 import { routeTree } from "./routeTree.gen";
 export function getRouter() {
-  const queryClient = new QueryClient();
+  // Studio's queries and mutations address the local owner service. Browsers
+  // may report no Internet while loopback and the family library still work.
+  const queryClient = new QueryClient({
+    defaultOptions: {
+      queries: { networkMode: "always" },
+      mutations: { networkMode: "always" },
+    },
+  });
   const router = createRouter({
     routeTree,
     context: { queryClient },

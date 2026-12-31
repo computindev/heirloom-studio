@@ -1,0 +1,91 @@
+import { createServerFn } from "@tanstack/react-start";
+
+export type BackupChoice = {
+  projectId: string;
+  revision: number;
+  outputId: string;
+  originals: boolean;
+  transcripts: boolean;
+};
+export const backupFilm = createServerFn({ method: "POST" })
+  .validator((v: BackupChoice) => {
+    if (
+      typeof v?.projectId !== "string" ||
+      typeof v.outputId !== "string" ||
+      !/^[a-f0-9]{64}\.mp4$/.test(v.outputId) ||
+      !Number.isSafeInteger(v.revision) ||
+      v.revision < 1 ||
+      typeof v.originals !== "boolean" ||
+      typeof v.transcripts !== "boolean"
+    )
+      throw Error("Revisa la versión que quieres guardar.");
+    return {
+      projectId: v.projectId,
+      revision: v.revision,
+      outputId: v.outputId,
+      originals: v.originals,
+      transcripts: v.transcripts,
+    };
+  })
+  .handler(async ({ data }) => {
+    const { getRequest } = await import("@tanstack/react-start/server");
+    const { local } = await import("./local.server");
+    local(getRequest());
+    const { saveBackup } = await import("./backup.server");
+    return saveBackup(data);
+  });
+
+export const checkBackup = createServerFn({ method: "POST" })
+  .validator((id: string) => {
+    if (typeof id !== "string" || id.length > 100)
+      throw Error("Elige una película.");
+    return id;
+  })
+  .handler(async ({ data }) => {
+    const { getRequest } = await import("@tanstack/react-start/server");
+    const { local } = await import("./local.server");
+    local(getRequest());
+    const { backupProgress } = await import("./backup.server");
+    return backupProgress(data);
+  });
+
+export const listBackups = createServerFn({ method: "POST" }).handler(
+  async () => {
+    const { getRequest } = await import("@tanstack/react-start/server");
+    const { local } = await import("./local.server");
+    local(getRequest());
+    const { backups } = await import("./backup.server");
+    return backups();
+  },
+);
+
+export const inspectBackup = createServerFn({ method: "POST" })
+  .validator((v: string) => {
+    if (typeof v !== "string") throw Error("Elige una carpeta.");
+    return v;
+  })
+  .handler(async ({ data }) => {
+    const { getRequest } = await import("@tanstack/react-start/server");
+    const { local } = await import("./local.server");
+    local(getRequest());
+    const { backupSummary } = await import("./backup.server");
+    return backupSummary(data);
+  });
+
+export const openBackup = createServerFn({ method: "POST" })
+  .validator((v: { folder: string; digest: string }) => {
+    if (
+      typeof v?.folder !== "string" ||
+      typeof v.digest !== "string" ||
+      !/^[a-f0-9]{64}$/.test(v.digest)
+    )
+      throw Error("Vuelve a elegir la copia.");
+    return { folder: v.folder, digest: v.digest };
+  })
+  .handler(async ({ data }) => {
+    const { getRequest } = await import("@tanstack/react-start/server");
+    const { local } = await import("./local.server");
+    local(getRequest());
+    const { recoverBackup } = await import("./backup.server");
+    return recoverBackup(data.folder, data.digest);
+  });
