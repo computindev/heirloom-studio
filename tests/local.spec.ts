@@ -216,7 +216,9 @@ test("diez vídeos, eventos, tres actos, corrección y descarga del MP4 nuevo", 
   });
   await page.getByText("Historial de edición").click();
   await page.getByRole("button", { name: "Proponer versión 1" }).click();
-  await expect(page.getByText("Propuesta pendiente")).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "Propuesta pendiente" }),
+  ).toBeVisible();
   await page.getByText(/Comparar cortes y sonido/).click();
   const compare = page.getByRole("region", { name: "Comparación de montaje" });
   await expect(compare.getByLabel("Posición del montaje")).toHaveAttribute(
@@ -234,7 +236,9 @@ test("diez vídeos, eventos, tres actos, corrección y descarga del MP4 nuevo", 
     "299",
   );
   await page.getByRole("button", { name: "Descartar", exact: true }).click();
-  await expect(page.getByText("Propuesta pendiente")).toHaveCount(0);
+  await expect(
+    page.getByRole("heading", { name: "Propuesta pendiente" }),
+  ).toHaveCount(0);
   expect(manifest().output).toEqual(second.output);
   expect(manifest().usage).toEqual(first.usage);
 });
@@ -316,7 +320,9 @@ test("importación local, formato vertical, propuesta por escena y comparación"
     .getByLabel("Probar otra escena")
     .fill("Otra toma con más movimiento");
   await page.getByText("Proponer cambio").click();
-  await expect(page.getByText("Propuesta pendiente")).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "Propuesta pendiente" }),
+  ).toBeVisible();
   await page.getByLabel("Fotograma siguiente", { exact: true }).click();
   const playhead = await page.getByLabel("Posición del montaje").inputValue();
   await page.getByText("Color, fundidos y títulos").click();
