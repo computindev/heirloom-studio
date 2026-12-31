@@ -208,6 +208,11 @@ export async function remotePlan(p: Project, turn: Turn, signal: AbortSignal) {
       );
     // Provider errors may contain request text. Only return fixed messages.
     const reason = e instanceof Error ? e.message : "";
+    if (status === 404)
+      throw new ModelProblem(
+        `El proveedor no encontró el modelo ${agentModels[provider]} para esta cuenta. Revisa su disponibilidad o continúa en local. Tu montaje se conserva.`,
+        tokens,
+      );
     if (status === 429)
       throw new ModelProblem(
         "El proveedor alcanzó su límite. Puedes continuar en local.",
