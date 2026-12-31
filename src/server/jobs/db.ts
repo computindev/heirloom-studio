@@ -434,11 +434,13 @@ export function insertRecovery(sql: DatabaseSync, versions: Project[]) {
 export function registerRecovery(
   versions: Project[],
   notes?: readonly YearNote[],
+  beforeCommit?: (db: DatabaseSync) => void,
 ) {
   withRecoveryNotes(root, db, versions.at(-1)!.id, notes, (insertNotes) =>
     tx(() => {
       insertNotes();
       insertRecovery(db, versions);
+      beforeCommit?.(db);
     }),
   );
 }

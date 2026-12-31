@@ -352,6 +352,7 @@ async function installStory(
           .get(restored.projectId),
       );
       save(sql, restored);
+      for (const project of prepared) project.protect(sql);
     });
     for (const project of prepared) project.complete();
     return { projectId: restored.projectId, count: chapters.length };

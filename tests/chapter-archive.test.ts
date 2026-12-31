@@ -977,6 +977,35 @@ test.each(["first media", "second soundtrack"])(
   },
 );
 
+test("a crash after registration followed by a database-only rewind cannot reclaim a published film", async () => {
+  const { inspectStory } = await import("../src/server/chapters/backup");
+  const { digest } = await inspectStory(backup);
+  const root = join(temp, "commit-rewind"),
+    imports = join(temp, "commit-rewind-imports");
+  const old = join(temp, "precommit.sqlite");
+  const job = recoveryChild("snapshot-and-stop", root, imports, digest, old);
+  expect(job.signal, job.stderr).toBe("SIGKILL");
+  const file = join(root, "jobs.sqlite");
+  const sql = new DatabaseSync(file);
+  const story = sql.prepare("SELECT data FROM chapter_stories").get()!;
+  sql.exec("PRAGMA wal_checkpoint(TRUNCATE)");
+  sql.close();
+  const c = JSON.parse(String(story.data)).story.chapters[0] as Chapter;
+  const film = join(root, c.projectId, "artifacts", c.movieId);
+  const wav = join(
+    imports,
+    readdirSync(imports).find((x) => x.startsWith(c.projectId + "-"))!,
+  );
+  const before = await sha256(wav);
+  expect(await sha256(film)).toBe(c.sha256);
+  writeFileSync(file, readFileSync(old));
+  const again = recoveryChild("retry", root, imports, digest);
+  expect(again.status, again.stderr).toBe(0);
+  expect(existsSync(film)).toBe(true);
+  expect(await sha256(film)).toBe(c.sha256);
+  expect(await sha256(wav)).toBe(before);
+});
+
 test("a crash just after registration leaves both committed films and soundtracks available on restart", async () => {
   const { db, api } = await activeLibrary("committed-interruption");
   const before = new Set(db.projects().map((p) => p.id));
@@ -1091,6 +1120,7 @@ test("reject changes during recovery, keep concurrent files, and hide staged pro
     "staged film",
     "linked output",
     "soundtrack",
+    "same time soundtrack",
     "linked folder",
     "replaced folder",
     "story.json",
@@ -1127,14 +1157,24 @@ test("reject changes during recovery, keep concurrent files, and hide staged pro
           edited = join(db.root, fresh, "artifacts", id);
           editedBytes = Buffer.from("PRIVATE-damage");
           writeFileSync(edited, editedBytes);
-        } else if (changed === "soundtrack") {
+        } else if (
+          changed === "soundtrack" ||
+          changed === "same time soundtrack"
+        ) {
           edited = join(
             db.imports,
             readdirSync(db.imports).find((n) => n.startsWith(fresh + "-"))!,
           );
+          const reference = join(temp, "original-time");
+          if (changed === "same time soundtrack") {
+            writeFileSync(reference, "");
+            execFileSync("touch", ["-r", edited, reference]);
+          }
           editedBytes = readFileSync(edited);
           editedBytes[editedBytes.length - 1] ^= 1;
           writeFileSync(edited, editedBytes);
+          if (changed === "same time soundtrack")
+            execFileSync("touch", ["-r", reference, edited]);
         } else if (
           changed === "linked folder" ||
           changed === "replaced folder"
@@ -1183,7 +1223,7 @@ test("reject changes during recovery, keep concurrent files, and hide staged pro
     }
     expect(readdirSync(join(ownerFile, ".."))).toEqual(["owner-added"]);
     rmSync(join(ownerFile, ".."), { recursive: true });
-    if (!editedBytes || changed === "soundtrack")
+    if (!editedBytes || changed.endsWith("soundtrack"))
       expect(readdirSync(projectFolder)).toEqual(["owner-added"]);
     rmSync(projectFolder, { recursive: true });
     expect(readdirSync(db.root)).toEqual(originalFiles);

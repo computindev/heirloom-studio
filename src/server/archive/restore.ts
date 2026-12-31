@@ -287,7 +287,7 @@ export async function duplicateProject(directory: string, digest: string) {
   try {
     record.recheck();
     prepared.recheck();
-    db.registerRecovery(prepared.versions, record.m.notes);
+    db.registerRecovery(prepared.versions, record.m.notes, prepared.protect);
     prepared.complete();
     return prepared.id;
   } catch (e) {
@@ -338,6 +338,7 @@ async function stageCopy(db: Library, record: Inventory) {
       versions,
       recheck,
       discard: stage.discard,
+      protect: stage.protect,
       complete: stage.complete,
     };
   } catch (e) {

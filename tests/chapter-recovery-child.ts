@@ -6,7 +6,7 @@ import * as db from "../src/server/jobs/db";
 
 const [action, backup, digest, point] = process.argv.slice(2);
 let chapter = 0;
-if (action === "commit-kill") {
+if (action === "commit-kill" || action === "snapshot-and-stop") {
   const unlink = fs.unlinkSync;
   fs.unlinkSync = (path) => {
     if (basename(String(path)) === ".heirloom-recovery-pending")
@@ -70,7 +70,10 @@ if (action === "kill") {
 }
 const result = await duplicateStory(backup, digest, (_, position) => {
   chapter = position;
-  if (action === "snapshot" && position === 2) {
+  if (
+    (action === "snapshot" || action === "snapshot-and-stop") &&
+    position === 2
+  ) {
     db.flushNewWorkspace();
     fs.copyFileSync(join(db.root, "jobs.sqlite"), point);
   }

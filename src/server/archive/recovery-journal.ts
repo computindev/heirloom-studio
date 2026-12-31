@@ -3,6 +3,7 @@
 import {
   closeSync,
   fstatSync,
+  fsyncSync,
   linkSync,
   lstatSync,
   mkdirSync,
@@ -13,6 +14,7 @@ import {
   rmSync,
   unlinkSync,
   writeFileSync,
+  writeSync,
   type BigIntStats,
 } from "node:fs";
 import { lstat, readdir } from "node:fs/promises";
@@ -26,6 +28,7 @@ const Entry = S.Struct({
   area: S.Literals(["work", "imports"]),
   name: S.String,
   signature: S.String,
+  changed: S.optional(S.String),
   kind: S.Literals(["file", "directory", "private"]),
 });
 const Journal = S.Struct({
@@ -35,6 +38,8 @@ const Journal = S.Struct({
 });
 type Item = typeof Entry.Type;
 type Area = Item["area"];
+// Only the process publishing the files updates these snapshots.
+type Claim = { -readonly [K in keyof Item]: Item[K] };
 
 function objectId(file: BigIntStats) {
   return [file.dev, file.ino, file.birthtimeNs].join("/");
@@ -91,13 +96,16 @@ function destination(roots: Roots, id: string, item: Item) {
   }
   return join(area === "work" ? roots.root : roots.imports, name);
 }
-function current(path: string, item: Item) {
+function current(path: string, item: Item, recheckTime = true) {
   try {
     const now = lstatSync(path, { bigint: true, throwIfNoEntry: false });
     return (
       !!now &&
       (item.kind === "file" ? now.isFile() : now.isDirectory()) &&
       signature(now) === item.signature &&
+      (!recheckTime ||
+        item.changed === undefined ||
+        item.changed === String(now.ctimeNs)) &&
       realpathSync(path) === path
     );
   } catch (e) {
@@ -186,17 +194,25 @@ function reconcile(
         }
         return true;
       }
+      // Removing the output link changes the ctime of its artifact twin.
+      // Check all aliases before the first unlink, then recheck identity,
+      // size and mtime at the point of deletion.
+      const unchanged = new Set(
+        locations.filter(
+          ({ item, path }) => item.kind !== "file" || current(path, item),
+        ),
+      );
       // Keep proof of ownership until all visible media have been processed.
       function order({ path, item }: (typeof locations)[number]) {
         if (item.kind === "private") return 3;
         if (item.area === "work" && item.name === id) return 2;
         return Number(path === markerPath);
       }
-      for (const { path, item } of locations.sort(
-        (a, b) => order(a) - order(b),
-      )) {
+      for (const location of locations.sort((a, b) => order(a) - order(b))) {
+        const { path, item } = location;
         if (
-          !current(path, item) ||
+          !unchanged.has(location) ||
+          !current(path, item, false) ||
           !originalParents(
             path,
             item.area === "work" ? roots.root : roots.imports,
@@ -254,7 +270,7 @@ export function reclaimRecoveries(roots: Roots) {
 
 type Move = { area: Area; source: string; name: string };
 async function contents(move: Move) {
-  const entries: Item[] = [];
+  const entries: Claim[] = [];
   async function visit(source: string, name: string) {
     const file = await lstat(source, { bigint: true });
     requireArchive(
@@ -279,7 +295,7 @@ async function contents(move: Move) {
 export function beginRecovery(roots: Roots, id: string) {
   projectId(id);
   const binding = origin(roots);
-  const entries: Item[] = [];
+  const entries: Claim[] = [];
   const record = () => JSON.stringify({ version: 2, origin: binding, entries });
   access(roots, (db) =>
     db
@@ -336,12 +352,49 @@ export function beginRecovery(roots: Roots, id: string) {
       work,
       imports,
       discard: abandon,
+      // This is the last step inside the registration transaction. Mark
+      // the private claim on disk first. An old SQLite snapshot will never
+      // match it, even after a crash before the post-commit cleanup.
+      protect(sql: DatabaseSync) {
+        const name = join(id, pendingMarker);
+        const marker = entries.find(
+          (e) => e.area === "work" && e.name === name,
+        );
+        const path = join(roots.root, name);
+        requireArchive(
+          marker && current(path, marker),
+          "La recuperación cambió.",
+        );
+        const fd = openSync(path, "r+");
+        try {
+          requireArchive(
+            signature(fstatSync(fd, { bigint: true })) === marker.signature,
+            "La recuperación cambió.",
+          );
+          requireArchive(
+            writeSync(fd, "1") === 1,
+            "No se pudo confirmar la recuperación.",
+          );
+          fsyncSync(fd);
+          const state = fstatSync(fd, { bigint: true });
+          marker.signature = signature(state);
+          marker.changed = String(state.ctimeNs);
+        } finally {
+          closeSync(fd);
+        }
+        const saved = sql
+          .prepare(
+            "UPDATE recovery_stages SET data=? WHERE project=? AND pid=?",
+          )
+          .run(record(), id, process.pid);
+        requireArchive(saved.changes === 1, "La recuperación cambió.");
+      },
       complete() {
         try {
           access(roots, (db) => reconcile(db, roots, id, process.pid, true));
         } catch {
           // The committed library is usable. Its journal will retry retiring
-          // the empty marker on the next recovery.
+          // the pending marker on the next recovery.
         }
       },
       async publish(music: readonly string[]) {
@@ -362,7 +415,7 @@ export function beginRecovery(roots: Roots, id: string) {
             name: id + "-" + name,
           })),
         ];
-        const published: Item[] = [];
+        const published: Claim[] = [];
         const targets = [];
         for (const move of moves) {
           const tree = await contents(move);
@@ -411,6 +464,19 @@ export function beginRecovery(roots: Roots, id: string) {
         }
         rmdirSync(work);
         rmdirSync(imports);
+        // Publication changes the status time of renamed or linked files.
+        // Once exposed, an in-place edit can preserve size and mtime, but
+        // still changes the inode's status time.
+        for (const item of published) {
+          if (item.kind !== "file") continue;
+          const file = destination(roots, id, item)!;
+          requireArchive(
+            current(file, item),
+            "Cambió el destino de recuperación.",
+          );
+          item.changed = String(lstatSync(file, { bigint: true }).ctimeNs);
+        }
+        save();
         return () => {
           requireArchive(origin(roots) === binding, "La biblioteca cambió.");
           for (const item of published) {
