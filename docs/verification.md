@@ -73,3 +73,11 @@ El diagnóstico en Apple Silicon de la versión anterior dejó 11 fuentes HDR fu
 La edición mantuvo 900 fotogramas y las repeticiones reutilizaron los 36 encuadres y cada MP4. En otra prueba de tres clips se registraron nueve llamadas a `project still` y una a `project render` en la primera salida de Bloodshot. Su repetición solo consultó versión y validación. Los tiempos no son una comparación de hardware ni un resultado del Mac.
 
 Una prueba adicional de 90 fotogramas con dos vídeos HLG y una foto pasó con ambos motores a 1080 × 1920 y 3840 × 2160. Playwright cubre importación de archivos, propuesta de escena y comparación de versiones en vertical. Las pruebas de IA usan el adaptador local o el SDK con transporte simulado. Siguen pendientes APAC de iPhone con pista AAC, VideoToolbox físico, valoración creativa, prueba del lanzador en el escritorio del usuario y Gemini con autorización específica.
+
+## Director familiar y paquete macOS
+
+La prueba mixta con `pnpm qa:zapallar --synthetic --album` en Linux incorporó 142 JPEG y doce vídeos, once HLG y siete verticales. La película de 900 fotogramas usó ocho fotos y los doce vídeos. Bloodshot tardó 337,2 s incluyendo 287,9 s de preparación. FFmpeg directo tardó 44,7 s con el catálogo preparado. Las repeticiones duraron 4,3 y 2,5 s respectivamente. Fue una prueba funcional bajo carga concurrente. Las huellas y los controles de audio y vídeo pasaron en los cuatro casos. Las pruebas del adaptador con Bloodshot 0.1.1 también comparan los fotogramas aislados con el resultado final sin acabado.
+
+El ensayo gráfico compara las seis fuentes de paisaje de demostración durante doce segundos. La revisión por muestras motivó un crédito con mayor contraste y una selección cronológica que incluye el final del álbum. No se atribuye una puntuación emocional a una demostración técnica. La [rúbrica](aceptacion-familiar.md) separa esos criterios del ensayo automático.
+
+El trabajo macOS compila Swift, verifica la firma ad hoc de la app, crea y monta el DMG y prueba el runtime extraído. Sigue siendo necesaria una sesión de escritorio real para validar Fotos, los permisos del sistema y la reproducción con el material original.

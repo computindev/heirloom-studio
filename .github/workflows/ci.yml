@@ -43,7 +43,7 @@ jobs:
 
   mac-launcher:
     runs-on: macos-15
-    timeout-minutes: 8
+    timeout-minutes: 16
     steps:
       - uses: actions/checkout@v6
         with:
@@ -57,3 +57,27 @@ jobs:
           mkdir -p "$HOME"
           node scripts/mac-install.mjs
           codesign --verify --strict "$HOME/Applications/Heirloom Studio.app"
+
+      - name: Package the studio and verify the disk image
+        run: |
+          npm install --global pnpm@11.25.0
+          pnpm mac:dmg
+          mkdir -p "$RUNNER_TEMP/verify"
+          hdiutil attach -readonly -nobrowse -mountpoint "$RUNNER_TEMP/verify" dist/Heirloom-Studio-*.dmg
+          app="$RUNNER_TEMP/verify/Heirloom Studio.app"
+          codesign --verify --strict "$app"
+          mkdir -p "$RUNNER_TEMP/portable"
+          tar -xzf "$app/Contents/Resources/studio.tar.gz" -C "$RUNNER_TEMP/portable"
+          cd "$RUNNER_TEMP/portable"
+          test ! -e imports && test ! -e workspace && test ! -e .env
+          node mac/locations.mjs "$RUNNER_TEMP/clean"
+          node node_modules/vite/bin/vite.js --version
+          node --import tsx --input-type=module -e 'await import("./src/server/jobs/db.ts")'
+          hdiutil detach "$RUNNER_TEMP/verify"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Heirloom-Studio-macOS
+          path: dist/Heirloom-Studio-*.dmg
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
