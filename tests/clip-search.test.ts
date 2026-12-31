@@ -199,3 +199,47 @@ test("reproduce solo el intervalo elegido y deja contexto para un gesto de una m
   });
   expect(previewRange(base, 0)).toEqual({ inFrame: 0, outFrame: 180 });
 });
+
+test("la escucha sin transcripción cuenta sólo ventanas reproducibles de archivos sin palabras", () => {
+  const first = {
+    ...base,
+    transcript: null,
+    voice: [
+      { inFrame: 60, outFrame: 90 },
+      { inFrame: 30, outFrame: 45 },
+      { inFrame: 255, outFrame: 266 },
+    ],
+  };
+  const second = {
+    ...short,
+    transcript: [],
+    voice: [{ inFrame: 19, outFrame: 29 }],
+  };
+  const library: { catalog: Catalog } = {
+    catalog: {
+      ...catalog,
+      clips: [
+        first,
+        photo,
+        second,
+        last,
+        { ...base, clipId: "private" },
+        {
+          ...first,
+          clipId: "withheld",
+          reservedVoice: [{ inFrame: 30, outFrame: 45 }],
+        },
+      ],
+    },
+  };
+  const { rows, hits } = searchClips(library, { moment: "listen" });
+  expect(rows.map((c) => c.clipId)).toEqual(["a", "c"]);
+  expect(hits.map((h) => [h.kind, h.inFrame, h.outFrame])).toEqual([
+    ["listen", 30, 45],
+    ["listen", 60, 90],
+    ["listen", 19, 29],
+  ]);
+  expect(
+    searchClips(library, { moment: "listen", text: "donde" }).rows,
+  ).toEqual([]);
+});

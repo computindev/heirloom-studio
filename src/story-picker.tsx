@@ -53,8 +53,11 @@ export function StoryPicker({
             : "Tu historia, antes de exportar"}
         </h2>
         <p>
-          {p.catalog!.clips.length} archivos distintos ·{" "}
-          {duration.toLocaleString("es", { maximumFractionDigits: 1 })} s ·
+          {p.catalog!.clips.length}{" "}
+          {p.catalog!.clips.length === 1
+            ? "archivo distinto"
+            : "archivos distintos"}{" "}
+          · {duration.toLocaleString("es", { maximumFractionDigits: 1 })} s ·
           Prueba local
         </p>
         {p.catalog!.clips.filter((c) => c.photo).length >= 2 && (

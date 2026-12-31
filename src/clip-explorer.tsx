@@ -20,6 +20,7 @@ import "./clip-explorer.css";
 type Clip = Catalog["clips"][number];
 type Open = (clip: Clip, frame: number, outFrame?: number) => void;
 const labels = {
+  listen: "Por escuchar",
   voice: "Voz",
   laughter: "Risa",
   transcript: "Frase",
@@ -30,8 +31,60 @@ const labels = {
 const seconds = (frame: number) =>
   (frame / 30).toFixed(2).replace(".", ",") + " s";
 
-export function useClipExplorer(p: Project, open: Open) {
-  const [filters, set] = useState<ClipFilters>({});
+export function ListeningNotice({ p, href }: { p: Project; href: string }) {
+  if (p.mode === "fixture" || p.mode === "automatic" || !p.protectVoices)
+    return null;
+  const { rows, hits } = searchClips(p, { moment: "listen" });
+  if (!hits.length) return null;
+  const count = (n: number) => n + (n === 1 ? " clip" : " clips");
+  const empty = rows.filter((c) => c.transcript?.length === 0).length;
+  const issue = (kind: "unavailable" | "failed") =>
+    rows.filter((c) => p.evidence?.[c.clipId]?.localTranscriptionIssue === kind)
+      .length;
+  const unavailable = issue("unavailable");
+  const failed = issue("failed");
+  return (
+    <section className="notice stack" aria-label="Audio para escuchar">
+      <div>
+        <strong>
+          {hits.length}{" "}
+          {hits.length === 1
+            ? "fragmento sin transcripción"
+            : "fragmentos sin transcripción"}{" "}
+          en {count(rows.length)}
+        </strong>
+        <p>Escucha el audio para saber si hay voz o sonido ambiente.</p>
+        {empty > 0 && (
+          <small>
+            La transcripción terminó sin texto utilizable en {count(empty)}.
+          </small>
+        )}
+        {unavailable > 0 && (
+          <small>
+            La transcripción local no estaba disponible para{" "}
+            {count(unavailable)}.
+          </small>
+        )}
+        {failed > 0 && (
+          <small>
+            No se pudo completar la transcripción de {count(failed)}.
+          </small>
+        )}
+      </div>
+      <div>
+        <a className="btn" href={href}>
+          <Play aria-hidden />
+          Revisar en Clips
+        </a>
+      </div>
+    </section>
+  );
+}
+
+export function useClipExplorer(p: Project, open: Open, listen: boolean) {
+  const [filters, set] = useState<ClipFilters>(
+    listen ? { moment: "listen" } : {},
+  );
   const [position, move] = useState(0);
   const input = useRef<HTMLInputElement>(null);
   const { catalog, edl, indexErrors, evidence } = p;
@@ -75,6 +128,7 @@ export function useClipExplorer(p: Project, open: Open) {
     <section
       role="search"
       aria-label="Buscar momentos en los clips"
+      id="momentos"
       className="clipExplorer"
     >
       <div className="finderFields">
@@ -105,6 +159,7 @@ export function useClipExplorer(p: Project, open: Open) {
         >
           <option value="all">Momentos</option>
           <option value="voice">Voz</option>
+          <option value="listen">Audio sin transcripción</option>
           <option value="transcript">Frases</option>
           <option value="laughter">Risas</option>
           <option value="gestures">Gestos</option>
@@ -179,6 +234,12 @@ export function useClipExplorer(p: Project, open: Open) {
           </button>
         )}
       </div>
+      {filters.moment === "listen" && hits.length > 0 && (
+        <p>
+          Escucha los fragmentos marcados por el detector. Pueden contener voz o
+          sonido ambiente.
+        </p>
+      )}
       {match && (
         <div className="finderResult">
           <button
