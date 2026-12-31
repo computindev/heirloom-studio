@@ -68,13 +68,20 @@ export function Screening({
   }
   async function fullscreen() {
     const v = video.current!;
+    let entered = false;
     try {
       const position = v.ended ? 0 : v.currentTime;
       dialog.current?.close();
       v.currentTime = position;
       await v.requestFullscreen();
+      entered = true;
+      if (document.fullscreenElement !== v || v !== video.current) return;
       await v.play();
     } catch {
+      // Exiting pauses the player and can reject a still-pending play().
+      // The viewer explicitly left, so leave the rest of Studio available.
+      if (v !== video.current || (entered && document.fullscreenElement !== v))
+        return;
       if (!document.fullscreenElement) dialog.current?.showModal();
       say("Pulsa el control de pantalla completa del vídeo para continuar.");
     }
