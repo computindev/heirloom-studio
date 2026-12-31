@@ -54,6 +54,17 @@ Retain other ratings and unknowns, including untested emotional relevance and lo
 | Privacy | 8 | 8 | M · high within trial boundaries. Empty on pairing, separate consent per version, cross-screen denial and no historical renewal. | Stored copies outside Heirloom cannot be revoked. Verify setup and expiry comprehension with owners. |
 | Audio preservation | 8 | 8 | M+A · high for file delivery. Identical encoded and decoded sound, aligned interview, intentional pauses and quiet ending. | Speakers, latency and household preferences remain open. |
 
+## Update · Sound and local discovery
+
+| Dimension | Previous | Now | Evidence and next check |
+| --- | ---: | ---: | --- |
+| Audio preservation | 8 | 8 | M+A · high for the measured streams. [Default microphone](recording.md), separate proxy and final audio, and an upgrade rehearsal. Listen on a second device. |
+| Creative control | 8 | 8 | M+A · medium. [Single-take audition](hidden-voice.md) worked twice and both sentences survived. Check a real interruption with several speakers. |
+| Visual quality | 7 | 7 | M+A · medium. [Readable end card](credits.md) over a pale table at phone width. Verify from the sofa. |
+| Ease of use | 6 | 6 | M+A · medium. [Seven saved intervals](listen-without-words.md) played directly, including voices with no transcript. Detection still missed portions of speech. Test navigation by a new listener. |
+
+No human preference or long-term use was measured.
+
 ## What to ask a family
 
 With consent, let the family choose a scene and a viewer. Have them try the controls without prompts. Ask what felt missing, what they would take out, whether the voice sounded right and what should stay private. Invite them to keep a copy. Record voluntary replay or a request for another chapter only if they choose to tell us. No background analytics or automatic messages.

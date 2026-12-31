@@ -1,9 +1,18 @@
-import { test, expect } from "vitest";
+import { test, expect, vi } from "vitest";
 import { Schema as S } from "effect";
 import { Catalog, Draft, Edl } from "../src/schemas/contracts";
 import { assemble, compile, edit } from "../src/server/editorial/bounds";
 import { ducking, gain } from "../src/server/render/ffmpeg";
-import { readdirSync, readFileSync } from "node:fs";
+import {
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { execFileSync } from "node:child_process";
 const clips = ["A", "B"].map((clipId) => ({
   clipId,
   sourceHash: clipId,
@@ -792,7 +801,7 @@ import {
   suggestedScore,
   audibleHighlights,
 } from "../src/dialogue";
-import { alignWords } from "../src/server/media/transcribe";
+import { alignWords, transcribe } from "../src/server/media/transcribe";
 test.each([
   ["Mamá, ¿te acuerdas de ese árbol? Lo plantamos cuando naciste.", "memory"],
   ["No lo logramos. Casi ganamos.", "unknown"],
@@ -1459,4 +1468,42 @@ test("una foto insertada no cambia el objetivo del director en tomas posteriores
   expect(
     changedRanges(a, indexTimeline(a.shots.slice(0, -1).map((x) => x.cut))),
   ).toEqual([1596]);
+});
+
+test("distingue el transcriptor ausente, un resultado vacío y un fallo de ejecución", async () => {
+  const tmp = mkdtempSync(join(tmpdir(), "heirloom-transcription-"));
+  const wav = join(tmp, "source.wav");
+  const binary = join(tmp, "whisper-test");
+  const model = join(tmp, "model");
+  const run = () =>
+    transcribe(wav, clips[1], tmp, new AbortController().signal);
+  try {
+    vi.stubEnv("WHISPER_PATH", binary);
+    vi.stubEnv("WHISPER_MODEL", model);
+    expect(await run()).toEqual({ issue: "unavailable" });
+    execFileSync("ffmpeg", [
+      "-loglevel",
+      "error",
+      "-f",
+      "lavfi",
+      "-i",
+      "anullsrc=d=0.5",
+      wav,
+    ]);
+    writeFileSync(model, "");
+    writeFileSync(
+      binary,
+      `#!${process.execPath}
+const fs = require("node:fs");
+fs.writeFileSync(process.argv[process.argv.indexOf("-of") + 1] + ".json", '{"transcription":[]}');
+`,
+      { mode: 0o700 },
+    );
+    expect(await run()).toEqual({ lines: [] });
+    writeFileSync(binary, "#!/bin/sh\nexit 1\n");
+    expect(await run()).toEqual({ issue: "failed" });
+  } finally {
+    vi.unstubAllEnvs();
+    rmSync(tmp, { recursive: true, force: true });
+  }
 });
