@@ -4,6 +4,7 @@ import {
   mkdirSync,
   readFileSync,
   renameSync,
+  writeFileSync,
   rmSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -203,42 +204,61 @@ test("a private pair becomes a reversible approved edit with one visible transit
     { clips: [blue.clipId, red.clipId] },
     { title: "PRIVATE-FESTIVAL" },
   ]) {
-    expect(() => years.approvePhotoFilm({ ...request, ...change })).toThrow();
+    await expect(
+      years.approvePhotoFilm({ ...request, ...change }),
+    ).rejects.toThrow();
   }
   change({ ...p, proposal: p.edl, proposalId: "existing" });
-  expect(() => years.approvePhotoFilm(request)).toThrow(/pendiente/);
+  await expect(years.approvePhotoFilm(request)).rejects.toThrow(/pendiente/);
   expect(db.get(id).proposalId).toBe("existing");
   change({ ...p, run: { ...p.run, status: "running" } });
-  expect(() => years.approvePhotoFilm(request)).toThrow();
+  await expect(years.approvePhotoFilm(request)).rejects.toThrow();
   expect(db.get(id).run.status).toBe("running");
   change(p);
   renameSync(path, path + ".old");
-  expect(() => years.approvePhotoFilm(request)).toThrow();
+  await expect(years.approvePhotoFilm(request)).rejects.toThrow();
   renameSync(path + ".old", path);
   const music = db.artifact(p, p.grid!.musicHash);
   renameSync(music, music + ".old");
-  expect(() => years.approvePhotoFilm(request)).toThrow();
+  await expect(years.approvePhotoFilm(request)).rejects.toThrow();
   renameSync(music + ".old", music);
+  for (const file of [music, path]) {
+    const original = readFileSync(file);
+    const damaged = Buffer.from(original);
+    damaged[Math.floor(damaged.length / 2)] ^= 64;
+    writeFileSync(file, damaged);
+    try {
+      await expect(async () => years.approvePhotoFilm(request)).rejects.toThrow(
+        /versión anterior|pista/,
+      );
+      expect(db.get(id)).toEqual(p);
+    } finally {
+      writeFileSync(file, original);
+    }
+  }
   expect(db.get(id)).toEqual(p);
+  const inFlight = years.approvePhotoFilm(request);
   years.editYears({
     projectId: id,
     expectedRevision: 1,
     action: { kind: "dismiss", id: idea.id },
   });
-  expect(() =>
+  await expect(inFlight).rejects.toThrow(/notas cambiaron/);
+  expect(db.get(id)).toEqual(p);
+  await expect(
     years.approvePhotoFilm({ ...request, notesRevision: 2 }),
-  ).toThrow();
+  ).rejects.toThrow();
   years.editYears({
     projectId: id,
     expectedRevision: 2,
     action: { kind: "restore" },
   });
-  expect(() => years.approvePhotoFilm(request)).toThrow();
+  await expect(years.approvePhotoFilm(request)).rejects.toThrow();
   // Disconnect the imported music and originals. Only local masters survive.
   renameSync(imports, join(temp, "offline"));
   const approved = { ...request, notesRevision: 3 };
-  expect(years.approvePhotoFilm(approved)).toMatchObject({ revision: 2 });
-  expect(() => years.approvePhotoFilm(approved)).toThrow();
+  expect(await years.approvePhotoFilm(approved)).toMatchObject({ revision: 2 });
+  await expect(years.approvePhotoFilm(approved)).rejects.toThrow();
   const queued = db.get(id);
   expect(queued.run.operation).toBe("save");
   expect(

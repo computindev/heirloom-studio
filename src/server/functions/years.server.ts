@@ -16,7 +16,14 @@ import {
   writeStore,
 } from "../editorial/year-store";
 import { photoFilm } from "../../year-film";
-import { get, root, sourceDirectory, saveReviewedEdit } from "../jobs/db";
+import {
+  get,
+  mediaFile,
+  root,
+  sourceDirectory,
+  saveReviewedEdit,
+} from "../jobs/db";
+import { verifiedFile } from "../media/verified";
 import { reviewJpegDates } from "./year-capture.server";
 import { local } from "./local.server";
 
@@ -98,12 +105,12 @@ export function featuredYearIdea() {
   });
 }
 
-export function privateResponse<A>(operation: () => A) {
+export function privateResponse<A>(operation: () => A | Promise<A>) {
   local(getRequest());
   setResponseHeader("Cache-Control", "private, no-store");
-  return Effect.runSync(
-    Effect.try({
-      try: () => ({ ok: true as const, value: operation() }),
+  return Effect.runPromise(
+    Effect.tryPromise({
+      try: async () => ({ ok: true as const, value: await operation() }),
       catch: (error) =>
         error instanceof NoteError
           ? error.message
@@ -157,14 +164,38 @@ export async function privateYearDates(input: unknown) {
 
 // Only the local owner endpoint may resolve a private idea into public cuts.
 // Hold the notebook read transaction until the guarded project save returns.
-export function approvePhotoFilm(input: unknown) {
+export async function approvePhotoFilm(input: unknown) {
   const a = S.decodeUnknownSync(FilmApproval, { onExcessProperty: "error" })(
     input,
   );
+  const stale = new NoteError(
+    "La película o las notas cambiaron. Recarga y compara de nuevo.",
+  );
+  const unavailable = new NoteError(
+    "No se pudo guardar la propuesta. Comprueba la versión anterior y la pista, recarga y compara de nuevo.",
+  );
+  const initial = get(a.projectId);
+  const sha = initial.output?.receipt?.final.sha256;
+  if (
+    !sha ||
+    initial.revision !== a.revision ||
+    initial.output?.id !== a.outputId ||
+    initial.grid?.musicHash !== a.musicHash ||
+    initial.run.id !== a.runId
+  )
+    throw stale;
+  let verifyMovie: () => string, verifyMusic: () => string;
+  try {
+    const movie = mediaFile(initial, a.outputId);
+    const music = mediaFile(initial, a.musicHash);
+    if (!movie || !music) throw unavailable;
+    verifyMovie = await verifiedFile(movie, sha);
+    verifyMusic = await verifiedFile(music, a.musicHash.split(".")[0]);
+  } catch {
+    throw unavailable;
+  }
+  // Re-read the notebook and project after the asynchronous file checks.
   return readStore(root, (db) => {
-    const stale = new NoteError(
-      "La película o las notas cambiaron. Recarga y compara de nuevo.",
-    );
     if (!db) throw stale;
     db.exec("BEGIN");
     const { revision, state } = readRow(a.projectId, db);
@@ -174,6 +205,7 @@ export function approvePhotoFilm(input: unknown) {
       p.revision !== a.revision ||
       p.run.id !== a.runId ||
       p.output?.id !== a.outputId ||
+      p.output.receipt?.final.sha256 !== sha ||
       p.edl?.catalogHash !== a.catalogHash ||
       p.grid?.musicHash !== a.musicHash ||
       p.catalog?.projectId !== a.projectId ||
@@ -196,11 +228,17 @@ export function approvePhotoFilm(input: unknown) {
     )
       throw stale;
     try {
-      return saveReviewedEdit(p, { acts: film.acts }, film.finish);
-    } catch {
-      throw new NoteError(
-        "No se pudo guardar la propuesta. Comprueba la versión anterior y la pista, recarga y compara de nuevo.",
+      return saveReviewedEdit(
+        p,
+        () => {
+          verifyMovie();
+          verifyMusic();
+        },
+        { acts: film.acts },
+        film.finish,
       );
+    } catch {
+      throw unavailable;
     }
   });
 }

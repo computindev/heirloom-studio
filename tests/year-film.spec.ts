@@ -81,8 +81,11 @@ test("dos fotos documentadas se comparan antes de aprobar una versión sin títu
   await expect(approve).toBeVisible();
   await proposal.getByRole("button", { name: "Versión guardada" }).click();
   await expect(proposal).toContainText("6.0 s");
+  await expect(approve).toBeDisabled();
+  await expect(proposal.getByText(/Vuelve a Propuesta/)).toBeVisible();
   await proposal.getByRole("button", { name: "Propuesta" }).click();
   await expect(proposal).toContainText("7.2 s");
+  await expect(approve).toBeEnabled();
   await compare.click();
   await expect(approve).toHaveCount(0);
   await expect(page.getByText(/Versión 1/).first()).toBeVisible();

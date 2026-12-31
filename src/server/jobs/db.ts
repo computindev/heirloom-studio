@@ -455,6 +455,7 @@ export function command(raw: unknown) {
 // must leave concurrent proposals, jobs and the prior verified edit intact.
 export function saveReviewedEdit(
   p: Project,
+  recheck: () => void,
   draft: Extract<Command, { action: "save" }>["draft"],
   finish: NonNullable<Project["finish"]>,
 ) {
@@ -467,10 +468,13 @@ export function saveReviewedEdit(
       draft,
       finish,
     },
-    p,
+    { p, recheck },
   );
 }
-function executeCommand(raw: unknown, reviewed?: Project) {
+function executeCommand(
+  raw: unknown,
+  reviewed?: { p: Project; recheck: () => void },
+) {
   const a = S.decodeUnknownSync(Command, { onExcessProperty: "error" })(raw);
   return tx(() => {
     const seen = db
@@ -541,14 +545,12 @@ function executeCommand(raw: unknown, reviewed?: Project) {
         const row = db
           .prepare("SELECT data FROM revisions WHERE project=? AND rev=?")
           .get(p.id, p.revision);
-        const music = p.grid && mediaFile(p, p.grid.musicHash);
-        if (!music || !statSync(music).isFile() || !statSync(music).size)
-          throw Error("Falta la pista de la comparación.");
+        reviewed.recheck();
         if (
           a.action !== "save" ||
           p.run.status !== "succeeded" ||
           p.proposal ||
-          hash(reviewed) !== hash(p) ||
+          hash(reviewed.p) !== hash(p) ||
           !row ||
           !previousEdit(p, p.revision, row.data, true)
         )

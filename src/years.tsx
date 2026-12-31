@@ -1,5 +1,4 @@
 import {
-  useCallback,
   useEffect,
   useMemo,
   useRef,
@@ -26,6 +25,7 @@ import {
   projectYears,
   reviewYearDates,
 } from "./server/functions/years";
+import type { ReviewSide } from "./comparison";
 import { CompareEdits } from "./compare";
 import { recoveryKey } from "./draft";
 import { scoreFor } from "./scores";
@@ -198,36 +198,17 @@ function FilmProposal({
 }) {
   const client = useQueryClient();
   const identity = [
+    revision,
+    idea.id,
     p.revision,
     p.run.id,
     p.edl?.catalogHash,
     p.output?.id,
     p.grid?.musicHash,
   ].join("/");
-  const [reviewed, review] = useState("");
-  const reviewing = reviewed === identity;
-  const compare = useCallback(
-    (node: HTMLDivElement | null) => {
-      if (!node) return;
-      function toggle(e: Event) {
-        if (
-          e.target instanceof HTMLDetailsElement &&
-          e.target === node!.firstElementChild
-        ) {
-          document.dispatchEvent(new Event("heirloom:pause"));
-          review(e.target.open ? identity : "");
-        }
-      }
-      node.addEventListener("toggle", toggle, true);
-      return () => {
-        node.removeEventListener("toggle", toggle, true);
-        // An intervening job or pending proposal can remove the disclosure
-        // without a closing toggle. Require a fresh comparison on its return.
-        review("");
-      };
-    },
-    [identity],
-  );
+  const [reviewed, review] = useState<{ id: string; side: ReviewSide }>();
+  const reviewing = reviewed?.id === identity && reviewed.side !== "closed";
+  const onProposal = reviewing && reviewed.side === "proposal";
   const [saving, save] = useState(false);
   const [error, warn] = useState("");
   const [approved, confirm] = useState<number>();
@@ -245,7 +226,7 @@ function FilmProposal({
   if (hasDraft(p)) return <small>{draftWarning}</small>;
   const seconds = (f: number) => (f / 30).toFixed(1).replace(".", ",") + " s";
   async function approve() {
-    if (saving || busy || !reviewing || !film.acts) return;
+    if (saving || busy || !onProposal || !film.acts) return;
     if (hasDraft(p)) return warn(draftWarning);
     save(true);
     warn("");
@@ -302,11 +283,20 @@ function FilmProposal({
           música a la nueva duración en este equipo.
         </small>
       )}
-      <div ref={compare} key={identity}>
-        <CompareEdits p={p} acts={film.acts} finish={film.finish} />
-      </div>
+      <CompareEdits
+        key={identity}
+        p={p}
+        acts={film.acts}
+        finish={film.finish}
+        onReview={(side) => review({ id: identity, side })}
+      />
       {reviewing && (
         <>
+          {!onProposal && (
+            <small role="status">
+              Vuelve a Propuesta para aprobar los cambios.
+            </small>
+          )}
           <small>
             Al aprobar, se exportará la versión {p.revision + 1} en este equipo.
             Conservas la versión {p.revision} ({seconds(p.edl!.durationFrames)})
@@ -316,7 +306,7 @@ function FilmProposal({
             <button
               type="button"
               className="primary"
-              disabled={busy || saving}
+              disabled={busy || saving || !onProposal}
               onClick={() => void approve()}
             >
               {saving ? "Guardando…" : "Aprobar y exportar"}
