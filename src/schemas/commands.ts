@@ -189,6 +189,7 @@ export type Project = {
   musicFrames?: number;
 };
 export type Library = {
+  macScreen?: boolean;
   bloodshot: boolean;
   bloodshotIssue: string | null;
   gemini: boolean;

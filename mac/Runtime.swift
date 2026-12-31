@@ -58,6 +58,7 @@ struct Runtime {
         let settings=try JSONDecoder().decode([String:String].self,from:payload)
         guard paths.terminationStatus==0,let library=settings["IMPORT_ROOT"] else {throw CocoaError(.fileReadCorruptFile)}
         env.merge(settings){_,new in new}
+        env["HEIRLOOM_TV_PLAYER"]=Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS/HeirloomTV").path
         return Runtime(cwd:root,env:env,node:node,imports:URL(fileURLWithPath:library,isDirectory:true),version:version)
     }
 }

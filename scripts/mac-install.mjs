@@ -89,6 +89,21 @@ try {
     "-o",
     join(build, "Contents/MacOS/Studio"),
   ]);
+  const screen = join(build, "Contents/MacOS/HeirloomTV");
+  run("xcrun", [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "-target",
+    process.arch === "arm64"
+      ? "arm64-apple-macosx13.0"
+      : "x86_64-apple-macosx13.0",
+    "mac/Screen.swift",
+    "-o",
+    screen,
+  ]);
+  run("codesign", ["-s", "-", "--force", screen]);
+  run("codesign", ["--verify", "--strict", screen]);
   if (portable) {
     // Do not package the working checkout, its dotenv file or its existing modules.
     const root = join(tmp, "source");

@@ -16,6 +16,7 @@ export async function list() {
   local(getRequest());
   const bloodshotIssue = await bloodshotAvailability();
   return {
+    macScreen: process.platform === "darwin",
     bloodshotIssue: bloodshotIssue ?? null,
     gemini: !!process.env.GOOGLE_GENERATIVE_AI_API_KEY?.trim(),
     bloodshot: !bloodshotIssue,
