@@ -8,7 +8,8 @@ import { Screening } from "./screening";
 import { Workbench } from "./workbench";
 import { ImportPanel } from "./import-panel";
 import { formats, type Format } from "./schemas/formats";
-import { useMemo, useState, useRef, useEffect, type ReactNode } from "react";
+import { useState, useRef, useEffect, type ReactNode } from "react";
+import { useClipExplorer, ClipPreview } from "./clip-explorer";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useForm, useStore } from "@tanstack/react-form";
 import {
@@ -1377,9 +1378,15 @@ export function ProjectView({ id, view }: { id: string; view: string }) {
 }
 type Clip = Catalog["clips"][number];
 function ClipTable({ p }: { p: Project }) {
-  const [selected, set] = useState<{ clip: Clip; frame: number }>();
+  const [selected, set] = useState<{
+    clip: Clip;
+    frame: number;
+    outFrame?: number;
+  }>();
   const { submit, busy, error } = useCommand();
-  const open = (clip: Clip, frame = 0) => set({ clip, frame });
+  const open = (clip: Clip, frame = 0, outFrame?: number) =>
+    set({ clip, frame, outFrame });
+  const { rows, controls, openClip } = useClipExplorer(p, open);
   function events(
     clip: Clip,
     kind: "voice" | "laughter" | "transcript",
@@ -1393,7 +1400,7 @@ function ClipTable({ p }: { p: Project }) {
       <button
         className="event"
         key={i}
-        onClick={() => open(clip, event.inFrame)}
+        onClick={() => open(clip, event.inFrame, event.outFrame)}
       >
         <Play aria-hidden />{" "}
         <span>
@@ -1408,7 +1415,7 @@ function ClipTable({ p }: { p: Project }) {
       header: "Clip",
       cell: ({ row: { original: c } }) => (
         <>
-          <button className="clip" onClick={() => open(c)}>
+          <button className="clip" onClick={() => openClip(c)}>
             <img src={media(p, c.keyframeIds[1])} alt="" />
             {c.description}
             <Play />
@@ -1455,65 +1462,59 @@ function ClipTable({ p }: { p: Project }) {
       cell: ({ row }) => events(row.original, "transcript", "Frase"),
     },
   ];
-  const rows = useMemo(() => [...p.catalog!.clips], [p.catalog]);
   const t = useReactTable({
     data: rows,
     columns,
     getCoreRowModel: getCoreRowModel(),
   });
   return (
-    <div className="scroll">
-      {error && <p role="alert">{error}</p>}
-      {p.mode === "fixture" && (
-        <p className="notice">
-          Eventos y textos simulados. Pulsa un instante para reproducir el audio
-          original.
-        </p>
-      )}
-      <table>
-        <thead>
-          {t.getHeaderGroups().map((g) => (
-            <tr key={g.id}>
-              {g.headers.map((h) => (
-                <th key={h.id}>
-                  {flexRender(h.column.columnDef.header, h.getContext())}
-                </th>
-              ))}
-            </tr>
-          ))}
-        </thead>
-        <tbody>
-          {t.getRowModel().rows.map((r) => (
-            <tr key={r.id}>
-              {r.getVisibleCells().map((c) => (
-                <td key={c.id}>
-                  {flexRender(c.column.columnDef.cell, c.getContext())}
-                </td>
-              ))}
-            </tr>
-          ))}
-        </tbody>
-      </table>
-      {selected && (
-        <Modal close={() => set(undefined)}>
-          <h2>{selected.clip.description}</h2>
-          <video
-            controls
-            autoPlay
-            playsInline
-            onLoadedMetadata={(e) => {
-              e.currentTarget.currentTime = selected.frame / 30;
-            }}
-            src={media(p, selected.clip.proxyId)}
-          />
-          {p.mode === "fixture" && (
-            <small>
-              Los eventos son simulados. Estás escuchando el clip original.
-            </small>
-          )}
-        </Modal>
-      )}
-    </div>
+    <>
+      {controls}
+      <div className="scroll">
+        {error && <p role="alert">{error}</p>}
+        {p.mode === "fixture" && (
+          <p className="notice">
+            Eventos y textos simulados. Pulsa un instante para reproducir el
+            audio original.
+          </p>
+        )}
+        <table>
+          <thead>
+            {t.getHeaderGroups().map((g) => (
+              <tr key={g.id}>
+                {g.headers.map((h) => (
+                  <th key={h.id}>
+                    {flexRender(h.column.columnDef.header, h.getContext())}
+                  </th>
+                ))}
+              </tr>
+            ))}
+          </thead>
+          <tbody>
+            {t.getRowModel().rows.map((r) => (
+              <tr key={r.id}>
+                {r.getVisibleCells().map((c) => (
+                  <td key={c.id}>
+                    {flexRender(c.column.columnDef.cell, c.getContext())}
+                  </td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        {selected && (
+          <Modal close={() => set(undefined)}>
+            <h2>{selected.clip.description}</h2>
+            <ClipPreview src={media(p, selected.clip.proxyId)} {...selected} />
+            {p.mode === "fixture" && (
+              <small>
+                Los eventos son simulados. Estás escuchando el clip original.
+              </small>
+            )}
+          </Modal>
+        )}
+      </div>
+    </>
   );
 }
 type Cut = Edl["acts"][number][number];

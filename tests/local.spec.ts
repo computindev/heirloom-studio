@@ -128,7 +128,35 @@ test("diez vídeos, eventos, tres actos, corrección y descarga del MP4 nuevo", 
   await expect
     .poll(() => proxy.evaluate((v) => (v as HTMLVideoElement).currentTime))
     .toBeGreaterThanOrEqual(0.89);
+  const endpoint = async (frame: number) => {
+    await expect(page.getByText(/Fin del momento/)).toBeVisible({
+      timeout: 10000,
+    });
+    const state = await proxy.evaluate((node) => {
+      const el = node as HTMLVideoElement;
+      return { paused: el.paused, seconds: el.currentTime };
+    });
+    expect(state.paused).toBe(true);
+    expect(state.seconds).toBeCloseTo(frame / 30, 1);
+  };
+  await endpoint(42);
+  await page.getByRole("button", { name: "Seguir con el clip" }).click();
+  await expect
+    .poll(() => proxy.evaluate((v) => (v as HTMLVideoElement).currentTime))
+    .toBeGreaterThan(1.6);
   await page.getByLabel("Cerrar").click();
+  const finder = page.getByRole("search", {
+    name: "Buscar momentos en los clips",
+  });
+  const search = finder.getByRole("searchbox");
+  await search.fill("MIRA simulacion");
+  await expect(page.locator("tbody tr")).toHaveCount(1);
+  await search.press("Enter");
+  await endpoint(21);
+  await page.keyboard.press("Escape");
+  await finder.getByRole("button", { name: "Restablecer" }).click();
+  await expect(search).toBeFocused();
+  await expect(page.locator("tbody tr")).toHaveCount(10);
   await page.getByText("Montaje", { exact: true }).click();
   await expect(page.locator(".act")).toHaveCount(3);
   await expect(page.locator(".cut")).toHaveCount(10);
