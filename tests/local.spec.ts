@@ -11,6 +11,12 @@ test("crear, revisar, acortar, cerrar y recuperar la revisión exportada", async
   await page.getByLabel("Pista musical").selectOption({ label: "Test.wav" });
   await page.getByLabel("Duración en segundos").fill("6");
   await page.getByText("Crear montaje").click();
+  // Wait for the new project's first export. Home can still be showing
+  // the previous film's play link while navigation is in flight.
+  await expect(page).toHaveURL(/\/projects\/[\da-f-]+\/?$/);
+  await expect(
+    page.getByRole("heading", { name: "Recuerdos", exact: true }),
+  ).toBeVisible();
   await expect(page.getByText("Editar montaje")).toBeVisible();
   await expect(page.getByText("Reproducir", { exact: true })).toBeVisible();
   await page.getByText("Clips", { exact: true }).click();
@@ -542,6 +548,7 @@ test("ajuste a un fotograma, bucle, mezcla y recuperación en la misma pestaña"
   await page.getByLabel("Pista musical").selectOption("walzer-tender");
   await page.getByLabel("Duración en segundos").fill("6");
   await page.getByRole("button", { name: "Crear montaje" }).click();
+  await expect(page).toHaveURL(/\/projects\/[\da-f-]+\/?$/);
   await expect(page.getByText("Reproducir", { exact: true })).toBeVisible({
     timeout: 90000,
   });
