@@ -1,5 +1,5 @@
 import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
-import { endingRamp } from "./mix";
+import { endingRamp, musicPauses } from "./mix";
 import {
   changedRanges,
   comparisonSide,
@@ -82,7 +82,7 @@ export function CompareEdits({
     (creditOnly
       ? after.shots.at(-1)!.start
       : endingChanged
-        ? endingRamp(after.frames).start
+        ? endingRamp(after.frames, musicPauses(acts.flat())).start
         : 0);
   const [open, setOpen] = useState(false);
   const [useNew, select] = useState(first < after.frames);

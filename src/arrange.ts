@@ -3,6 +3,7 @@ import {
   completeAudioAt,
   exchanges,
   canUseOriginalAudio,
+  laughterEvents,
 } from "./dialogue";
 import { phrase } from "./phrasing";
 import { paceWeights, shotLength } from "./pacing";
@@ -71,9 +72,19 @@ export function audioRequest(raw: string) {
     muteMusic: pause ? true : resume ? false : undefined,
   };
 }
+export const laughterRequest =
+  /\b(?:risas?|riendo|reir|carcajadas?|laugh(?:s|ing|ter)?)\b/;
+export function keepLaughterRequest(input: string) {
+  return /^(?:(?:conserva|manten|guarda|deja) (?:(?:la|las|su|sus) )?risas?(?: original(?:es)?)?|(?:keep|preserve|retain) (?:(?:the|her|his|their|my|our) )?(?:original )?(?:laughs?|laughter))$/u.test(
+    plain(input)
+      .trim()
+      .replace(/[.!?]$/, ""),
+  );
+}
+
 export const eventList = (c: Clip) => [
   ...(c.moments ?? []),
-  ...(c.laughter ?? []).map((x) => ({ ...x, kind: "risa" })),
+  ...laughterEvents(c).map((x) => ({ ...x, kind: "risa" })),
   ...exchanges(c).map((x) => ({
     ...x,
     kind: "voz",
@@ -82,7 +93,7 @@ export const eventList = (c: Clip) => [
 const cues: [RegExp, string][] = [
   [/sonri/, "sonrisa"],
   [/abraz/, "abrazo"],
-  [/\brisa|riendo|reir/, "risa"],
+  [laughterRequest, "risa"],
   [/habl|convers|voc(?:es)?|voz/, "voz"],
   [/paisaje|panoram/, "paisaje"],
   [/playa/, "playa"],

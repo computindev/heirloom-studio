@@ -38,7 +38,7 @@ En el chat local, elige una toma con voz y abre **Elegir una foto**. La miniatur
 
 Al comparar, se conserva el instante de la película, aunque cambie el número de toma. **Siguiente cambio** recorre tramos distintos. Si la imagen de la propuesta ya es otra o esa parte desapareció, selecciona la toma que quieres editar o vuelve a **Propuesta**. Mientras miras la versión guardada no puedes aprobar la nueva.
 
-Para dejar que el sonido del lugar cierre la película, prueba «Un final más tranquilo». La música baja poco a poco y las pausas se mantienen. «Recupera la música del final» quita ese ajuste. El mismo control está en **Montaje**. La normalización de la película completa puede cambiar ligeramente el nivel de las voces.
+Para dejar que el sonido del lugar cierre la película, prueba «Un final más tranquilo». La música baja poco a poco antes de una pausa musical en los últimos segundos. Si todo el cierre ya está sin música, se mantienen los niveles de las escenas anteriores. La grabación continúa sola. «Recupera la música del final» quita ese ajuste. El mismo control está en **Montaje**. La normalización de la película completa puede cambiar ligeramente el nivel de las voces.
 
 ## Frases para probar
 

@@ -1423,6 +1423,32 @@ test("el cierre discreto no vuelve a subir sobre la última foto, mantiene el si
   expect(endingGain(5400, 5282)).toBeCloseTo(low);
 });
 
+test("el cierre tranquilo llega antes de una grabación final sin música y no levanta los silencios", async () => {
+  const { endingRamp, endingGain } = await import("../src/mix");
+  const end = 5193;
+  const pauses = [
+    { start: 120, end: 362 },
+    { start: end, end: 5400 },
+  ];
+  expect(endingRamp(5400, pauses)).toEqual(endingRamp(end));
+  expect(endingRamp(5400, pauses.slice(0, 1))).toEqual(endingRamp(5400));
+  expect(endingGain(5400, 5123, pauses)).toBeCloseTo(10 ** (-18 / 20));
+  expect(endingGain(5400, 5200, pauses) * bedVolume(pauses, 5200)).toBe(0);
+  expect(Number.isFinite(endingGain(90, 20, [{ start: 0, end: 90 }]))).toBe(
+    true,
+  );
+  const cuts = [15, 30, 45].map((n, i) => ({
+    inFrame: 0,
+    outFrame: n,
+    muteMusic: i > 0,
+    clipId: String(i),
+    keepOriginalAudio: i > 0,
+  }));
+  expect(endingRamp(90, musicPauses(cuts))).toEqual(endingRamp(90));
+  const outro = musicPauses([{ ...cuts[0], outFrame: 120 }, cuts[1], cuts[2]]);
+  expect(endingRamp(195, outro)).toEqual(endingRamp(120));
+});
+
 test("una foto insertada no cambia el objetivo del director en tomas posteriores", async () => {
   const { indexTimeline, changedRanges, comparisonSide } =
     await import("../src/comparison");

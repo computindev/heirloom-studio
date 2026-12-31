@@ -8,12 +8,19 @@ import {
   move,
   recipes,
   eventList,
+  keepLaughterRequest,
   type Piece,
   type Sequence,
 } from "../../arrange";
 import { handles, replaceAt, review, roll, slip } from "../../cutting";
-import { canUseOriginalAudio, exchanges, reading } from "../../dialogue";
-import { endingRamp } from "../../mix";
+import {
+  canUseOriginalAudio,
+  exchanges,
+  hasCompleteLaughter,
+  reading,
+} from "../../dialogue";
+import { musicPauses, hasScoredEnding } from "../../mix";
+import { momentAt } from "../../kept-moment";
 import { scoreFor } from "../../scores";
 import { edgeRequest, localPlan, normalize } from "./local";
 import { edit } from "../editorial/bounds";
@@ -87,9 +94,11 @@ function placeMoment(
   if (!edge.first) order.reverse();
   const clips = new Map(p.catalog!.clips.map((c) => [c.clipId, c]));
   const heard = edge.kind === "voz" || edge.kind === "risa";
+  const mark = p.edl!.keptMoment;
   const visible = (cut: Piece, kind?: string) => {
     const clip = clips.get(cut.clipId)!;
     if (p.evidence?.[cut.clipId]?.provider === "fixture") return false;
+    if (kind === "risa") return hasCompleteLaughter(clip, cut);
     if (kind && ["playa", "paisaje", "atardecer"].includes(kind)) {
       const words = normalize(clip.description).split(/\W+/);
       return (
@@ -114,7 +123,9 @@ function placeMoment(
       heard && !c.keepOriginalAudio
         ? replaceAt(acts, i, { ...c, keepOriginalAudio: true })
         : acts;
-    return { acts: move(live, i, to), index: i, replacement: false };
+    const next = move(live, i, to);
+    if (mark && momentAt(next.flat(), mark) < 0) continue;
+    return { acts: next, index: i, replacement: false };
   }
   if (!["abrazo", "sonrisa", "risa", "voz"].includes(edge.kind)) return;
   if (
@@ -131,6 +142,9 @@ function placeMoment(
       mixed.has(windowKey(c)) ||
       c.keepOriginalAudio ||
       visible(c) ||
+      (mark?.clipId === c.clipId &&
+        c.inFrame < mark.outFrame &&
+        c.outFrame > mark.inFrame) ||
       !old ||
       !sameWindow(c, old) ||
       c.keepOriginalAudio !== old.keepOriginalAudio ||
@@ -139,9 +153,21 @@ function placeMoment(
       continue;
     const id = p.edl!.acts.flat()[i].cutId;
     try {
-      const next = clean(suggestScene(p.edl!, p.catalog!, id, edge.kind));
-      if (visible(next.flat()[i], edge.kind))
-        return { acts: move(next, i, to), index: i, replacement: true };
+      const next = clean(
+        suggestScene(
+          p.edl!,
+          p.catalog!,
+          id,
+          edge.kind,
+          (clipId) => p.evidence?.[clipId]?.provider !== "fixture",
+        ),
+      );
+      const moved = move(next, i, to);
+      if (
+        visible(next.flat()[i], edge.kind) &&
+        (!mark || momentAt(moved.flat(), mark) >= 0)
+      )
+        return { acts: moved, index: i, replacement: true };
     } catch (error) {
       if (!(
         error instanceof Error && error.message.startsWith("No hay un tramo")
@@ -505,25 +531,20 @@ export function applyPlan(
           fail(
             "Indica si prefieres un cierre tranquilo o recuperar la música del final.",
           );
-        if (amount === 1) {
-          const total = cuts.reduce((n, c) => n + lengthOf(c), 0);
-          const { start } = endingRamp(total);
-          let time = 0;
-          const audible = cuts.some((c) => {
-            time += lengthOf(c);
-            return time > start && !c.muteMusic;
-          });
-          if (!audible) {
-            notices.push(
-              "El final ya está sin música. Las pausas se mantienen.",
-            );
-            break;
-          }
+        if (
+          amount === 1 &&
+          !hasScoredEnding(
+            cuts.reduce((n, c) => n + lengthOf(c), 0),
+            musicPauses(cuts),
+          )
+        ) {
+          notices.push("El final ya está sin música. Las pausas se mantienen.");
+          break;
         }
         finish = { ...finish, quietEnding: amount === 1 };
         changes.push(
           amount === 1
-            ? "Limito la música al final si supera el nivel de acompañamiento. Conservo las grabaciones y su duración."
+            ? "Bajo el volumen del último tramo con música si supera el nivel de acompañamiento. Conservo las grabaciones y las pausas."
             : "Recupero la música del final sin cambiar las pausas.",
         );
         break;
@@ -634,12 +655,60 @@ export function applyPlan(
           fail(
             "Indica qué debe quedar en la toma, por ejemplo «con música» o «sin voz».",
           );
-        const next = suggestScene(
-          edl,
-          catalog,
-          edl.acts.flat()[i].cutId,
-          request,
-        );
+        const eligible = (clipId: string) =>
+          p.mode !== "fixture" && p.evidence?.[clipId]?.provider !== "fixture";
+        const hasLaugh = (c: Piece) =>
+          eligible(c.clipId) &&
+          hasCompleteLaughter(
+            catalog.clips.find((source) => source.clipId === c.clipId),
+            c,
+          );
+        const keepLaugh = keepLaughterRequest(request);
+        const findLaugh = request === "risa";
+        const inThisShot = (keepLaugh || findLaugh) && hasLaugh(cut);
+        if (keepLaugh && !inThisShot) {
+          unconfirmed = true;
+          notices.push(
+            `No pude confirmar una risa completa en la toma ${shot}. Puedes escuchar esa grabación en Montaje.`,
+          );
+          continue;
+        }
+        if (inThisShot) mixed.add(windowKey(cut));
+        if (inThisShot && cut.keepOriginalAudio) {
+          notices.push(
+            `La risa de la toma ${shot} ya se oye con el sonido original.`,
+          );
+          continue;
+        }
+        let next;
+        try {
+          next = suggestScene(
+            edl,
+            catalog,
+            edl.acts.flat()[i].cutId,
+            inThisShot ? "conserva la risa original" : request,
+            findLaugh ? eligible : undefined,
+          );
+        } catch (error) {
+          if (
+            !findLaugh ||
+            !(error instanceof Error) ||
+            !error.message.startsWith("No hay un tramo")
+          )
+            throw error;
+          const audible = cuts.findIndex(
+            (c) => c.keepOriginalAudio && hasLaugh(c),
+          );
+          if (audible >= 0)
+            notices.push(`La risa ya se oye en la toma ${audible + 1}.`);
+          else {
+            unconfirmed = true;
+            notices.push(
+              "No encontré una risa completa disponible para esa toma.",
+            );
+          }
+          continue;
+        }
         acts = clean(next);
         const result = acts.flat()[i];
         changes.push(

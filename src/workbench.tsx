@@ -142,7 +142,7 @@ export function Preview({
     0.8 *
     Math.min(
       cut.keepOriginalAudio ? attenuation(finish.duckDb) : 1,
-      finish.quietEnding ? endingGain(total, start + delta) : 1,
+      finish.quietEnding ? endingGain(total, start + delta, pauses) : 1,
     ) *
     bedVolume(pauses, start + delta);
   const activeTitle =
@@ -1017,8 +1017,8 @@ export function Workbench({
               Un final más tranquilo
             </label>
             <small>
-              La música baja poco a poco en los últimos segundos. El ajuste solo
-              se aplica a la música.
+              La música baja poco a poco en el último tramo con música. Se
+              conservan las pausas y las grabaciones.
             </small>
           </div>
         )}

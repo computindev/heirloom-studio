@@ -1,5 +1,16 @@
-import { exchanges, candidate, canUseOriginalAudio } from "../../dialogue";
-import { audioRequest, eventList, similar } from "../../arrange";
+import {
+  exchanges,
+  candidate,
+  canUseOriginalAudio,
+  hasCompleteLaughter,
+} from "../../dialogue";
+import {
+  audioRequest,
+  eventList,
+  keepLaughterRequest,
+  laughterRequest,
+  similar,
+} from "../../arrange";
 import { editableFrames } from "../../photo-time";
 import { paceWeights, shotLength } from "../../pacing";
 import type { Catalog, Edl } from "../../schemas/contracts";
@@ -240,6 +251,7 @@ export function suggestScene(
   cat: Catalog,
   id: string,
   instruction: string,
+  eligible?: (clipId: string) => boolean,
 ) {
   const cut = edl.acts.flat().find((c) => c.cutId === id);
   if (!cut) throw Error("Corte desconocido.");
@@ -247,7 +259,7 @@ export function suggestScene(
   const source = cat.clips.find((c) => c.clipId === cut.clipId)!;
   const music = muteMusic === undefined ? {} : { muteMusic };
   const kind =
-    /risas?|riendo|reir/.test(text) && !text.includes("sonris")
+    laughterRequest.test(text) && !text.includes("sonris")
       ? "risa"
       : /sonri/.test(text)
         ? "sonrisa"
@@ -274,6 +286,13 @@ export function suggestScene(
     ) as unknown as Edl["acts"];
     return validate({ ...edl, revision: edl.revision + 1, acts }, cat);
   }
+  if (keepLaughterRequest(instruction)) {
+    if (!hasCompleteLaughter(source, cut))
+      throw Error(
+        "No puedo confirmar una risa completa y segura en esta toma. Escucha la grabación en Montaje.",
+      );
+    return replace({ keepOriginalAudio: true });
+  }
   if (!kind && !lively && !quiet && !/otr[oa]|cambia|distint/.test(text)) {
     if (mute || sound) return replace({ ...music, keepOriginalAudio: !mute });
     if (muteMusic !== undefined) return replace(music);
@@ -293,6 +312,7 @@ export function suggestScene(
     const capacity = editableFrames(c);
     if (
       capacity < length ||
+      eligible?.(c.clipId) === false ||
       (requestedAudio && !c.hasAudio) ||
       (c.photo && c.clipId === cut.clipId)
     )
@@ -318,8 +338,11 @@ export function suggestScene(
       if (kind && !events.some((e) => start <= e.inFrame && e.outFrame <= end))
         continue;
       const window = { inFrame: start, outFrame: end };
-      const safe = canUseOriginalAudio(c, window);
-      if (requestedAudio && !safe) continue;
+      const safe =
+        kind === "risa"
+          ? hasCompleteLaughter(c, window)
+          : canUseOriginalAudio(c, window);
+      if ((requestedAudio || kind === "risa") && !safe) continue;
       return replace({
         clipId: c.clipId,
         ...window,

@@ -1,11 +1,6 @@
 import type { Project } from "../../schemas/commands";
 import type { Draft } from "../../schemas/contracts";
-import {
-  completeAudioAt,
-  exchanges,
-  interpretSpanish,
-  reading,
-} from "../../dialogue";
+import { completeAudioAt, exchanges, sensitiveAudio } from "../../dialogue";
 import type { Piece } from "../../arrange";
 import { scoreFor } from "../../scores";
 import { compile, withMoment } from "../editorial/bounds";
@@ -47,17 +42,7 @@ export function proposedEdit(p: Project, draft: typeof Draft.Type) {
       const next = spans(after);
       if (!next.length) continue;
       const complete = completeAudioAt(after, clip.clipId, cue) >= 0;
-      const tone =
-        reading(clip, cue)?.tone ??
-        interpretSpanish(
-          clip.transcript
-            ?.filter(
-              (t) => t.inFrame < cue.outFrame && t.outFrame > cue.inFrame,
-            )
-            .map((t) => t.text)
-            .join(" ") ?? "",
-        );
-      if (complete && tone !== "delicate") continue;
+      if (complete && !sensitiveAudio(clip, cue)) continue;
       // Keep a deliberate manual decision on unrelated edits (e.g. a title).
       const prior = completeAudioAt(before, clip.clipId, cue) >= 0;
       if (
