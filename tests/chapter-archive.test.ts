@@ -7,13 +7,16 @@ import {
   mkdtempSync,
   readFileSync,
   readdirSync,
+  readlinkSync,
   renameSync,
   rmSync,
+  statSync,
   symlinkSync,
+  linkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { Chapter } from "../src/chapters";
 import type { Project } from "../src/schemas/commands";
@@ -861,6 +864,143 @@ test("retry after the recovery process exits removes only its abandoned staged c
   }
 });
 
+function recoveryChild(
+  action: string,
+  root: string,
+  imports: string,
+  digest: string,
+  extra = "",
+) {
+  return spawnSync(
+    process.execPath,
+    [
+      "--import",
+      "tsx",
+      "tests/chapter-recovery-child.ts",
+      action,
+      backup,
+      digest,
+      extra,
+    ],
+    {
+      env: { ...process.env, WORKSPACE_ROOT: root, IMPORT_ROOT: imports },
+      encoding: "utf8",
+      timeout: 30000,
+    },
+  );
+}
+
+test("a copied database cannot reclaim a soundtrack that the original recovery has since published", async () => {
+  const { inspectStory } = await import("../src/server/chapters/backup");
+  const { digest } = await inspectStory(backup);
+  const root = join(temp, "snapshot-library"),
+    imports = join(temp, "shared-imports");
+  const fork = join(temp, "snapshot-fork");
+  mkdirSync(fork);
+  const database = "jobs.sqlite";
+  const snapshot = join(fork, database);
+  const original = recoveryChild("snapshot", root, imports, digest, snapshot);
+  expect(original.status, original.stderr).toBe(0);
+  cpSync(snapshot, join(temp, "pristine-snapshot.sqlite"));
+  const { id, track } = JSON.parse(original.stdout);
+  const before = await sha256(track);
+
+  // Both a new workspace sharing imports and a replacement database in the
+  // same workspace must decline the stale journal's claim. All writers have exited.
+  const elsewhere = recoveryChild("retry", fork, imports, digest);
+  expect(elsewhere.status, elsewhere.stderr).toBe(0);
+  expect(await sha256(track)).toBe(before);
+  renameSync(join(root, database), join(root, database + ".original"));
+  cpSync(join(temp, "pristine-snapshot.sqlite"), join(root, database));
+  const inPlace = recoveryChild("retry", root, imports, digest);
+  expect(inPlace.status, inPlace.stderr).toBe(0);
+  expect(await sha256(track)).toBe(before);
+  // A backup utility can also overwrite jobs.sqlite in place, preserving the
+  // database inode. Do this on the original file with every writer closed.
+  rmSync(join(root, database));
+  renameSync(join(root, database + ".original"), join(root, database));
+  const inode = statSync(join(root, database), { bigint: true }).ino;
+  writeFileSync(
+    join(root, database),
+    readFileSync(join(temp, "pristine-snapshot.sqlite")),
+  );
+  expect(statSync(join(root, database), { bigint: true }).ino).toBe(inode);
+  const rewound = recoveryChild("retry", root, imports, digest);
+  expect(rewound.status, rewound.stderr).toBe(0);
+  expect(await sha256(track)).toBe(before);
+  expect(await sha256(join(root, id, "artifacts", chapters[0].movieId))).toBe(
+    chapters[0].sha256,
+  );
+});
+
+test.each(["first media", "second soundtrack"])(
+  "retry after SIGKILL during %s removes unfinished media in both stores",
+  async (point) => {
+    const { db, api } = await activeLibrary("killed-" + point);
+    const { digest } = await api.inspectStory(backup);
+    const initial = [readdirSync(db.root), readdirSync(db.imports)];
+    const before = db.projects();
+    const child = recoveryChild("kill", db.root, db.imports, digest, point);
+    expect(child.signal, child.stderr).toBe("SIGKILL");
+    const partial = JSON.parse(child.stdout);
+    expect(statSync(partial.destination).size).toBe(partial.block);
+    expect(partial.block).toBeLessThan(partial.size);
+    const outside = join(temp, "owner-album-" + point);
+    mkdirSync(outside);
+    writeFileSync(join(outside, "note"), "my album");
+    symlinkSync(
+      outside,
+      join(dirname(partial.destination), "album-link"),
+      "dir",
+    );
+    const abandoned = [db.root, db.imports].map((dir, i) =>
+      readdirSync(dir)
+        .filter((n) => !initial[i].includes(n))
+        .map((n) => join(dir, n)),
+    );
+    expect(abandoned.every((paths) => paths.length > 0)).toBe(true);
+    const result = await api.duplicateStory(backup, digest);
+    expect(result.count).toBe(2);
+    expect(db.projects()).toHaveLength(before.length + 2);
+    expect(abandoned.flat().filter(existsSync)).toEqual([]);
+    expect(text(outside, "note")).toBe("my album");
+    const sql = new DatabaseSync(join(db.root, "jobs.sqlite"), {
+      readOnly: true,
+    });
+    try {
+      expect(sql.prepare("SELECT project FROM recovery_stages").all()).toEqual(
+        [],
+      );
+    } finally {
+      sql.close();
+    }
+  },
+);
+
+test("a crash just after registration leaves both committed films and soundtracks available on restart", async () => {
+  const { db, api } = await activeLibrary("committed-interruption");
+  const before = new Set(db.projects().map((p) => p.id));
+  const { digest } = await api.inspectStory(backup);
+  const child = recoveryChild("commit-kill", db.root, db.imports, digest);
+  expect(child.signal, child.stderr).toBe("SIGKILL");
+  const saved = db.projects().filter((p) => !before.has(p.id));
+  expect(saved).toHaveLength(2);
+  const markers = saved.map((p) =>
+    join(db.root, p.id, ".heirloom-recovery-pending"),
+  );
+  expect(markers.every(existsSync)).toBe(true);
+  await api.duplicateStory(backup, digest);
+  expect(markers.filter(existsSync)).toEqual([]);
+  for (const p of saved) {
+    expect(await sha256(db.sourceTrack(p.musicId)!)).toBe(
+      p.grid!.musicHash.split(".")[0],
+    );
+    expect(await sha256(db.artifact(p, p.output!.id))).toBe(
+      p.output!.receipt!.final.sha256,
+    );
+  }
+});
+
 test("a damaged final chapter or a failed final SQL insert leaves the active library intact", async () => {
   const { db, api } = await activeLibrary("rollback");
   const sql = new DatabaseSync(join(db.root, "jobs.sqlite"));
@@ -947,7 +1087,19 @@ test("reject changes during recovery, keep concurrent files, and hide staged pro
   const originalInputs = readdirSync(db.imports);
   const nestedIndex = project(chapters[0]) + "/SHA256SUMS";
   const manifest = project(chapters[0]) + "/project.json";
-  for (const changed of ["staged film", "story.json", manifest, nestedIndex]) {
+  for (const changed of [
+    "staged film",
+    "linked output",
+    "soundtrack",
+    "linked folder",
+    "replaced folder",
+    "story.json",
+    manifest,
+    nestedIndex,
+  ]) {
+    let edited = "";
+    let editedBytes: Buffer | undefined;
+    let moved = "";
     let ownerFile = "";
     let workFile = "";
     await expect(
@@ -967,11 +1119,38 @@ test("reject changes during recovery, keep concurrent files, and hide staged pro
         workFile = join(db.root, fresh, "owner-added");
         writeFileSync(ownerFile, "conservar");
         writeFileSync(workFile, "conservar");
-        if (changed === "staged film") {
-          writeFileSync(
-            join(db.root, fresh, "artifacts", chapters[0].movieId),
-            "PRIVATE-damage",
+        if (changed === "staged film" || changed === "linked output") {
+          const id =
+            changed === "staged film"
+              ? chapters[0].movieId
+              : current.output!.id;
+          edited = join(db.root, fresh, "artifacts", id);
+          editedBytes = Buffer.from("PRIVATE-damage");
+          writeFileSync(edited, editedBytes);
+        } else if (changed === "soundtrack") {
+          edited = join(
+            db.imports,
+            readdirSync(db.imports).find((n) => n.startsWith(fresh + "-"))!,
           );
+          editedBytes = readFileSync(edited);
+          editedBytes[editedBytes.length - 1] ^= 1;
+          writeFileSync(edited, editedBytes);
+        } else if (
+          changed === "linked folder" ||
+          changed === "replaced folder"
+        ) {
+          moved = join(temp, "owner-moved-artifacts");
+          const artifacts = join(db.root, fresh, "artifacts");
+          renameSync(artifacts, moved);
+          if (changed === "linked folder") {
+            symlinkSync(moved, artifacts, "dir");
+            edited = join(moved, chapters[0].movieId);
+          } else {
+            mkdirSync(artifacts);
+            edited = join(artifacts, chapters[0].movieId);
+            linkSync(join(moved, chapters[0].movieId), edited);
+          }
+          editedBytes = readFileSync(edited);
         } else {
           writeFileSync(join(dir, changed), text(dir, changed) + "\n");
         }
@@ -980,14 +1159,33 @@ test("reject changes during recovery, keep concurrent files, and hide staged pro
     expect(db.projects()).toEqual(before);
     expect(readFileSync(ownerFile, "utf8")).toBe("conservar");
     expect(readFileSync(workFile, "utf8")).toBe("conservar");
-    // Only the owner additions and their parent directories remain.
-    for (const file of [ownerFile, workFile]) {
-      const folder = join(file, "..");
-      expect(readdirSync(folder)).toEqual(["owner-added"]);
-      rmSync(folder, { recursive: true });
-    }
-    if (changed !== "staged film")
+    const projectFolder = join(workFile, "..");
+    if (editedBytes) {
+      expect(readFileSync(edited)).toEqual(editedBytes);
+      expect(await api.verifyStory(dir)).toBe(chapters.length);
+      if (changed === "staged film" || changed === "linked output") {
+        if (changed === "linked output")
+          expect(readFileSync(join(projectFolder, "output/final.mp4"))).toEqual(
+            editedBytes,
+          );
+        expect(await sha256(join(dir, movie(chapters[0])))).toBe(
+          chapters[0].sha256,
+        );
+      } else if (moved) {
+        if (changed === "linked folder")
+          expect(readlinkSync(join(projectFolder, "artifacts"))).toBe(moved);
+        rmSync(moved, { recursive: true });
+      } else {
+        rmSync(edited);
+      }
+    } else {
       writeFileSync(join(dir, changed), text(backup, changed));
+    }
+    expect(readdirSync(join(ownerFile, ".."))).toEqual(["owner-added"]);
+    rmSync(join(ownerFile, ".."), { recursive: true });
+    if (!editedBytes || changed === "soundtrack")
+      expect(readdirSync(projectFolder)).toEqual(["owner-added"]);
+    rmSync(projectFolder, { recursive: true });
     expect(readdirSync(db.root)).toEqual(originalFiles);
     expect(readdirSync(db.imports)).toEqual(originalInputs);
   }

@@ -1,22 +1,8 @@
 import { randomUUID } from "node:crypto";
-import { lstatSync, type BigIntStats } from "node:fs";
 import { hash } from "../editorial/bounds";
-import {
-  reclaimRecoveries,
-  rememberRecovery,
-  forgetRecovery,
-} from "./recovery-journal";
+import { reclaimRecoveries, beginRecovery } from "./recovery-journal";
 import type { Project } from "../../schemas/commands";
-import {
-  lstat,
-  mkdir,
-  readdir,
-  realpath,
-  rmdir,
-  stat,
-  unlink,
-  writeFile,
-} from "node:fs/promises";
+import { mkdir, realpath, rename, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
   payload,
@@ -302,6 +288,7 @@ export async function duplicateProject(directory: string, digest: string) {
     record.recheck();
     prepared.recheck();
     db.registerRecovery(prepared.versions, record.m.notes);
+    prepared.complete();
     return prepared.id;
   } catch (e) {
     await prepared.discard();
@@ -320,89 +307,41 @@ export async function nestedProject(directory: string, expectedIndex: string) {
     recheck: record.recheck,
   };
 }
-// Snapshot the inode of each item before a private staging folder is published.
-// After a rollback, remove only these entries, leaving additions and replacements
-// made by the owner in a visible folder alone.
-async function ownedEntries(stage: string, destination: string) {
-  const owned: { path: string; file: BigIntStats }[] = [];
-  async function collect(path: string, target: string) {
-    const file = await lstat(path, { bigint: true });
-    if (file.isDirectory())
-      for (const name of await readdir(path))
-        await collect(join(path, name), join(target, name));
-    owned.push({ path: target, file });
-  }
-  await collect(stage, destination);
-  return {
-    owned,
-    recheck() {
-      for (const { path, file } of owned) {
-        const now = lstatSync(path, { bigint: true });
-        requireArchive(
-          now.dev === file.dev &&
-            now.ino === file.ino &&
-            (file.isDirectory() ||
-              (now.size === file.size && now.ctimeNs === file.ctimeNs)),
-          "Cambió un archivo recuperado. Vuelve a elegir la copia.",
-        );
-      }
-    },
-    async discard() {
-      for (const { path, file } of owned) {
-        const now = await lstat(path, { bigint: true }).catch(() => undefined);
-        if (now?.dev === file.dev && now.ino === file.ino)
-          await (file.isDirectory() ? rmdir(path) : unlink(path)).catch(
-            () => {},
-          );
-      }
-    },
-  };
-}
-
 export type PreparedRecovery = Awaited<ReturnType<typeof stageCopy>>;
 async function stageCopy(db: Library, record: Inventory) {
   const { m, sums } = record;
   const id = randomUUID();
-  const folder = sourceFolder + " " + id;
-  const files = join(db.root, id);
-  const inputs = join(db.imports, folder);
-  const versions = assemble(m, sums, { id, folder });
-  const owned: Awaited<ReturnType<typeof ownedEntries>>[] = [];
-  const discard = async () => {
-    for (const entry of owned) await entry.discard();
-    forgetRecovery(db, id);
-  };
+  const versions = assemble(m, sums, { id, folder: sourceFolder + " " + id });
+  const stage = beginRecovery(db, id);
   try {
-    await newDirectory(files, async (stage) => {
-      const artifacts = join(stage, "artifacts");
-      await newDirectory(inputs, async (source) => {
-        await copyPayload(record, artifacts, source);
-        const music = new Set(
-          m.revisions.filter((r) => !r.scoreId).map((r) => r.grid.musicHash),
-        );
-        for (const name of music) {
-          const path = join(db.imports, id + "-" + name);
-          await copy(join(artifacts, name), path, name.split(".")[0]);
-          owned.push(await ownedEntries(path, path));
-        }
-        owned.push(await ownedEntries(source, inputs));
-      });
-      writeViews(db, versions, stage);
-      owned.push(await ownedEntries(stage, files));
-    });
-    rememberRecovery(
-      db,
-      id,
-      owned.flatMap((x) => x.owned),
-    );
+    const artifacts = join(stage.work, "artifacts");
+    await copyPayload(record, artifacts, join(stage.imports, "sources"));
+    const music = [
+      ...new Set(
+        m.revisions.filter((r) => !r.scoreId).map((r) => r.grid.musicHash),
+      ),
+    ];
+    for (const name of music)
+      await copy(
+        join(artifacts, name),
+        join(stage.imports, name),
+        name.split(".")[0],
+      );
+    // Only a completed child directory can become visible in the library.
+    const project = join(stage.work, "project");
+    await mkdir(project, { mode: 0o700 });
+    await rename(artifacts, join(project, "artifacts"));
+    writeViews(db, versions, project);
+    const recheck = await stage.publish(music);
     return {
       id,
       versions,
-      discard,
-      recheck: () => owned.forEach((entry) => entry.recheck()),
+      recheck,
+      discard: stage.discard,
+      complete: stage.complete,
     };
   } catch (e) {
-    await discard();
+    stage.discard();
     throw e;
   }
 }

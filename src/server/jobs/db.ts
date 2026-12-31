@@ -39,7 +39,9 @@ function localRoot(dir: string) {
 }
 export const root = localRoot(process.env.WORKSPACE_ROOT || "workspace");
 export const imports = localRoot(process.env.IMPORT_ROOT || "imports");
-const db = new DatabaseSync(join(root, "jobs.sqlite"));
+const databasePath = join(root, "jobs.sqlite");
+const db = new DatabaseSync(databasePath);
+export const openedDatabaseFile = statSync(databasePath, { bigint: true });
 db.exec(`PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL;
 CREATE TABLE IF NOT EXISTS projects(id TEXT PRIMARY KEY,data TEXT);
 CREATE TABLE IF NOT EXISTS commands(id TEXT PRIMARY KEY,signature TEXT,receipt TEXT);
@@ -412,7 +414,7 @@ export function insertRecovery(sql: DatabaseSync, versions: Project[]) {
   sql
     .prepare("INSERT INTO projects(id,data) VALUES(?,?)")
     .run(last.id, JSON.stringify(last));
-  sql.prepare("DELETE FROM recovery_stages WHERE project=?").run(last.id);
+  // The filesystem journal retires its pending marker after this transaction commits.
 }
 
 export function registerRecovery(

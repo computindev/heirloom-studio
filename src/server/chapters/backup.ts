@@ -353,6 +353,7 @@ async function installStory(
       );
       save(sql, restored);
     });
+    for (const project of prepared) project.complete();
     return { projectId: restored.projectId, count: chapters.length };
   } catch (e) {
     for (const project of prepared.reverse()) await project.discard();
