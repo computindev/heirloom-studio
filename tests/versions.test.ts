@@ -11,6 +11,7 @@ import { tmpdir } from "node:os";
 import { DatabaseSync } from "node:sqlite";
 import { assemble, compile, hash } from "../src/server/editorial/bounds";
 import type { Project } from "../src/schemas/commands";
+import { clean } from "../src/arrange";
 
 const previousFinish = {
   title: "Título privado",
@@ -364,4 +365,176 @@ test("el historial devuelve como máximo las últimas 20 revisiones compatibles"
   expect(JSON.stringify(versions)).not.toMatch(
     /privad|clipId|\.mp4|proxy|sourceHash|musici[dD]/,
   );
+});
+
+test("only an owner save may replace or release protection, and approval checks it again", async () => {
+  const { current, publish, db, base, restore, read, sql } = await setup();
+  publish(current);
+  const { invoke } = await import("../src/server/agent/headless");
+  const readOnly = {
+    write: false,
+    allowExternal: false,
+    labels: false,
+    transcripts: false,
+  };
+  const acts = clean(current.edl!);
+  const draft = { acts };
+  const expectedCatalogHash = current.edl!.catalogHash;
+  const save = {
+    ...base,
+    action: "save",
+    commandId: "protect",
+    draft,
+    keepShot: 2,
+    expectedCatalogHash,
+  };
+  for (const invalid of [
+    { ...save, keepShot: 0 },
+    { ...save, keepShot: 4 },
+    { ...save, expectedCatalogHash: "stale" },
+    { ...save, expectedCatalogHash: undefined },
+  ])
+    expect(() => db.command(invalid)).toThrow();
+  const receipt = db.command(save);
+  expect(db.command(save)).toEqual(receipt);
+  expect(() => db.command({ ...save, keepShot: 1 })).toThrow(/orden/);
+  expect(() =>
+    db.command({ ...save, commandId: "stale", keepShot: null }),
+  ).toThrow(/edición cambió/);
+  publish(db.claim(current.id)!);
+  const marked = read();
+  const kept = marked.edl!.keptMoment;
+  expect(kept).toEqual({ ...acts[1][0], sourceHash: "source" });
+  const info = await invoke("project", { projectId: current.id }, readOnly);
+  expect(info).toMatchObject({
+    ok: true,
+    keptMoment: { ...acts[1][0], shot: 2, movieInFrame: 20 },
+  });
+  expect(JSON.stringify(info)).not.toContain("sourceHash");
+  const proposeOnly = { ...readOnly, proposeOnly: true };
+  const order = {
+    ...base,
+    expectedRevision: 3,
+    commandId: "propose",
+    action: "propose",
+    expectedCatalogHash,
+    draft,
+  };
+  const propose = (command: unknown) =>
+    invoke("command", { command }, proposeOnly);
+  expect(await propose({ ...order, keepShot: null })).toMatchObject({
+    ok: false,
+    error: { code: "proposal_only" },
+  });
+  const conflict = { acts: structuredClone(acts) };
+  conflict.acts[1][0] = { ...acts[1][0], keepOriginalAudio: true };
+  expect(await propose({ ...order, draft: conflict })).toMatchObject({
+    ok: false,
+    error: { code: "kept_moment" },
+  });
+  expect(() =>
+    db.command({
+      ...base,
+      action: "save",
+      expectedRevision: 3,
+      draft: conflict,
+      commandId: "change",
+    }),
+  ).toThrow();
+  expect(() =>
+    db.saveReviewedEdit(marked, () => {}, conflict, currentFinish),
+  ).toThrow();
+  expect(() =>
+    db.command({
+      ...base,
+      expectedRevision: 3,
+      commandId: "restart",
+      action: "ingest",
+    }),
+  ).toThrow();
+  expect(read()).toEqual(marked);
+  expect(await propose(order)).toMatchObject({ ok: true });
+  const pending = read();
+  expect(pending.proposal?.keptMoment).toEqual(kept);
+  for (const change of [
+    { action: "scene", instruction: "con audio", cutId: "1-0" },
+    { action: "edit", change: { op: "shorten", frames: 1 }, cutId: "1-0" },
+  ])
+    expect(() =>
+      db.command({
+        ...base,
+        ...change,
+        expectedRevision: 3,
+        commandId: "change",
+      }),
+    ).toThrow();
+  expect(read()).toEqual(pending);
+  const accept = {
+    ...base,
+    action: "accept",
+    proposalId: pending.proposalId,
+    expectedRevision: 3,
+    commandId: "accept-moment",
+  };
+  // Simulate a pre-feature or stale pending candidate that discarded the mark.
+  const inject = sql.prepare("UPDATE projects SET data=? WHERE id=?");
+  inject.run(
+    JSON.stringify({
+      ...pending,
+      proposal: compile(conflict, marked.catalog!, 4),
+    }),
+    current.id,
+  );
+  expect(() => db.command(accept)).toThrow();
+  expect(read().output).toEqual(marked.output);
+  expect(db.claim()).toBeUndefined();
+  inject.run(JSON.stringify(pending), current.id);
+  db.command(accept);
+  expect(read().edl?.keptMoment).toEqual(kept);
+  publish(db.claim(current.id)!);
+  db.command({ ...restore, expectedRevision: 4 });
+  expect(read().proposal?.keptMoment).toEqual(kept);
+  db.command({
+    ...base,
+    action: "discard",
+    expectedRevision: 4,
+    commandId: "discard",
+    proposalId: read().proposalId,
+  });
+  db.command({
+    ...save,
+    keepShot: 1,
+    expectedRevision: 4,
+    commandId: "replace",
+    draft: {
+      acts: conflict.acts.map((a, i) =>
+        i ? acts[i] : [{ ...a[0], keepOriginalAudio: true }],
+      ),
+    },
+  });
+  publish(db.claim(current.id)!);
+  expect(read().edl?.keptMoment).toMatchObject({
+    inFrame: 0,
+    keepOriginalAudio: true,
+  });
+  expect(() =>
+    db.command({ ...restore, expectedRevision: 5, commandId: "incompatible" }),
+  ).toThrow();
+  expect(read().proposal).toBeUndefined();
+  db.command({
+    ...save,
+    keepShot: null,
+    expectedRevision: 5,
+    commandId: "release",
+  });
+  publish(db.claim(current.id)!);
+  expect(read().edl?.keptMoment).toBeUndefined();
+  db.command({
+    ...restore,
+    revision: 3,
+    expectedRevision: 6,
+    commandId: "recover-after-release",
+  });
+  expect(read().proposal).toBeDefined();
+  expect(read().proposal?.keptMoment).toBeUndefined();
 });

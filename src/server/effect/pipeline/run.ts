@@ -1,4 +1,6 @@
 import { selectionFiles } from "../../jobs/selection";
+import { clean, ideas } from "../../../arrange";
+import { proposedEdit } from "../../agent/proposal";
 import { suggestedScore } from "../../../dialogue";
 import { readyForAssembly } from "../../../assembly";
 import { transcribe } from "../../media/transcribe";
@@ -49,7 +51,7 @@ import { assess, visualMethod } from "../../media/visual";
 import { probe } from "../../media/process";
 import { discoverStories } from "../../editorial/discovery";
 import { storyDraft, protectSound } from "../../editorial/story";
-import { validate, hash } from "../../editorial/bounds";
+import { validate, hash, withMoment } from "../../editorial/bounds";
 import { withEngine } from "../../render/bloodshot";
 import { verify } from "../../render/ffmpeg";
 
@@ -410,6 +412,21 @@ export async function processJob(p: Project, stop = new AbortController()) {
     if (!p.edl || operation === "direct") {
       if (Object.keys(p.indexErrors ?? {}).length)
         throw Error("Completa el análisis de los clips antes de dirigir.");
+      if (p.edl?.keptMoment && p.mode !== "automatic") {
+        const current = JSON.stringify(clean(p.edl));
+        const other = ideas(p).find(
+          (idea) => JSON.stringify(idea.acts) !== current,
+        );
+        if (!other)
+          throw Error(
+            "No hay otro orden que conserve la toma protegida y la grabación continua. Prueba en Montaje.",
+          );
+        p.proposal = proposedEdit(p, other);
+        p.proposalId = randomUUID();
+        p.proposalSource = "director";
+        p.proposalChanges = undefined;
+        return;
+      }
 
       const available = cat.clips.reduce((n, c) => n + c.frames, 0);
       if (available < cat.targetFrames)
@@ -476,7 +493,11 @@ export async function processJob(p: Project, stop = new AbortController()) {
         p.grid = grid;
         p.musicId = choice;
       }
-      const adjusted = snapToBeat(framed, grid, cat);
+      const adjusted = snapToBeat(
+        withMoment(framed, cat, p.edl?.keptMoment),
+        grid,
+        cat,
+      );
       if (proposal) {
         p.proposal = adjusted.edl;
         p.proposalId = randomUUID();

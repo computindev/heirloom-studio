@@ -8,13 +8,17 @@ import {
 } from "../../dialogue";
 import type { Piece } from "../../arrange";
 import { scoreFor } from "../../scores";
-import { compile } from "../editorial/bounds";
+import { compile, withMoment } from "../editorial/bounds";
 
 // The local planner, BYOK providers, CLI and MCP all have the same boundaries.
 // A proposal is data only. It can never enqueue a render or change an original.
 export function proposedEdit(p: Project, draft: typeof Draft.Type) {
   if (!p.edl || !p.catalog) throw Error("Primero completa el montaje inicial.");
-  const edl = compile(draft, p.catalog, p.revision + 1);
+  const edl = withMoment(
+    compile(draft, p.catalog, p.revision + 1),
+    p.catalog,
+    p.edl.keptMoment,
+  );
   if (edl.durationFrames > (scoreFor(p.musicId) ? 18000 : (p.musicFrames ?? 0)))
     throw Error("La propuesta supera la duración de la pista.");
   const before = p.edl.acts.flat(),

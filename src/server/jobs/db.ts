@@ -1,4 +1,5 @@
 import { choosingFirstFilm } from "../../year-film";
+import { keepShot, momentConflict } from "../../kept-moment";
 import { withRecoveryNotes } from "../editorial/year-store";
 import type { YearNote } from "../editorial/years";
 import { matchesMovie } from "../render/identity";
@@ -32,7 +33,7 @@ import {
   type Status,
 } from "../../schemas/commands";
 import { Edl } from "../../schemas/contracts";
-import { compile, edit, hash, validate } from "../editorial/bounds";
+import { compile, edit, hash, validate, withMoment } from "../editorial/bounds";
 function localRoot(dir: string) {
   mkdirSync(resolve(dir), { recursive: true, mode: 0o700 });
   return realpathSync(resolve(dir));
@@ -328,7 +329,10 @@ function versionForProposal(p: Project, revision: number) {
     throw Error(
       "La versión no está disponible o no es compatible con el catálogo y la pista actuales.",
     );
-  return previous;
+  return {
+    ...previous,
+    edl: withMoment(previous.edl, p.catalog!, p.edl!.keptMoment),
+  };
 }
 function tx<T>(fn: () => T) {
   db.exec("BEGIN IMMEDIATE");
@@ -582,10 +586,29 @@ function executeCommand(
           if (!p.edl && !first) throw Error("Falta el catálogo.");
           if (a.action === "save" && a.finish) p.finish = a.finish;
           const revision = first ? p.revision : p.revision + 1;
-          p.edl =
-            a.action === "edit"
-              ? edit(p.edl!, p.catalog, a)
-              : compile(a.draft, p.catalog, revision);
+          if (a.action === "edit") p.edl = edit(p.edl!, p.catalog, a);
+          else {
+            let mark = p.edl?.keptMoment;
+            if (
+              (a.keepShot !== undefined ||
+                a.expectedCatalogHash !== undefined) &&
+              (!a.expectedCatalogHash ||
+                a.expectedCatalogHash !== p.edl?.catalogHash)
+            )
+              throw Error("El catálogo cambió. Vuelve a revisar el montaje.");
+            if (a.keepShot === null) mark = undefined;
+            else if (a.keepShot !== undefined) {
+              const shot = a.draft.acts.flat()[a.keepShot - 1];
+              if (!shot)
+                throw Error("Elige una toma del montaje para protegerla.");
+              mark = keepShot(shot, p.catalog);
+            }
+            p.edl = withMoment(
+              compile(a.draft, p.catalog, revision),
+              p.catalog,
+              mark,
+            );
+          }
           if (
             p.edl.durationFrames >
             (scoreFor(p.musicId) ? 18000 : (p.musicFrames ?? 0))
@@ -692,6 +715,8 @@ function executeCommand(
           if (p.edl) p.edl = { ...p.edl, revision: p.revision };
         }
         if (a.action === "ingest" || a.action === "index") {
+          if (a.action === "ingest" && p.edl?.keptMoment)
+            throw Error(momentConflict);
           if (p.archive && !p.archive.originals)
             throw Error(
               "Esta copia solo tiene material de edición. Puedes seguir editando y exportando el montaje.",
@@ -741,7 +766,8 @@ function executeCommand(
           } else if (p.proposalSource === "agent" && p.proposalFinish) {
             p.finish = p.proposalFinish;
           }
-          p.edl = p.proposal;
+          if (!p.edl || !p.catalog) throw Error("Falta el montaje.");
+          p.edl = withMoment(p.proposal, p.catalog, p.edl.keptMoment);
           if (p.proposalSource === "director") p.localAssembly = undefined;
           p.changes = p.proposalChanges;
           p.revision++;

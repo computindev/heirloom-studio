@@ -208,6 +208,41 @@ afterAll(() => {
 for (const provider of ["gemini", "openai"] as const) {
   const tokens = provider === "gemini" ? 20 : 24;
   test(
+    provider + " cannot use a remote operation to override a protected shot",
+    async () => {
+      db.command({
+        action: "save",
+        projectId: p.id,
+        commandId: crypto.randomUUID(),
+        expectedRevision: p.revision,
+        expectedCatalogHash: p.edl!.catalogHash,
+        keepShot: 2,
+        draft: { acts: clean(p.edl!) },
+      });
+      const saved = db.claim(p.id)!;
+      db.update(saved, "succeeded");
+      p = db.get(p.id);
+      transport.mockResolvedValueOnce(
+        stream(
+          provider,
+          JSON.stringify({
+            reply: "",
+            actions: [{ op: "shorten", shot: 2, amount: 1, text: "" }],
+          }),
+        ),
+      );
+      const reply = await ask({
+        provider,
+        message: "Acorta la toma 2 un fotograma",
+      });
+      expect(reply).toMatchObject({ error: true, tokens, changes: [] });
+      expect(reply.answer).toMatch(/toma protegida/);
+      const body = await new Request(...transport.mock.calls[0]).text();
+      expect(body).not.toMatch(/PRIVADO|keptMoment|sourceHash|inFrame/);
+      expect(db.get(p.id)).toEqual(p);
+    },
+  );
+  test(
     provider +
       " envía solo texto autorizado y datos técnicos, usa su propia clave y comunica el consumo",
     async () => {

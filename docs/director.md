@@ -12,6 +12,16 @@ Abre un proyecto que ya tenga un montaje. Guarda o descarta los cambios pendient
 
 La conversación y las pruebas del chat se mantienen en la pestaña mientras sigas en la misma página. Se pierden al recargar o cambiar de vista. Pasa a revisión antes de salir si quieres conservar la propuesta. Los tiempos se calculan a 30 fotogramas por segundo. El director comprueba el catálogo y la versión antes de aceptar una petición. Si cambió la edición, abre la versión al día y empieza otra conversación.
 
+## Keeping one shot across edits
+
+In **Montaje**, select the shot on the timeline. Open **Ajuste fino y sonido de la toma** to choose the source frames, listen on repeat and set **Sonido original**. To hear the recording alone, explicitly turn on its original sound and tap its music track until it reads **Solo original**. You can also set **Foto sobre la voz** before protecting the shot.
+
+Press **Proteger esta toma**. The pin follows the whole selection, including its existing microphone, music and photo choices. It also works on silent footage and stills. The button beside the local director jumps to the shot in movie time. **Original** below it shows the fixed source interval in minutes, seconds and frames at 30 fps. The final frame number is exclusive.
+
+Try **Cerca** and **En movimiento**. The protected recipes reorder the shots you have already chosen. They keep continuous audible recordings together and leave the duration and mix of every shot intact. The options depend on how many separate passages are available. A single uninterrupted recording may offer no other order. In **Comparar cortes y sonido**, use **Ir a la toma protegida** to find the same moment in either edit.
+
+**Deshacer** and **Rehacer** include the protection. If a trim or sound change breaks it, undo the edit, choose **Proteger esta en su lugar** to replace the selection, or choose **Quitar protección** to release it. **Guardar y exportar** shares the choice with the project's [local agents](agentes-cli.md#protected-shots). A draft stays in its browser tab. When comparing a draft from an older revision, the current saved protection takes precedence. Release protection before reimporting the project.
+
 ## Una foto mientras sigue hablando
 
 En una película con grabaciones y fotos sin usar, escribe «Hazla más íntima, incluye más fotos y conserva la voz original en la segunda escena». También funciona “Make it more intimate, include more photographs and keep the original voice in the second scene.”

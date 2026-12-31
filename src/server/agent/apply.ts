@@ -489,7 +489,10 @@ export function applyPlan(
           fail(
             "No reconocí esa indicación de montaje. Prueba un orden cronológico, íntimo o dinámico.",
           );
-        acts = retainDraftMix(saved, cuts, idea.acts, mixed);
+        // Protected recipes only reorder complete shots from this very draft.
+        acts = edl.keptMoment
+          ? idea.acts
+          : retainDraftMix(saved, cuts, idea.acts, mixed);
         changes.push(idea.name + " · " + idea.detail);
         if (idea.missing.length) {
           unconfirmed = true;

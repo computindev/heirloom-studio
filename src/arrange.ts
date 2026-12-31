@@ -7,7 +7,8 @@ import {
 import { phrase } from "./phrasing";
 import { paceWeights, shotLength } from "./pacing";
 import { planningClips } from "./photo-time";
-import type { Catalog, Edl } from "./schemas/contracts";
+import { momentAt, validMoment } from "./kept-moment";
+import type { Catalog, Edl, KeptMoment } from "./schemas/contracts";
 import type { Project } from "./schemas/commands";
 
 type Clip = Catalog["clips"][number];
@@ -175,13 +176,85 @@ export type Idea = {
   name: string;
   detail: string;
 };
+// With a protected shot, try different story positions for it using the
+// owner's existing selections. Moving entire runs also preserves unseen
+// mix decisions, pauses, illustrated recordings and disjoint source ranges.
+function aroundMoment(
+  acts: Sequence,
+  mark: KeptMoment,
+  cat: Catalog,
+  total: number,
+  missingFrom: (acts: Sequence) => string[],
+) {
+  const cuts = acts.flat();
+  const at = momentAt(cuts, mark);
+  if (
+    at < 0 ||
+    !validMoment(mark, cat) ||
+    cuts.reduce((n, c) => n + lengthOf(c), 0) !== total
+  )
+    return [];
+  const groups: Piece[][] = [];
+  for (const c of cuts) {
+    const last = groups.at(-1)?.at(-1);
+    if (
+      last?.clipId === c.clipId &&
+      last.outFrame === c.inFrame &&
+      ((c.keepOriginalAudio && last.keepOriginalAudio) ||
+        (c.clipId === mark.clipId &&
+          c.inFrame > mark.inFrame &&
+          c.inFrame < mark.outFrame))
+    )
+      groups.at(-1)!.push(c);
+    else groups.push([c]);
+  }
+  if (groups.length < 2) return [];
+  const album = new Map(cat.clips.map((c, i) => [c.clipId, i]));
+  groups.sort(
+    ([a], [b]) =>
+      album.get(a.clipId)! - album.get(b.clipId)! || a.inFrame - b.inFrame,
+  );
+  const focus = groups.find((group) => group.includes(cuts[at]))!;
+  const rest = groups.filter((group) => group !== focus);
+  const duration = (group: Piece[]) =>
+    group.reduce((t, c) => t + lengthOf(c), 0);
+  const seen = new Set<string>();
+  return recipes.flatMap(({ name }, style) => {
+    const order = [...rest];
+    let pos = groups.indexOf(focus);
+    let detail = "Las tomas elegidas en el orden del álbum.";
+    if (style) {
+      if (style === 2) order.sort((a, b) => duration(a) - duration(b));
+      const edge = style === 1 ? rest.length : 0;
+      pos = edge === pos && rest.length > 1 ? Math.ceil(rest.length / 2) : edge;
+      detail =
+        pos === 0
+          ? "Abre con la toma protegida y sigue con planos breves."
+          : pos === rest.length
+            ? "Deja la toma protegida para la despedida."
+            : "Sitúa la toma protegida en el centro de la historia.";
+    }
+    order.splice(pos, 0, focus);
+    const flat = order.flat();
+    const key = JSON.stringify(flat);
+    if (seen.has(key) || momentAt(flat, mark) < 0) return [];
+    seen.add(key);
+    const next = acts.map((a) => flat.splice(0, a.length));
+    return [{ name, detail, acts: next, missing: missingFrom(next) }];
+  });
+}
 // Like Reels' variant planner, derive each recipe from one immutable snapshot.
 // Reserve at least 15 frames for every remaining cut and enough source for the tail.
-export function ideas(p: Project, text = ""): Idea[] {
+export function ideas(
+  p: Project,
+  text = "",
+  draft?: { acts: Sequence; keptMoment?: KeptMoment } | null,
+): Idea[] {
   const cat = p.catalog!,
     total = p.edl!.durationFrames,
     all = planningClips(cat.clips, p.edl!);
   const { subject, mute, sound, muteMusic } = audioRequest(text);
+  const mark = draft === undefined ? p.edl?.keptMoment : draft?.keptMoment;
   const roles = brief(subject),
     request = plain(text);
   const byId = new Map(all.map((c) => [c.clipId, c]));
@@ -238,6 +311,18 @@ export function ideas(p: Project, text = ""): Idea[] {
     if (muteMusic && acts.flat().some((c) => !c.muteMusic))
       missing.push("sin música");
     if (
+      mark &&
+      ((mute && acts.flat().some((c) => c.keepOriginalAudio)) ||
+        (originalSound &&
+          acts
+            .flat()
+            .some(
+              (c) => byId.get(c.clipId)?.hasAudio && !c.keepOriginalAudio,
+            )) ||
+        (muteMusic === false && acts.flat().some((c) => c.muteMusic)))
+    )
+      missing.push("cambio de sonido · se conserva la mezcla de cada toma");
+    if (
       text.trim() &&
       muteMusic === undefined &&
       !roles.flat().length &&
@@ -248,6 +333,13 @@ export function ideas(p: Project, text = ""): Idea[] {
       missing.push("instrucción no reconocida");
     return missing;
   };
+  if (mark) {
+    const acts = draft?.acts ?? clean(p.edl!);
+    const length = draft
+      ? acts.flat().reduce((n, c) => n + lengthOf(c), 0)
+      : total;
+    return aroundMoment(acts, mark, cat, length, missingFrom);
+  }
   const pool = [...all].sort(
     (a, b) =>
       Number(roles.flat().some((w) => matches(b, w))) -

@@ -9,6 +9,8 @@ import {
 import { clean, type Sequence } from "./arrange";
 import type { Project } from "./schemas/commands";
 import { Preview } from "./workbench";
+import { momentAt } from "./kept-moment";
+import { timecode } from "./trim";
 
 type Look = NonNullable<Project["finish"]>;
 const base: Look = { color: "natural", dissolve: false, title: "", credit: "" };
@@ -128,6 +130,8 @@ export function CompareEdits({
   const changeCount = changed.length;
   const sequence = useNew ? acts : current;
   const cuts = sequence.flat();
+  const mark = p.edl?.keptMoment;
+  const protectedAt = mark && !savedPreview ? momentAt(cuts, mark) : -1;
   const look = (useNew ? finish : p.finish) ?? base;
   const draft = useMemo(
     () => ({ acts: sequence, finish: look }),
@@ -185,6 +189,15 @@ export function CompareEdits({
                 }}
               >
                 Siguiente cambio
+              </button>
+            )}
+            {protectedAt >= 0 && (
+              <button
+                type="button"
+                onClick={() => visit(useNew, timeline.shots[protectedAt].start)}
+              >
+                Ir a la toma protegida ·{" "}
+                {timecode(timeline.shots[protectedAt].start)}
               </button>
             )}
           </div>

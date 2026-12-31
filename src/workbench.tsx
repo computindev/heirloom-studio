@@ -1,5 +1,7 @@
 import { DialoguePanel } from "./dialogue-panel";
 import { recover, recoveryKey } from "./draft";
+import { keepShot, momentAt, momentConflict, sameMoment } from "./kept-moment";
+import type { KeptMoment } from "./schemas/contracts";
 import { useAudition } from "./music/audition";
 import { scoreFor } from "./scores";
 import { cutawayWindow } from "./cutaway";
@@ -22,6 +24,7 @@ import {
   Repeat1,
   StepBack,
   StepForward,
+  Pin,
 } from "lucide-react";
 import {
   clean,
@@ -36,6 +39,7 @@ import type { Project } from "./schemas/commands";
 type Finish = NonNullable<Project["finish"]>;
 type Revision = {
   acts: Sequence;
+  keptMoment?: KeptMoment;
   finish: Finish;
   name: string;
   missing: string[];
@@ -352,6 +356,7 @@ export function Workbench({
 }) {
   const original: Revision = {
     name: "Original",
+    keptMoment: p.edl!.keptMoment,
     acts: clean(p.edl!),
     finish: p.finish ?? initial,
     missing: [],
@@ -364,7 +369,18 @@ export function Workbench({
   const active = stack[cursor].edit,
     cuts = active.acts.flat(),
     finish = active.finish;
-  const options = useMemo(() => ideas(p, request), [p, request]);
+  const mark = active.keptMoment;
+  const protectedDraft = mark ? active : null;
+  const options = useMemo(
+    () => ideas(p, request, protectedDraft),
+    [p, request, protectedDraft],
+  );
+  const protectedAt = mark ? momentAt(cuts, mark) : -1;
+  const conflict =
+    !!mark &&
+    (protectedAt < 0 ||
+      (!sameMoment(mark, original.keptMoment) &&
+        cuts[protectedAt].outFrame !== mark.outFrame));
   const clips = p.catalog!.clips;
   const byId = new Map(clips.map((c) => [c.clipId, c]));
   const selected = byId.get(cuts[at].clipId)!;
@@ -377,7 +393,7 @@ export function Workbench({
   ).length;
   const note = repeated
     ? "Hay tomas consecutivas parecidas. Prueba otro orden."
-    : missed
+    : missed && !mark
       ? missed + " tomas con gestos fuera de esta versión. Prueba Cerca."
       : p.grid?.beats.length
         ? "Pulsos de la pista marcados en la línea de tiempo."
@@ -436,6 +452,7 @@ export function Workbench({
           acts: active.acts,
           durationFrames: total,
           finish: active.finish,
+          keptMoment: active.keptMoment ?? null,
           revision: p.revision,
           catalogHash: p.edl!.catalogHash,
         }),
@@ -495,7 +512,7 @@ export function Workbench({
             <small>
               {older &&
                 (saved
-                  ? "Puedes recuperar los cortes anteriores como borrador para compararlos con esta versión. "
+                  ? "Puedes recuperar los cortes anteriores como borrador. Se mantiene la protección de la versión actual. "
                   : "El catálogo o la duración ya no coinciden. Puedes guardar una copia de las decisiones. ")}
               Si empiezas otro borrador, se reemplazará el de esta pestaña.
             </small>
@@ -527,6 +544,41 @@ export function Workbench({
             <Clapperboard size={16} /> Director local
           </div>
           <h2>¿Qué quieres recordar?</h2>
+          {mark && (
+            <div className="keptPosition" role="status">
+              {conflict ? (
+                <strong>{momentConflict}</strong>
+              ) : (
+                <>
+                  <button
+                    title="Ir a la toma protegida en la película"
+                    onClick={() => jump(protectedAt)}
+                  >
+                    <Pin size={15} />
+                    Toma protegida ·{" "}
+                    {timecode(
+                      cuts
+                        .slice(0, protectedAt)
+                        .reduce((n, c) => n + lengthOf(c), 0),
+                    )}
+                  </button>
+                  <small>
+                    Original {timecode(mark.inFrame)} –{" "}
+                    {timecode(mark.outFrame)} ·{" "}
+                    {mark.keepOriginalAudio
+                      ? "con sonido original"
+                      : "sin sonido original"}{" "}
+                    · {mark.muteMusic ? "sin música" : "con música"}
+                  </small>
+                  {!options.length && (
+                    <small>
+                      No hay otro orden que mantenga la grabación continua.
+                    </small>
+                  )}
+                </>
+              )}
+            </div>
+          )}
           <form
             onSubmit={(e) => {
               e.preventDefault();
@@ -546,15 +598,16 @@ export function Workbench({
           </form>
           {request && (
             <small>
-              Buscando «{request}» en nombres, descripciones y eventos. Elige
-              una versión para ver el resultado.
+              Buscando «{request}» en{" "}
+              {mark ? "las tomas elegidas" : "nombres, descripciones y eventos"}
+              . Elige una versión para ver el resultado.
             </small>
           )}
           {options.map((option) => (
             <button
               key={option.name}
               aria-pressed={active.name === option.name}
-              onClick={() => commit({ ...option, finish })}
+              onClick={() => commit({ ...option, finish, keptMoment: mark })}
             >
               <img
                 alt=""
@@ -581,7 +634,7 @@ export function Workbench({
       {p.interpretDialogue && (
         <DialoguePanel p={p} acts={active.acts} at={at} jump={jump} />
       )}
-      <Suggestions p={p} acts={active.acts} apply={adjust} />
+      <Suggestions p={p} acts={active.acts} keptMoment={mark} apply={adjust} />
       <div className="row tools">
         <strong>
           {active.name} · {at + 1}/{cuts.length}
@@ -619,7 +672,7 @@ export function Workbench({
               </button>
               <button
                 className="primary"
-                disabled={disabled || silent}
+                disabled={disabled || silent || conflict}
                 onClick={() => save(active)}
               >
                 Guardar y exportar
@@ -658,7 +711,12 @@ export function Workbench({
                   start = offset;
                 offset += lengthOf(c);
                 const label =
-                  labels[i] + " · " + seconds(start) + " · " + clip.description;
+                  labels[i] +
+                  " · " +
+                  seconds(start) +
+                  " · " +
+                  clip.description +
+                  (protectedAt === n ? " · Toma protegida" : "");
                 return (
                   <a
                     draggable
@@ -694,6 +752,7 @@ export function Workbench({
                       src={media(p, clip.keyframeIds[1])}
                     />
                     <span>
+                      {protectedAt === n && <Pin size={12} />}
                       {i + 1}.{j + 1}
                     </span>
                     {p.grid?.beats
@@ -802,6 +861,46 @@ export function Workbench({
             <ArrowRight />
           </button>
         </div>
+      </div>
+      <div className="momentActions">
+        {at !== protectedAt && (
+          <button
+            onClick={() =>
+              commit(
+                {
+                  ...active,
+                  name: "Mi versión",
+                  keptMoment: keepShot(cuts[at], p.catalog!),
+                },
+                at,
+              )
+            }
+          >
+            <Pin size={16} />
+            {mark ? "Proteger esta en su lugar" : "Proteger esta toma"}
+          </button>
+        )}
+        {mark && (
+          <button
+            onClick={() =>
+              commit(
+                { ...active, name: "Mi versión", keptMoment: undefined },
+                at,
+              )
+            }
+          >
+            Quitar protección
+          </button>
+        )}
+        <small role={conflict ? "alert" : undefined}>
+          {conflict
+            ? momentConflict
+            : mark
+              ? "La toma " +
+                (protectedAt + 1) +
+                " y su sonido se conservan en otros montajes."
+              : "Conserva este fragmento y su sonido al probar otros montajes."}
+        </small>
       </div>
       <details>
         <summary>Ajuste fino y sonido de la toma</summary>

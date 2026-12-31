@@ -4,6 +4,7 @@ import { projectSignal } from "./agent/project-signal";
 import { editSignal } from "./server/functions/assistant";
 import { readyForAssembly } from "./assembly";
 import { recoveryKey } from "./draft";
+import { momentAt, sameMoment } from "./kept-moment";
 import { configured, type GoogleAction } from "./schemas/google";
 import { moods, type measureAlbum } from "./album";
 import { scoreFor } from "./scores";
@@ -1825,15 +1826,7 @@ function Director({
       choose(undefined);
   };
   const reorder = (i: number, delta: number) => {
-    const ordered = acts
-      .flat()
-      .map(({ clipId, inFrame, outFrame, keepOriginalAudio, muteMusic }) => ({
-        ...(muteMusic !== undefined ? { muteMusic } : {}),
-        clipId,
-        inFrame,
-        outFrame,
-        keepOriginalAudio,
-      }));
+    const ordered = clean(p.edl!).flat();
     const [moved] = ordered.splice(i, 1);
     ordered.splice(i + delta, 0, moved);
     submit({
@@ -1856,19 +1849,36 @@ function Director({
         p={p}
         disabled={busy || pending(p)}
         dirty={setDrafting}
-        save={({ acts, finish }) => {
+        save={({ acts, finish, keptMoment }) => {
           const key = recoveryKey(p);
+          const unchanged = sameMoment(keptMoment, p.edl!.keptMoment);
           let checkpoint: string | null = null;
           try {
             checkpoint = sessionStorage.getItem(key);
           } catch {}
-          submit({ ...base(), action: "save", draft: { acts }, finish }, () => {
-            // A later edit, even while saving, belongs to a new draft.
-            try {
-              if (checkpoint && sessionStorage.getItem(key) === checkpoint)
-                sessionStorage.removeItem(key);
-            } catch {}
-          });
+          submit(
+            {
+              ...base(),
+              action: "save",
+              expectedCatalogHash: p.edl!.catalogHash,
+              ...(unchanged
+                ? {}
+                : {
+                    keepShot: keptMoment
+                      ? momentAt(acts.flat(), keptMoment) + 1
+                      : null,
+                  }),
+              draft: { acts },
+              finish,
+            },
+            () => {
+              // A later edit, even while saving, belongs to a new draft.
+              try {
+                if (checkpoint && sessionStorage.getItem(key) === checkpoint)
+                  sessionStorage.removeItem(key);
+              } catch {}
+            },
+          );
         }}
       />
       {p.qa?.checks.some((x) => x.status === "review") && (
