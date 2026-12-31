@@ -1,0 +1,256 @@
+import { readFileSync } from "node:fs";
+import {
+  createServer,
+  type IncomingMessage,
+  type ServerResponse,
+} from "node:http";
+import { createServer as createTLS } from "node:https";
+import { isIPv4 } from "node:net";
+import { join } from "node:path";
+import { once } from "node:events";
+import { Schema as S } from "effect";
+import { root } from "../server/jobs/db";
+import { bundle } from "./assets";
+import { ownerAction, remoteAction, type Dashboard } from "./contract";
+import { day, House, secret } from "./house";
+import { candidates, prepare, preview } from "./library";
+import { Streams } from "./stream";
+
+const decodeOwner = S.decodeUnknownSync(ownerAction, {
+  onExcessProperty: "error",
+});
+const decodeRemote = S.decodeUnknownSync(remoteAction, {
+  onExcessProperty: "error",
+});
+
+export function privateAddress(ip: string) {
+  return isIPv4(ip) && /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(ip);
+}
+function port(value: string | undefined, fallback: number) {
+  const n = value === undefined ? fallback : Number(value);
+  if (!Number.isSafeInteger(n) || n < 1024 || n > 65535) throw Error();
+  return n;
+}
+async function payload(req: IncomingMessage, origin: string): Promise<unknown> {
+  if (
+    req.method !== "POST" ||
+    req.headers.origin !== origin ||
+    req.headers["content-type"] !== "application/json"
+  )
+    throw Error();
+  let data = "";
+  req.setEncoding("utf8");
+  for await (const chunk of req) {
+    data += chunk;
+    if (data.length > 4096) throw Error();
+  }
+  return JSON.parse(data);
+}
+function json(res: ServerResponse, data: unknown) {
+  res
+    .writeHead(200, { "Content-Type": "application/json" })
+    .end(JSON.stringify(data));
+}
+
+export async function start() {
+  const ownerPort = port(process.env.TV_OWNER_PORT, 3220),
+    receiverPort = port(process.env.TV_PORT, 3221);
+  const lan = process.env.TV_LAN_IPV4;
+  if (lan && !privateAddress(lan)) throw Error();
+  const tls = lan
+    ? {
+        cert: readFileSync(process.env.TV_CERT!),
+        key: readFileSync(process.env.TV_KEY!),
+      }
+    : null;
+  const address =
+    (lan ? "https://" + lan : "http://localhost") + ":" + receiverPort;
+  const manager = "http://127.0.0.1:" + ownerPort;
+  const owner = await bundle("owner"),
+    receiver = await bundle("receiver");
+  const house = new House(join(root, ".television")),
+    streams = new Streams(house);
+  let publishing = false;
+
+  async function manage(req: IncomingMessage, res: ServerResponse) {
+    const input = decodeOwner(await payload(req, manager));
+    switch (input.action) {
+      case "list": {
+        const data: Dashboard = {
+          address,
+          ...house.dashboard(),
+          candidates: candidates(),
+        };
+        return json(res, data);
+      }
+      case "approve":
+        return json(res, {
+          id: house.approve(input.code, input.name, input.guest),
+        });
+      case "revoke":
+        house.revoke(input.screen);
+        break;
+      case "withdraw":
+        house.withdraw(input.screen, input.film);
+        break;
+      case "preview":
+      case "publish": {
+        if (publishing) throw Error();
+        publishing = true;
+        const controller = new AbortController();
+        res.once("close", () => controller.abort());
+        try {
+          if (input.action === "preview")
+            return json(
+              res,
+              await preview(house.root, input, controller.signal),
+            );
+          const expires = Math.min(
+            house.screen(input.screen).expires,
+            Date.now() + input.days * day,
+          );
+          const grant = await prepare(
+            house.root,
+            input,
+            expires,
+            controller.signal,
+          );
+          house.publish(input.screen, grant);
+        } finally {
+          publishing = false;
+        }
+        break;
+      }
+    }
+    streams.interrupt();
+    json(res, {});
+  }
+
+  async function watch(req: IncomingMessage, res: ServerResponse) {
+    const token =
+      /(?:^|;\s*)heirloom_tv=([a-f0-9]{64})(?:;|$)/.exec(
+        req.headers.cookie ?? "",
+      )?.[1] ?? "";
+    if (req.method === "GET" || req.method === "HEAD")
+      return streams.send(req, res, token);
+    if (req.url !== "/watch/remote") throw Error();
+    const input = decodeRemote(await payload(req, address));
+    const cookie = (value: string, age?: number) =>
+      res.setHeader(
+        "Set-Cookie",
+        "heirloom_tv=" +
+          value +
+          "; Path=/watch/; HttpOnly; SameSite=Strict" +
+          (tls ? "; Secure" : "") +
+          (age === undefined ? "" : "; Max-Age=" + age),
+      );
+    if (input.action === "request")
+      return json(res, { code: house.request(input.nonce) });
+    if (input.action === "session") {
+      const key = house.known(token) ? token : secret();
+      const data = house.session(key);
+      cookie(
+        key,
+        data.state === "pair"
+          ? data.seconds
+          : data.guest
+            ? undefined
+            : 365 * 86400,
+      );
+      return json(res, data);
+    }
+    const screen = house.authenticate(token);
+    if (!screen) throw Error();
+    if (input.action === "progress")
+      house.progress(screen.id, input.film, input.position);
+    if (input.action === "forget") {
+      house.revoke(screen.id);
+      streams.interrupt();
+      cookie("", 0);
+    }
+    json(res, {});
+  }
+
+  function listener(
+    origin: string,
+    assets: Awaited<ReturnType<typeof bundle>>,
+  ) {
+    const authority = new URL(origin).host,
+      local = origin === manager;
+    return async (req: IncomingMessage, res: ServerResponse) => {
+      res.setHeader("Cache-Control", "private, no-store");
+      res.setHeader(
+        "Content-Security-Policy",
+        "default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none';" +
+          (local ? " img-src 'self' data:" : ""),
+      );
+      res.setHeader("Cross-Origin-Resource-Policy", "same-origin");
+      res.setHeader("Referrer-Policy", "no-referrer");
+      res.setHeader("X-Content-Type-Options", "nosniff");
+      try {
+        if (req.headers.host !== authority || !req.url) throw Error();
+        if (!local && lan && !privateAddress(req.socket.remoteAddress ?? ""))
+          throw Error();
+        if (req.url === "/favicon.ico") return res.writeHead(204).end();
+        const asset = assets.get(req.url);
+        if (req.method === "GET" && asset)
+          return res
+            .writeHead(200, { "Content-Type": asset.type })
+            .end(asset.body);
+        if (
+          req.headers["sec-fetch-site"] &&
+          req.headers["sec-fetch-site"] !== "same-origin"
+        )
+          throw Error();
+        if (req.headers.origin && req.headers.origin !== origin) throw Error();
+        if (local && req.url === "/manage") await manage(req, res);
+        else if (!local && req.url.startsWith("/watch/")) await watch(req, res);
+        else throw Error();
+      } catch {
+        if (res.headersSent) res.destroy();
+        else res.writeHead(404).end();
+      }
+    };
+  }
+
+  const handle = listener(address, receiver);
+  const screen = tls ? createTLS(tls, handle) : createServer(handle);
+  const admin = createServer(listener(manager, owner));
+  try {
+    admin.listen(ownerPort, "127.0.0.1");
+    await once(admin, "listening");
+    screen.listen(receiverPort, lan || "127.0.0.1");
+    await once(screen, "listening");
+  } catch (error) {
+    admin.close();
+    screen.close();
+    house.close();
+    throw error;
+  }
+  const cleanup = setInterval(() => {
+    streams.interrupt();
+    try {
+      house.cleanup();
+    } catch {
+      // Access is already denied by timestamp. Stop rather than continue
+      // serving with an unavailable permission store.
+      console.error(
+        "No se pudieron guardar los permisos de TV. Revisa el almacenamiento local.",
+      );
+      close();
+      process.exitCode = 1;
+    }
+  }, 1000);
+  let closed = false;
+  return { manager, address, close };
+  function close() {
+    if (closed) return;
+    closed = true;
+    clearInterval(cleanup);
+    for (const server of [admin, screen]) {
+      server.close();
+      server.closeAllConnections();
+    }
+    house.close();
+  }
+}

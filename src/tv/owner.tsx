@@ -1,0 +1,472 @@
+import { useState } from "react";
+import { createRoot } from "react-dom/client";
+import {
+  QueryClient,
+  QueryClientProvider,
+  useMutation,
+  useQuery,
+  useIsFetching,
+} from "@tanstack/react-query";
+import {
+  ArrowUpRight,
+  Film,
+  LockKeyhole,
+  Plus,
+  ShieldCheck,
+  Tv,
+} from "lucide-react";
+import type { Candidate, Dashboard, OwnerAction, Publish } from "./contract";
+import { Brand, clock, post } from "./client";
+import "./owner.css";
+
+type Device = Dashboard["screens"][number];
+type Send = (input: OwnerAction) => void;
+const localDate = (t: number) =>
+  new Date(t).toLocaleString("es", {
+    year: "numeric",
+    month: "short",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+const project = location.hash.slice(1);
+
+function Pair({ data, send }: { data: Dashboard; send: Send }) {
+  const [code, setCode] = useState("");
+  return (
+    <form
+      onSubmit={(event) => {
+        event.preventDefault();
+        const fields = new FormData(event.currentTarget);
+        send({
+          action: "approve",
+          code,
+          name: String(fields.get("name")).trim(),
+          guest: fields.has("guest"),
+        });
+      }}
+    >
+      <span className="eyebrow">Nueva pantalla</span>
+      <h2>Vincular una TV</h2>
+      <p>
+        Abre{" "}
+        <a href={data.address} target="_blank" rel="noreferrer">
+          {data.address}
+          <ArrowUpRight />
+        </a>{" "}
+        {data.address.startsWith("https:")
+          ? "en el navegador de la TV, en tu misma red."
+          : "en este equipo. Para verlo en la TV puedes usar HDMI."}
+      </p>
+      {data.requests.map((n) => (
+        <button
+          key={n}
+          className="request"
+          type="button"
+          onClick={() => setCode(n)}
+        >
+          Solicitud por QR · Usar {n}
+        </button>
+      ))}
+      <div className="two">
+        <label>
+          Código de la TV
+          <input
+            value={code}
+            onChange={(e) =>
+              setCode(e.target.value.replace(/\D/g, "").slice(0, 6))
+            }
+            inputMode="numeric"
+            placeholder="6 cifras"
+            required
+            pattern="[0-9]{6}"
+            autoComplete="off"
+          />
+        </label>
+        <label>
+          Nombre de la pantalla
+          <input
+            name="name"
+            placeholder="Sala de los abuelos"
+            required
+            maxLength={42}
+            pattern=".*\S.*"
+          />
+        </label>
+      </div>
+      <label className="check">
+        <input type="checkbox" name="guest" /> Sesión de invitados
+      </label>
+      <p>
+        Los invitados pierden el acceso al salir, tras 20 segundos sin conexión
+        o al cabo de dos horas. Las demás pantallas quedan vinculadas por un
+        año.
+      </p>
+      <button className="primary">
+        <ShieldCheck /> Autorizar pantalla
+      </button>
+      <small>
+        Comprueba que el código coincide. La pantalla empezará vacía.
+      </small>
+    </form>
+  );
+}
+
+function Cover({ c }: { c: Candidate }) {
+  const [visible, open] = useState(false);
+  const {
+    data: images,
+    isFetching,
+    isError,
+  } = useQuery({
+    queryKey: ["cover", c.project, c.revision, c.sha256],
+    queryFn: ({ signal }) =>
+      post<string[]>(
+        "/manage",
+        {
+          action: "preview",
+          project: c.project,
+          revision: c.revision,
+          sha256: c.sha256,
+        },
+        { signal },
+      ),
+    enabled: visible,
+    gcTime: 0,
+    staleTime: Infinity,
+    retry: false,
+  });
+  return (
+    <details onToggle={(e) => open(e.currentTarget.open)}>
+      <summary>Portada y capítulos</summary>
+      <p>
+        Elegimos un fotograma del centro de cada acto. Marca el que será la
+        portada.
+      </p>
+      {isFetching && <p role="status">Comprobando los fotogramas…</p>}
+      {isError && (
+        <p role="alert">
+          No se pudo verificar la película. Comprueba la exportación e inténtalo
+          de nuevo.
+        </p>
+      )}
+      {["El comienzo", "Segundo acto", "El final"].map((title, i) => (
+        <div key={i} className="chapter">
+          {images && <img alt="" src={images[i]} />}
+          <input
+            type="radio"
+            name="cover"
+            aria-label={"Portada " + (i + 1)}
+            value={i}
+            defaultChecked={i === 1}
+          />
+          <input
+            name={"part" + i}
+            aria-label={"Capítulo " + (i + 1)}
+            maxLength={32}
+            defaultValue={title}
+            required
+          />
+        </div>
+      ))}
+    </details>
+  );
+}
+
+function Share({
+  screen,
+  candidates,
+  send,
+}: {
+  screen: Device;
+  candidates: Candidate[];
+  send: Send;
+}) {
+  const key = (item: Candidate) =>
+    item.project + "-" + item.revision + "-" + item.sha256;
+  const [chosen, choose] = useState(() => {
+    const initial = candidates.find((c) => c.project === project);
+    return initial ? key(initial) : "";
+  });
+  const pending = useIsFetching({ queryKey: ["cover"] });
+  const c = candidates.find((c) => key(c) === chosen);
+  if (!candidates.length)
+    return (
+      <p>
+        Exporta otra película en Studio para añadirla aquí. Solo se ofrecen
+        versiones con el MP4 verificado.
+      </p>
+    );
+  return (
+    <form
+      onSubmit={(event) => {
+        event.preventDefault();
+        const fields = new FormData(event.currentTarget);
+        if (!c || pending) return;
+        const text = (key: string) => String(fields.get(key)).trim();
+        send({
+          action: "publish",
+          screen: screen.id,
+          project: c.project,
+          revision: c.revision,
+          sha256: c.sha256,
+          title: text("title"),
+          chapters: [text("part0"), text("part1"), text("part2")],
+          cover: Number(fields.get("cover")) as Publish["cover"],
+          subtitles: fields.has("cc"),
+          days: Number(fields.get("days") ?? 1) as Publish["days"],
+        });
+      }}
+    >
+      <h3>Mostrar en esta pantalla</h3>
+      <label>
+        Exportación de Studio
+        <select
+          value={c ? key(c) : ""}
+          onChange={(e) => choose(e.target.value)}
+          required
+        >
+          <option disabled value="">
+            Elige una película y su versión
+          </option>
+          {candidates.map((o) => (
+            <option value={key(o)} key={key(o)}>
+              {o.title} · v{o.revision} · {clock(o.frames / 30)}
+            </option>
+          ))}
+        </select>
+      </label>
+      {c && (
+        <>
+          <section key={key(c)}>
+            <label>
+              Título en la TV
+              <input
+                required
+                name="title"
+                defaultValue={c.title}
+                maxLength={64}
+              />
+            </label>
+            <Cover c={c} />
+            {c.subtitles && (
+              <label className="check">
+                <input type="checkbox" name="cc" /> Incluir los subtítulos de
+                Studio
+              </label>
+            )}
+          </section>
+          {!screen.guest && (
+            <label>
+              Permiso para esta versión
+              <select name="days" defaultValue="7">
+                <option value="1">24 horas</option>
+                <option value="7">7 días</option>
+                <option value="30">30 días</option>
+              </select>
+            </label>
+          )}
+          <p>
+            Se guardará una copia local de esta versión. Los cambios futuros
+            requieren tu aprobación. El permiso termina como máximo cuando se
+            desvincule la pantalla.
+          </p>
+          <button className="primary" disabled={!!pending}>
+            <Tv />
+            Compartir con {screen.name}
+          </button>
+        </>
+      )}
+    </form>
+  );
+}
+
+function Profile({
+  screen,
+  data,
+  send,
+}: {
+  screen: Device;
+  data: Dashboard;
+  send: Send;
+}) {
+  const remaining = data.candidates.filter(
+    (c) =>
+      !screen.grants.some(
+        (g) =>
+          g.project === c.project &&
+          g.revision === c.revision &&
+          g.sha256 === c.sha256,
+      ),
+  );
+  const [confirm, setConfirm] = useState(false);
+  return (
+    <>
+      <span className="eyebrow">
+        {screen.guest ? "Invitados" : "Familia"} · Hasta el{" "}
+        {localDate(screen.expires)}
+      </span>
+      <h2>{screen.name}</h2>
+      {screen.grants.length === 0 ? (
+        <p>Aún no has compartido ninguna película.</p>
+      ) : (
+        screen.grants.map(({ film: f }) => (
+          <div className="grant" key={f.id}>
+            <Film />
+            <div>
+              <strong>{f.title}</strong>
+              <small>
+                Versión {f.revision} · Hasta el {localDate(f.expires)}
+              </small>
+            </div>
+            <button
+              onClick={() =>
+                send({ action: "withdraw", screen: screen.id, film: f.id })
+              }
+            >
+              Retirar
+            </button>
+          </div>
+        ))
+      )}
+      <hr />
+      <Share screen={screen} candidates={remaining} send={send} />
+      <hr />
+      <p>
+        Al retirar el permiso se eliminan la copia para esta pantalla y su
+        progreso. Las copias guardadas fuera de Heirloom no se pueden retirar.
+      </p>
+      {confirm ? (
+        <div className="confirm">
+          <button
+            className="danger"
+            onClick={() => send({ action: "revoke", screen: screen.id })}
+          >
+            Confirmar desvinculación
+          </button>
+          <button onClick={() => setConfirm(false)}>Cancelar</button>
+        </div>
+      ) : (
+        <button className="danger" onClick={() => setConfirm(true)}>
+          Desvincular pantalla
+        </button>
+      )}
+    </>
+  );
+}
+
+function Manager() {
+  const [selected, select] = useState<string>();
+  const { data, isError, refetch } = useQuery({
+    queryKey: ["house"],
+    queryFn: () => post<Dashboard>("/manage", { action: "list" }),
+    refetchInterval: 3500,
+    retry: false,
+  });
+  const mutation = useMutation({
+    mutationFn: (input: OwnerAction) => post<{ id?: string }>("/manage", input),
+    onSuccess: async ({ id }, input) => {
+      await refetch();
+      if (id || input.action === "revoke") select(id);
+    },
+  });
+  const screen =
+    data?.screens.find((s) => s.id === selected) ??
+    (selected === undefined ? data?.screens[0] : undefined);
+  function change(id: string) {
+    mutation.reset();
+    select(id);
+  }
+  const failedPair = mutation.variables?.action === "approve";
+  return (
+    <>
+      <header>
+        <Brand />
+        <span>
+          <LockKeyhole /> Solo en este equipo
+        </span>
+      </header>
+      <main>
+        <h1>Gestionar pantallas</h1>
+        <p>
+          Elige qué puede ver cada TV. Mantén el equipo encendido y Heirloom TV
+          en marcha.
+        </p>
+        {isError && (
+          <p role="alert">
+            Conexión interrumpida. Estamos intentando reconectar.
+          </p>
+        )}
+        {data && (
+          <div className="layout">
+            <nav aria-label="Pantallas">
+              {data.screens.map((s) => (
+                <button
+                  key={s.id}
+                  aria-pressed={s === screen}
+                  onClick={() => change(s.id)}
+                  disabled={mutation.isPending}
+                >
+                  <Tv />
+                  {s.name}
+                </button>
+              ))}
+              <button
+                aria-pressed={!screen}
+                onClick={() => change("")}
+                disabled={mutation.isPending}
+              >
+                <Plus />
+                Vincular TV{" "}
+                {data.requests.length > 0 && "(" + data.requests.length + ")"}
+              </button>
+              <a href={data.address} target="_blank" rel="noreferrer">
+                Abrir Heirloom TV <ArrowUpRight />
+              </a>
+            </nav>
+            <article>
+              {mutation.isError && (
+                <p role="alert">
+                  {failedPair
+                    ? "Código incorrecto o caducado. Comprueba la TV."
+                    : "No se pudo completar el cambio. Comprueba la versión, el permiso y el espacio en disco."}
+                </p>
+              )}
+              {mutation.isPending && (
+                <p role="status">
+                  {mutation.variables?.action === "publish"
+                    ? "Verificando la copia y preparando la portada…"
+                    : "Guardando…"}
+                </p>
+              )}
+              <fieldset
+                disabled={mutation.isPending || isError}
+                onChange={() => {
+                  if (mutation.isError) mutation.reset();
+                }}
+              >
+                {screen ? (
+                  <Profile
+                    key={screen.id}
+                    screen={screen}
+                    data={data}
+                    send={mutation.mutate}
+                  />
+                ) : (
+                  <Pair data={data} send={mutation.mutate} />
+                )}
+              </fieldset>
+            </article>
+          </div>
+        )}
+      </main>
+    </>
+  );
+}
+
+const client = new QueryClient();
+createRoot(document.getElementById("app")!).render(
+  <QueryClientProvider client={client}>
+    <Manager />
+  </QueryClientProvider>,
+);
