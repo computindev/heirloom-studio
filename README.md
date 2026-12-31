@@ -135,3 +135,7 @@ La primera apertura descomprime el estudio por versión en `~/Library/Applicatio
 ## En el salón
 
 Consulta la [propuesta de Heirloom TV](docs/roadmap-tv.md) y las pruebas de aceptación antes de implementar una app de televisión.
+
+## Google Fotos
+
+En **Nuevo proyecto** puedes [importar una selección con Google Photos Picker](docs/google-fotos.md). Requiere OAuth local. Para probar el HDR original usa los archivos de cámara.

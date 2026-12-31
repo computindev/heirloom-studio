@@ -23,7 +23,11 @@ export default defineConfig({
     command:
       'pnpm exec concurrently -k "pnpm exec vite --bypass-lock --host 127.0.0.1 --port 3157 --strictPort" "pnpm worker"',
     url: "http://127.0.0.1:3157",
-    env,
+    env: {
+      ...env,
+      GOOGLE_PHOTOS_CLIENT_ID: "test-local",
+      GOOGLE_PHOTOS_CLIENT_SECRET: "test-only",
+    },
     timeout: 90000,
     gracefulShutdown: { signal: "SIGTERM", timeout: 5000 },
   },

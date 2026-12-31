@@ -261,3 +261,44 @@ test("importación local, formato vertical, propuesta por escena y comparación"
       fullPage: true,
     });
 });
+
+test("Google Fotos usa una pestaña separada y devuelve el control si se deniega o cancela", async ({
+  page,
+  context,
+}) => {
+  await page.goto("/");
+  await page.getByText("Nuevo proyecto").click();
+  const connect = page.getByRole("button", {
+    name: "Importar desde Google Fotos",
+  });
+  const link = page.getByRole("link", { name: "Abrir Google Fotos" });
+  const submit = page.getByRole("button", { name: "Crear montaje" });
+  await connect.click();
+  await expect(link).toHaveAttribute("target", "_blank");
+  await expect(submit).toBeDisabled();
+  const auth = new URL((await link.getAttribute("href"))!);
+  expect(auth.origin).toBe("https://accounts.google.com");
+  expect(auth.searchParams.get("redirect_uri")).toBe(
+    "http://127.0.0.1:3157/api/google-photos",
+  );
+  const callback = await context.newPage();
+  // Simulate declining the prompt. No real account, code or external call.
+  await callback.goto(
+    "/api/google-photos?error=access_denied&state=" +
+      auth.searchParams.get("state"),
+  );
+  await expect(callback.getByText(/Vuelve a Heirloom/)).toBeVisible();
+  await callback.close();
+  await expect(
+    page.getByRole("alert").filter({ hasText: "No se autorizó" }),
+  ).toBeVisible({ timeout: 10000 });
+  await expect(submit).toBeEnabled();
+  await connect.click();
+  await expect(link).toBeVisible();
+  await page
+    .getByRole("button", { name: "Cancelar", exact: true })
+    .first()
+    .click();
+  await expect(connect).toBeEnabled({ timeout: 10000 });
+  await expect(submit).toBeEnabled();
+});

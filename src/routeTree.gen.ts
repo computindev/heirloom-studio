@@ -10,6 +10,7 @@
 
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
+import { Route as ApiGooglePhotosRouteImport } from './routes/api.google-photos'
 import { Route as ApiImportRouteImport } from './routes/api.import'
 import { Route as ProjectsProjectIdIndexRouteImport } from './routes/projects.$projectId.index'
 import { Route as ProjectsProjectIdCatalogRouteImport } from './routes/projects.$projectId.catalog'
@@ -20,6 +21,11 @@ import { Route as ApiMediaProjectIdArtifactIdRouteImport } from './routes/api.me
 const IndexRoute = IndexRouteImport.update({
   id: '/',
   path: '/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiGooglePhotosRoute = ApiGooglePhotosRouteImport.update({
+  id: '/api/google-photos',
+  path: '/api/google-photos',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ApiImportRoute = ApiImportRouteImport.update({
@@ -59,6 +65,7 @@ const ApiMediaProjectIdArtifactIdRoute =
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
+  '/api/google-photos': typeof ApiGooglePhotosRoute
   '/api/import': typeof ApiImportRoute
   '/projects/$projectId/catalog': typeof ProjectsProjectIdCatalogRoute
   '/projects/$projectId/director': typeof ProjectsProjectIdDirectorRoute
@@ -68,6 +75,7 @@ export interface FileRoutesByFullPath {
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
+  '/api/google-photos': typeof ApiGooglePhotosRoute
   '/api/import': typeof ApiImportRoute
   '/projects/$projectId/catalog': typeof ProjectsProjectIdCatalogRoute
   '/projects/$projectId/director': typeof ProjectsProjectIdDirectorRoute
@@ -78,6 +86,7 @@ export interface FileRoutesByTo {
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
+  '/api/google-photos': typeof ApiGooglePhotosRoute
   '/api/import': typeof ApiImportRoute
   '/projects/$projectId/catalog': typeof ProjectsProjectIdCatalogRoute
   '/projects/$projectId/director': typeof ProjectsProjectIdDirectorRoute
@@ -89,6 +98,7 @@ export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
   fullPaths:
     | '/'
+    | '/api/google-photos'
     | '/api/import'
     | '/projects/$projectId/catalog'
     | '/projects/$projectId/director'
@@ -98,6 +108,7 @@ export interface FileRouteTypes {
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
+    | '/api/google-photos'
     | '/api/import'
     | '/projects/$projectId/catalog'
     | '/projects/$projectId/director'
@@ -107,6 +118,7 @@ export interface FileRouteTypes {
   id:
     | '__root__'
     | '/'
+    | '/api/google-photos'
     | '/api/import'
     | '/projects/$projectId/catalog'
     | '/projects/$projectId/director'
@@ -117,6 +129,7 @@ export interface FileRouteTypes {
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
+  ApiGooglePhotosRoute: typeof ApiGooglePhotosRoute
   ApiImportRoute: typeof ApiImportRoute
   ProjectsProjectIdCatalogRoute: typeof ProjectsProjectIdCatalogRoute
   ProjectsProjectIdDirectorRoute: typeof ProjectsProjectIdDirectorRoute
@@ -132,6 +145,13 @@ declare module '@tanstack/react-router' {
       path: '/'
       fullPath: '/'
       preLoaderRoute: typeof IndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/google-photos': {
+      id: '/api/google-photos'
+      path: '/api/google-photos'
+      fullPath: '/api/google-photos'
+      preLoaderRoute: typeof ApiGooglePhotosRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/import': {
@@ -181,6 +201,7 @@ declare module '@tanstack/react-router' {
 
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
+  ApiGooglePhotosRoute: ApiGooglePhotosRoute,
   ApiImportRoute: ApiImportRoute,
   ProjectsProjectIdCatalogRoute: ProjectsProjectIdCatalogRoute,
   ProjectsProjectIdDirectorRoute: ProjectsProjectIdDirectorRoute,
