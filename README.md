@@ -139,3 +139,13 @@ Consulta la [propuesta de Heirloom TV](docs/roadmap-tv.md) y las pruebas de acep
 ## Google Fotos
 
 En **Nuevo proyecto** puedes [importar una selección con Google Photos Picker](docs/google-fotos.md). Requiere OAuth local. Para probar el HDR original usa los archivos de cámara.
+
+## Crear una película con tus fotos y vídeos
+
+1. En **Nuevo proyecto**, selecciona tus fotos JPEG, PNG o WebP y tus vídeos. Si solo arrastras fotografías, Studio ajusta la duración inicial cuando aún no la has editado. En una carpeta ya existente marca **Incluir fotos**.
+2. En **Pista musical**, elige tu WAV o MP3 o una emoción de Walzer. Puedes escuchar doce segundos antes de crear el proyecto. **Ternura** deja espacio entre las notas, **Alegría** destaca el movimiento y **Nostalgia** usa un registro más grave. Los temas son composiciones originales de síntesis local, sin llamadas externas. El número de compases y el pulso se adaptan a la duración y la pieza resuelve al final. El ajuste manual de BPM se reserva para las pistas propias.
+3. Elige la transición entre los tres actos. **Corte directo** conserva el impulso de la acción. **Encadenado suave** mezcla imágenes durante un máximo de 0,4 s sin cambiar la duración ni revelar material descartado. **Fundido a negro** marca una pausa. Para introducir la película puedes activar el título en el primer montaje.
+4. En **Montaje → Color, fundidos y títulos** ajusta el acabado y el crédito. La previsualización utiliza copias ligeras y el resultado de la transición se comprueba en el MP4 exportado. En **Resumen** puedes cambiar de música y conservar la exportación anterior para comparar.
+5. En **Vista previa → Ver en TV**, usa el reproductor de la app de Mac con AirPlay o reproduce a pantalla completa en tu monitor o televisor. La selección de la TV requiere un dispositivo compatible.
+
+El motor [Walzer](https://github.com/DominikScholz/walzer) está fijado a `walzerjs@0.2.0` por su interfaz WASM. Las muestras de `public/music` se regeneran con `pnpm exec tsx scripts/music-previews.ts`. No se descargan instrumentos ni se evalúan programas enviados por usuarios. Al actualizar el paquete, comprobar las pruebas de audio, la duración del PCM, los encadenados en ambos motores y la generación de una película sin pista importada.

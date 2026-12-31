@@ -10,6 +10,7 @@ export function ImportPanel({
     folder: string | null,
     track: string | null,
     photos: boolean,
+    stillCount?: number,
   ) => void;
   onBusy: (busy: boolean) => void;
 }) {
@@ -68,7 +69,15 @@ export function ImportPanel({
         xhr.send(form);
       });
       await q.invalidateQueries({ queryKey: ["library"] });
-      onImported(result.folderId, result.musicId, result.photos);
+      const count = media.filter((f) =>
+        /\.(png|webp|jpe?g)$/i.test(f.name),
+      ).length;
+      onImported(
+        result.folderId,
+        result.musicId,
+        result.photos,
+        count === media.length - audio.length ? count : undefined,
+      );
       show("Importación lista · " + media.length + " archivos");
     } catch {
       show("");
@@ -113,7 +122,7 @@ export function ImportPanel({
         <UploadCloud size={23} />
         <span>
           {message || "Arrastra archivos o elígelos aquí"}
-          <small>Vídeos, fotos y una pista WAV o MP3</small>
+          <small>Vídeos y fotos · pista WAV o MP3 opcional</small>
         </span>
       </button>
       {error && <p role="alert">{error}</p>}

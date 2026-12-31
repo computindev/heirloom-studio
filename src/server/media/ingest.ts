@@ -110,7 +110,7 @@ export function MediaProbeLive(p: Project, dir: string, tmp: string) {
       height,
       tone,
       vertical !== height > width &&
-        (height > width || (!!p.style && p.style !== "classic")),
+        (photo || height > width || (!!p.style && p.style !== "classic")),
     );
     if (photo) {
       const asset = {

@@ -1,3 +1,4 @@
+import { paceWeights, shotLength } from "../../pacing";
 import type { Catalog, Edl } from "../../schemas/contracts";
 import { assemble, validate } from "./bounds";
 import type { Project } from "../../schemas/commands";
@@ -53,7 +54,8 @@ function bestStart(c: Clip, length: number, requested?: string) {
 export function storyDraft(cat: Catalog, style: Project["style"]) {
   const mixed =
     cat.clips.some((c) => c.photo) && cat.clips.some((c) => !c.photo);
-  if ((!style || style === "classic") && !mixed) return assemble(cat);
+  const chronological = !style || style === "classic";
+  if (chronological && !cat.clips.some((c) => c.photo)) return assemble(cat);
   // Use each visual group once unless capacity would be insufficient.
   const unique: Clip[] = [],
     spare: Clip[] = [];
@@ -84,20 +86,42 @@ export function storyDraft(cat: Catalog, style: Project["style"]) {
     const desired = mixed
       ? options.filter((c) => !!c.photo === (selected.length % 3 === 1))
       : [];
+    // Cover the full album instead of filling a chronicle with its first photos.
+    const position = Math.min(1, selected.length / Math.max(1, count - 1));
+    const rank = (item: Clip) =>
+      chronological
+        ? -Math.abs(
+            cat.clips.indexOf(item) / Math.max(1, cat.clips.length - 1) -
+              position,
+          )
+        : arcScore(item, act, style);
     const c = (desired.length ? desired : options).sort(
-      (a, b) => arcScore(b, act, style) - arcScore(a, act, style),
+      (a, b) => rank(b) - rank(a),
     )[0];
     selected.push(c);
     capacity += c.frames;
     pool.splice(pool.indexOf(c), 1);
   }
+  if (chronological)
+    selected.sort((a, b) => cat.clips.indexOf(a) - cat.clips.indexOf(b));
   const draft = assemble({
     ...cat,
     clips: selected as unknown as Catalog["clips"],
   });
-  for (const x of draft.acts.flat()) {
-    const c = selected.find((c) => c.clipId === x.clipId)!;
-    const length = x.outFrame - x.inFrame;
+  const cuts = draft.acts.flat();
+  const ordered = cuts.map((x) => selected.find((c) => c.clipId === x.clipId)!);
+  const vary = new Set(ordered).size === cuts.length;
+  const weights = paceWeights(
+    ordered,
+    style === "intimate" ? 1 : style === "lively" ? 2 : 0,
+  );
+  let left = cat.targetFrames;
+  for (const [i, x] of cuts.entries()) {
+    const c = ordered[i];
+    const length = vary
+      ? shotLength(left, i, weights, ordered).length
+      : x.outFrame - x.inFrame;
+    left -= length;
     if (
       draft.acts.flat().filter((other) => other.clipId === x.clipId).length ===
       1

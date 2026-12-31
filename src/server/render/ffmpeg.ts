@@ -166,9 +166,10 @@ export function FfmpegEngineLive(p: Project, tmp: string, picture?: string) {
         alpha +
         ")':eval=frame[music]",
     );
-    const tail = p.finish?.dissolve
-      ? ",afade=t=out:st=" + (total / 30 - 0.45) + ":d=0.45"
-      : "";
+    const tail =
+      p.finish?.dissolve || p.finish?.crossfade
+        ? ",afade=t=out:st=" + (total / 30 - 0.45) + ":d=0.45"
+        : "";
     ag.push(
       "[music][orig]amix=inputs=2:normalize=0:duration=first" + tail + "[mix]",
     );
@@ -222,6 +223,8 @@ export function FfmpegEngineLive(p: Project, tmp: string, picture?: string) {
             ? [
                 "-vf",
                 look,
+                "-r",
+                "30",
                 "-c:v",
                 "libx264",
                 "-preset",

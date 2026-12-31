@@ -1,3 +1,5 @@
+import { scoreFor } from "../../../scores";
+import { writeScore } from "../../media/score";
 import { preparePhoto } from "../../media/photo";
 import { formats } from "../../../schemas/formats";
 import { publishRender } from "../../render/cache";
@@ -68,12 +70,39 @@ export async function processJob(p: Project, stop = new AbortController()) {
       (path) =>
         Effect.sync(() => rmSync(path, { recursive: true, force: true })),
     );
-    const { dir, music } = sourcePaths(p);
+    const { dir, music: original } = sourcePaths(p);
+    const mood = scoreFor(p.musicId);
+    const length = p.edl?.durationFrames ?? p.targetFrames;
+    let music = original ?? join(tmp, "score.wav");
+    let tempo = p.tempo;
+    if (mood) {
+      const saved = p.grid?.musicHash;
+      if (
+        saved &&
+        /^[a-f0-9]{64}\.wav$/.test(saved) &&
+        p.musicFrames === length &&
+        existsSync(artifact(p, saved)) &&
+        (yield* Effect.promise((s) => fingerprint(artifact(p, saved), s))) +
+          ".wav" ===
+          saved
+      ) {
+        music = artifact(p, saved);
+      } else {
+        stage("Componiendo música", 3);
+        const bpm = yield* Effect.promise((s) =>
+          writeScore(mood, length, music, s),
+        );
+        tempo = { bpm, first: 0 };
+      }
+    }
     const operation = p.run.operation;
     const musicId =
       (yield* Effect.promise((s) => fingerprint(music, s))) +
       extname(music).toLowerCase();
-    if (!existsSync(artifact(p, musicId))) {
+    if (
+      music !== artifact(p, musicId) &&
+      (mood || !existsSync(artifact(p, musicId)))
+    ) {
       copyFileSync(music, join(tmp, musicId));
       renameSync(join(tmp, musicId), artifact(p, musicId));
     }
@@ -90,9 +119,17 @@ export async function processJob(p: Project, stop = new AbortController()) {
     const automatic = p.mode === "fixture" || p.mode === "automatic";
     if (!p.grid || p.grid.musicHash !== musicId) {
       p.grid = yield* Effect.promise((s) =>
-        analyze(artifact(p, musicId), musicId, tmp, p.targetFrames, s, p.tempo),
+        analyze(
+          artifact(p, musicId),
+          musicId,
+          tmp,
+          mood ? length : p.targetFrames,
+          s,
+          tempo,
+        ),
       );
     }
+    if (mood && p.edl) p.edl = { ...p.edl, beatsHash: hash(p.grid) };
     const retryIndex =
       !!p.catalog &&
       !!Object.keys(p.indexErrors ?? {}).length &&

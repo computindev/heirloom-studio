@@ -59,6 +59,9 @@ importers:
       react-dom:
         specifier: ^19.3.1
         version: 19.3.1(react@19.3.1)
+      walzerjs:
+        specifier: 0.2.0
+        version: 0.2.0
     devDependencies:
       '@playwright/test':
         specifier: ^1.66.1
@@ -1687,6 +1690,10 @@ packages:
       jsdom:
         optional: true
 
+  walzerjs@0.2.0:
+    resolution: {integrity: sha512-grEVg/JAPrjznt3YD2oW+f7sKTGXlxtZH1x3jrjNxMrRncdDNreHrkG7N1+vsMFNuqOdvlSozI0ZWqBEMA0XUA==}
+    engines: {node: '>=22.12'}
+
   webpack-virtual-modules@0.6.2:
     resolution: {integrity: sha512-66/V2i5hQanC51vBQKPH4aI8NMAcBW59FVBs+rC7eGHupMyfn34q7rZIE+ETlJ+XTevqfUhVVBgSUNSW2flEUQ==}
 
@@ -3073,6 +3080,8 @@ snapshots:
       '@types/node': 24.19.5
     transitivePeerDependencies:
       - msw
+
+  walzerjs@0.2.0: {}
 
   webpack-virtual-modules@0.6.2: {}
 

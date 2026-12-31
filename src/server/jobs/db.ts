@@ -1,3 +1,4 @@
+import { scores, scoreFor } from "../../scores";
 import "dotenv/config";
 import { suggestScene } from "../editorial/story";
 import { DatabaseSync } from "node:sqlite";
@@ -44,9 +45,12 @@ export function sources() {
     folders: files
       .filter((x) => x.isDirectory() && !x.name.startsWith("."))
       .map(item),
-    music: files
-      .filter((x) => x.isFile() && /\.(wav|mp3)$/i.test(x.name))
-      .map(item),
+    music: [
+      ...files
+        .filter((x) => x.isFile() && /\.(wav|mp3)$/i.test(x.name))
+        .map(item),
+      ...scores.map(({ id, label }) => ({ id, label })),
+    ],
   };
 }
 export function sourcePaths(p: Project) {
@@ -56,7 +60,7 @@ export function sourcePaths(p: Project) {
   if (!dir || !file) throw Error("No se encontró la carpeta o la pista.");
   return {
     dir: inside(imports, join(imports, dir)),
-    music: inside(imports, join(imports, file)),
+    music: scoreFor(p.musicId) ? null : inside(imports, join(imports, file)),
   };
 }
 export const folder = (p: Project) => join(root, p.id);
@@ -205,6 +209,7 @@ export function command(raw: unknown) {
         );
       p = {
         format: a.format ?? "wide",
+        finish: a.finish,
         style: a.style ?? "classic",
         photos: a.photos ?? false,
         engine:
@@ -237,7 +242,10 @@ export function command(raw: unknown) {
             a.action === "edit"
               ? edit(p.edl, p.catalog, a)
               : compile(a.draft, p.catalog, p.revision + 1);
-          if (p.edl.durationFrames > (p.musicFrames ?? 0))
+          if (
+            p.edl.durationFrames >
+            (scoreFor(p.musicId) ? 18000 : (p.musicFrames ?? 0))
+          )
             throw Error("La selección supera la duración de la pista.");
           p.edl = { ...p.edl, beatsHash: hash(p.grid ?? []) };
           p.revision++;

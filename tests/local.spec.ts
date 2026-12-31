@@ -324,3 +324,49 @@ test("Google Fotos usa una pestaña separada y devuelve el control si se deniega
   await expect(connect).toBeEnabled({ timeout: 10000 });
   await expect(submit).toBeEnabled();
 });
+
+test("solo fotos · escuchar Walzer y exportar con título y encadenados", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await page.getByText("Nuevo proyecto").click();
+  await page.getByLabel("Nombre del proyecto").fill("La cosecha");
+  await page
+    .getByLabel("Seleccionar archivos")
+    .setInputFiles([
+      "public/demo/1470071459604-3b5ec3a7fe05.jpg",
+      "public/demo/1476514525535-07fb3b4ae5f1.jpg",
+      "public/demo/1518837695005-2083093ee35b.jpg",
+    ]);
+  await expect(page.getByText(/Importación lista/)).toBeVisible();
+  await expect(page.getByLabel("Duración en segundos")).toHaveValue("9");
+  await page
+    .getByRole("combobox", { name: "Pista musical" })
+    .selectOption("walzer-tender");
+  await expect(
+    page.getByLabel("Incluir fotos", { exact: false }),
+  ).toBeChecked();
+  const sample = page.locator(".audition audio");
+  await sample.evaluate(async (node) => {
+    const v = node as HTMLAudioElement;
+    v.muted = true;
+    await v.play();
+    v.pause();
+  });
+  await page.getByLabel("Duración en segundos").fill("6");
+  await page.getByLabel("Transición entre actos").selectOption("cross");
+  await page.getByLabel(/Abrir con un título/).check();
+  await page.getByRole("button", { name: "Crear montaje" }).click();
+  await expect(
+    page.getByRole("heading", { name: "Listo", exact: true }),
+  ).toBeVisible({ timeout: 85000 });
+  await page.getByText("Vista previa", { exact: true }).click();
+  await expect(page.getByText("Ver en TV", { exact: true })).toBeVisible();
+  await expect(page.getByText(/180 frames/)).toBeVisible();
+  await page.getByText("Montaje", { exact: true }).click();
+  await page.getByText("Color, fundidos y títulos").click();
+  await expect(page.getByLabel("Transición entre actos")).toHaveValue("cross");
+  await expect(page.getByLabel("Título", { exact: true })).toHaveValue(
+    "La cosecha",
+  );
+});
