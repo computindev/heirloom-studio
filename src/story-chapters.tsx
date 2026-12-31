@@ -99,6 +99,17 @@ function ChapterWorkspacePanel({ projectId, title }: Props) {
           : null;
   const story = workspace?.story;
   const draft = story?.proposal;
+  // The hash target first mounts with a loading indicator. Wait for the
+  // approved entry to exist before positioning a newly restored story.
+  const landing = useRef(opened);
+  const approvedTitle = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    const title = approvedTitle.current;
+    if (!landing.current || !title || !opened) return;
+    landing.current = false;
+    title.focus({ preventScroll: true });
+    title.scrollIntoView({ block: "start" });
+  }, [opened, story?.chapters.length]);
   const review = (decision: DecideChapter["decision"]) => {
     if (draft && story)
       save.mutate({
@@ -179,7 +190,9 @@ function ChapterWorkspacePanel({ projectId, title }: Props) {
             <div className="chapterApproved">
               <div className="row chapterHeading">
                 <div>
-                  <h3>Historia aprobada</h3>
+                  <h3 tabIndex={-1} ref={approvedTitle}>
+                    Historia aprobada
+                  </h3>
                   <p>{story.chapters.length} capítulos</p>
                 </div>
                 <button aria-expanded={opened} onClick={() => expand(!opened)}>
@@ -187,10 +200,13 @@ function ChapterWorkspacePanel({ projectId, title }: Props) {
                 </button>
               </div>
               {opened && (
-                <ApprovedVersions key={story.chapters.length} story={story} />
+                <ApprovedVersions
+                  key={"play-" + story.chapters.length}
+                  story={story}
+                />
               )}
               <CopyApprovedStory
-                key={story.version}
+                key={"backup-" + story.version}
                 projectId={projectId}
                 version={story.version}
                 count={story.chapters.length}

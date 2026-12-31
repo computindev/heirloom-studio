@@ -245,6 +245,27 @@ test("revisa, descarta y aprueba capítulos privados sin perder la película de 
       }),
     ).toHaveAttribute("href", chapterUrl + "/1");
     await expect(box.getByText("Guardar historia aprobada")).toBeVisible();
+    // A recovered pair starts at version two after preview and approval.
+    // Its chapter count and story version coincide.
+    const stored = JSON.parse(
+      String(
+        db
+          .prepare("SELECT data FROM chapter_stories WHERE project=?")
+          .get(projectId)!.data,
+      ),
+    );
+    const record = { format: 1, story: { ...stored.story, version: 2 } };
+    db.prepare("UPDATE chapter_stories SET data=? WHERE project=?").run(
+      JSON.stringify(record),
+      projectId,
+    );
+    await page.goto("/projects/" + projectId + "/preview#historia-aprobada");
+    await page.reload();
+    await expect(
+      box.getByRole("list", { name: "Orden de reproducción" }),
+    ).toBeVisible();
+    expect(duplicateKeys).toEqual([]);
+    await expect(box.locator("video")).toBeInViewport({ ratio: 0.8 });
     const opening = await request.get(chapterUrl + "/0");
     expect(await opening.body()).toEqual(first.bytes);
     const metadata = await request.head(chapterUrl + "/1");
@@ -293,6 +314,7 @@ test("revisa, descarta y aprueba capítulos privados sin perder la película de 
     expect(
       await page.evaluate(() => document.documentElement.scrollWidth),
     ).toBe(375);
+    await page.goto("/projects/" + projectId + "/preview");
     await page.reload();
     await box.getByRole("button", { name: "Abrir capítulos" }).click();
     await box.getByRole("button", { name: "Ver historia aprobada" }).click();

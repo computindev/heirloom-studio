@@ -31,6 +31,9 @@
   gap: 1rem;
   min-width: 0;
 }
+.chapterApproved h3 {
+  scroll-margin-block-start: 1.5rem;
+}
 .chapterBody:not(:empty) {
   margin-top: 1.25rem;
 }
