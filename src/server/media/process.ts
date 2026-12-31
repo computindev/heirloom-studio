@@ -66,7 +66,10 @@ export function execute(
   bin: string,
   args: string[],
   signal?: AbortSignal,
-  onOutput?: (chunk: string) => void,
+  options?: {
+    onOutput?: (chunk: string) => void;
+    classifyFailure?: (stdout: string) => Error | undefined;
+  },
 ) {
   signal?.throwIfAborted();
   const operation = Effect.gen(function* () {
@@ -86,7 +89,7 @@ export function execute(
             () => "",
             (s, buf) => {
               const text = Buffer.from(buf).toString();
-              if (!index) onOutput?.(text);
+              if (!index) options?.onOutput?.(text);
               return (s + text).slice(-262144);
             },
           ),
@@ -106,7 +109,8 @@ export function execute(
           }),
         );
       return yield* Effect.fail(
-        new Error("Error de procesamiento multimedia."),
+        options?.classifyFailure?.(out!) ??
+          new Error("Error de procesamiento multimedia."),
       );
     }
     return { out: out!, err: err! };
@@ -139,7 +143,7 @@ export const ff = (
       ...args,
     ],
     signal,
-    onOutput,
+    { onOutput },
   );
 export async function probe(file: string, signal?: AbortSignal, photo = false) {
   const { out } = await execute(

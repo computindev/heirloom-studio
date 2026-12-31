@@ -1,4 +1,5 @@
-import { existsSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { checkBloodshot } from "../src/server/render/runtime";
 import * as media from "../src/server/media/process";
 import { cutawayWindow, pictureCuts } from "../src/cutaway";
@@ -7,7 +8,10 @@ import type { Catalog, RenderPlan } from "../src/schemas/contracts";
 import { tmpdir } from "node:os";
 import { Effect, Layer, Exit, Cause } from "effect";
 import { test, expect, vi } from "vitest";
-import { withEngine } from "../src/server/render/bloodshot";
+import {
+  BloodshotEngineLive,
+  withEngine,
+} from "../src/server/render/bloodshot";
 import {
   BloodshotRenderError,
   FfmpegRenderError,
@@ -179,6 +183,89 @@ test("el selector exige activación y la versión exacta", async () => {
     vi.unstubAllEnvs();
   }
 });
+
+test.each([
+  { phase: "still", known: true },
+  { phase: "render", known: true },
+  { phase: "still", known: false },
+] as const)(
+  "diagnostica el fallo de la CLI en $phase (conocido: $known)",
+  async ({ phase, known }) => {
+    const tmp = mkdtempSync(join(tmpdir(), "heirloom-bloodshot-"));
+    const bin = join(tmp, "bloodshot");
+    const privatePath = "/private/album.mov";
+    const message =
+      `ffmpeg exited 8: Error applying option '${known ? "reset_sar" : "unknown"}' to filter 'scale': Option not found\n` +
+      `Failed to open ${privatePath}`;
+    writeFileSync(
+      bin,
+      `#!/usr/bin/env node
+const fs = require("node:fs");
+const [command, action, path] = process.argv.slice(2);
+if (command === "--version") {
+  console.log("bloodshot 0.1.1");
+} else if (action === "validate") {
+  const project = JSON.parse(fs.readFileSync(path, "utf8"));
+  const last = project.clips.at(-1);
+  console.log(JSON.stringify({
+    ok: true, frames: last.at + last.duration, rate: project.rate,
+    size: project.size, clips: project.clips.length, revision: "a".repeat(64),
+  }));
+} else {
+  console.log(JSON.stringify({ ok: false, code: "failed", message: ${JSON.stringify(message)} }));
+  process.exitCode = 2;
+}
+`,
+      { mode: 0o700 },
+    );
+    const ff = vi
+      .spyOn(media, "ff")
+      .mockResolvedValue({ out: "ffmpeg version 7.1.5", err: "" });
+    vi.stubEnv("BLOODSHOT_ENABLED", "true");
+    vi.stubEnv("BLOODSHOT_PATH", bin);
+    try {
+      await expect(media.execute(bin, ["project", phase])).rejects.toThrow(
+        "Error de procesamiento multimedia.",
+      );
+      const p = make();
+      const result = await Effect.runPromise(
+        withEngine(
+          p,
+          tmp,
+          () =>
+            Effect.gen(function* () {
+              const engine = yield* RenderEngine;
+              const operation =
+                phase === "still"
+                  ? engine.still(plan, 15)
+                  : engine.render(plan);
+              return yield* operation;
+            }),
+          {
+            bloodshot: BloodshotEngineLive,
+            ffmpeg: () =>
+              Layer.succeed(RenderEngine)({
+                still: () => Effect.succeed("fallback"),
+                render: () => Effect.succeed("fallback"),
+              }),
+          },
+        ),
+      );
+      expect(result).toBe("fallback");
+      expect(p.run.effective).toBe("ffmpeg");
+      expect(p.run.fallback).toBe(
+        known
+          ? "Configura FFmpeg 8 o posterior en el PATH del lanzador de Bloodshot."
+          : "Falló una muestra de Bloodshot.",
+      );
+      expect(p.run.fallback).not.toContain(privatePath);
+    } finally {
+      vi.unstubAllEnvs();
+      ff.mockRestore();
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  },
+);
 
 test("la sonda conserva el índice AAC aunque APAC vaya primero", () => {
   const aac = {
