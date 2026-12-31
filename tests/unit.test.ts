@@ -323,3 +323,83 @@ test("una sonrisa no requiere risa y el audio solicitado se respeta con dos fuen
     expect(pick.acts.flat().every((c) => !c.keepOriginalAudio)).toBe(true);
   }
 });
+
+import { paceWeights, shotLength } from "../src/pacing";
+import { scores } from "../src/scores";
+import { compose, writeScore } from "../src/server/media/score";
+test("un inicio legible, movimiento breve y un cierre sostenido conservan la duración", () => {
+  const shots = [
+    { frames: 120 },
+    { frames: 120, motion: 0.95 },
+    { frames: 120, photo: true },
+    { frames: 120 },
+  ];
+  const weights = paceWeights(shots, 0);
+  let left = 330;
+  const lengths = shots.map((_, i) => {
+    const { length } = shotLength(left, i, weights, shots);
+    left -= length;
+    return length;
+  });
+  expect(left).toBe(0);
+  expect(lengths[1]).toBeLessThan(lengths[0]);
+  expect(lengths[1]).toBeLessThan(lengths[2]);
+  expect(lengths[3]).toBeGreaterThan(lengths[0]);
+});
+test("Walzer compone tres temas locales sin muestras y entrega PCM exacto para cada duración", async () => {
+  const fs = await import("node:fs/promises"),
+    os = await import("node:os"),
+    path = await import("node:path");
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "studio-audio-"));
+  const play = new AbortController();
+  try {
+    const seen = new Set<string>();
+    for (const mood of scores) {
+      const { score } = compose(mood, 457);
+      expect(score.seconds).toBeCloseTo(457 / 30, 6);
+      expect(Object.keys(score.assets ?? {})).toEqual([]);
+      expect(compose(mood, 18000).score.seconds).toBeCloseTo(600);
+      const wav = path.join(dir, mood.id);
+      await writeScore(mood, 95, wav, play.signal);
+      const data = await fs.readFile(wav);
+      expect(data.length).toBe(44 + 95 * 1600 * 4);
+      expect(data.readUInt32LE(24)).toBe(48000);
+      expect(data.readUInt32LE(data.length - 4)).toBe(0);
+      const samples = new Int16Array(
+        data.buffer,
+        data.byteOffset + 44,
+        (data.length - 44) / 2,
+      );
+      expect(samples.some((n) => Math.abs(n) > 1500)).toBe(true);
+      expect(samples.some((n) => Math.abs(n) >= 32767)).toBe(false);
+      seen.add(data.subarray(44, 2048).toString("hex"));
+    }
+    expect(seen.size).toBe(3);
+    play.abort();
+    await expect(
+      writeScore(scores[0], 60, path.join(dir, "stop"), play.signal),
+    ).rejects.toThrow();
+  } finally {
+    await fs.rm(dir, { force: true, recursive: true });
+  }
+});
+
+test("la crónica recorre todo el álbum aunque el montaje sea corto", () => {
+  const album = S.decodeUnknownSync(Catalog)({
+    ...cat,
+    targetFrames: 360,
+    clips: Array.from({ length: 31 }, (_, i) => ({
+      ...clips[0],
+      photo: true,
+      clipId: "foto-" + i,
+    })),
+  });
+  const edl = compile(storyDraft(album, "classic"), album, 1);
+  expect(edl.acts.flat().map((c) => c.clipId)).toEqual([
+    "foto-0",
+    "foto-10",
+    "foto-20",
+    "foto-30",
+  ]);
+  expect(edl.durationFrames).toBe(360);
+});

@@ -1,3 +1,4 @@
+import { scoreFor } from "./scores";
 import { Screening } from "./screening";
 import { Workbench } from "./workbench";
 import { ImportPanel } from "./import-panel";
@@ -117,6 +118,8 @@ function Create({ data, close }: { data: Library; close: () => void }) {
   const { submit, busy, error } = useCommand();
   const [mode, setMode] = useState<NonNullable<Project["mode"]>>("manual");
   const [style, setStyle] = useState<NonNullable<Project["style"]>>("classic");
+  const [transition, setTransition] = useState("cut");
+  const [showTitle, toggleTitle] = useState(false);
   const [importing, setImporting] = useState(false);
   const [format, setFormat] = useState<Format>("wide");
   const [photos, setPhotos] = useState(false);
@@ -138,8 +141,21 @@ function Create({ data, close }: { data: Library; close: () => void }) {
         style,
         format,
         photos,
+        finish:
+          showTitle || transition !== "cut"
+            ? {
+                color: "natural",
+                title: showTitle ? v.name.trim().slice(0, 44) : "",
+                credit: "",
+                dissolve: transition === "dip",
+                crossfade: transition === "cross",
+              }
+            : undefined,
         consent: mode === "automatic" && consent,
-        tempo: bpm ? { bpm: Number(bpm), first: Number(first) } : undefined,
+        tempo:
+          !scoreFor(v.musicId) && bpm
+            ? { bpm: Number(bpm), first: Number(first) }
+            : undefined,
         name: v.name,
         folderId: v.folderId,
         musicId: v.musicId,
@@ -164,10 +180,22 @@ function Create({ data, close }: { data: Library; close: () => void }) {
       >
         <ImportPanel
           onBusy={setImporting}
-          onImported={(folder, music, withPhotos) => {
+          onImported={(folder, music, withPhotos, stillCount) => {
             if (folder) {
               form.setFieldValue("folderId", folder);
               setPhotos(withPhotos);
+              if (stillCount && !form.getFieldMeta("seconds")?.isDirty)
+                form.setFieldValue(
+                  "seconds",
+                  Math.min(form.getFieldValue("seconds"), stillCount * 3),
+                );
+              if (
+                !music &&
+                !form.getFieldMeta("musicId")?.isDirty &&
+                data.music.find((m) => m.id === form.getFieldValue("musicId"))
+                  ?.label === "Prueba · Ambiente.wav"
+              )
+                form.setFieldValue("musicId", "walzer-tender");
             }
             if (music) form.setFieldValue("musicId", music);
             allow(false);
@@ -210,11 +238,32 @@ function Create({ data, close }: { data: Library; close: () => void }) {
             )}
           </form.Field>
         ))}
-        <small>
-          Coloca las carpetas de vídeos y los archivos WAV o MP3 directamente en
-          imports/ o en tu raíz de importación. Los originales permanecen en
-          este equipo.
-        </small>
+        <form.Subscribe selector={(s) => s.values.musicId}>
+          {(id) => {
+            const mood = scoreFor(id);
+            return mood ? (
+              <div className="audition">
+                <strong>Escucha una muestra · 12 s</strong>
+                <audio
+                  controls
+                  key={id}
+                  preload="none"
+                  aria-label={"Escuchar " + mood.label}
+                  src={"/music/" + id + ".m4a"}
+                />
+                <small>
+                  {mood.detail} Studio compone la pista completa en tu equipo
+                  para la duración elegida.
+                </small>
+              </div>
+            ) : (
+              <small>
+                Puedes usar tu propia pista WAV o MP3, o elegir una emoción de
+                Walzer en la lista de música.
+              </small>
+            );
+          }}
+        </form.Subscribe>
         <label className="consent">
           <input
             type="checkbox"
@@ -235,6 +284,17 @@ function Create({ data, close }: { data: Library; close: () => void }) {
             <option value="classic">Crónica · orden original</option>
             <option value="intimate">Íntimo · planos largos</option>
             <option value="lively">Dinámico · más movimiento</option>
+          </select>
+        </label>
+        <label>
+          Transición entre actos
+          <select
+            value={transition}
+            onChange={(e) => setTransition(e.target.value)}
+          >
+            <option value="cut">Corte directo</option>
+            <option value="cross">Encadenado suave</option>
+            <option value="dip">Fundido a negro</option>
           </select>
         </label>
         <label>
@@ -280,6 +340,14 @@ function Create({ data, close }: { data: Library; close: () => void }) {
             <option value="fixture">Demostración · IA simulada</option>
           </select>
         </label>
+        <label className="consent">
+          <input
+            type="checkbox"
+            checked={showTitle}
+            onChange={(e) => toggleTitle(e.target.checked)}
+          />
+          Abrir con un título basado en el nombre · hasta 44 caracteres
+        </label>
         {mode === "fixture" && (
           <small>
             Los eventos y textos son ejemplos simulados. El audio del vídeo se
@@ -305,34 +373,40 @@ function Create({ data, close }: { data: Library; close: () => void }) {
             costes. La música permanece local.
           </label>
         )}
-        <details>
-          <summary>
-            Ritmo · {bpm ? bpm + " BPM" : "Detectar automáticamente"}
-          </summary>
-          <div className="row">
-            <label>
-              BPM opcional
-              <input
-                type="number"
-                min="40"
-                max="240"
-                value={bpm}
-                onChange={(e) => setBpm(e.target.value)}
-              />
-            </label>
-            <label>
-              Primer pulso (s)
-              <input
-                type="number"
-                step="0.01"
-                min="0"
-                max="600"
-                value={first}
-                onChange={(e) => setFirst(e.target.value)}
-              />
-            </label>
-          </div>
-        </details>
+        <form.Subscribe selector={(s) => s.values.musicId}>
+          {(id) =>
+            scoreFor(id) ? null : (
+              <details>
+                <summary>
+                  Ritmo · {bpm ? bpm + " BPM" : "Detectar automáticamente"}
+                </summary>
+                <div className="row">
+                  <label>
+                    BPM opcional
+                    <input
+                      type="number"
+                      min="40"
+                      max="240"
+                      value={bpm}
+                      onChange={(e) => setBpm(e.target.value)}
+                    />
+                  </label>
+                  <label>
+                    Primer pulso (s)
+                    <input
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      max="600"
+                      value={first}
+                      onChange={(e) => setFirst(e.target.value)}
+                    />
+                  </label>
+                </div>
+              </details>
+            )
+          }
+        </form.Subscribe>
         {error && <p role="alert">{error}</p>}
         <button
           disabled={importing || busy || (mode === "automatic" && !data.gemini)}

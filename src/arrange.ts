@@ -1,3 +1,4 @@
+import { paceWeights, shotLength } from "./pacing";
 import type { Catalog, Edl } from "./schemas/contracts";
 import type { Project } from "./schemas/commands";
 
@@ -267,30 +268,16 @@ export function ideas(p: Project, text = ""): Idea[] {
     let left = total;
     const acts: Sequence = [[], [], []];
     const heard = new Set<string>();
+    const weights = paceWeights(selected, style);
     for (const [i, c] of selected.entries()) {
       const act = position(i, n);
       const remaining = selected.slice(i + 1);
-      const min = Math.max(
-        15,
-        left - remaining.reduce((s, c) => s + c.frames, 0),
-      );
-      const max = Math.min(c.frames, left - 15 * remaining.length);
-      const factor =
-        remaining.length === 0
-          ? 1
-          : style === 0
-            ? 1
-            : style === 1
-              ? act === 1
-                ? 0.86
-                : 1.1
-              : act === 1
-                ? 0.76
-                : 1.04;
-      let length = Math.min(
+      const {
+        min,
         max,
-        Math.max(min, Math.round((left / (n - i)) * factor)),
-      );
+        length: target,
+      } = shotLength(left, i, weights, selected);
+      let length = target;
       const at = total - left;
       const beat = p.grid?.beats
         .filter(

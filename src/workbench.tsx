@@ -62,10 +62,11 @@ function Preview({
   const size = lengthOf(cut),
     pos = start + frame;
   const finish = draft.finish;
+  const bookend = (i: number) => Math.max(50, lengthOf(cuts.at(i)!) - 5);
   const activeTitle =
-    pos < Math.min(86, total * 0.42)
+    pos < Math.min(86, Math.floor(total * 0.42), bookend(0))
       ? finish.title
-      : pos >= total - Math.min(105, total * 0.42)
+      : pos >= total - Math.min(105, Math.floor(total * 0.42), bookend(-1))
         ? finish.credit
         : "";
   useEffect(() => {
@@ -487,12 +488,22 @@ export function Workbench({
             />
           </label>
           <label>
-            <input
-              type="checkbox"
-              checked={finish.dissolve}
-              onChange={(e) => finishWith({ dissolve: e.target.checked })}
-            />{" "}
-            Fundidos entre actos
+            Transición entre actos
+            <select
+              value={
+                finish.crossfade ? "cross" : finish.dissolve ? "dip" : "cut"
+              }
+              onChange={(e) =>
+                finishWith({
+                  dissolve: e.target.value === "dip",
+                  crossfade: e.target.value === "cross",
+                })
+              }
+            >
+              <option value="cut">Corte directo</option>
+              <option value="cross">Encadenado suave</option>
+              <option value="dip">Fundido a negro</option>
+            </select>
           </label>
         </div>
         <small>

@@ -1163,3 +1163,20 @@ dialog.tvSheet {
   object-fit: contain;
   background: black;
 }
+
+dialog:has(.drop) form .audition {
+  display: grid;
+  gap: 7px;
+  background: #f6f4ed;
+  padding: 12px 16px;
+  border-radius: 12px;
+  font-size: 14px;
+  grid-column: 1/-1;
+}
+.audition audio {
+  width: 100%;
+  height: 36px;
+}
+.audition small {
+  line-height: 1.5;
+}

@@ -11,6 +11,7 @@ const base = { projectId: Id, commandId: Id, expectedRevision: S.Natural };
 export const Finish = S.Struct({
   color: S.Literals(["natural", "sun", "silver"]),
   dissolve: S.Boolean,
+  crossfade: S.optional(S.Boolean),
   title: S.String.check(S.isMaxLength(44)),
   credit: S.String.check(S.isMaxLength(44)),
 });
@@ -26,6 +27,7 @@ export const Command = S.Union([
         first: S.Finite.check(S.isBetween({ minimum: 0, maximum: 600 })),
       }),
     ),
+    finish: S.optional(Finish),
     style: S.optional(S.Literals(["classic", "intimate", "lively"])),
     photos: S.optional(S.Boolean),
     format: S.optional(S.Literals(["wide", "portrait", "uhd"])),

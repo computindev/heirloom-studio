@@ -64,3 +64,9 @@ Consulté en modo lectura las revisiones fijadas en [el mapa original](spec.md#3
 ## Director local y previsualización
 
 El [planificador de variantes de Reels](https://github.com/computindev/artist-reel-engine/blob/243500d61c38bf899670247156a9651a4d0b9548/packages/domain/src/variant-plan.ts) y su [derivación desde un original](https://github.com/computindev/artist-reel-engine/blob/243500d61c38bf899670247156a9651a4d0b9548/packages/domain/src/variants.ts) separan la elección reproducible de tomas de la exportación. En `src/arrange.ts` se usa el catálogo inmutable, se reservan fotogramas para el final y se eliminan propuestas idénticas. Las firmas RGB de Reels se comparan con tolerancia. Los perfiles reutilizan la estructura de tres actos de ProEdit. `src/workbench.tsx` reproduce los proxies ya existentes. Guardar vuelve a validar los tramos en el servidor.
+
+## Edición y música originales
+
+- [Walzer](https://github.com/DominikScholz/walzer) · paquete `walzerjs@0.2.0` (MIT). Se usan `song`, `note`, `compileProgram` y el motor WASM incluido en el paquete para sintetizar partituras originales con ondas sinusoidales y triangulares. `src/server/media/score.ts` entrega al mezclador un WAV estéreo de 48 kHz. El render no depende de la red. Los avisos de terceros del paquete se incluyen con las dependencias.
+- `src/pacing.ts` reparte fotogramas con límites de capacidad antes del ajuste musical. Lo comparten el primer montaje de álbumes y las propuestas del director. La selección cronológica cubre todo el álbum. Las propuestas de movimiento o cercanía siguen utilizando las evidencias y la estructura de tres actos de Studio.
+- `src/server/render/finish.ts` aplica la misma transición a Bloodshot y FFmpeg. Los fotogramas de los bordes se prolongan solo durante el encadenado. Se mantienen los cortes de audio originales y el número total de fotogramas.
