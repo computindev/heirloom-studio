@@ -1,5 +1,6 @@
 import { editableFrames, longPhotoFrames } from "./photo-time";
 import { scoreFor } from "./scores";
+import { momentAt, momentConflict } from "./kept-moment";
 import type { Project } from "./schemas/commands";
 import { clean, type Sequence } from "./arrange";
 
@@ -126,6 +127,8 @@ export function photoFilm(
     acts = [shots.slice(0, a), shots.slice(a, b), shots.slice(b)];
   }
   const saved = p.edl ? savedPhotoPreview(p).flat() : [];
+  if (p.edl?.keptMoment && momentAt(acts.flat(), p.edl.keptMoment) < 0)
+    return { error: momentConflict };
   const same =
     saved.length === shots.length &&
     shots.every((s, i) => {

@@ -1,10 +1,12 @@
 import { editableFrames } from "../../photo-time";
+import { momentAt, momentConflict } from "../../kept-moment";
+import { EdlValidationError } from "../effect/services";
 import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import { isDeepStrictEqual } from "node:util";
 import { Array as Arr, Schema as S } from "effect";
 import { plainLook } from "../../agent/types";
-import { audioRequest } from "../../arrange";
+import { audioRequest, laughterRequest } from "../../arrange";
 import { readyForAssembly } from "../../assembly";
 import { captionFile, captionsFor, searchCaptions } from "../../captions";
 import { searchClips } from "../../clip-search";
@@ -257,6 +259,27 @@ function project(p: Project, permissions: Permissions) {
   const aliases = new Map(
     p.catalog?.clips.map((c, i) => [c.clipId, "c" + (i + 1)]),
   );
+  const protection = (edl: Edl) => {
+    const mark = edl.keptMoment;
+    if (!mark) return;
+    const shots = edl.acts.flat();
+    const at = momentAt(shots, mark);
+    if (at < 0) throw Error(momentConflict);
+    const movieInFrame = shots
+      .slice(0, at)
+      .reduce((n, c) => n + c.outFrame - c.inFrame, 0);
+    return {
+      shot: at + 1,
+      clipId: mark.clipId,
+      inFrame: mark.inFrame,
+      outFrame: mark.outFrame,
+      movieInFrame,
+      movieOutFrame: movieInFrame + mark.outFrame - mark.inFrame,
+      keepOriginalAudio: mark.keepOriginalAudio,
+      muteMusic: !!mark.muteMusic,
+      ...(mark.cutawayPhotoId ? { cutawayPhotoId: mark.cutawayPhotoId } : {}),
+    };
+  };
   const cuts = (edl: Edl) =>
     edl.acts.map((act) =>
       act.map((c) => ({
@@ -291,6 +314,7 @@ function project(p: Project, permissions: Permissions) {
     ),
     finish: mix(p.finish, permissions),
     acts: p.edl && cuts(p.edl),
+    keptMoment: p.edl && protection(p.edl),
     stories: p.stories?.map((s) => ({
       id: s.id,
       kind: s.kind,
@@ -300,6 +324,7 @@ function project(p: Project, permissions: Permissions) {
       revision: p.proposal.revision,
       durationFrames: p.proposal.durationFrames,
       acts: cuts(p.proposal),
+      keptMoment: protection(p.proposal),
       finish: mix(
         p.proposalSource === "history"
           ? p.proposalFinish
@@ -422,7 +447,10 @@ function checkScene(instruction: string, p: Permissions) {
   // even if we omitted the textual description from the resulting draft.
   const { subject } = audioRequest(instruction);
   if (/sonri|abra/.test(subject)) requireGestures(p);
-  else if (/risas?|riendo|reir|habla|voz|conversa|dialogo/.test(subject))
+  else if (
+    laughterRequest.test(subject) ||
+    /habla|voz|conversa|dialogo/.test(subject)
+  )
     requireTranscripts(p);
 }
 function search(query: typeof inputs.search.Type, permissions: Permissions) {
@@ -615,6 +643,7 @@ function submit(order: Command, permissions: Permissions) {
 }
 
 const commandErrors = new Map([
+  [momentConflict, "kept_moment"],
   ["Proyecto inexistente.", "unknown_project"],
   ["La edición cambió. Recarga el proyecto.", "stale_revision"],
   ["El catálogo cambió. Vuelve a revisar el montaje.", "catalog_changed"],
@@ -739,8 +768,10 @@ export async function invoke(
         "Datos no válidos. Comprueba el esquema y los campos obligatorios.",
       );
     if (error instanceof Error) {
-      const code = commandErrors.get(error.message);
-      if (code) return failure(code, error.message);
+      const message =
+        error instanceof EdlValidationError ? error.reason : error.message;
+      const code = commandErrors.get(message);
+      if (code) return failure(code, message);
     }
     return failure(
       "rejected",

@@ -12,6 +12,18 @@ Abre un proyecto que ya tenga un montaje. Guarda o descarta los cambios pendient
 
 La conversación y las pruebas del chat se mantienen en la pestaña mientras sigas en la misma página. Se pierden al recargar o cambiar de vista. Pasa a revisión antes de salir si quieres conservar la propuesta. Los tiempos se calculan a 30 fotogramas por segundo. El director comprueba el catálogo y la versión antes de aceptar una petición. Si cambió la edición, abre la versión al día y empieza otra conversación.
 
+## Proteger una toma
+
+En **Montaje**, elige una toma. Abre **Ajuste fino y sonido de la toma** para ajustar sus límites y escucharla en bucle. Para oír solo la grabación, activa **Sonido original** y desactiva la música hasta que veas **Solo original**. También puedes elegir **Foto sobre la voz**.
+
+Pulsa **Proteger esta toma**. La protección conserva la selección completa, el sonido, la pausa musical y la foto elegida. Funciona también con imágenes fijas y vídeos sin sonido. El botón junto al director local te lleva al momento en la película. **Original** muestra los tiempos de la fuente en minutos, segundos y fotogramas a 30 fps. El último fotograma indicado queda fuera de la selección.
+
+Prueba **Cerca** y **En movimiento**. Con una toma protegida, estas opciones cambian el orden y mantienen juntas las grabaciones continuas. Si el material consiste en un solo pasaje, puede que no haya un segundo orden. **Proponer otro montaje** también reorganiza las tomas en tu equipo, incluso en un proyecto automático. En **Comparar cortes y sonido**, pulsa **Ir a la toma protegida** en cada versión.
+
+Si un cambio afecta a la toma, usa **Deshacer**, elige **Proteger esta en su lugar** o pulsa **Quitar protección**. Puedes deshacer o rehacer la protección. El borrador se queda en esta pestaña hasta que pulses **Guardar y exportar**. Después, los [agentes locales](agentes-cli.md#tomas-protegidas) también verán tu decisión.
+
+Si una versión anterior cambia la toma, aún puedes verla en **Vista previa** mientras esté en la lista de exportaciones. Para volver a proponerla o reimportar, quita la protección y guarda. Al recuperar un borrador de una versión anterior, prevalece la protección guardada en la versión actual.
+
 ## Una foto mientras sigue hablando
 
 En una película con grabaciones y fotos sin usar, escribe «Hazla más íntima, incluye más fotos y conserva la voz original en la segunda escena». También funciona “Make it more intimate, include more photographs and keep the original voice in the second scene.”
@@ -26,7 +38,7 @@ En el chat local, elige una toma con voz y abre **Elegir una foto**. La miniatur
 
 Al comparar, se conserva el instante de la película, aunque cambie el número de toma. **Siguiente cambio** recorre tramos distintos. Si la imagen de la propuesta ya es otra o esa parte desapareció, selecciona la toma que quieres editar o vuelve a **Propuesta**. Mientras miras la versión guardada no puedes aprobar la nueva.
 
-Para dejar que el sonido del lugar cierre la película, prueba «Un final más tranquilo». La música baja poco a poco y las pausas se mantienen. «Recupera la música del final» quita ese ajuste. El mismo control está en **Montaje**. La normalización de la película completa puede cambiar ligeramente el nivel de las voces.
+Para dejar que el sonido del lugar cierre la película, prueba «Un final más tranquilo». La música baja poco a poco antes de una pausa musical en los últimos segundos. Si todo el cierre ya está sin música, se mantienen los niveles de las escenas anteriores. La grabación continúa sola. «Recupera la música del final» quita ese ajuste. El mismo control está en **Montaje**. La normalización de la película completa puede cambiar ligeramente el nivel de las voces.
 
 ## Frases para probar
 

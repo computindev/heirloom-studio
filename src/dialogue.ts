@@ -175,18 +175,83 @@ export function reading(clip: Clip, window: Span) {
     outFrame: window.outFrame,
   };
 }
+
+export function sensitiveAudio(clip: Clip, window: Span) {
+  if (clip.reservedVoice?.some((range) => overlap(range, window))) return true;
+  const lines = (clip.transcript ?? []).filter((line) => overlap(line, window));
+  return (
+    interpretSpanish(
+      lines.map((line) => line.text).join(" "),
+      lines.map((line) => line.intent ?? "unknown"),
+    ) === "delicate"
+  );
+}
+
+// A matching stage direction supports the whole transcript interval. Its
+// timing does not locate the laugh more precisely within that interval.
+export function laughterEvents(clip: Clip): Span[] {
+  if (!clip.hasAudio || clip.photo) return [];
+  const annotations = (clip.transcript ?? []).filter(({ text }) =>
+    Array.from(
+      text.matchAll(
+        /(?<![\p{L}\p{N}_([])(?:\(([^()[\]]+)\)|\[([^()[\]]+)\])(?![\p{L}\p{N}_\])])/gu,
+      ),
+      (match) =>
+        (match[1] ?? match[2]).normalize("NFD").replace(/\p{M}/gu, "").trim(),
+    ).some((cue) =>
+      /^(?:laughs?|laughing|laughter|risas?|riendo|(?:se\s+)?rien?|carcajadas?)$/i.test(
+        cue,
+      ),
+    ),
+  );
+  const candidates = [...(clip.laughter ?? []), ...annotations];
+  if (!candidates.length) return [];
+  const withheld = [
+    ...(clip.reservedVoice ?? []),
+    ...exchanges(clip).filter((window) => sensitiveAudio(clip, window)),
+  ];
+  const events = new Map<string, Span>();
+  for (const { inFrame, outFrame } of candidates) {
+    const event = { inFrame, outFrame };
+    if (
+      Number.isSafeInteger(inFrame) &&
+      Number.isSafeInteger(outFrame) &&
+      inFrame >= 0 &&
+      inFrame < outFrame &&
+      outFrame <= clip.frames &&
+      !withheld.some((range) => overlap(range, event))
+    )
+      events.set(`${inFrame}:${outFrame}`, event);
+  }
+  return [...events.values()].sort((a, b) => a.inFrame - b.inFrame);
+}
+
+export function hasCompleteLaughter(clip: Clip | undefined, window: Span) {
+  if (!clip) return false;
+  const events = laughterEvents(clip).filter((event) => overlap(event, window));
+  return (
+    events.length > 0 &&
+    events.every(
+      (event) =>
+        window.inFrame <= event.inFrame && event.outFrame <= window.outFrame,
+    ) &&
+    canUseOriginalAudio(clip, window)
+  );
+}
+
 // Scene replacements and suggestions must not open an unrelated microphone
 // on a partial exchange or a sensitive passage. Explicit manual controls remain
 // available after the editor has listened to the source.
 export function canUseOriginalAudio(clip: Clip | undefined, window: Span) {
   return (
     !!clip?.hasAudio &&
+    !clip.reservedVoice?.some((range) => overlap(range, window)) &&
     exchanges(clip).every(
       (e) =>
         !overlap(e, window) ||
         (window.inFrame <= e.inFrame &&
           e.outFrame <= window.outFrame &&
-          reading(clip, e)?.tone !== "delicate"),
+          !sensitiveAudio(clip, e)),
     )
   );
 }
@@ -204,6 +269,14 @@ export function completeAudioAt(
   clipId: string,
   cue: Span,
 ) {
+  return completeSourceAt(cuts, clipId, cue, (cut) => cut.keepOriginalAudio);
+}
+export function completeSourceAt(
+  cuts: readonly Piece[],
+  clipId: string,
+  cue: Span,
+  matches: (cut: Piece) => boolean,
+) {
   const at = cuts.findIndex(
     (x) =>
       x.clipId === clipId &&
@@ -214,7 +287,7 @@ export function completeAudioAt(
   let end = cuts[at].inFrame;
   for (let i = at; i < cuts.length && end < cue.outFrame; i++) {
     const cut = cuts[i];
-    if (cut.clipId !== clipId || cut.inFrame !== end || !cut.keepOriginalAudio)
+    if (cut.clipId !== clipId || cut.inFrame !== end || !matches(cut))
       return -1;
     end = cut.outFrame;
   }

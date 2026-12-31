@@ -72,6 +72,9 @@ const Pick = S.Struct({
   outFrame: Length,
   keepOriginalAudio: S.Boolean,
 });
+// A decision about source frames, independent of act, position and cut ID.
+export const KeptMoment = S.Struct({ ...Pick.fields, sourceHash: Id });
+export type KeptMoment = typeof KeptMoment.Type;
 const Cut = S.Struct({ ...Pick.fields, cutId: Id, locked: S.Boolean });
 const DraftAct = S.Array(Pick).check(S.isMinLength(1));
 export const Draft = S.Struct({
@@ -84,6 +87,7 @@ export const Edl = S.Struct({
   beatsHash: Id,
   fps: S.Literal(30),
   durationFrames: Length,
+  keptMoment: S.optionalKey(KeptMoment),
   acts: S.Array(S.NonEmptyArray(Cut)).check(S.isBetweenLength(3, 3)),
 });
 export const RenderPlan = S.Struct({

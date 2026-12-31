@@ -10,6 +10,7 @@ import {
 import { albumPhotos } from "./cutaway";
 import { lengthOf, type Sequence } from "./arrange";
 import type { Project } from "./schemas/commands";
+import type { KeptMoment } from "./schemas/contracts";
 import { handles, replaceAt, review, roll, rollLimits, slip } from "./cutting";
 
 type Editor = {
@@ -17,8 +18,16 @@ type Editor = {
   acts: Sequence;
   apply: (acts: Sequence, at: number) => void;
 };
-export function Suggestions({ p, acts, apply }: Editor) {
-  const options = useMemo(() => review(p, acts), [p, acts]);
+export function Suggestions({
+  p,
+  acts,
+  apply,
+  keptMoment,
+}: Editor & { keptMoment?: KeptMoment }) {
+  const options = useMemo(
+    () => review(p, acts, keptMoment ?? null),
+    [p, acts, keptMoment],
+  );
   const [hidden, hide] = useState<string[]>([]);
   const pending = options.filter((x) => !hidden.includes(x.key));
   const option = pending[0];

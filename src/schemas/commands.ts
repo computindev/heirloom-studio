@@ -83,6 +83,9 @@ export const Command = S.Union([
   S.Struct({
     ...base,
     action: S.Literal("save"),
+    expectedCatalogHash: S.optionalKey(Id),
+    // One-based in the submitted draft. Omission preserves the current choice.
+    keepShot: S.optionalKey(S.NullOr(S.Int.check(S.isGreaterThan(0)))),
     draft: Draft,
     finish: S.optional(Finish),
   }),
@@ -197,6 +200,7 @@ export type Project = {
       promptVersion?: string;
       visionModel?: string;
       audioModel?: string;
+      localTranscriptionIssue?: "unavailable" | "failed";
     }
   >;
   proposalChanges?: Project["changes"];
