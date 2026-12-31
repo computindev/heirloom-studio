@@ -884,14 +884,20 @@ export function ProjectView({ id, view }: { id: string; view: string }) {
       | "accept"
       | "discard",
     engine?: "ffmpeg" | "bloodshot",
-  ) =>
-    submit({
-      action,
-      engine,
+  ) => {
+    const base = {
       projectId: id,
       commandId: crypto.randomUUID(),
       expectedRevision: p.revision,
-    });
+    };
+    if (action === "cancel" || action === "retry")
+      return submit({ ...base, action, runId: p.run.id });
+    if (action === "accept" || action === "discard") {
+      if (!p.proposalId) return;
+      return submit({ ...base, action, proposalId: p.proposalId });
+    }
+    return submit({ ...base, action, engine });
+  };
   return (
     <>
       <a className="back" href="/">
@@ -934,7 +940,9 @@ export function ProjectView({ id, view }: { id: string; view: string }) {
             {p.run.eta ? " · aprox. " + p.run.eta + " s restantes" : ""}
             <progress value={p.run.progress} max="100" />
           </div>
-          <button onClick={() => run("cancel")}>Cancelar</button>
+          <button disabled={busy} onClick={() => run("cancel")}>
+            Cancelar
+          </button>
         </div>
       )}
       {["failed", "cancelled"].includes(p.run.status) && (
@@ -1151,7 +1159,7 @@ export function ProjectView({ id, view }: { id: string; view: string }) {
           pausas de voz. Revisa Whisper antes de volver a procesar.
         </p>
       )}
-      {p.proposal && !pending(p) && (
+      {p.proposal && p.proposalId && !pending(p) && (
         <div className="notice stack">
           <h3>Propuesta pendiente</h3>
           {p.proposal.acts.map((a, i) => (
@@ -1170,10 +1178,16 @@ export function ProjectView({ id, view }: { id: string; view: string }) {
             </p>
           ))}
           <div className="actions">
-            <button className="primary" onClick={() => run("accept")}>
+            <button
+              className="primary"
+              disabled={busy}
+              onClick={() => run("accept")}
+            >
               Aceptar y exportar
             </button>
-            <button onClick={() => run("discard")}>Descartar</button>
+            <button disabled={busy} onClick={() => run("discard")}>
+              Descartar
+            </button>
           </div>
         </div>
       )}

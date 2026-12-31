@@ -18,6 +18,7 @@ import {
   existsSync,
 } from "node:fs";
 import { join, extname } from "node:path";
+import { randomUUID } from "node:crypto";
 import { Effect, Schema as S } from "effect";
 import { Catalog, Edl, QaReport, RenderPlan } from "../../../schemas/contracts";
 import type { Project } from "../../../schemas/commands";
@@ -413,6 +414,8 @@ export async function processJob(p: Project, stop = new AbortController()) {
       const adjusted = snapToBeat(framed, grid, cat);
       if (proposal) {
         p.proposal = adjusted.edl;
+        p.proposalId = randomUUID();
+        p.proposalSource = "director";
         p.proposalChanges = adjusted.changes;
         return;
       }

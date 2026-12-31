@@ -54,7 +54,12 @@ test("montaje local con fotografía, escena pendiente y versión anterior", asyn
     expect(next.edl).toEqual(p.edl);
     expect(next.proposal!.acts.slice(1)).toEqual(p.edl!.acts.slice(1));
     expect(next.proposal!.acts[0]).not.toEqual(p.edl!.acts[0]);
-    command({ ...base, action: "accept", commandId: "approve" });
+    command({
+      ...base,
+      action: "accept",
+      commandId: "approve",
+      proposalId: next.proposalId,
+    });
     await processJob(claim(projectId)!);
     const revised = get(projectId);
     expect(revised.output?.revision, revised.run.error).toEqual(2);

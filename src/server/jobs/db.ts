@@ -13,9 +13,9 @@ import {
   writeFileSync,
   renameSync,
   linkSync,
-  readFileSync,
+  rmSync,
 } from "node:fs";
-import { basename, join, resolve, extname, sep } from "node:path";
+import { basename, join, resolve, sep } from "node:path";
 import { randomUUID } from "node:crypto";
 import { Schema as S } from "effect";
 import {
@@ -118,31 +118,42 @@ function views(p: Project) {
       musicHash: p.musicId,
       confidence: null,
     },
-  }))
-    if (obj) atomic(join(dir, name + ".json"), obj);
+  })) {
+    const path = join(dir, name + ".json");
+    if (obj) atomic(path, obj);
+    else rmSync(path, { force: true });
+  }
   if (p.output) {
+    // A partially restored project must not block worker startup or prevent
+    // the user from queuing a new export. Keep any surviving final.mp4.
+    const source = artifact(p, p.output.id);
+    if (!existsSync(source)) return;
     const dest = join(dir, "output/final.mp4"),
       tmp = dest + "." + randomUUID();
-    if (
-      existsSync(dest) &&
-      statSync(dest).ino === statSync(artifact(p, p.output.id)).ino
-    )
-      return;
-    linkSync(artifact(p, p.output.id), tmp);
+    if (existsSync(dest) && statSync(dest).ino === statSync(source).ino) return;
+    linkSync(source, tmp);
     renameSync(tmp, dest);
   }
+}
+function readProject(data: unknown): Project {
+  const p = JSON.parse(String(data)) as Project;
+  // A proposal saved by an older version needs the same ID in both processes
+  // until the next write persists it or a new proposal replaces it.
+  if (p.proposal && !p.proposalId)
+    p.proposalId = hash([p.id, p.proposal, p.proposalChanges]);
+  return p;
 }
 export function projects() {
   return db
     .prepare("SELECT data FROM projects")
     .all()
-    .map((row) => JSON.parse(String(row.data)) as Project)
+    .map((row) => readProject(row.data))
     .sort((a, b) => b.updated - a.updated);
 }
 export function get(id: string): Project {
   const row = db.prepare("SELECT data FROM projects WHERE id=?").get(id);
   if (!row) throw Error("Proyecto inexistente.");
-  return JSON.parse(String(row.data));
+  return readProject(row.data);
 }
 function tx<T>(fn: () => T) {
   db.exec("BEGIN IMMEDIATE");
@@ -156,6 +167,11 @@ function tx<T>(fn: () => T) {
   }
 }
 function save(p: Project, checkpoint = false) {
+  if (!p.proposal) {
+    p.proposalId = undefined;
+    p.proposalSource = undefined;
+    p.proposalChanges = undefined;
+  }
   db.prepare("INSERT OR REPLACE INTO projects VALUES(?,?)").run(
     p.id,
     JSON.stringify(p),
@@ -259,6 +275,21 @@ export function command(raw: unknown) {
       p = get(a.projectId);
       if (p.revision !== a.expectedRevision)
         throw Error("La edición cambió. Recarga el proyecto.");
+      if (
+        (a.action === "cancel" || a.action === "retry") &&
+        p.run.id !== a.runId
+      )
+        throw Error("El trabajo cambió. Recarga el proyecto.");
+      if (
+        a.action === "retry" &&
+        !["failed", "cancelled"].includes(p.run.status)
+      )
+        throw Error("Solo puedes reintentar un trabajo fallido o cancelado.");
+      if (
+        (a.action === "accept" || a.action === "discard") &&
+        (!p.proposal || p.proposalId !== a.proposalId)
+      )
+        throw Error("La propuesta cambió. Recarga el proyecto.");
       if (a.action === "cancel") transition(p.run, "cancelled");
       else {
         if (a.action === "edit" || a.action === "save") {
@@ -290,6 +321,8 @@ export function command(raw: unknown) {
         if (a.action === "scene") {
           if (!p.edl || !p.catalog) throw Error("Falta el montaje.");
           p.proposal = suggestScene(p.edl, p.catalog, a.cutId, a.instruction);
+          p.proposalId = randomUUID();
+          p.proposalSource = "scene";
           p.proposalChanges = p.changes?.filter((c) => c.cutId !== a.cutId);
         }
         if (a.action === "shorterTarget") {
@@ -340,14 +373,13 @@ export function command(raw: unknown) {
           if (!p.proposal || p.proposal.revision !== p.revision + 1)
             throw Error("No hay propuesta vigente.");
           p.edl = p.proposal;
-          p.localAssembly = undefined;
+          if (p.proposalSource === "director") p.localAssembly = undefined;
           p.changes = p.proposalChanges;
           p.revision++;
           p.proposal = undefined;
           p.qa = undefined;
         }
         if (a.action === "discard") p.proposal = undefined;
-        if (!p.proposal) p.proposalChanges = undefined;
         if (pending(p)) {
           transition(p.run, "cancelled");
           saveRun(p.run);

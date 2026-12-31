@@ -23,9 +23,19 @@ test("FFmpeg, recuperación de reserva, cancelación, QA y publicación", async 
   const first = claim()!;
   expect(claim()).toBeUndefined();
   const base = { projectId: first.id, expectedRevision: 1 };
-  command({ ...base, action: "cancel", commandId: "cancel" });
+  command({
+    ...base,
+    action: "cancel",
+    commandId: "cancel",
+    runId: first.run.id,
+  });
   expect(update(first, "succeeded")).toBe(false);
-  command({ ...base, action: "retry", commandId: "again" });
+  command({
+    ...base,
+    action: "retry",
+    commandId: "again",
+    runId: first.run.id,
+  });
   const job = claim()!;
   await processJob(job);
   const p = get(job.id);
@@ -66,12 +76,15 @@ test("FFmpeg, recuperación de reserva, cancelación, QA y publicación", async 
   });
   await processJob(claim()!);
   expect(get(p.id).proposal?.revision).toBe(3);
+  expect(get(p.id).proposalId).toBeTruthy();
+  expect(get(p.id).proposalSource).toBe("director");
   expect(get(p.id).edl?.revision).toBe(2);
   command({
     projectId: p.id,
     expectedRevision: 2,
     action: "discard",
     commandId: "discard",
+    proposalId: get(p.id).proposalId,
   });
   expect(get(p.id).proposal).toBeUndefined();
   command({
