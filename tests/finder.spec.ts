@@ -105,8 +105,13 @@ function seedProjects() {
                   ]
                 : [
                     {
-                      text: "Mi risa se escucha en el pasillo",
+                      text: "Mi risa se escucha",
                       inFrame: 30,
+                      outFrame: 42,
+                    },
+                    {
+                      text: "en el pasillo",
+                      inFrame: 41,
                       outFrame: 53,
                     },
                     { text: "Dos cometas", inFrame: 92, outFrame: 117 },

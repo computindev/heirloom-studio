@@ -11,6 +11,7 @@ import {
   type MemoryMatch,
   type MemoryReason,
 } from "../../library-finder-contract";
+import { exchangePauseFrames } from "../../dialogue";
 import type { Project } from "../../schemas/commands";
 import type { Catalog } from "../../schemas/contracts";
 import type { YearNote } from "./years";
@@ -101,6 +102,56 @@ function searchable(clip: Clip): Clip {
   };
 }
 
+// A transcription boundary is often just a breath. Require the exact
+// word sequence and return only the lines it actually touches.
+function spokenPhrase(clip: Clip, phrase: string) {
+  const matches: { kind: "transcript"; inFrame: number; outFrame: number }[] =
+    [];
+  if (!clip.hasAudio || !clip.transcript?.length) return matches;
+  const words = phrase.split(" ");
+  const window: { word: string; inFrame: number; outFrame: number }[] = [];
+  for (const line of [...clip.transcript].sort(
+    (a, b) => a.inFrame - b.inFrame,
+  )) {
+    const { inFrame, outFrame } = line;
+    const text = foldClipText(line.text);
+    if (
+      !text ||
+      !Number.isSafeInteger(inFrame) ||
+      !Number.isSafeInteger(outFrame) ||
+      inFrame < 0 ||
+      inFrame >= outFrame ||
+      outFrame > clip.frames
+    ) {
+      window.length = 0;
+      continue;
+    }
+    const previous = window.at(-1);
+    if (previous && inFrame - previous.outFrame > exchangePauseFrames)
+      window.length = 0;
+    for (const word of text.split(" ")) {
+      if (window.length === words.length) window.shift();
+      window.push({ word, inFrame, outFrame });
+      if (
+        word !== words.at(-1) ||
+        window.length !== words.length ||
+        !words.every((value, i) => value === window[i].word)
+      )
+        continue;
+      const start = window[0].inFrame;
+      const end = Math.max(...window.map((t) => t.outFrame));
+      if (
+        clip.reservedVoice?.some((r) => r.inFrame < end && start < r.outFrame)
+      )
+        continue;
+      const last = matches.at(-1);
+      if (last?.inFrame !== start || last.outFrame !== end)
+        matches.push({ kind: "transcript", inFrame: start, outFrame: end });
+    }
+  }
+  return matches;
+}
+
 export function findMemories<A extends SavedProject>(
   projects: readonly A[],
   raw: FinderInput,
@@ -138,10 +189,9 @@ export function findMemories<A extends SavedProject>(
     a.tier - b.tier || a.occurrence - b.occurrence || a.source - b.source;
   const priority = (a: Ranked, b: Ranked) =>
     Number(a.occurrence > 0) - Number(b.occurrence > 0) || order(a, b);
+  const folded = foldClipText(input.query);
   const exact =
-    moment && (hasTopic || year)
-      ? textMatcher([], foldClipText(input.query))
-      : undefined;
+    phrase ?? (folded.includes(" ") && (hasTopic || year) ? folded : undefined);
   let scanned = 0;
   for (const project of projects.slice(0, finderLimits.projects)) {
     const { id, catalog } = project;
@@ -173,11 +223,7 @@ export function findMemories<A extends SavedProject>(
         catalog: { ...catalog, clips: [clip] as const },
         evidence: project.evidence,
       };
-      const literal = exact
-        ? searchClips(source, {}, exact).hits.filter(
-            (hit) => hit.kind === "transcript",
-          )
-        : [];
+      const literal = exact ? spokenPhrase(clip, exact) : [];
       // Preserve the full exchange when evaluating sensitive laughter evidence.
       const eventSource =
         moment === "laughter" && clip !== saved

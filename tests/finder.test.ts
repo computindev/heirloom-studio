@@ -368,3 +368,75 @@ test("a description from a second source survives a page of repeated phrases", (
   );
   expect(result.matches[0].reasons).toEqual(["transcript"]);
 });
+
+test("a remembered sentence can cross consecutive transcript lines without crossing withheld audio", () => {
+  const first = { text: "Recuerdo tu risa", inFrame: 4, outFrame: 29 };
+  const second = { text: "en el", inFrame: 28, outFrame: 41 };
+  const last = { text: "muelle. ¡Qué día!", inFrame: 51, outFrame: 66 };
+  const recording = { ...base, transcript: [last, first, second] };
+  const query = "tu risa en el muelle";
+  for (const words of [
+    query,
+    "«" + query + "»",
+    "recuerdo tu risa en el muelle que dia",
+  ]) {
+    const result = findMemories([project("bote", recording)], input(words));
+    expect(result.matches).toMatchObject([
+      { inFrame: 4, outFrame: 66, reasons: ["transcript"] },
+    ]);
+    expect(JSON.stringify(result)).not.toContain("muelle");
+  }
+  const only = [{ inFrame: 51, outFrame: 66, reasons: ["transcript"] }];
+  expect(
+    findMemories([project("bote", recording)], input("qué día")).matches,
+  ).toMatchObject(only);
+  for (const clip of [
+    { ...recording, reservedVoice: [{ inFrame: 41, outFrame: 51 }] },
+    { ...recording, reservedVoice: [{ inFrame: 36, outFrame: 46 }] },
+    {
+      ...recording,
+      transcript: [first, second, { ...last, inFrame: 91, outFrame: 119 }],
+    },
+    {
+      ...recording,
+      transcript: [
+        first,
+        second,
+        { text: "no", inFrame: 42, outFrame: 49 },
+        last,
+      ],
+    },
+    { ...recording, hasAudio: false },
+  ]) {
+    expect(
+      findMemories([project("bote", clip)], input("«" + query + "»")).matches,
+    ).toHaveLength(0);
+  }
+  const sensitive = {
+    ...recording,
+    transcript: [first, { ...second, intent: "delicate" as const }, last],
+  };
+  expect(
+    findMemories([project("bote", sensitive)], input(query)).matches,
+  ).toMatchObject([{ inFrame: 4, outFrame: 66, reviewAudio: true }]);
+});
+
+test("a continuous quote with no event words works even when split in two", () => {
+  const recording = project("parque", {
+    ...base,
+    transcript: [
+      { text: "important to the park", inFrame: 11, outFrame: 145 },
+      {
+        text: "because this is how earthquakes are sensed.",
+        inFrame: 144,
+        outFrame: 170,
+      },
+    ],
+  });
+  expect(
+    findMemories([recording], input("the park because this is how")).matches,
+  ).toMatchObject([{ inFrame: 11, outFrame: 170, reasons: ["transcript"] }]);
+  expect(
+    findMemories([recording], input("earthquakes important")).matches,
+  ).toEqual([]);
+});
