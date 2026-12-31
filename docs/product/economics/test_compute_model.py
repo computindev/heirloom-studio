@@ -62,18 +62,26 @@ class CostModelTests(unittest.TestCase):
         self.assertEqual(round(bill["vendor_total_usd"], 4), D("186.1530"))
         price = self.config["family_monthly_price_hypothesis"]
         fees = channels(self.config, recurring=True)
-        result = monthly_financials(price, 1000, usage, bill["vendor_total_usd"], *fees["web"])
+        hourly = self.config["usage_assumptions"]["support_loaded_hourly_usd"]
+        result = monthly_financials(price, 1000, usage, bill["vendor_total_usd"], *fees["web"], hourly)
         self.assertEqual(result["payment_usd"], D("659.64"))
         self.assertEqual(round(result["contribution_usd"], 2), D("8427.96"))
+        self.assertEqual(round(result["additional_support_minutes_per_family_at_zero_contribution"], 2), D("16.86"))
         self.config["app_store_commission_sensitivities"]["app_15pct"] = D("0.25")
         fee = channels(self.config, recurring=True)["app_15pct"]
-        result = monthly_financials(price, 1000, usage, bill["vendor_total_usd"], *fee)
+        result = monthly_financials(price, 1000, usage, bill["vendor_total_usd"], *fee, hourly)
         self.assertEqual(result["payment_usd"], D("2497.50"))
 
     def test_origin_changes_recovery_placement_and_metered_media(self):
         _, b2 = self.case("b2_origin", "light", 1_000)
         self.assertEqual(b2["recovery_provider"], "r2")
         self.assertGreater(b2["media_delivery_usd"], 0)
+        self.assertEqual(b2["b2_replication_egress_gb"], D("247.5"))
+        self.assertEqual(b2["b2_marginal_replication_egress_usd"], D("2.475"))
+        self.config["scenarios"]["b2_origin"]["b2_recovery_copy_transfer_fraction"] = D(0)
+        _, dual_upload = self.case("b2_origin", "light", 1_000)
+        self.assertEqual(dual_upload["b2_replication_egress_gb"], 0)
+        self.assertEqual(b2["media_delivery_usd"] - dual_upload["media_delivery_usd"], D("2.475"))
         _, stream = self.case("stream", "typical", 1_000)
         self.assertEqual(stream["recovery_provider"], "b2")
         self.assertEqual(stream["stream_minutes_bought"], 183_000)
@@ -120,7 +128,8 @@ class CostModelTests(unittest.TestCase):
             usage, bill = self.case("base", "mixed", count)
             price = self.config["family_monthly_price_hypothesis"]
             rate, fixed = channels(self.config, recurring=True)["web"]
-            contribution = monthly_financials(price, count, usage, bill["vendor_total_usd"], rate, fixed)
+            hourly = self.config["usage_assumptions"]["support_loaded_hourly_usd"]
+            contribution = monthly_financials(price, count, usage, bill["vendor_total_usd"], rate, fixed, hourly)
             self.assertEqual(contribution["contribution_usd"] >= 5000, count == 595)
 
     def test_offers_keep_fee_and_storage_boundaries(self):
@@ -129,10 +138,60 @@ class CostModelTests(unittest.TestCase):
         restore = next(r for r in offers if r["scenario"] == "b2_example_restore")
         gift = next(r for r in offers if r["offer"] == "gift")
         self.assertEqual(studio["net_receipt"], D("56.989"))
+        self.assertEqual(studio["support_minutes_at_zero_contribution"], D("97.978"))
         self.assertEqual(restore["other_cost"], D("3.50"))
         self.assertEqual(restore["support"], D("15"))
         self.assertEqual(gift["net_receipt"], D("27.30237"))
         self.assertGreater(gift["other_cost"], 0)
+
+    def test_archive_pricing_reserves_restores_and_charges_incremental_fees(self):
+        def two_copy_archive():
+            return {r["billing"]: r for r in offer_rows(self.config) if r["offer"] == "archive"
+                    and r["scenario"] == "b2+r2" and r["originals_or_restore_gb"] == 500}
+
+        rows = two_copy_archive()
+        separate = rows["standalone_web"]
+        bundled = rows["bundled_family_web"]
+        self.assertEqual(separate["gross"], D("18.49"))
+        self.assertEqual(separate["monthly_storage_cost"], D("12.725"))
+        self.assertEqual(separate["cost_per_restore_including_support"], D("18.50"))
+        self.assertEqual(separate["monthly_restore_cost_including_support"], D("18.50") / 12)
+        self.assertEqual(separate["payment"] - bundled["payment"], D("0.30"))
+        self.assertEqual(round(separate["break_even_price"], 2), D("15.11"))
+        self.assertEqual(round(bundled["break_even_price"], 2), D("14.80"))
+        self.assertEqual(round(separate["price_for_target_margin"], 2), D("20.40"))
+        self.assertLess(rows["app_30pct"]["contribution"], 0)
+
+        self.config["offers"]["archive"]["average_b2_stored_fraction_in_restore_month"] = D(1)
+        steady = two_copy_archive()["standalone_web"]
+        self.assertEqual(steady["cost_per_restore_including_support"], 15)
+        self.assertEqual(round(steady["break_even_price"], 2), D("14.81"))
+
+        self.config["offers"]["archive"]["restores_per_family_year"] = D(2)
+        self.config["offers"]["archive"]["monthly_plan_prices_per_gb_usd"]["b2+r2"] = D("0.035")
+        changed = two_copy_archive()["standalone_web"]
+        self.assertEqual(changed["gross"], D("19.49"))
+        self.assertEqual(changed["monthly_restore_cost_including_support"], D("2.50"))
+
+    def test_gift_activation_changes_fulfillment_but_keeps_service_reserved(self):
+        gift = {r["scenario"]: r for r in offer_rows(self.config) if r["offer"] == "gift"}
+        low = gift["low_activation"]
+        baseline = gift["prepaid_web"]
+        high = gift["high_activation"]
+        self.assertLess(low["expected_fulfillment_cost"], baseline["expected_fulfillment_cost"])
+        self.assertLess(baseline["expected_fulfillment_cost"], high["expected_fulfillment_cost"])
+        self.assertEqual(high["remaining_unredeemed_service_reserve"], 0)
+        self.assertEqual(low["remaining_unredeemed_service_reserve"] + low["expected_fulfillment_cost"], low["other_cost"])
+        self.assertEqual(low["contribution"], high["contribution"])
+        self.assertGreater(low["expected_contribution_before_unredeemed_reserve"], high["contribution"])
+
+    def test_input_rejects_nonfinite_json_constants(self):
+        with tempfile.TemporaryDirectory() as folder:
+            bad = Path(folder) / "invalid.json"
+            for literal in ("NaN", "Infinity", "-Infinity"):
+                bad.write_text('{"test": ' + literal + '}')
+                with self.subTest(literal=literal), self.assertRaisesRegex(ValueError, "finite"):
+                    load_inputs(bad)
 
     def test_checked_in_csvs_reproduce_from_another_working_directory(self):
         with tempfile.TemporaryDirectory() as folder:

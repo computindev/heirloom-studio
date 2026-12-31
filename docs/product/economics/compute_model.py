@@ -17,8 +17,11 @@ def overage(usage, allowance):
 
 
 def load_inputs(path):
+    def reject_nonfinite(literal):
+        raise ValueError(f"Use finite JSON numbers, received {literal}")
+
     with path.open(encoding="utf-8") as source:
-        config = json.load(source, parse_float=D, parse_int=D)
+        config = json.load(source, parse_float=D, parse_int=D, parse_constant=reject_nonfinite)
     validate_inputs(config)
     return config
 
@@ -77,7 +80,8 @@ def validate_inputs(config):
             raise ValueError(f"Unknown transcode output profile in {name}")
         if settings["origin"] == "stream" and settings["hosted_transcode_fraction"]:
             raise ValueError(f"Stream includes encoding. Set MediaConvert adoption to zero in {name}")
-        for field in ("hosted_ai_fraction", "hosted_transcode_fraction", "email_peak_day_fraction"):
+        for field in ("hosted_ai_fraction", "hosted_transcode_fraction", "email_peak_day_fraction",
+                      "b2_recovery_copy_transfer_fraction"):
             if not 0 <= settings[field] <= 1:
                 raise ValueError(f"{field} must be between 0 and 1 in {name}")
         for field in ("hot_storage_overhead_factor", "delivery_overhead_factor", "upload_attempt_multiplier",
@@ -110,8 +114,19 @@ def validate_inputs(config):
     archive = config["offers"]["archive"]
     if archive["restore_link_mbps"] <= 0 or not set(archive["copies"]) <= {"b2", "r2", "b2+r2"}:
         raise ValueError("Archive requires a positive restore speed and a supported storage placement")
+    if not all(archive["restore_provider_by_placement"][placement] in placement.split("+")
+               for placement in archive["copies"]):
+        raise ValueError("Archive restore provider must hold a selected copy")
+    if not all(0 <= archive[field] <= 1 for field in
+               ("restore_fraction_of_originals", "average_b2_stored_fraction_in_restore_month")):
+        raise ValueError("Archive restore and average stored shares must be between 0 and 1")
+    if not 0 <= archive["target_contribution_margin_fraction"] < 1:
+        raise ValueError("Archive target margin must be below 100%")
     gift = config["offers"]["gift"]
-    if gift["assume_activation_fraction"] + gift["assume_refund_fraction"] > 1:
+    if "prepaid_web" in gift["activation_sensitivities"]:
+        raise ValueError("'prepaid_web' is reserved for the gift baseline")
+    activation = [gift["assume_activation_fraction"], *gift["activation_sensitivities"].values()]
+    if any(share + gift["assume_refund_fraction"] > 1 for share in activation):
         raise ValueError("Gift refunds in this model apply only to unredeemed purchases")
     if gift["planning_families"] < 1 or gift["term_months"] <= 0:
         raise ValueError("Gift term and planning family count must be positive")
@@ -227,6 +242,7 @@ def family_usage(config, settings, persona):
             + settings["additional_origin_gb_per_family"]
         ),
         "monthly_ingress_gb": ingress_gb,
+        "new_approved_gb": new_minutes * gb_per_minute,
         "new_output_minutes": new_minutes,
         "recovery_gb": (approved_gb + db_gb) * settings["replication_copies"],
         "restore_gb": recovery_events * settings["recovery_gb_per_event"],
@@ -274,10 +290,14 @@ def vendor_bill(config, s, u, family_count):
     origin = s["origin"]
     origin_gb = u["approved_gb"] + u["origin_staging_gb"]
     restore_reads = u["restore_gb"] * s["recovery_gets_per_gb"]
+    b2_replication_gb = D(0)
+    b2_replication_egress_usd = D(0)
     if origin == "r2":
         media = r2_cost(r2, origin_gb, u["origin_writes"], u["origin_reads"], u["delivery_gb"])
     elif origin == "b2":
-        media = b2_cost(b2, origin_gb, u["delivery_gb"])
+        b2_replication_gb = u["new_approved_gb"] * s["replication_copies"] * s["b2_recovery_copy_transfer_fraction"]
+        media = b2_cost(b2, origin_gb, u["delivery_gb"] + b2_replication_gb)
+        b2_replication_egress_usd = media[2] - b2_transfer(b2, origin_gb, u["delivery_gb"])
     else:
         stream = config["stream"]
         media = (
@@ -337,6 +357,8 @@ def vendor_bill(config, s, u, family_count):
         "media_storage_usd": media[0],
         "media_requests_usd": media[1],
         "media_delivery_usd": media[2],
+        "b2_replication_egress_gb": b2_replication_gb,
+        "b2_marginal_replication_egress_usd": b2_replication_egress_usd,
         "recovery_storage_usd": recovery[0],
         "recovery_requests_usd": recovery[1],
         "recovery_delivery_usd": recovery[2],
@@ -371,7 +393,7 @@ def channels(config, recurring):
     }
 
 
-def monthly_financials(price, count, u, vendor, rate, fixed_fee):
+def monthly_financials(price, count, u, vendor, rate, fixed_fee, loaded_support_hourly):
     gross = count * price
     fee = gross * rate + count * fixed_fee
     service_cost = vendor + u["support_usd"] + u["recovery_support_usd"]
@@ -385,6 +407,9 @@ def monthly_financials(price, count, u, vendor, rate, fixed_fee):
         "contribution_usd": contribution,
         "contribution_margin_pct": contribution / gross * 100,
         "variable_break_even_price_usd": (service_cost / count + fixed_fee) / (1 - rate),
+        "additional_support_minutes_per_family_at_zero_contribution": (
+            contribution * 60 / count / loaded_support_hourly if loaded_support_hourly else ""
+        ),
     }
 
 
@@ -398,7 +423,8 @@ def cohort_rows(config):
                 u = {key: count * value for key, value in usage.items()}
                 bill = vendor_bill(config, s, u, count)
                 for channel, (rate, fixed_fee) in channels(config, recurring=True).items():
-                    figures = monthly_financials(price, count, u, bill["vendor_total_usd"], rate, fixed_fee)
+                    figures = monthly_financials(price, count, u, bill["vendor_total_usd"], rate, fixed_fee,
+                                                 s["support_loaded_hourly_usd"])
                     yield {"scenario": scenario, "families": int(count), "cohort": name, "channel": channel,
                            **u, **bill, **figures}
 
@@ -454,25 +480,74 @@ def offer_rows(config):
         yield {"offer": "studio", "scenario": channel, "horizon": "one_time_usd",
                "gross": studio["price_usd"], "payment": studio["price_usd"] - net, "net_receipt": net,
                "support": studio_support, "other_cost": studio["signing_update_allocation_usd"],
-               "contribution": net - studio_support - studio["signing_update_allocation_usd"]}
+               "contribution": net - studio_support - studio["signing_update_allocation_usd"],
+               "support_minutes_at_zero_contribution": (net - studio["signing_update_allocation_usd"])
+               * 60 / hourly if hourly else ""}
 
-    archive = offers["archive"]
+    yield from archive_rows(config, hourly)
+    yield from gift_rows(config, hourly)
+
+
+def archive_rows(config, hourly):
+    a = config["offers"]["archive"]
     b2 = config["backup_backblaze_b2"]
-    for gb in archive["original_sizes_gb"]:
-        rates = {
-            "b2": b2["storage_per_gb_30d"], "r2": config["hot_cloudflare_r2"]["storage_per_gb_month"],
-        }
-        for placement in archive["copies"]:
-            yield {"offer": "archive", "scenario": placement, "horizon": "monthly_storage_only_usd",
-                   "originals_or_restore_gb": gb, "other_cost": gb * sum(rates[p] for p in placement.split("+"))}
-    restore_gb = archive["example_restore_gb"]
-    transfer = b2_transfer(b2, archive["example_b2_average_stored_gb"], restore_gb)
+    r2 = config["hot_cloudflare_r2"]
+    rates = {"b2": b2["storage_per_gb_30d"], "r2": r2["storage_per_gb_month"]}
+    support_per_restore = a["support_minutes_per_restore"] / 60 * hourly
+
+    for gb in a["original_sizes_gb"]:
+        restored_gb = gb * a["restore_fraction_of_originals"]
+        for placement in a["copies"]:
+            storage = gb * sum(rates[provider] for provider in placement.split("+"))
+            price = a["monthly_plan_base_price_usd"] + gb * a["monthly_plan_prices_per_gb_usd"][placement]
+            provider = a["restore_provider_by_placement"][placement]
+            if provider == "b2":
+                b2_average_gb = gb * a["average_b2_stored_fraction_in_restore_month"]
+                transfer = b2_transfer(b2, b2_average_gb, restored_gb)
+            else:
+                transfer = restored_gb * r2["direct_internet_egress_per_gb"]
+            cost_per_restore = transfer + support_per_restore
+            restores_per_month = a["restores_per_family_year"] / 12
+            monthly_restore_cost = cost_per_restore * restores_per_month
+            monthly_support = support_per_restore * restores_per_month
+            service_cost = storage + monthly_restore_cost + a["additional_monthly_cost_per_archive_usd"]
+
+            for channel, (rate, fixed) in channels(config, recurring=True).items():
+                # An existing Family invoice already incurs a per-transaction charge.
+                billing_methods = (("standalone_web", fixed), ("bundled_family_web", 0))
+                if channel != "web":
+                    billing_methods = ((channel, fixed),)
+                for billing, fixed_fee in billing_methods:
+                    payment = price * rate + fixed_fee
+                    target_margin = a["target_contribution_margin_fraction"]
+                    retained_at_target = 1 - rate - target_margin
+                    yield {
+                        "offer": "archive", "scenario": placement, "horizon": "per_archive_month_usd",
+                        "billing": billing, "gross": price, "payment": payment, "net_receipt": price - payment,
+                        "support": monthly_support, "other_cost": service_cost - monthly_support,
+                        "contribution": price - payment - service_cost,
+                        "break_even_price": (service_cost + fixed_fee) / (1 - rate),
+                        "target_margin_pct": target_margin * 100,
+                        "price_for_target_margin": ((service_cost + fixed_fee) / retained_at_target
+                                                    if retained_at_target > 0 else ""),
+                        "contribution_margin_pct": (price - payment - service_cost) / price * 100 if price else "",
+                        "originals_or_restore_gb": gb, "restore_provider": provider,
+                        "monthly_storage_cost": storage, "monthly_restore_cost_including_support": monthly_restore_cost,
+                        "cost_per_restore_including_support": cost_per_restore, "assumed_restores_per_year": a["restores_per_family_year"],
+                        "minimum_restore_hours_at_link_speed": restored_gb * 8000 / a["restore_link_mbps"] / 3600,
+                    }
+
+    restore_gb = a["example_restore_gb"]
+    transfer = b2_transfer(b2, a["example_b2_average_stored_gb"], restore_gb)
     yield {"offer": "archive", "scenario": "b2_example_restore", "horizon": "per_restore_usd",
            "originals_or_restore_gb": restore_gb, "other_cost": transfer,
-           "support": archive["support_minutes_per_restore"] / 60 * hourly,
-           "minimum_restore_hours_at_link_speed": restore_gb * 8000 / archive["restore_link_mbps"] / 3600}
+           "support": support_per_restore, "restore_provider": "b2",
+           "cost_per_restore_including_support": transfer + support_per_restore,
+           "minimum_restore_hours_at_link_speed": restore_gb * 8000 / a["restore_link_mbps"] / 3600}
 
-    gift = offers["gift"]
+
+def gift_rows(config, hourly):
+    gift = config["offers"]["gift"]
     term = gift["term_months"]
     paid = config["family_monthly_price_hypothesis"] * term
     count = gift["planning_families"]
@@ -485,14 +560,21 @@ def offer_rows(config):
     gift_support = gift["support_contacts_per_purchase"] * gift["support_minutes_per_contact"] / 60 * hourly
     provisioning = service_reserve * (1 - gift["assume_refund_fraction"])
     gift_net = paid - refunds - fee
-    yield {
-        "offer": "gift", "scenario": "prepaid_web", "horizon": "per_purchase_usd",
-        "gross": paid, "payment": fee, "net_receipt": gift_net, "support": gift_support,
-        "other_cost": provisioning, "contribution": gift_net - gift_support - provisioning,
-        "expected_refund": refunds, "expected_activated_share": gift["assume_activation_fraction"],
-        "mean_days_from_payment_to_consent": gift["mean_activation_days"],
-        "mean_days_from_consent_to_first_play": gift["mean_days_from_activation_to_first_play"],
-    }
+    adoption = {"prepaid_web": gift["assume_activation_fraction"]} | gift["activation_sensitivities"]
+    for scenario, activated in adoption.items():
+        fulfillment = activated * service_reserve
+        yield {
+            "offer": "gift", "scenario": scenario, "horizon": "per_purchase_usd",
+            "gross": paid, "payment": fee, "net_receipt": gift_net, "support": gift_support,
+            "other_cost": provisioning, "contribution": gift_net - gift_support - provisioning,
+            "expected_refund": refunds, "expected_activated_share": activated,
+            "expected_fulfillment_cost": fulfillment,
+            "expected_contribution_before_unredeemed_reserve": gift_net - gift_support - fulfillment,
+            "unredeemed_unrefunded_share": 1 - gift["assume_refund_fraction"] - activated,
+            "remaining_unredeemed_service_reserve": provisioning - fulfillment,
+            "mean_days_from_payment_to_consent": gift["mean_activation_days"],
+            "mean_days_from_consent_to_first_play": gift["mean_days_from_activation_to_first_play"],
+        }
 
 
 def write_csv(path, rows):

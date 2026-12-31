@@ -123,7 +123,8 @@
     "hosted_additional_usd_per_source_minute": 0,
     "caps": {},
     "stored_mbps_multiplier": 1,
-    "vendor_budget_usd": 0
+    "vendor_budget_usd": 0,
+    "b2_recovery_copy_transfer_fraction": 1
   },
   "personas": {
     "light": {
@@ -313,7 +314,23 @@
       "example_restore_gb": 500,
       "example_b2_average_stored_gb": 50,
       "restore_link_mbps": 25,
-      "support_minutes_per_restore": 30
+      "support_minutes_per_restore": 30,
+      "monthly_plan_base_price_usd": 1.99,
+      "monthly_plan_prices_per_gb_usd": {
+        "b2": 0.02,
+        "r2": 0.027,
+        "b2+r2": 0.033
+      },
+      "restores_per_family_year": 1,
+      "restore_fraction_of_originals": 1,
+      "average_b2_stored_fraction_in_restore_month": 0.1,
+      "restore_provider_by_placement": {
+        "b2": "b2",
+        "r2": "r2",
+        "b2+r2": "b2"
+      },
+      "additional_monthly_cost_per_archive_usd": 0,
+      "target_contribution_margin_fraction": 0.25
     },
     "gift": {
       "term_months": 3,
@@ -323,7 +340,11 @@
       "mean_days_from_activation_to_first_play": 3,
       "support_contacts_per_purchase": 0.1,
       "support_minutes_per_contact": 20,
-      "planning_families": 1000
+      "planning_families": 1000,
+      "activation_sensitivities": {
+        "low_activation": 0.5,
+        "high_activation": 0.95
+      }
     }
   }
 }
