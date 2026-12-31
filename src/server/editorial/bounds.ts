@@ -122,10 +122,7 @@ export function assemble(c: Catalog) {
     });
     return { acts: [[cut(0, 0)], [cut(1, 0)], [cut(0, 60)]] };
   }
-  const n =
-    c.targetFrames < 60
-      ? 1
-      : Math.min(c.clips.length, Math.floor(c.targetFrames / 15));
+  const n = Math.min(c.clips.length, Math.floor(c.targetFrames / 15));
   const remaining = c.clips.slice(0, n).map((x) => x.frames);
   if (remaining.reduce((a, b) => a + b, 0) < c.targetFrames)
     fail("Falta metraje. Reduce la duración objetivo.");
@@ -141,6 +138,12 @@ export function assemble(c: Catalog) {
       left -= m;
     });
   }
+  // Two short sources may fill the timeline together even if neither can
+  // fill it alone. Reserve two complete 15-frame beats in the first one.
+  if (n === 2 && c.targetFrames < 60) {
+    lengths[0] = 30;
+    lengths[1] = c.targetFrames - 30;
+  }
   const cuts = lengths.map((outFrame, i) => ({
     clipId: c.clips[i].clipId,
     inFrame: 0,
@@ -153,7 +156,11 @@ export function assemble(c: Catalog) {
     );
     const end = a.outFrame;
     a.outFrame = a.inFrame + Math.floor((end - a.inFrame) / (4 - cuts.length));
-    cuts.push({ ...a, inFrame: a.outFrame, outFrame: end });
+    cuts.splice(cuts.indexOf(a) + 1, 0, {
+      ...a,
+      inFrame: a.outFrame,
+      outFrame: end,
+    });
   }
   const acts = [
     cuts.slice(0, Math.ceil(cuts.length / 3)),

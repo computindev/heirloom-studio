@@ -122,7 +122,7 @@ function Create({ data, close }: { data: Library; close: () => void }) {
   const [transition, setTransition] = useState("cut");
   const [album, setAlbum] =
     useState<Awaited<ReturnType<typeof measureAlbum>>>();
-  const [durationEdited, markDuration] = useState(false);
+  const durationEdited = useRef(false);
   const [showTitle, toggleTitle] = useState(false);
   const [importing, setImporting] = useState(false);
   const [format, setFormat] = useState<Format>("wide");
@@ -189,7 +189,7 @@ function Create({ data, close }: { data: Library; close: () => void }) {
               form.setFieldValue("folderId", folder);
               setPhotos(withPhotos);
               setAlbum(measured);
-              if (measured && !durationEdited)
+              if (measured && !durationEdited.current)
                 form.setFieldValue("seconds", measured.seconds);
               if (!music && !form.getFieldMeta("musicId")?.isDirty)
                 form.setFieldValue("musicId", "walzer-tender");
@@ -208,7 +208,7 @@ function Create({ data, close }: { data: Library; close: () => void }) {
               type="button"
               onClick={() => {
                 form.setFieldValue("seconds", album.seconds);
-                markDuration(false);
+                durationEdited.current = false;
               }}
             >
               Usar duración sugerida · {album.seconds} s
@@ -378,7 +378,7 @@ function Create({ data, close }: { data: Library; close: () => void }) {
                 max="600"
                 value={f.state.value || ""}
                 onChange={(e) => {
-                  markDuration(true);
+                  durationEdited.current = true;
                   f.handleChange(+e.target.value);
                 }}
               />

@@ -335,6 +335,14 @@ test("solo fotos · escuchar Walzer y exportar con título y encadenados", async
   await page.goto("/");
   await page.getByText("Nuevo proyecto").click();
   await page.getByLabel("Nombre del proyecto").fill("La cosecha");
+  let release!: () => void;
+  const hold = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route("**/api/import", async (route) => {
+    await hold;
+    await route.continue();
+  });
   await page
     .getByLabel("Seleccionar archivos")
     .setInputFiles([
@@ -342,7 +350,12 @@ test("solo fotos · escuchar Walzer y exportar con título y encadenados", async
       "public/demo/1476514525535-07fb3b4ae5f1.jpg",
       "public/demo/1518837695005-2083093ee35b.jpg",
     ]);
+  await expect(page.getByText(/Copiando/)).toBeVisible();
+  await page.getByLabel("Duración en segundos").fill("7");
+  release();
   await expect(page.getByText(/Importación lista/)).toBeVisible();
+  await expect(page.getByLabel("Duración en segundos")).toHaveValue("7");
+  await page.getByRole("button", { name: /Usar duración sugerida/ }).click();
   await expect(page.getByLabel("Duración en segundos")).toHaveValue("9");
   await page.getByLabel("Pista musical").selectOption("walzer-play");
   await page.getByRole("button", { name: "Íntimo", exact: true }).click();

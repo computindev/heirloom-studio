@@ -557,3 +557,20 @@ test("una crónica corta conserva principio y despedida sin precipitar treinta v
   const roll = compile(storyDraft(mixed, "classic"), mixed, 1);
   expect(roll.acts.flat().map((x) => x.clipId)).toEqual(["0", "2", "10", "30"]);
 });
+
+test("dos fuentes de 1,5 s bastan para tres actos breves", () => {
+  for (let targetFrames = 45; targetFrames <= 60; targetFrames++) {
+    const catalog = S.decodeUnknownSync(Catalog)({
+      ...cat,
+      targetFrames,
+      clips: clips.map((x) => ({ ...x, frames: 45 })),
+    });
+    for (const style of ["classic", "intimate", "lively"] as const) {
+      const result = compile(storyDraft(catalog, style), catalog, 1);
+      expect(result.durationFrames).toBe(targetFrames);
+      expect(
+        result.acts.flat().every((c) => c.outFrame - c.inFrame >= 15),
+      ).toBe(true);
+    }
+  }
+});
