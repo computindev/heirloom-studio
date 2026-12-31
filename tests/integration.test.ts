@@ -2,6 +2,8 @@ import { test, expect } from "vitest";
 import { fixture } from "./fixtures";
 import { join, dirname } from "node:path";
 import { statSync, rmSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { clean } from "../src/arrange";
 test("FFmpeg, recuperación de reserva, cancelación, QA y publicación", async () => {
   const env = fixture();
   Object.assign(process.env, env);
@@ -142,6 +144,69 @@ test("FFmpeg, recuperación de reserva, cancelación, QA y publicación", async 
   });
   await processJob(claim(failed.id)!);
   expect(get(failed.id).output).toMatchObject({ revision: 2, frames: 180 });
+  const source = get(failed.id);
+  const original = mediaFile(source, source.output!.id)!;
+  const visual = (file: string) =>
+    execFileSync(
+      "ffmpeg",
+      [
+        "-loglevel",
+        "error",
+        "-i",
+        file,
+        "-map",
+        "0:v:0",
+        "-c:v",
+        "copy",
+        "-f",
+        "hash",
+        "-hash",
+        "sha256",
+        "-",
+      ],
+      { encoding: "utf8" },
+    );
+  const remix = {
+    projectId: source.id,
+    expectedRevision: 2,
+    commandId: "remix",
+    action: "save",
+    draft: { acts: clean(source.edl!) },
+    finish: {
+      color: "natural",
+      title: "",
+      credit: "",
+      dissolve: false,
+      quietEnding: true,
+    },
+  };
+  command(remix);
+  await processJob(claim(source.id)!);
+  const quiet = get(source.id);
+  expect(quiet.run.status, quiet.run.error).toBe("succeeded");
+  expect(quiet.output?.receipt).toMatchObject({
+    reuse: false,
+    pictureReuse: true,
+    final: { passed: true },
+  });
+  expect(quiet.output?.id).not.toBe(source.output?.id);
+  expect(quiet.output?.receipt?.final.sha256).not.toBe(
+    source.output?.receipt?.final.sha256,
+  );
+  expect(visual(mediaFile(quiet, quiet.output!.id)!)).toEqual(visual(original));
+  command({
+    ...remix,
+    commandId: "title",
+    expectedRevision: 3,
+    finish: { ...remix.finish, title: "Toda una vida" },
+  });
+  await processJob(claim(source.id)!);
+  const title = get(source.id);
+  expect(title.run.status, title.run.error).toBe("succeeded");
+  expect(title.output?.receipt?.pictureReuse).toBe(false);
+  expect(visual(mediaFile(title, title.output!.id)!)).not.toEqual(
+    visual(original),
+  );
   rmSync(dirname(env.WORKSPACE_ROOT), { recursive: true, force: true });
 });
 
@@ -185,7 +250,6 @@ test("la interrupción detiene FFmpeg durante una decodificación real", async (
   }
 });
 
-import { execFileSync } from "node:child_process";
 import type { Edl } from "../src/schemas/contracts";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";

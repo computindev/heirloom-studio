@@ -711,6 +711,7 @@ export async function processJob(p: Project, stop = new AbortController()) {
         fallback: p.run.fallback,
         renderKey: p.run.renderKey,
         reuse: p.run.reuse,
+        pictureReuse: p.run.pictureReuse,
         stillHits: p.run.stillHits,
         stillCount: p.run.stillCount,
         mixId: plan.mixId,

@@ -278,6 +278,30 @@ export function editVersions(projectId: string, expectedRevision: number) {
   }
   return versions;
 }
+// Only the exact prior publication can supply render inputs. A cancelled
+// checkpoint can still reference a perfectly valid but unrelated MP4.
+export function lastPublishedEdit(p: Project) {
+  if (!p.output || p.output.revision >= p.revision) return;
+  const row = db
+    .prepare("SELECT data FROM revisions WHERE project=? AND rev=?")
+    .get(p.id, p.output.revision);
+  if (!row) return;
+  const saved = readProject(row.data);
+  if (
+    saved.id !== p.id ||
+    saved.revision !== p.output.revision ||
+    saved.edl?.revision !== p.output.revision ||
+    saved.output?.revision !== p.output.revision ||
+    saved.output.id !== p.output.id ||
+    !saved.grid?.musicHash
+  )
+    return;
+  return {
+    finish: saved.finish,
+    edl: saved.edl,
+    musicId: saved.grid.musicHash,
+  };
+}
 function versionForProposal(p: Project, revision: number) {
   const row = db
     .prepare("SELECT data FROM revisions WHERE project=? AND rev=?")

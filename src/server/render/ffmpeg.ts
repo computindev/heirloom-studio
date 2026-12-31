@@ -1,7 +1,13 @@
-import { attenuation, musicPauses, downFrames, upFrames } from "../../mix";
+import {
+  attenuation,
+  endingRamp,
+  musicPauses,
+  downFrames,
+  upFrames,
+} from "../../mix";
 import { pictureCuts } from "../../cutaway";
 import { finishFilters } from "./finish";
-import { findRender, sampleHit, keepMovie } from "./cache";
+import { findRender, sampleHit, keepMovie, previousPicture } from "./cache";
 import { Layer, Effect } from "effect";
 import { renameSync, existsSync } from "node:fs";
 import { join } from "node:path";
@@ -432,6 +438,23 @@ export function FfmpegEngineLive(p: Project, tmp: string, picture?: string) {
         `max(0,min(1,min((t-${start / 30}+0.05)/${down},(${end / 30}+0.15-t)/${up})))`,
     );
     const alpha = maximum(ramps);
+    let score =
+      "(1-" + (1 - attenuation(p.finish?.duckDb)) + "*(" + alpha + "))";
+    if (p.finish?.quietEnding) {
+      const { start, end, level } = endingRamp(total);
+      const phase =
+        "clip((t-" + start / 30 + ")/" + (end - start) / 30 + ",0,1)";
+      score =
+        "min(" +
+        score +
+        "," +
+        level +
+        "+" +
+        (1 - level) / 2 +
+        "*(1+cos(PI*" +
+        phase +
+        ")))";
+    }
     const concat = (k: "v" | "a") => {
       const segments = k === "v" ? pictures : cuts;
       return (
@@ -452,11 +475,8 @@ export function FfmpegEngineLive(p: Project, tmp: string, picture?: string) {
         cuts.length +
         ":a]aresample=48000,apad,atrim=end_sample=" +
         total * 1600 +
-        ",asetpts=PTS-STARTPTS,asetnsamples=n=240:p=0,volume='(1-" +
-        (1 - attenuation(p.finish?.duckDb)) +
-        "*(" +
-        alpha +
-        "))" +
+        ",asetpts=PTS-STARTPTS,asetnsamples=n=240:p=0,volume='" +
+        score +
         bedFilter(plan.edl) +
         "':eval=frame[bed]",
     );
@@ -487,17 +507,20 @@ export function FfmpegEngineLive(p: Project, tmp: string, picture?: string) {
     );
     const track = join(tmp, "encoded.m4a");
     await encodeMix(mix, track, total, signal);
-    const look = finishFilters(p.finish, plan, tmp);
+    const prior = picture ? undefined : await previousPicture(p, plan, signal);
+    const master = picture ?? prior;
+    p.run.pictureReuse = !!prior;
+    const look = prior ? "" : finishFilters(p.finish, plan, tmp);
     vg.push(concat("v") + ":v=1:a=0" + (look ? "," + look : "") + "[out]");
     const onFrame = frameProgress(total, (done) => {
       p.run.frameProgress = { done, total };
       p.run.progress = 70 + Math.floor((21 * done) / total);
     });
-    if (picture)
+    if (master)
       await ff(
         [
           "-i",
-          picture,
+          master,
           "-i",
           track,
           "-map",
