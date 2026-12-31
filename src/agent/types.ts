@@ -22,6 +22,7 @@ export const operations = [
   "slip",
   "roll",
   "arrange",
+  "alternate",
   "fix",
 ] as const;
 export type Operation = (typeof operations)[number];

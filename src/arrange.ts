@@ -166,6 +166,82 @@ export function move(acts: Sequence, from: number, to: number) {
   order.splice(to, 0, ...order.splice(from, 1));
   return acts.map((act) => order.splice(0, act.length));
 }
+
+// Open and close on different shots by rotating at a source boundary.
+// Treat adjacent source ranges as one passage, even across act boundaries
+// or where the editor changed music, attenuation or microphone settings.
+export function alternateOrder(acts: Sequence, savedOpening: Piece) {
+  const cuts = acts.flat();
+  const groups: Piece[][] = [];
+  for (const cut of cuts) {
+    const last = groups.at(-1)?.at(-1);
+    if (last?.clipId === cut.clipId && last.outFrame === cut.inFrame)
+      groups.at(-1)!.push(cut);
+    else groups.push([cut]);
+  }
+  if (groups.length < 3) return;
+
+  const duration = (group: Piece[]) =>
+    group.reduce((frames, cut) => frames + lengthOf(cut), 0);
+  const total = duration(cuts);
+  const lastLive = new Map<string, number>();
+  groups.forEach((group, i) => {
+    if (group.some((cut) => cut.keepOriginalAudio))
+      lastLive.set(group[0].clipId, i);
+  });
+  let elapsed = 0;
+  let lastEarlierLive = 0;
+  let split = 0;
+  let best = Infinity;
+  for (let i = 1; i < groups.length; i++) {
+    const left = groups[i - 1];
+    elapsed += duration(left);
+    if (left.some((cut) => cut.keepOriginalAudio))
+      lastEarlierLive = Math.max(
+        lastEarlierLive,
+        lastLive.get(left[0].clipId)!,
+      );
+    const opening = groups[i][0];
+    if (
+      // Keep each recording's audible ranges in their original order.
+      lastEarlierLive >= i ||
+      opening.clipId === cuts[0].clipId ||
+      opening.clipId === savedOpening.clipId ||
+      left.at(-1)!.clipId === cuts.at(-1)!.clipId
+    )
+      continue;
+    const distance = Math.abs(total - 2 * elapsed);
+    if (distance < best) {
+      split = i;
+      best = distance;
+    }
+  }
+  if (!split) return;
+  const order = [...groups.slice(split), ...groups.slice(0, split)];
+  // Place the two act transitions near their previous positions, only
+  // between complete passages and with at least one passage in each act.
+  const target = [duration(acts[0]), duration(acts[0]) + duration(acts[1])];
+  let start = 0;
+  elapsed = 0;
+  const ends = target.map((frame, i) => {
+    let end = start + 1;
+    elapsed += duration(order[start]);
+    const lastEnd = order.length - (target.length - i);
+    while (end < lastEnd) {
+      const next = elapsed + duration(order[end]);
+      if (Math.abs(next - frame) >= Math.abs(elapsed - frame)) break;
+      elapsed = next;
+      end++;
+    }
+    start = end;
+    return end;
+  });
+  return [
+    order.slice(0, ends[0]).flat(),
+    order.slice(ends[0], ends[1]).flat(),
+    order.slice(ends[1]).flat(),
+  ];
+}
 // The RGB signature contains three 36-bin samples. Reject near copies without
 // equating different files just because their names or dates are similar.
 export function similar(a: Clip, b: Clip) {

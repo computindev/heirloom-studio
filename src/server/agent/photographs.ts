@@ -171,6 +171,7 @@ export function addPhotographs(
   single: boolean,
   seriesOnly = false,
   uncovered: readonly Pick<Piece, "clipId" | "inFrame" | "outFrame">[] = [],
+  acceptWindow?: (cut: Piece, image: Clip) => boolean,
 ) {
   const cuts = acts.flat();
   const index = new Map(catalog.clips.map((c, i) => [c.clipId, i]));
@@ -224,7 +225,12 @@ export function addPhotographs(
     if (!single && sequence.length > 5 && distance(i) < 2) continue;
     const gap = (id: string) => Math.abs(index.get(id)! - index.get(c.clipId)!);
     const image = images
-      .filter(available)
+      .filter(
+        (image) =>
+          available(image) &&
+          (!acceptWindow ||
+            acceptWindow({ ...c, cutawayPhotoId: image.clipId }, image)),
+      )
       .sort((a, b) => gap(a.clipId) - gap(b.clipId))[0];
     if (!image) break;
     const proposed = { ...c, cutawayPhotoId: image.clipId };

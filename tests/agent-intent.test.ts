@@ -10,6 +10,8 @@ import { applyPlan } from "../src/server/agent/apply";
 import { localPlan } from "../src/server/agent/local";
 import { readPlan } from "../src/server/agent/contract";
 import { proposedEdit } from "../src/server/agent/proposal";
+import { cutawayWindow } from "../src/cutaway";
+import { clean } from "../src/arrange";
 
 type Clip = Catalog["clips"][number];
 const hug = { kind: "abrazo" as const, inFrame: 21, outFrame: 52 };
@@ -616,6 +618,177 @@ test("una sugerencia de fotos no abre otro micrófono ni esconde un abrazo", () 
   expect(
     propose(p, "More photos", 1, result.candidate).candidate,
   ).toBeUndefined();
+});
+
+test("letting this scene breathe extends the focused shot in both languages", () => {
+  const p = project();
+  const result = propose(p, "Let this scene breathe.", 3);
+  expect(result).toEqual(propose(p, "Deja respirar esta escena.", 3));
+  expect(result.candidate?.acts).toEqual([
+    [shot("talk")],
+    [shot("middle")],
+    [shot("end", false, 10, 100)],
+  ]);
+  expect(result.candidate?.finish).toEqual(p.finish);
+  expect(p.edl?.durationFrames).toBe(180);
+  expect(proposedEdit(p, result.candidate!).durationFrames).toBe(210);
+});
+
+test("one timed photograph overlaps locally indexed voice and preserves its source and mix", () => {
+  const p = project({ voice: [{ inFrame: 26, outFrame: 29 }] }, {}, [
+    clip("photo", { photo: true }),
+    clip("photo-b", { photo: true }),
+  ]);
+  const original = {
+    ...shot("talk", true, 0, 90),
+    muteMusic: true,
+    originalReduction: 6 as const,
+  };
+  p.edl = compile(
+    { acts: [[original], [shot("middle")], [shot("end")]] },
+    p.catalog!,
+    7,
+  );
+  const phrase = "Keep the original voice while showing the photographs.";
+  const result = propose(p, phrase);
+  expect(result).toEqual(
+    propose(p, "Conserva la voz original mientras muestras las fotos."),
+  );
+  expect(result).toEqual(
+    propose(
+      p,
+      "Keep the original voice in the first scene while showing the photographs.",
+      3,
+    ),
+  );
+  expect(result.candidate?.acts).toEqual([
+    [{ ...original, cutawayPhotoId: "photo" }],
+    [shot("middle")],
+    [shot("end")],
+  ]);
+  const trial = proposedEdit(p, result.candidate!);
+  expect(cutawayWindow(trial.acts[0][0])).toEqual({ start: 22, end: 67 });
+  expect(trial.durationFrames).toBe(p.edl.durationFrames);
+  expect(result.candidate?.finish).toEqual(p.finish);
+  expect(propose(p, phrase, 1, result.candidate)).toMatchObject({
+    answer: expect.stringMatching(/ya muestra una foto/),
+    changes: [],
+  });
+  expect(clean(p.edl)[0][0]).toEqual(original);
+});
+
+test("voice illustration refuses muted, missing, sensitive, hidden or protected source ranges", () => {
+  const phrase = "Keep the original voice while showing the photographs.";
+  const scenarios = [
+    { voice: [{ inFrame: 26, outFrame: 29 }], mic: false },
+    { voice: [], mic: true },
+    { voice: [{ inFrame: 1, outFrame: 10 }], mic: true },
+    { voice: [{ inFrame: 28, outFrame: 38 }], mic: true, protected: true },
+    {
+      voice: [{ inFrame: 28, outFrame: 38 }],
+      moments: [{ ...hug, inFrame: 25, outFrame: 40 }],
+      mic: true,
+    },
+    {
+      voice: [{ inFrame: 28, outFrame: 38 }],
+      reservedVoice: [{ inFrame: 28, outFrame: 38 }],
+      mic: true,
+    },
+  ];
+  for (const { mic, protected: marked, ...evidence } of scenarios) {
+    const p = project(evidence, {}, [clip("photo", { photo: true })]);
+    p.edl = compile(
+      { acts: [[shot("talk", mic, 0, 90)], [shot("middle")], [shot("end")]] },
+      p.catalog!,
+      7,
+    );
+    if (marked)
+      p.edl = { ...p.edl, keptMoment: keepShot(p.edl.acts[0][0], p.catalog!) };
+    expect(propose(p, phrase)).toMatchObject({
+      hasUnconfirmedRequests: true,
+      changes: [],
+    });
+    expect(propose(p, phrase).candidate).toBeUndefined();
+  }
+});
+
+test("an alternate reorders whole passages and carries staged and saved sound and picture decisions", () => {
+  const p = project(
+    { voice: [{ inFrame: 45, outFrame: 80 }] },
+    { hasAudio: true },
+    [clip("photo", { photo: true }), clip("other")],
+  );
+  const talk = { ...shot("talk", true, 0, 60), cutawayPhotoId: "photo" };
+  const continued = {
+    ...shot("talk", true, 60, 110),
+    muteMusic: true,
+    originalReduction: 9 as const,
+  };
+  p.edl = compile(
+    {
+      acts: [
+        [talk],
+        [continued, shot("middle", true)],
+        [shot("end"), shot("other")],
+      ],
+    },
+    p.catalog!,
+    7,
+  );
+  p.edl = { ...p.edl, keptMoment: keepShot(continued, p.catalog!) };
+  const phrase = "Give me a completely different interpretation.";
+  const result = propose(p, phrase);
+  expect(result).toEqual(
+    propose(p, "Dame una interpretación completamente diferente."),
+  );
+  const alternate = result.candidate!;
+  const order = alternate.acts.flat();
+  expect(order[0].clipId).not.toBe("talk");
+  expect(order.at(-1)?.clipId).not.toBe("other");
+  expect(order).toHaveLength(5);
+  expect(order).toEqual(expect.arrayContaining(clean(p.edl).flat()));
+  const act = alternate.acts.find((pieces) =>
+    pieces.some((c) => c.clipId === "talk"),
+  )!;
+  expect(act.filter((piece) => piece.clipId === "talk")).toEqual([
+    talk,
+    continued,
+  ]);
+  const trial = proposedEdit(p, alternate);
+  expect(trial.keptMoment).toEqual(p.edl.keptMoment);
+  expect(trial.durationFrames).toBe(p.edl.durationFrames);
+
+  const staged = propose(
+    p,
+    "Toma 3 sin música; título: Una historia nueva",
+  ).candidate!;
+  const next = propose(p, phrase, 3, staged).candidate!;
+  expect(next.finish).toEqual(staged.finish);
+  expect(next.acts.flat()).toEqual(expect.arrayContaining(staged.acts.flat()));
+  expect(staged.acts.flat().at(2)?.muteMusic).toBe(true);
+  expect(p.edl.acts.flat().at(2)?.muteMusic).toBeUndefined();
+  expect(propose(p, phrase, 1, next).candidate?.acts[0][0].clipId).not.toBe(
+    "talk",
+  );
+});
+
+test("an alternate reports why a single continuous passage cannot be reordered", () => {
+  const p = project();
+  p.edl = compile(
+    {
+      acts: [
+        [shot("talk", true, 0, 40)],
+        [shot("talk", true, 40, 80)],
+        [shot("talk", true, 80, 120)],
+      ],
+    },
+    p.catalog!,
+    7,
+  );
+  const result = propose(p, "Give me a completely different interpretation.");
+  expect(result.candidate).toBeUndefined();
+  expect(result.hasUnconfirmedRequests).toBe(true);
+  expect(result.answer).toMatch(/pasaje continuo/);
 });
 
 test("a numbered image replaces only the requested picture with no mic or gesture override", () => {

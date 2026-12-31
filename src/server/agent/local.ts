@@ -182,6 +182,12 @@ function actionFor(
     .replace(/\s+/g, " ")
     .trim()
     .replace(/^:\s*/, "");
+  if (
+    /^(?:(?:keep|preserve) the original voice while showing (?:the )?(?:photos|photographs)|(?:conserva|manten) la voz original mientras (?:muestras|se muestran|se ven) (?:las )?(?:fotos|fotografias))$/.test(
+      text,
+    )
+  )
+    return a("cutaway", "voz");
   const selected =
     /(?:\b(?:de |en )?(?:esta|la) toma seleccionada|\bde esta toma|\b(?:of |in )?(?:the selected shot|this shot))\b/;
   const levelText = text.replace(selected, "").replace(/\s+/g, " ").trim();
@@ -252,7 +258,7 @@ function actionFor(
   if (destination && target)
     return a("move", "", position(destination[1], count));
   if (
-    /^(?:deja respirar(?: a)?(?: (?:la|esta) (?:escena|toma))?|dale (?:aire|tiempo)(?: a)?(?: (?:la|esta) (?:escena|toma))?|let(?: (?:it|this shot|the scene))? breathe|hold (?:this|the) shot)$/.test(
+    /^(?:deja respirar(?: a)?(?: (?:la|esta) (?:escena|toma))?|dale (?:aire|tiempo)(?: a)?(?: (?:la|esta) (?:escena|toma))?|let(?: (?:it|(?:this|the) (?:shot|scene)))? breathe|hold (?:this|the) shot)$/.test(
       text,
     )
   )
@@ -291,6 +297,12 @@ function actionFor(
   );
   if (event) return a("scene", events[event[1]]);
   if (target) return; // No global operation can silently ignore a shot number.
+  if (
+    /^(?:(?:give me|show me|propose) a completely different interpretation|(?:dame|muestrame|propon(?:me)?|quiero) una interpretacion completamente (?:distinta|diferente))$/.test(
+      s,
+    )
+  )
+    return a("alternate");
 
   const db = s.match(
     /^(?:(?:baja|reduce|atenua|lower|duck) )?(?:el |la |the )?(voz|audio original|sonido original|microfono|voice|original audio|original sound|music|musica) (?:by |en )?[-−]?(\d+)\s*db(?: bajo la voz| under (?:the )?voice)?$/,

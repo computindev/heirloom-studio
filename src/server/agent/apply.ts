@@ -4,6 +4,7 @@ import type { Project } from "../../schemas/commands";
 import { Finish } from "../../schemas/commands";
 import {
   clean,
+  alternateOrder,
   ideas,
   lengthOf,
   move,
@@ -22,6 +23,7 @@ import {
 } from "../../dialogue";
 import { musicPauses, hasScoredEnding } from "../../mix";
 import { momentAt } from "../../kept-moment";
+import { cutawayWindow } from "../../cutaway";
 import { scoreFor } from "../../scores";
 import { edgeRequest, localPlan, normalize } from "./local";
 import { edit } from "../editorial/bounds";
@@ -477,6 +479,41 @@ export function applyPlan(
         changes.push(suggestion.title);
         break;
       }
+      case "alternate": {
+        if (text || amount)
+          fail("Pide una interpretación diferente sin parámetros.");
+        if (
+          reserved.size ||
+          plan.actions
+            .slice(0, plan.actions.indexOf(a))
+            .some(
+              ({ op }) =>
+                op === "move" || op === "arrange" || op === "alternate",
+            )
+        ) {
+          unconfirmed = true;
+          notices.push(
+            "Esta petición ya cambia el orden. Pide primero la otra interpretación y luego elige dónde colocar las tomas.",
+          );
+          continue;
+        }
+        const next = alternateOrder(acts, saved[0]);
+        if (
+          !next ||
+          (edl.keptMoment && momentAt(next.flat(), edl.keptMoment) < 0)
+        ) {
+          unconfirmed = true;
+          notices.push(
+            "No encontré un inicio y un cierre distintos sin partir un pasaje continuo o alterar una toma protegida.",
+          );
+          continue;
+        }
+        acts = next;
+        changes.push(
+          "Otro inicio y otro cierre con las tomas actuales. Conservé las grabaciones completas, sus fotos y ajustes de sonido, y la duración.",
+        );
+        break;
+      }
       case "arrange": {
         if (
           !recipes[amount - 1] ||
@@ -583,6 +620,75 @@ export function applyPlan(
       }
       case "photos":
       case "cutaway": {
+        if (op === "cutaway" && text === "voz") {
+          if (amount)
+            fail("Elige una toma para colocar una foto sobre la voz.");
+          const source = catalog.clips.find((c) => c.clipId === cut.clipId)!;
+          const voice =
+            p.mode !== "fixture" &&
+            p.evidence?.[source.clipId]?.provider !== "fixture" &&
+            cut.keepOriginalAudio &&
+            canUseOriginalAudio(source, cut)
+              ? exchanges(source).filter(
+                  (cue) =>
+                    cut.inFrame <= cue.inFrame && cue.outFrame <= cut.outFrame,
+                )
+              : [];
+          const hasVoiceOverPhoto = (
+            piece: Piece,
+            image: { frames: number },
+          ) => {
+            const window = cutawayWindow(piece, image.frames);
+            return (
+              window !== null &&
+              voice.some(
+                (cue) =>
+                  cue.inFrame < piece.inFrame + window.end &&
+                  piece.inFrame + window.start < cue.outFrame,
+              )
+            );
+          };
+          const displayed = catalog.clips.find(
+            (c) => c.clipId === cut.cutawayPhotoId,
+          );
+          if (displayed && hasVoiceOverPhoto(cut, displayed)) {
+            notices.push(
+              `La toma ${shot} ya muestra una foto mientras se oye la grabación.`,
+            );
+            continue;
+          }
+          const mark = edl.keptMoment;
+          const protectedCut =
+            mark?.clipId === cut.clipId &&
+            cut.inFrame < mark.outFrame &&
+            mark.inFrame < cut.outFrame;
+          if (voice.length && !cut.cutawayPhotoId && !protectedCut) {
+            const result = addPhotographs(
+              acts,
+              catalog,
+              i,
+              true,
+              false,
+              uncovered,
+              hasVoiceOverPhoto,
+            );
+            if (result.added.length) {
+              acts = result.acts;
+              changes.push(
+                `Toma ${shot} · Una foto sobre la voz original. Conservé el tiempo y el sonido de la grabación.`,
+              );
+              notices.push(
+                "Elegí una foto cercana en el orden del álbum. Comprueba que corresponda a la escena.",
+              );
+              break;
+            }
+          }
+          unconfirmed = true;
+          notices.push(
+            `No pude mostrar una foto sobre la voz de la toma ${shot}. Elige una toma sin proteger, con una frase completa ya audible y espacio para la foto.`,
+          );
+          continue;
+        }
         if (op === "cutaway" && text === "quitar") {
           const { cutawayPhotoId, ...recording } = cut;
           if (

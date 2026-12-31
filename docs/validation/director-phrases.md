@@ -1,0 +1,26 @@
+# Three director requests
+
+Select a shot in the local Director and send the instruction. The Director shows a proposal for comparison and undo. The saved edit changes only after review and acceptance.
+
+| English                                                  | Español                                                       | Proposed change                                                                                                                                                                                            |
+| -------------------------------------------------------- | ------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| “Let this scene breathe.”                                | «Deja respirar esta escena.»                                  | Adds available source frames after the selected shot within the existing source, cue and score limits.                                                                                                     |
+| “Keep the original voice while showing the photographs.” | «Conserva la voz original mientras muestras las fotografías.» | Places one still from the album over part of the selected recording. A complete, already-audible voice cue must overlap the picture. Source timing, the microphone, music pauses, and gain stay as edited. |
+| “Give me a completely different interpretation.”         | «Dame una interpretación completamente diferente.»            | Starts and ends on different shots from the current edit. Keeps whole source passages together and preserves the picture overlays, shot mix settings, protected source ranges and total running time.      |
+
+The still is chosen using album order. Review its relationship to the moment in **Comparar cortes y sonido**. A protected selection, a withheld recording or a marked gesture or laugh can make the selected shot ineligible. A local voice interval can qualify without a written transcript. Agents need the existing `--transcripts` permission for that voice-dependent request. An alternate order can be prepared without access to semantic labels or transcripts because it operates on the current draft and cut boundaries.
+
+The alternate order puts the split as close as possible to the middle of the current cut within safe source boundaries. A cut consisting of one continuous passage cannot produce this variation. A new order changes when recordings are heard against the score, and the act transitions can move. Compare the opening and closing before accepting it.
+
+## Local checks on restored park edits
+
+Project E and its protected successor F both start at 36 shots and 5,400 frames. These checks read the restored project metadata and ran the normal local planner, proposal validator and preview comparison logic. No media export or external provider call was needed.
+
+| Check                         | E and F                                                                                                                                                                                                                                                                |
+| ----------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Breathe, shot 3               | Added 24 frames, or 0.8 seconds. Comparison starts at movie frame 362.                                                                                                                                                                                                 |
+| Voice and photograph, shot 25 | Added one still from frame 3,184 up to frame 3,292 exclusive. That is 108 frames, or 3.6 seconds. The source range and mix settings matched the saved shot. The picture comparison shows the source video before and after the insert.                                 |
+| Voice and photograph, shot 3  | Reported that the focused shot was ineligible.                                                                                                                                                                                                                         |
+| Different interpretation      | Opened on saved shot 22 and closed with saved shot 21. Preserved all 36 source windows, the existing photo overlay, the mix settings and the 5,400-frame duration. F’s protected selection moved from shot 2 to shot 17 with its source range, photo and sound intact. |
+
+A second alternate-order check started with a staged still, title and 6 dB of per-shot attenuation. All three decisions survived. Both language versions produced equivalent proposals and the saved metadata matched its original state after the checks. MCP tests verify permission checks and proposal preparation without writes. The unit tests also cover a muted, protected or withheld voice and the refusal to split a single continuous passage.
