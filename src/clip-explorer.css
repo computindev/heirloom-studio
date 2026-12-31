@@ -1,0 +1,168 @@
+.clipExplorer {
+  position: sticky;
+  left: 0;
+  width: 100%;
+  padding: 3px 3px 10px;
+  font-size: 14px;
+  color: #474940;
+}
+.finderFields {
+  display: grid;
+  grid-template-columns: minmax(230px, 1fr) repeat(4, minmax(140px, auto));
+  gap: 9px;
+}
+.finderText {
+  position: relative;
+  align-items: center;
+}
+.finderText svg {
+  position: absolute;
+  left: 13px;
+  pointer-events: none;
+  color: #6b6f61;
+}
+.finderText input {
+  padding-left: 39px;
+}
+.clipExplorer :is(input, select) {
+  height: 44px;
+  border-radius: 10px;
+  color: #30312b;
+}
+.clipExplorer select:disabled {
+  color: #696b64;
+  background: #eeeee8;
+}
+.clipExplorer :is(button, input, select):focus-visible,
+.clipExcerpt button:focus-visible {
+  outline: 2px solid #994023;
+  outline-offset: 2px;
+}
+.finderStatus,
+.finderResult,
+.finderPager,
+.clipExcerpt {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.finderStatus,
+.clipExcerpt {
+  flex-wrap: wrap;
+}
+.finderStatus {
+  margin-top: 6px;
+  min-height: 44px;
+}
+.finderStatus button,
+.clipExcerpt button,
+.finderPager button {
+  min-height: 40px;
+  font-size: 13px;
+  padding-inline: 11px;
+  gap: 6px;
+}
+.finderStatus button[aria-pressed="true"] {
+  color: white;
+  border-color: #31352e;
+  background: #31352e;
+}
+.finderStatus .finderReset {
+  background: transparent;
+  border: 0;
+  margin-left: auto;
+  color: #983619;
+}
+.finderResult {
+  background: #f1efe6;
+  border-radius: 12px;
+  padding: 6px 12px;
+  gap: 14px;
+}
+.finderResult .finderJump {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  padding: 5px;
+  font-size: 14px;
+  text-align: left;
+  justify-content: flex-start;
+}
+.finderJump svg {
+  color: #ac371a;
+  flex: none;
+}
+.finderJump > span {
+  display: grid;
+  min-width: 0;
+  gap: 2px;
+  overflow-wrap: anywhere;
+}
+.finderJump small {
+  color: #91361c;
+  font-size: 12px;
+}
+.finderJump > span > span {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.finderPager {
+  flex: none;
+}
+.finderPager button {
+  min-width: 44px;
+}
+.clipExcerpt span {
+  margin-right: auto;
+  color: #56594f;
+}
+@media (max-width: 960px) {
+  .finderFields {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+  .finderText {
+    grid-column: 1/-1;
+  }
+}
+@media (max-width: 700px) {
+  .finderFields {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .finderText input {
+    font-size: 16px;
+  }
+  .clipExplorer select {
+    padding-inline: 6px;
+  }
+  .finderStatus,
+  .clipExcerpt {
+    gap: 6px;
+  }
+  .finderStatus button,
+  .finderPager button,
+  .clipExcerpt button {
+    min-height: 44px;
+    padding-inline: 6px;
+  }
+  .finderResult {
+    flex-wrap: wrap;
+    gap: 4px;
+    padding-block: 7px;
+  }
+  .finderResult .finderJump,
+  .clipExcerpt span {
+    flex-basis: 100%;
+  }
+  .finderPager {
+    width: 100%;
+    justify-content: space-between;
+  }
+  .clipExcerpt button {
+    flex-grow: 1;
+  }
+}

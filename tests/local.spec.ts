@@ -128,7 +128,35 @@ test("diez vídeos, eventos, tres actos, corrección y descarga del MP4 nuevo", 
   await expect
     .poll(() => proxy.evaluate((v) => (v as HTMLVideoElement).currentTime))
     .toBeGreaterThanOrEqual(0.89);
+  const endpoint = async (frame: number) => {
+    await expect(page.getByText(/Fin del momento/)).toBeVisible({
+      timeout: 10000,
+    });
+    const state = await proxy.evaluate((node) => {
+      const el = node as HTMLVideoElement;
+      return { paused: el.paused, seconds: el.currentTime };
+    });
+    expect(state.paused).toBe(true);
+    expect(state.seconds).toBeCloseTo(frame / 30, 1);
+  };
+  await endpoint(42);
+  await page.getByRole("button", { name: "Seguir con el clip" }).click();
+  await expect
+    .poll(() => proxy.evaluate((v) => (v as HTMLVideoElement).currentTime))
+    .toBeGreaterThan(1.6);
   await page.getByLabel("Cerrar").click();
+  const finder = page.getByRole("search", {
+    name: "Buscar momentos en los clips",
+  });
+  const search = finder.getByRole("searchbox");
+  await search.fill("MIRA simulacion");
+  await expect(page.locator("tbody tr")).toHaveCount(1);
+  await search.press("Enter");
+  await endpoint(21);
+  await page.keyboard.press("Escape");
+  await finder.getByRole("button", { name: "Restablecer" }).click();
+  await expect(search).toBeFocused();
+  await expect(page.locator("tbody tr")).toHaveCount(10);
   await page.getByText("Montaje", { exact: true }).click();
   await expect(page.locator(".act")).toHaveCount(3);
   await expect(page.locator(".cut")).toHaveCount(10);
@@ -186,6 +214,33 @@ test("diez vídeos, eventos, tres actos, corrección y descarga del MP4 nuevo", 
     channels: 2,
     codec_name: "aac",
   });
+  await page.getByText("Historial de edición").click();
+  await page.getByRole("button", { name: "Proponer versión 1" }).click();
+  await expect(
+    page.getByRole("heading", { name: "Propuesta pendiente" }),
+  ).toBeVisible();
+  await page.getByText(/Comparar cortes y sonido/).click();
+  const compare = page.getByRole("region", { name: "Comparación de montaje" });
+  await expect(compare.getByLabel("Posición del montaje")).toHaveAttribute(
+    "max",
+    "299",
+  );
+  await compare.getByRole("button", { name: "Versión guardada" }).click();
+  await expect(compare.getByLabel("Posición del montaje")).toHaveAttribute(
+    "max",
+    "284",
+  );
+  await compare.getByRole("button", { name: "Propuesta", exact: true }).click();
+  await expect(compare.getByLabel("Posición del montaje")).toHaveAttribute(
+    "max",
+    "299",
+  );
+  await page.getByRole("button", { name: "Descartar", exact: true }).click();
+  await expect(
+    page.getByRole("heading", { name: "Propuesta pendiente" }),
+  ).toHaveCount(0);
+  expect(manifest().output).toEqual(second.output);
+  expect(manifest().usage).toEqual(first.usage);
 });
 
 test("importación local, formato vertical, propuesta por escena y comparación", async ({
@@ -265,7 +320,9 @@ test("importación local, formato vertical, propuesta por escena y comparación"
     .getByLabel("Probar otra escena")
     .fill("Otra toma con más movimiento");
   await page.getByText("Proponer cambio").click();
-  await expect(page.getByText("Propuesta pendiente")).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "Propuesta pendiente" }),
+  ).toBeVisible();
   await page.getByLabel("Fotograma siguiente", { exact: true }).click();
   const playhead = await page.getByLabel("Posición del montaje").inputValue();
   await page.getByText("Color, fundidos y títulos").click();

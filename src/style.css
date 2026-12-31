@@ -1675,3 +1675,14 @@ details.usage small {
   display: block;
   margin-top: 0.35rem;
 }
+
+.compareEdits section {
+  max-width: 640px;
+  margin: 12px auto;
+}
+
+.compareEdits button[aria-pressed="true"] {
+  color: #fff;
+  background: #282821;
+  border-color: #282821;
+}

@@ -20,11 +20,13 @@ import { randomUUID } from "node:crypto";
 import { Schema as S } from "effect";
 import {
   Command,
+  Finish,
   type Project,
   type Run,
   type Status,
 } from "../../schemas/commands";
-import { compile, edit, hash } from "../editorial/bounds";
+import { Edl } from "../../schemas/contracts";
+import { compile, edit, hash, validate } from "../editorial/bounds";
 export const root = resolve(process.env.WORKSPACE_ROOT || "workspace");
 export const imports = resolve(process.env.IMPORT_ROOT || "imports");
 for (const dir of [root, imports]) mkdirSync(dir, { recursive: true });
@@ -155,6 +157,94 @@ export function get(id: string): Project {
   if (!row) throw Error("Proyecto inexistente.");
   return readProject(row.data);
 }
+
+// Revision rows can also be checkpoints of cancelled jobs. A previous valid
+// output on such a row may still belong to a different edit.
+function previousEdit(p: Project, revision: number, data: unknown) {
+  if (!p.catalog || !p.edl || revision < 1 || revision >= p.revision) return;
+  try {
+    const saved = JSON.parse(String(data)) as Project;
+    const { output, edl } = saved;
+    if (
+      saved.id !== p.id ||
+      saved.revision !== revision ||
+      edl?.revision !== revision ||
+      p.edl.revision !== p.revision ||
+      p.catalog.projectId !== p.id ||
+      !saved.catalog ||
+      hash(saved.catalog) !== edl.catalogHash ||
+      edl.catalogHash !== p.edl.catalogHash ||
+      (!scoreFor(p.musicId) && !p.grid) ||
+      edl.durationFrames >
+        (scoreFor(p.musicId) ? 18000 : (p.musicFrames ?? 0)) ||
+      output?.revision !== revision ||
+      output.frames !== edl.durationFrames ||
+      output.receipt?.final.passed !== true ||
+      output.receipt.final.frames !== edl.durationFrames ||
+      !saved.grid ||
+      output.receipt.mixId !== hash([saved.grid.musicHash, edl.acts]) ||
+      (output.receipt.renderKey &&
+        output.id !==
+          hash([output.receipt.renderKey, output.receipt.backend]) + ".mp4") ||
+      !/^[a-f0-9]{64}\.mp4$/.test(output.id)
+    )
+      return;
+    const file = statSync(inside(root, artifact(p, output.id)));
+    if (!file.isFile() || file.size === 0) return;
+    const strict = { onExcessProperty: "error" } as const;
+    const exact = validate(S.decodeUnknownSync(Edl, strict)(edl), p.catalog);
+    const finish =
+      saved.finish === undefined
+        ? undefined
+        : S.decodeUnknownSync(Finish, strict)(saved.finish);
+    return {
+      edl: {
+        ...exact,
+        revision: p.revision + 1,
+        beatsHash: hash(p.grid ?? []),
+      },
+      finish,
+      summary: {
+        revision,
+        frames: exact.durationFrames,
+        cuts: exact.acts.flat().length,
+        color: finish?.color ?? "natural",
+        hasTitles: !!(finish?.title || finish?.credit),
+        differentMusic: saved.musicId !== p.musicId,
+      },
+    };
+  } catch {
+    // An incomplete snapshot or a missing artifact cannot be restored.
+    return;
+  }
+}
+export function editVersions(projectId: string, expectedRevision: number) {
+  const p = get(projectId);
+  if (p.revision !== expectedRevision)
+    throw Error("La edición cambió. Recarga el proyecto.");
+  const versions = [];
+  const rows = db
+    .prepare(
+      "SELECT rev,data FROM revisions WHERE project=? AND rev<? ORDER BY rev DESC LIMIT 20",
+    )
+    .iterate(p.id, p.revision);
+  for (const row of rows) {
+    const entry = previousEdit(p, Number(row.rev), row.data);
+    if (entry) versions.push(entry.summary);
+  }
+  return versions;
+}
+function versionForProposal(p: Project, revision: number) {
+  const row = db
+    .prepare("SELECT data FROM revisions WHERE project=? AND rev=?")
+    .get(p.id, revision);
+  const previous = row && previousEdit(p, revision, row.data);
+  if (!previous)
+    throw Error(
+      "La versión no está disponible o no es compatible con el catálogo y la pista actuales.",
+    );
+  return previous;
+}
 function tx<T>(fn: () => T) {
   db.exec("BEGIN IMMEDIATE");
   try {
@@ -171,6 +261,10 @@ function save(p: Project, checkpoint = false) {
     p.proposalId = undefined;
     p.proposalSource = undefined;
     p.proposalChanges = undefined;
+  }
+  if (p.proposalSource !== "history") {
+    p.proposalFromRevision = undefined;
+    if (p.proposalSource !== "agent") p.proposalFinish = undefined;
   }
   db.prepare("INSERT OR REPLACE INTO projects VALUES(?,?)").run(
     p.id,
@@ -325,6 +419,19 @@ export function command(raw: unknown) {
           p.proposalSource = "scene";
           p.proposalChanges = p.changes?.filter((c) => c.cutId !== a.cutId);
         }
+        if (a.action === "restoreVersion") {
+          if (p.proposal)
+            throw Error(
+              "Acepta o descarta la propuesta pendiente antes de recuperar otra versión.",
+            );
+          const previous = versionForProposal(p, a.revision);
+          p.proposal = previous.edl;
+          p.proposalId = randomUUID();
+          p.proposalSource = "history";
+          p.proposalFromRevision = a.revision;
+          p.proposalFinish = previous.finish;
+          p.proposalChanges = undefined;
+        }
         if (a.action === "shorterTarget") {
           if (
             p.edl ||
@@ -372,6 +479,18 @@ export function command(raw: unknown) {
         if (a.action === "accept") {
           if (!p.proposal || p.proposal.revision !== p.revision + 1)
             throw Error("No hay propuesta vigente.");
+          if (p.proposalSource === "history") {
+            const previous = versionForProposal(p, p.proposalFromRevision ?? 0);
+            if (
+              hash([p.proposal, p.proposalFinish]) !==
+              hash([previous.edl, previous.finish])
+            )
+              throw Error("La propuesta cambió. Recarga el proyecto.");
+            // A version with no finish explicitly restores the default finish.
+            p.finish = p.proposalFinish;
+          } else if (p.proposalSource === "agent" && p.proposalFinish) {
+            p.finish = p.proposalFinish;
+          }
           p.edl = p.proposal;
           if (p.proposalSource === "director") p.localAssembly = undefined;
           p.changes = p.proposalChanges;
@@ -384,8 +503,16 @@ export function command(raw: unknown) {
           transition(p.run, "cancelled");
           saveRun(p.run);
         }
-        if (a.action !== "discard" && a.action !== "scene") {
+        if (
+          a.action !== "discard" &&
+          a.action !== "scene" &&
+          a.action !== "restoreVersion"
+        ) {
           let operation: string | undefined = a.action;
+          // Keep every original cut, including unlocked ones. QA should review
+          // historical frames without doing the automatic adjustment on accept.
+          if (a.action === "accept" && p.proposalSource === "history")
+            operation = "restoreVersion";
           // Only an explicit alternative may skip the cached director and
           // return a proposal. A first cut can already exist on disk when a
           // worker resumes after a checkpoint or the user retries the export.
@@ -408,7 +535,13 @@ export function command(raw: unknown) {
       }
     }
     p.updated = Date.now();
-    save(p, true);
+    // Reviewing or discarding a historical version changes the live project,
+    // never the revision snapshots used to construct it.
+    const review =
+      a.action === "restoreVersion" ||
+      (a.action === "discard" && p.proposalSource === "history");
+    save(p, !review);
+    if (review) views(p);
     const receipt = { projectId: p.id, revision: p.revision, runId: p.run.id };
     db.prepare("INSERT INTO commands VALUES(?,?,?)").run(
       a.commandId,

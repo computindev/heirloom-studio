@@ -1,5 +1,7 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Airplay, Maximize2, Tv, X } from "lucide-react";
+import { CaptionControls } from "./caption-controls";
+import { captionsFor } from "./captions";
 import { screenFilm } from "./server/functions/api";
 import type { Project } from "./schemas/commands";
 
@@ -13,6 +15,7 @@ export function Screening({
   native: boolean;
 }) {
   const output = p.output!;
+  const captions = useMemo(() => captionsFor(p), [p]);
   const dialog = useRef<HTMLDialogElement>(null),
     video = useRef<HTMLVideoElement>(null);
   const [status, say] = useState(""),
@@ -89,6 +92,14 @@ export function Screening({
           say("Revisa el archivo o vuelve a exportar la película.")
         }
       />
+      {captions.length > 0 && (
+        <CaptionControls
+          key={"cc-" + output.id}
+          cues={captions}
+          video={video}
+          revision={output.revision}
+        />
+      )}
       {ready ? (
         <button
           className="primary tvOpen"

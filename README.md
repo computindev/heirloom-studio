@@ -183,3 +183,11 @@ Una propuesta pertenece a una versión y tiene un identificador propio. Si algui
 Las exportaciones vuelven a usar la copia identificada de la pista. Si cambias un WAV en la carpeta de importación, la versión guardada conserva su sonido. Para usar otra grabación, impórtala como pista nueva y selecciónala en **Resumen**. Los originales siguen siendo necesarios para reimportar o actualizar el catálogo.
 
 El consumo de análisis aparece en **Resumen**, incluso cuando falla el primer montaje. Una respuesta ya enviada a Gemini puede llegar después de cancelar. Su consumo se suma al proyecto y el trabajador deja de iniciar las solicitudes pendientes. Si falta el desglose necesario para aplicar las tarifas, Studio avisa que el coste se desconoce.
+
+### Encontrar un recuerdo y probar otra versión
+
+En **Clips** busca palabras de una descripción o transcripción, con o sin tildes. Filtra por fotos, vídeos, voz, risas, gestos, uso en el montaje o análisis pendiente. Al abrir una coincidencia con tiempo conocido se reproduce ese tramo. Puedes repetirlo o seguir con la grabación. La búsqueda usa solo el catálogo local.
+
+En **Vista previa**, si la exportación actual tiene diálogo transcrito, activa **Subtítulos**, busca una frase o pulsa la línea para ir a ese momento. Solo se incluyen frases completas cuyo sonido se conserva. Se omiten las intervenciones marcadas como delicadas. Revisa el texto y posibles errores de detección antes de compartirlo. Los archivos WebVTT y SRT se descargan por separado del MP4.
+
+Abre **Historial de edición** para proponer uno de los últimos 20 montajes anteriores que tengan una exportación compatible. Se recuperan los cortes y el acabado con la música actual. En **Comparar cortes y sonido** puedes alternar entre la versión guardada y la propuesta desde el primer cambio. La prueba local usa copias ligeras. Solo **Aceptar y exportar** crea otra versión. Consultar, proponer o descartar no invoca al director de Gemini.

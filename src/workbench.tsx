@@ -48,14 +48,14 @@ const initial: Finish = {
 const seconds = (n: number) => (n / 30).toFixed(1) + " s";
 const labels = ["Apertura", "Desarrollo", "Cierre"];
 
-function Preview({
+export function Preview({
   p,
   draft,
   at,
   jump,
 }: {
   p: Project;
-  draft: Revision;
+  draft: Pick<Revision, "acts" | "finish">;
   at: number;
   jump: (to: number) => void;
 }) {

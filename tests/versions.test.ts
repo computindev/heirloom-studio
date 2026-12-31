@@ -1,0 +1,367 @@
+import { test, expect, vi, onTestFinished } from "vitest";
+import {
+  mkdtempSync,
+  mkdirSync,
+  rmSync,
+  writeFileSync,
+  readFileSync,
+} from "node:fs";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { DatabaseSync } from "node:sqlite";
+import { assemble, compile, hash } from "../src/server/editorial/bounds";
+import type { Project } from "../src/schemas/commands";
+
+const previousFinish = {
+  title: "Título privado",
+  credit: "Crédito privado",
+  color: "silver",
+  dissolve: true,
+  duckDb: 7,
+} as const;
+const currentFinish = {
+  title: "Nuevo",
+  credit: "Texto",
+  color: "sun",
+  dissolve: false,
+  sourceReduction: 12,
+} as const;
+async function setup(finish?: Project["finish"]) {
+  const dir = mkdtempSync(join(tmpdir(), "hs-history-"));
+  vi.resetModules();
+  vi.stubEnv("WORKSPACE_ROOT", join(dir, "work"));
+  vi.stubEnv("IMPORT_ROOT", join(dir, "inputs"));
+  mkdirSync(join(dir, "inputs", "folder"), { recursive: true });
+  const db = await import("../src/server/jobs/db");
+  const sql = new DatabaseSync(join(dir, "work", "jobs.sqlite"));
+  onTestFinished(() => {
+    sql.close();
+    vi.unstubAllEnvs();
+    rmSync(dir, { recursive: true, force: true });
+  });
+  function publish(p: Project) {
+    const frames = p.edl!.durationFrames;
+    const id = hash(["export", p.revision]) + ".mp4";
+    mkdirSync(db.artifact(p, ""), { recursive: true });
+    writeFileSync(db.artifact(p, id), "synthetic " + p.revision);
+    if (p.output) p.history = [p.output, ...(p.history ?? [])].slice(0, 5);
+    p.output = {
+      id,
+      frames,
+      revision: p.revision,
+      receipt: {
+        effective: "ffmpeg",
+        requested: "ffmpeg",
+        version: "test",
+        elapsed: 1,
+        mixId: hash([p.grid!.musicHash, p.edl!.acts]),
+        final: {
+          passed: true,
+          sha256: hash(["synthetic", p.revision]),
+          frames,
+          width: 1920,
+          height: 1080,
+          fps: 30,
+          codec: "h264",
+          hasAudio: true,
+          decoded: true,
+          lufs: -14,
+          peakDbtp: -2,
+        },
+      },
+    };
+    expect(db.update(p, "succeeded")).toBe(true);
+  }
+  const { projectId } = db.command({
+    action: "create",
+    commandId: "create",
+    name: "Nombre privado",
+    folderId: db.sources().folders[0].id,
+    musicId: "walzer-tender",
+    targetFrames: 90,
+    finish,
+  });
+  const first = db.claim(projectId)!;
+  first.catalog = {
+    version: 1,
+    projectId,
+    fps: 30,
+    targetFrames: 90,
+    clips: [
+      {
+        clipId: "clip",
+        frames: 120,
+        hasAudio: true,
+        sourceHash: "source",
+        proxyId: "proxy",
+        keyframeIds: ["a", "b", "c"],
+        description: "Descripción privada",
+        transcript: null,
+        voice: null,
+        laughter: null,
+        emotionScore: null,
+        visualQuality: null,
+      },
+    ],
+  };
+  first.edl = compile(assemble(first.catalog), first.catalog, 1, false);
+  first.grid = {
+    musicHash: "old",
+    method: "none",
+    beats: [],
+    onsets: [],
+    confidence: null,
+  };
+  first.musicFrames = 90;
+  first.mode = "automatic";
+  first.usage = [
+    { stage: "director", model: "mock", input: 1, output: 1, cost: 0 },
+  ];
+  publish(first);
+  db.command({
+    action: "edit",
+    projectId,
+    commandId: "edit",
+    expectedRevision: 1,
+    cutId: "0-0",
+    change: { op: "shorten", frames: 10 },
+  });
+  const current = db.claim(projectId)!;
+  current.finish = currentFinish;
+  current.musicId = "walzer-play";
+  current.grid = {
+    musicHash: "new",
+    method: "none",
+    beats: [],
+    onsets: [],
+    confidence: null,
+  };
+  current.musicFrames = 80;
+  const base = { projectId, expectedRevision: 2 };
+  const restore = {
+    ...base,
+    action: "restoreVersion",
+    revision: 1,
+    commandId: "restore",
+  };
+  return {
+    first,
+    current,
+    publish,
+    db,
+    sql,
+    base,
+    restore,
+    read: () => db.get(projectId),
+  };
+}
+
+test.each([previousFinish, undefined])(
+  "volver crea una propuesta exacta con la pista actual y acabado %o",
+  async (finish) => {
+    const { first, current, publish, db, base, restore, read } =
+      await setup(finish);
+    expect(() => db.command(restore)).toThrow(/trabajo en curso/);
+    publish(current);
+    const start = read();
+    expect(db.editVersions(first.id, 2)).toEqual([
+      {
+        revision: 1,
+        frames: 90,
+        cuts: 3,
+        color: finish?.color ?? "natural",
+        hasTitles: !!finish,
+        differentMusic: true,
+      },
+    ]);
+    const receipt = db.command(restore);
+    const proposal = read();
+    expect(db.command(restore)).toEqual(receipt);
+    expect(receipt).toMatchObject({ revision: 2, runId: start.run.id });
+    expect(proposal.proposalId).toBeTruthy();
+    expect(proposal.proposalSource).toBe("history");
+    expect(proposal.proposalFromRevision).toBe(1);
+    expect(proposal.proposalFinish).toEqual(finish);
+    expect(proposal.proposal).toEqual({
+      ...first.edl,
+      revision: 3,
+      beatsHash: hash(start.grid),
+    });
+    expect(proposal.edl).toEqual(start.edl);
+    expect(proposal.run).toEqual(start.run);
+    expect(proposal.finish).toEqual(currentFinish);
+    expect(proposal.output).toEqual(start.output);
+    expect(proposal.history).toEqual(start.history);
+    expect(db.claim(first.id)).toBeUndefined();
+    expect(() => db.command({ ...restore, commandId: "again" })).toThrow(
+      /propuesta pendiente/,
+    );
+    expect(() =>
+      db.command({
+        ...base,
+        action: "accept",
+        proposalId: "wrong",
+        commandId: "bad",
+      }),
+    ).toThrow(/propuesta cambió/);
+    db.command({
+      ...base,
+      action: "accept",
+      proposalId: proposal.proposalId,
+      commandId: "yes",
+    });
+    const accepted = read();
+    expect(accepted.edl).toEqual(proposal.proposal);
+    expect(accepted.run).toMatchObject({
+      status: "queued",
+      operation: "restoreVersion",
+    });
+    expect(accepted.revision).toBe(3);
+    expect(accepted.finish).toEqual(finish);
+    expect(accepted.musicId).toBe(current.musicId);
+    expect(accepted.grid).toEqual(current.grid);
+    expect(accepted.history).toEqual(start.history);
+    expect(accepted.output).toEqual(start.output);
+    expect(accepted.usage).toEqual(start.usage);
+    expect(accepted.proposalFinish).toBeUndefined();
+    expect(accepted.proposalFromRevision).toBeUndefined();
+    expect(readFileSync(db.artifact(first, first.output!.id), "utf8")).toBe(
+      "synthetic 1",
+    );
+  },
+);
+
+test("descartar conserva la edición e impide aceptar una exportación perdida", async () => {
+  const { first, current, publish, db, sql, base, restore, read } =
+    await setup(previousFinish);
+  publish(current);
+  const revisions = sql.prepare("SELECT rev,data FROM revisions ORDER BY rev");
+  const before = revisions.all();
+  db.command(restore);
+  expect(revisions.all()).toEqual(before);
+  db.command({
+    ...base,
+    action: "discard",
+    proposalId: read().proposalId,
+    commandId: "discard",
+  });
+  expect(read().proposalFinish).toBeUndefined();
+  expect(read().edl).toEqual(current.edl);
+  expect(read().finish).toEqual(currentFinish);
+  expect(revisions.all()).toEqual(before);
+  db.command({ ...restore, commandId: "again" });
+  rmSync(db.artifact(first, first.output!.id));
+  expect(db.editVersions(first.id, 2)).toEqual([]);
+  expect(() =>
+    db.command({
+      ...base,
+      action: "accept",
+      proposalId: read().proposalId,
+      commandId: "yes",
+    }),
+  ).toThrow(/compatible/);
+  expect(read().revision).toBe(2);
+  expect(db.claim()).toBeUndefined();
+});
+
+test("no permite recuperar si la pista actual es demasiado corta", async () => {
+  const { first, current, publish, db, restore } = await setup();
+  current.musicId = "pista-propia";
+  publish(current);
+  expect(db.editVersions(first.id, 2)).toEqual([]);
+  expect(() => db.command(restore)).toThrow(/pista/);
+});
+
+test("rechaza revisiones obsoletas, ajenas, con catálogo distinto, o sin exportación coincidente", async () => {
+  const { first, current, publish, db, sql, restore, read } = await setup();
+  publish(current);
+  expect(() => db.editVersions(first.id, 1)).toThrow(/edición cambió/);
+  expect(() => db.command({ ...restore, expectedRevision: 1 })).toThrow(
+    /edición cambió/,
+  );
+  for (const revision of [0, 2, 3, 1.5])
+    expect(() => db.command({ ...restore, revision })).toThrow();
+  const rewrite = sql.prepare(
+    "UPDATE revisions SET data=? WHERE project=? AND rev=1",
+  );
+  const original = first.edl!;
+  const variants = [
+    { ...first, id: "other" },
+    { ...first, revision: 2 },
+    { ...first, edl: { ...original, revision: 2 } },
+    { ...first, edl: { ...original, catalogHash: "old" } },
+    { ...first, catalog: { ...first.catalog, projectId: "another" } },
+    { ...first, finish: { ...currentFinish, color: "bad" } },
+    { ...first, output: { ...first.output, revision: 2 } },
+    { ...first, output: { ...first.output, frames: 1 } },
+    {
+      ...first,
+      output: {
+        ...first.output,
+        receipt: { ...first.output!.receipt, mixId: "other" },
+      },
+    },
+    {
+      ...first,
+      output: {
+        ...first.output,
+        receipt: { ...first.output!.receipt, renderKey: "other" },
+      },
+    },
+    { ...first, output: undefined },
+    { ...first, edl: { ...original, acts: [[], [], []] } },
+  ];
+  for (const data of variants) {
+    rewrite.run(JSON.stringify(data), first.id);
+    expect(db.editVersions(first.id, 2)).toEqual([]);
+    expect(() => db.command(restore)).toThrow(/compatible/);
+  }
+  rewrite.run(JSON.stringify(first), first.id);
+  expect(db.editVersions(first.id, 2)).toHaveLength(1);
+  expect(read().proposal).toBeUndefined();
+});
+
+test.each([previousFinish, undefined])(
+  "el acabado opcional de una propuesta del agente solo se aplica al aceptar (%o)",
+  async (finish) => {
+    const { current, publish, db, base, read } = await setup();
+    current.proposalSource = "agent";
+    current.proposalId = "agent";
+    current.proposal = { ...current.edl!, revision: 3 };
+    current.proposalFinish = finish;
+    publish(current);
+    expect(read().finish).toEqual(currentFinish);
+    db.command({
+      ...base,
+      action: "accept",
+      proposalId: "agent",
+      commandId: "agent-accept",
+    });
+    expect(read().finish).toEqual(finish ?? currentFinish);
+    expect(read().proposalFinish).toBeUndefined();
+  },
+);
+
+test("el historial devuelve como máximo las últimas 20 revisiones compatibles", async () => {
+  const { first, current, publish, db } = await setup();
+  publish(current);
+  for (let revision = 3; revision <= 22; revision++) {
+    db.command({
+      projectId: first.id,
+      action: "music",
+      musicId: "walzer-play",
+      expectedRevision: revision - 1,
+      commandId: "m" + revision,
+    });
+    const p = db.claim()!;
+    p.grid = current.grid;
+    publish(p);
+  }
+  const versions = db.editVersions(first.id, 22);
+  expect(versions.map((v) => v.revision)).toEqual(
+    Array.from({ length: 20 }, (_, i) => 21 - i),
+  );
+  expect(JSON.stringify(versions)).not.toMatch(
+    /privad|clipId|\.mp4|proxy|sourceHash|musici[dD]/,
+  );
+});

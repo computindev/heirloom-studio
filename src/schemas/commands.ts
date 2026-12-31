@@ -44,6 +44,11 @@ export const Command = S.Union([
   }),
   S.Struct({
     ...base,
+    action: S.Literal("restoreVersion"),
+    revision: S.Int.check(S.isGreaterThan(0)),
+  }),
+  S.Struct({
+    ...base,
     action: S.Literal("shorterTarget"),
     targetFrames: S.Int.check(S.isBetween({ minimum: 45, maximum: 18000 })),
   }),
@@ -158,7 +163,9 @@ export type Project = {
   proposalChanges?: Project["changes"];
   proposal?: Edl;
   proposalId?: string;
-  proposalSource?: "scene" | "director" | "agent";
+  proposalSource?: "scene" | "director" | "agent" | "history";
+  proposalFinish?: typeof Finish.Type;
+  proposalFromRevision?: number;
   engine?: "bloodshot" | "ffmpeg";
   mode?: "manual" | "automatic" | "fixture";
   consent?: boolean;

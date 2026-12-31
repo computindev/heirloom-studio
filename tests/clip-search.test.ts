@@ -1,0 +1,201 @@
+import { expect, test } from "vitest";
+import {
+  searchClips,
+  previewRange,
+  type ClipFilters,
+} from "../src/clip-search";
+import type { Catalog, Edl } from "../src/schemas/contracts";
+
+type Clip = Catalog["clips"][number];
+const base: Clip = {
+  clipId: "a",
+  sourceHash: "one",
+  frames: 180,
+  hasAudio: true,
+  keyframeIds: ["1", "2", "3"],
+  proxyId: "p",
+  description: "Mañana en el jardín",
+  transcript: [
+    { text: "¿Dónde estás?", inFrame: 12, outFrame: 38 },
+    { text: "¿DÓNDE ESTÁS ahora?", inFrame: 92, outFrame: 122 },
+  ],
+  voice: [{ inFrame: 11, outFrame: 40 }],
+  laughter: [{ inFrame: 68, outFrame: 80 }],
+  moments: [{ kind: "sonrisa", inFrame: 60, outFrame: 61 }],
+  emotionScore: null,
+  visualQuality: null,
+};
+const photo: Clip = {
+  ...base,
+  clipId: "b",
+  description: "La plaza",
+  photo: true,
+  frames: 120,
+  hasAudio: false,
+  transcript: null,
+  voice: null,
+  laughter: null,
+  moments: [{ kind: "abrazo", inFrame: 1, outFrame: 2 }],
+};
+const short: Clip = {
+  ...base,
+  clipId: "c",
+  description: "Sonrisa sin confirmar",
+  frames: 90,
+  voice: null,
+  laughter: [],
+  transcript: null,
+  moments: [],
+};
+const last: Clip = {
+  ...short,
+  clipId: "d",
+  description: "Café del barrio",
+  transcript: [{ text: "¡Qué alegría!", inFrame: 4, outFrame: 19 }],
+};
+const catalog: Catalog = {
+  version: 1,
+  projectId: "demo",
+  fps: 30,
+  targetFrames: 45,
+  clips: [base, photo, short, last],
+};
+function take(clipId: string, inFrame: number) {
+  return [
+    {
+      clipId,
+      inFrame,
+      outFrame: inFrame + 15,
+      locked: false,
+      keepOriginalAudio: false,
+      cutId: clipId + inFrame,
+    },
+  ] as const;
+}
+const edl: Edl = {
+  version: 1,
+  revision: 1,
+  catalogHash: "c",
+  beatsHash: "b",
+  durationFrames: 45,
+  fps: 30,
+  acts: [take("b", 0), take("a", 50), take("b", 15)],
+};
+const source = {
+  catalog,
+  edl,
+  indexErrors: { a: "Imagen", c: "Audio", gone: "Antiguo" },
+};
+const ids = (q: ClipFilters = {}) =>
+  searchClips(source, q).rows.map((c) => c.clipId);
+
+test("busca en las descripciones sin depender de acentos, puntuación ni mayúsculas", () => {
+  expect(ids({ text: "  MANANA, en el Jardin " })).toEqual(["a"]);
+  expect(ids({ text: "café DEL" })).toEqual(["d"]);
+  expect(ids({ text: "imposible" })).toEqual([]);
+  expect(ids({ text: "   " })).toEqual(ids());
+});
+test("cada intervención coincidente conserva sus límites y el clip aparece una sola vez", () => {
+  const { hits, rows } = searchClips(source, { text: "donde estas" });
+  expect(rows).toEqual([base]);
+  expect(hits).toEqual(
+    base.transcript!.map((t) => ({ ...t, kind: "transcript", clipId: "a" })),
+  );
+  expect(searchClips(source, { text: "alegria" }).hits[0].inFrame).toBe(4);
+  expect(searchClips(source, { text: "jardin" }).hits[0]).toMatchObject({
+    kind: "description",
+    inFrame: 0,
+  });
+});
+test("la voz usa también los textos cronometrados sin duplicar las detecciones solapadas", () => {
+  expect(ids({ moment: "voice" })).toEqual(["a", "d"]);
+  expect(
+    searchClips(source, { moment: "voice" }).hits.map((h) => h.inFrame),
+  ).toEqual([11, 92, 4]);
+  expect(
+    searchClips(source, { moment: "transcript" }).hits.map((h) => h.inFrame),
+  ).toEqual([12, 92, 4]);
+});
+test("las risas y los gestos requieren evidencia y apuntan al instante observado", () => {
+  expect(searchClips(source, { moment: "laughter" }).hits).toMatchObject([
+    { inFrame: 68, outFrame: 80, clipId: "a" },
+  ]);
+  expect(ids({ moment: "gestures" })).toEqual(["a", "b"]);
+  expect(ids({ moment: "sonrisa" })).toEqual(["a"]);
+  expect(ids({ moment: "abrazo" })).toEqual(["b"]);
+  expect(ids({ moment: "sonrisa", text: "sonrisa" })).toEqual([]);
+  expect(
+    searchClips(source, { moment: "laughter", text: "jardin" }).hits[0].inFrame,
+  ).toBe(68);
+  expect(
+    searchClips(source, { moment: "laughter", text: "ahora" }).hits[0].inFrame,
+  ).toBe(92);
+});
+test("los filtros de medio, uso y pendientes se combinan y cuentan solo los clips actuales", () => {
+  expect(ids({ media: "photo" })).toEqual(["b"]);
+  expect(ids({ media: "video", usage: "used" })).toEqual(["a"]);
+  expect(ids({ usage: "unused", pending: true })).toEqual(["c"]);
+  expect(ids({ media: "photo", pending: true })).toEqual([]);
+  expect(searchClips(source, { text: "plaza" })).toMatchObject({
+    total: 4,
+    pending: 2,
+  });
+  expect(searchClips({}, {})).toEqual({
+    total: 0,
+    pending: 0,
+    rows: [],
+    hits: [],
+  });
+  expect(searchClips({ catalog }, { usage: "unused" }).rows).toEqual([]);
+});
+test("ordena por duración o primera aparición, conserva empates y respeta la edición guardada", () => {
+  const before = structuredClone(source);
+  expect(ids({ order: "shortest" })).toEqual(["c", "d", "b", "a"]);
+  expect(ids({ order: "longest" })).toEqual(["a", "b", "c", "d"]);
+  expect(ids({ order: "timeline" })).toEqual(["b", "a", "c", "d"]);
+  expect(ids({ order: "original" })).toEqual(["a", "b", "c", "d"]);
+  expect(source).toEqual(before);
+});
+test("ignora tiempos rotos, voz sin audio y eventos fuera de las muestras disponibles", () => {
+  const invalid: Clip = {
+    ...photo,
+    voice: [{ inFrame: 1, outFrame: 2 }],
+    transcript: base.transcript,
+    laughter: base.laughter,
+  };
+  const mixed: Catalog = {
+    ...catalog,
+    clips: [
+      invalid,
+      {
+        ...short,
+        voice: [{ inFrame: 2, outFrame: 222 }],
+        laughter: [{ inFrame: 30, outFrame: 29 }],
+      },
+    ],
+  };
+  const p = {
+    catalog: mixed,
+    evidence: {
+      b: {
+        provider: "local" as const,
+        sampling: "demo",
+        sampleFrames: [20],
+        audioOffsetSamples: 0,
+      },
+    },
+  };
+  for (const moment of ["voice", "laughter", "gestures", "transcript"] as const)
+    expect(searchClips(p, { moment }).hits).toEqual([]);
+  expect(searchClips(p, { text: "donde" }).hits).toEqual([]);
+});
+test("reproduce solo el intervalo elegido y deja contexto para un gesto de una muestra", () => {
+  expect(previewRange(base, 12, 38)).toEqual({ inFrame: 12, outFrame: 38 });
+  expect(previewRange(base, 60, 61)).toEqual({ inFrame: 45, outFrame: 91 });
+  expect(previewRange(photo, 1, 2)).toEqual({ inFrame: 0, outFrame: 32 });
+  expect(previewRange({ ...base, frames: 64 }, 60, 61)).toEqual({
+    inFrame: 45,
+    outFrame: 64,
+  });
+  expect(previewRange(base, 0)).toEqual({ inFrame: 0, outFrame: 180 });
+});
