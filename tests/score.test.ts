@@ -5,6 +5,15 @@ import { test, expect } from "vitest";
 import { scores } from "../src/scores";
 import { compose, writeScore } from "../src/server/media/score";
 
+test("a one-bar score leaves room for each note and resolves inside the film", () => {
+  for (const mood of scores) {
+    const { score } = compose(mood, 88);
+    expect(score.cycles).toBe(1);
+    expect(new Set(score.events.map((n) => n.t)).size).toBe(3);
+    expect(Math.max(...score.events.map((n) => n.t))).toBeCloseTo(88 / 60, 5);
+  }
+});
+
 test("Walzer varies the tender melody and leaves room between phrases", () => {
   const { score } = compose(scores[0], 5400);
   const bar = score.seconds / score.cycles;

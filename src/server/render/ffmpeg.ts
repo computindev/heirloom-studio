@@ -162,10 +162,19 @@ export async function encodeMix(
   let target = -14,
     ceiling = -2.1;
   let reuse: { envelope: string; gain: number } | undefined;
+  let inputLevel: number | undefined;
   for (let pass = 0; pass < 3; pass++) {
     let envelope: string;
     if (reuse) envelope = reuse.envelope;
-    else {
+    else if (pass && frames <= 90 && inputLevel !== undefined) {
+      // Below a three-second loudness window, loudnorm can return the same
+      // peak-limited mix for every target. Retry from the measured PCM with
+      // sample-compensated lookahead. Decode and check it as usual.
+      envelope =
+        "aresample=48000,volume=" +
+        (-13.7 - inputLevel).toFixed(2) +
+        "dB,alimiter=limit=0.68:attack=5:release=70:level=false:latency=true";
+    } else {
       const profile =
         "loudnorm=I=" +
         target.toFixed(2) +
@@ -175,6 +184,7 @@ export async function encodeMix(
       const m = await read(mix, profile);
       if (!Number.isFinite(Number(m.input_i)))
         throw Error("La mezcla está en silencio.");
+      inputLevel = Number(m.input_i);
       envelope =
         profile +
         ":linear=true:measured_I=" +

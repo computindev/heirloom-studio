@@ -274,3 +274,68 @@ test("el máster AAC conserva los 388 fotogramas de una versión ampliada", asyn
     rmSync(temp, { recursive: true, force: true });
   }
 }, 30000);
+
+test("a short piano phrase survives AAC delivery at the original sample position", async () => {
+  const { encodeMix } = await import("../src/server/render/ffmpeg");
+  const { writeScore } = await import("../src/server/media/score");
+  const { scores } = await import("../src/scores");
+  const dir = mkdtempSync(join(tmpdir(), "short-aac-"));
+  const signal = new AbortController().signal;
+  try {
+    for (const frames of [65, 73, 135]) {
+      const original = join(dir, frames + ".wav");
+      const mix = join(dir, "mix.wav");
+      const output = join(dir, "short.m4a");
+      await writeScore(scores[0], frames, original, signal);
+      execFileSync("ffmpeg", [
+        "-y",
+        "-v",
+        "error",
+        "-i",
+        original,
+        "-af",
+        "afade=t=in:ss=0:ns=960,afade=t=out:ss=" +
+          (frames * 1600 - 9600) +
+          ":ns=9600",
+        "-c:a",
+        "pcm_f32le",
+        mix,
+      ]);
+      await encodeMix(mix, output, frames, signal);
+      const source = (path: string) => {
+        const b = execFileSync("ffmpeg", [
+          "-v",
+          "error",
+          "-i",
+          path,
+          "-f",
+          "f32le",
+          "-ac",
+          "1",
+          "-ar",
+          "48000",
+          "-",
+        ]);
+        return new Float32Array(b.buffer, b.byteOffset, b.length / 4);
+      };
+      const a = source(mix),
+        b = source(output);
+      expect(b.length).toBeGreaterThanOrEqual(frames * 1600 - 1);
+      expect(b.length).toBeLessThan(frames * 1600 + 1024);
+      // The limiter uses lookahead. Its delay must be compensated at both ends.
+      const dot = (lag: number) => {
+        let sum = 0;
+        for (let i = 360; i < Math.min(30000, a.length); i++)
+          sum += a[i] * b[i + lag];
+        return sum;
+      };
+      const offsets = Array.from({ length: 601 }, (_, i) => i - 300);
+      const correlations = offsets.map(dot);
+      expect(
+        Math.abs(offsets[correlations.indexOf(Math.max(...correlations))]),
+      ).toBeLessThanOrEqual(2);
+    }
+  } finally {
+    rmSync(dir, { force: true, recursive: true });
+  }
+}, 30000);

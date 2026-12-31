@@ -90,7 +90,12 @@ export function compose(mood: Mood, frames: number) {
     const chord = end ? 0 : cadence ? 7 : phrase;
     const [root, low, mid, high] = palette[chord].split(" ");
     bass.push(!end && happy && active ? root + " ~ " + root + " ~" : root);
-    if (end) {
+    if (bars === 1) {
+      // Spread the closing chord across the only measure. A single strike
+      // would decay for up to five seconds after a large initial transient.
+      inner.push(`~ ${low} ~ ~`);
+      keys.push(`~ ~ ${mid} ~`);
+    } else if (end) {
       inner.push(low);
       keys.push(mid);
     } else if (happy) {
