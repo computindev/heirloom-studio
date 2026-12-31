@@ -202,6 +202,11 @@ export async function exportProject(
     for (const p of data)
       for (const cut of p.edl?.acts.flat() ?? [])
         if (cut.keepOriginalAudio) selected.add(cut.clipId);
+  const captionRevisions = new Set(
+    options.transcripts
+      ? data.filter((p) => captionsFor(p).length).map((p) => p.revision)
+      : [],
+  );
   const base = readManifest({
     format: "heirloom-project",
     version: 1,
@@ -213,11 +218,11 @@ export async function exportProject(
         ? false
         : null,
     includeTranscripts: options.transcripts,
-    captionRevisions: options.transcripts
-      ? data.filter((p) => captionsFor(p).length).map((p) => p.revision)
-      : [],
+    captionRevisions: [...captionRevisions],
     originals: null,
-    revisions: data.map((p) => captureRevision(p, selected)),
+    revisions: data.map((p) =>
+      captureRevision(p, selected, captionRevisions.has(p.revision)),
+    ),
     playbackHistory: history.map(portableOutput),
   });
   const sources = sourceHashes(base);

@@ -62,6 +62,7 @@ Retain other ratings and unknowns, including untested emotional relevance and lo
 | Creative control | 8 | 8 | M+A · medium. [Single-take audition](hidden-voice.md) worked twice and both sentences survived. Check a real interruption with several speakers. |
 | Visual quality | 7 | 7 | M+A · medium. [Readable end card](credits.md) over a pale table at phone width. Verify from the sofa. |
 | Ease of use | 6 | 6 | M+A · medium. [Seven saved intervals](listen-without-words.md) played directly, including voices with no transcript. Detection still missed portions of speech. Test navigation by a new listener. |
+| Discovery relevance | 5 | 6 | M+A · medium. [Search across three catalogs](finder.md) found the full remembered sentence across a breath. The same search failed before the repair. It requires saved evidence and cannot resolve arbitrary paraphrases. |
 
 No human preference or long-term use was measured.
 
