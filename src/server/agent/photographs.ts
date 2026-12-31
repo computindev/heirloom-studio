@@ -1,26 +1,9 @@
 import { lengthOf, similar, type Piece, type Sequence } from "../../arrange";
 import type { Catalog } from "../../schemas/contracts";
-import { cutawayWindow } from "../../cutaway";
+import { canIllustrate, cutawayWindow } from "../../cutaway";
 import { replaceAt } from "../../cutting";
 
 type Clip = Catalog["clips"][number];
-
-// Never cover a marked gesture or a reaction. The soundtrack must already
-// be live and the speaker stays visible before and after each illustration.
-function eligible(c: Piece, source: Clip) {
-  return (
-    c.keepOriginalAudio &&
-    !source.photo &&
-    lengthOf(c) >= 60 &&
-    ![
-      ...(source.moments ?? []),
-      ...(source.laughter ?? []),
-      ...(source.transcript ?? []).filter((line) =>
-        /\b(?:laugh(?:s|ing|ter)?|risas?|se rie|se ríe)\b/i.test(line.text),
-      ),
-    ].some((m) => m.inFrame < c.outFrame && m.outFrame > c.inFrame)
-  );
-}
 
 export function selectedImage(
   acts: Sequence,
@@ -44,7 +27,7 @@ export function selectedImage(
     throw Error(
       "Elige una grabación de al menos dos segundos con el sonido original activo.",
     );
-  if (!eligible(c, source))
+  if (!canIllustrate(c, source))
     throw Error(
       "Hay un gesto o una risa en esta toma. Prefiero mantener la grabación a la vista.",
     );
@@ -187,6 +170,7 @@ export function addPhotographs(
   preferred: number,
   single: boolean,
   seriesOnly = false,
+  uncovered: readonly Pick<Piece, "clipId" | "inFrame" | "outFrame">[] = [],
 ) {
   const cuts = acts.flat();
   const index = new Map(catalog.clips.map((c, i) => [c.clipId, i]));
@@ -214,7 +198,14 @@ export function addPhotographs(
         (!single || i === preferred) &&
         (single || sequence.length <= 6 || i < sequence.length - 2) &&
         !c.cutawayPhotoId &&
-        eligible(c, source),
+        (single ||
+          !uncovered.some(
+            (r) =>
+              r.clipId === c.clipId &&
+              r.inFrame < c.outFrame &&
+              r.outFrame > c.inFrame,
+          )) &&
+        canIllustrate(c, source),
     );
   const added: number[] = [];
   const occupied = sequence.flatMap((c, i) => (c.cutawayPhotoId ? [i] : []));

@@ -12,6 +12,7 @@ export const operations = [
   "gain",
   "scene",
   "intimate",
+  "ending",
   "photos",
   "cutaway",
   "move",
@@ -44,7 +45,14 @@ export const plainLook: Look = {
   color: "natural",
   dissolve: false,
 };
-export type Candidate = { acts: Sequence; finish: Look };
+export type Candidate = {
+  acts: Sequence;
+  finish: Look;
+  uncovered?: readonly Pick<
+    Sequence[number][number],
+    "clipId" | "inFrame" | "outFrame"
+  >[];
+};
 export type Turn = {
   projectId: string;
   expectedRevision: number;

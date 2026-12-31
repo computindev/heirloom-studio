@@ -207,6 +207,7 @@ function summary(p: Project, permissions: Permissions) {
       frames: p.output.frames,
       verified: p.output.receipt?.final.passed ?? false,
       engine: p.output.receipt?.effective,
+      pictureReuse: p.output.receipt?.pictureReuse,
     },
     requests: p.usage?.length ?? 0,
   };
@@ -240,6 +241,7 @@ function mix(f: Project["finish"], { labels }: Permissions) {
     dissolve: f?.dissolve ?? false,
     crossfade: f?.crossfade ?? false,
     sourceReduction: f?.sourceReduction ?? 0,
+    ...(f?.quietEnding ? { quietEnding: true } : {}),
     ...(f?.softenAmbience ? { softenAmbience: true } : {}),
     duckDb: f?.duckDb ?? 14,
     ...(labels

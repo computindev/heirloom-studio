@@ -157,6 +157,18 @@ function actionFor(
     )
   )
     return a("review");
+  if (
+    /^(?:(?:un |haz (?:el |un )?|quiero un )?(?:final|cierre) mas (?:tranquilo|suave|discreto)|(?:make (?:the )?ending quieter|(?:a )?quieter ending|quiet ending))$/.test(
+      s,
+    )
+  )
+    return a("ending", "", 1);
+  if (
+    /^(?:(?:recupera|restaura) la musica del final|restore (?:the )?ending music)$/.test(
+      s,
+    )
+  )
+    return a("ending", "", 0);
   const fix = s.match(
     /^(?:mejora|corrige|aplica (?:la )?sugerencia|fix|apply suggestion)(?: #?(\d+))?$/,
   );

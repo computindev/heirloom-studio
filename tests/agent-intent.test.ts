@@ -731,3 +731,64 @@ test("una serie no cambia una foto ajustada ni un silencio, incluso si hay imág
     hasUnconfirmedRequests: true,
   });
 });
+
+test("un cierre discreto afecta solo la música, es reversible y no cambia ninguna toma", () => {
+  const p = project();
+  const q = propose(p, "Un final más tranquilo");
+  expect(q.candidate?.finish).toMatchObject({ quietEnding: true });
+  expect(q).toEqual(propose(p, "Make the ending quieter"));
+  expect(
+    propose(p, "Un final más tranquilo", 1, q.candidate).candidate,
+  ).toBeUndefined();
+  const restored = propose(p, "Recupera la música del final", 1, q.candidate);
+  expect(restored.candidate?.finish.quietEnding).toBe(false);
+  expect(restored.candidate?.acts).toEqual(q.candidate?.acts);
+});
+
+test("una decisión de dejar visible al hablante sobrevive a más fotos, incluso en el siguiente mensaje", () => {
+  const p = project({}, { hasAudio: true, moments: [] }, [
+    clip("first", { photo: true }),
+    clip("other", { photo: true }),
+  ]);
+  p.edl = compile(
+    {
+      acts: [
+        [{ ...shot("talk", true), cutawayPhotoId: "first" }],
+        [shot("middle", true)],
+        [shot("end")],
+      ],
+    },
+    p.catalog!,
+    7,
+  );
+  const request = "Quita la foto de la toma 1";
+  const cleared = propose(p, request).candidate;
+  expect(cleared).toBeDefined();
+  for (const reply of [
+    propose(p, request + "; incluye más fotos"),
+    propose(p, "Más fotos", 1, cleared),
+  ]) {
+    expect(reply.candidate?.acts[0][0]).toEqual(shot("talk", true));
+    expect(reply.candidate?.acts[1][0].cutawayPhotoId).toBeDefined();
+  }
+  const explicit = propose(p, "Pon la foto 5 en la toma 1", 1, cleared);
+  expect(explicit.candidate?.acts[0][0].cutawayPhotoId).toBe("other");
+});
+
+test("un final sin partitura no promete una bajada de música que no se puede oír", () => {
+  const p = project({}, { hasAudio: true });
+  p.edl = compile(
+    {
+      acts: [
+        [shot("talk", false, 0, 40)],
+        [shot("end", false, 0, 40)],
+        [{ ...shot("middle", true, 0, 120), muteMusic: true }],
+      ],
+    },
+    p.catalog!,
+    7,
+  );
+  const quiet = propose(p, "Un final más tranquilo");
+  expect(quiet.candidate).toBeUndefined();
+  expect(quiet.answer).toMatch(/sin música/);
+});

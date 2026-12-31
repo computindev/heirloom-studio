@@ -6,6 +6,7 @@ import {
   VolumeX,
   Sparkles,
 } from "lucide-react";
+import { albumPhotos } from "./cutaway";
 import { lengthOf, type Sequence } from "./arrange";
 import type { Project } from "./schemas/commands";
 import { handles, replaceAt, review, roll, rollLimits, slip } from "./cutting";
@@ -88,12 +89,10 @@ export function Trim({ p, acts, at, apply }: { at: number } & Editor) {
   const cuts = acts.flat(),
     c = cuts[at],
     clip = p.catalog!.clips.find((x) => x.clipId === c.clipId)!;
-  const photos = useMemo(
-    () =>
-      p.catalog!.clips.filter((x) => x.photo && !x.hasAudio && x.frames >= 30),
-    [p.catalog],
-  );
-  const chosenPhoto = photos.find((x) => x.clipId === c.cutawayPhotoId);
+  const photos = useMemo(() => albumPhotos(p.catalog!), [p.catalog]);
+  const chosenPhoto = photos.find(
+    ({ c: x }) => x.clipId === c.cutawayPhotoId,
+  )?.c;
   const h = handles(cuts, at, clip.frames);
   const voices = (clip.voice?.length ? clip.voice : clip.transcript) ?? [];
   const levels = p.evidence?.[c.clipId]?.levels;
@@ -224,9 +223,9 @@ export function Trim({ p, acts, at, apply }: { at: number } & Editor) {
                 }}
               >
                 <option value="">Solo el vídeo</option>
-                {photos.map((x, i) => (
+                {photos.map(({ c: x, index }) => (
                   <option key={x.clipId} value={x.clipId}>
-                    {i + 1} · {x.description}
+                    {index} · {x.description}
                   </option>
                 ))}
               </select>
