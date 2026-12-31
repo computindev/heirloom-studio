@@ -254,18 +254,16 @@ test("the protected recording and its central photo move together through approv
     // has been disconnected. Asking for a new order is still fully local.
     const sql = new DatabaseSync(join(work, "jobs.sqlite"));
     try {
-      sql
-        .prepare("UPDATE projects SET data=? WHERE id=?")
-        .run(
-          JSON.stringify({
-            ...moved,
-            mode: "automatic",
-            fromGooglePhotos: true,
-            limitedUse: false,
-            consent: false,
-          }),
-          projectId,
-        );
+      sql.prepare("UPDATE projects SET data=? WHERE id=?").run(
+        JSON.stringify({
+          ...moved,
+          mode: "automatic",
+          fromGooglePhotos: true,
+          limitedUse: false,
+          consent: false,
+        }),
+        projectId,
+      );
     } finally {
       sql.close();
     }
