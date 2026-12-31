@@ -1,7 +1,16 @@
 import { test, expect, vi } from "vitest";
 import { fixture } from "./fixtures";
 import { dirname, join } from "node:path";
-import { rmSync, renameSync, writeFileSync } from "node:fs";
+import {
+  mkdtempSync,
+  mkdirSync,
+  rmSync,
+  renameSync,
+  writeFileSync,
+} from "node:fs";
+import { execFileSync } from "node:child_process";
+import { tmpdir } from "node:os";
+import { Effect } from "effect";
 
 test("la revisión conserva su música y se exporta aunque se retire la carpeta original", async () => {
   const env = fixture();
@@ -54,5 +63,207 @@ test("la revisión conserva su música y se exporta aunque se retire la carpeta 
   } finally {
     vi.unstubAllEnvs();
     rmSync(dirname(env.WORKSPACE_ROOT), { recursive: true, force: true });
+  }
+}, 120000);
+
+test("el audio principal del MOV se oye en el proxy y en la película", async () => {
+  const root = mkdtempSync(join(tmpdir(), "heirloom-default-audio-"));
+  const imports = join(root, "inputs");
+  const album = join(imports, "Familia");
+  mkdirSync(album, { recursive: true });
+  vi.resetModules();
+  vi.stubEnv("WORKSPACE_ROOT", join(root, "work"));
+  vi.stubEnv("IMPORT_ROOT", imports);
+  vi.stubEnv("RENDER_ENGINE", "ffmpeg");
+  try {
+    const ffmpeg = (args: string[]) =>
+      execFileSync(process.env.FFMPEG_PATH || "ffmpeg", [
+        "-nostdin",
+        "-v",
+        "error",
+        ...args,
+      ]);
+    const path = join(album, "Dos grabaciones.mov");
+    ffmpeg([
+      "-f",
+      "lavfi",
+      "-i",
+      "testsrc2=s=320x180:r=25:d=2.2",
+      "-itsoffset",
+      "0.12",
+      "-f",
+      "lavfi",
+      "-i",
+      "sine=frequency=440:sample_rate=32000:duration=2.2",
+      "-f",
+      "lavfi",
+      "-i",
+      "sine=frequency=990:sample_rate=48000:duration=2.2",
+      "-map",
+      "0:v:0",
+      "-map",
+      "1:a:0",
+      "-map",
+      "2:a:0",
+      "-c:v",
+      "libx264",
+      "-threads",
+      "1",
+      "-pix_fmt",
+      "yuv420p",
+      "-c:a:0",
+      "pcm_s16le",
+      "-disposition:a:0",
+      "default",
+      "-c:a:1",
+      "aac",
+      "-disposition:a:1",
+      "0",
+      path,
+    ]);
+    ffmpeg([
+      "-f",
+      "lavfi",
+      "-i",
+      "sine=frequency=227:sample_rate=48000:duration=3",
+      join(imports, "Tono de fondo.wav"),
+    ]);
+    const { fingerprint, MediaProbeLive } =
+      await import("../src/server/media/ingest");
+    const { hash } = await import("../src/server/editorial/bounds");
+    const { MediaProbe } = await import("../src/server/effect/services");
+    const original = await fingerprint(path);
+    const db = await import("../src/server/jobs/db");
+    const { processJob } = await import("../src/server/effect/pipeline/run");
+    const { folders, music } = db.sources();
+    const { projectId } = db.command({
+      action: "create",
+      commandId: "importar",
+      name: "Grabación principal",
+      folderId: folders[0].id,
+      musicId: music[0].id,
+      targetFrames: 45,
+    });
+    // A job interrupted before catalog publication can leave a legacy cache.
+    const legacyId = hash([original, "norm-v1"]);
+    const prepared = db.get(projectId);
+    const temporary = join(root, "legacy-ingest");
+    mkdirSync(db.artifact(prepared, ""), { recursive: true });
+    mkdirSync(temporary);
+    const legacy = await Effect.runPromise(
+      Effect.gen(function* () {
+        return yield* (yield* MediaProbe).ingest("Dos grabaciones.mov");
+      }).pipe(
+        Effect.provide(
+          MediaProbeLive(
+            {
+              ...prepared,
+              catalog: {
+                version: 1,
+                projectId,
+                fps: 30,
+                targetFrames: 45,
+                clips: [
+                  {
+                    clipId: legacyId,
+                    sourceHash: original,
+                    frames: 66,
+                    hasAudio: true,
+                    keyframeIds: ["1", "2", "3"],
+                    proxyId: legacyId + "-2.mp4",
+                    description: "Dos grabaciones.mov",
+                    transcript: null,
+                    voice: null,
+                    laughter: null,
+                    emotionScore: null,
+                    visualQuality: null,
+                  },
+                ],
+              },
+            },
+            album,
+            temporary,
+          ),
+        ),
+      ),
+    );
+    expect(legacy.audioStream).toBe(2);
+    const oldWav = db.artifact(prepared, legacy.wavId!);
+    const oldWavHash = await fingerprint(oldWav);
+    async function run() {
+      await processJob(db.claim(projectId)!);
+      const project = db.get(projectId);
+      expect(project.run.status, project.run.error).toBe("succeeded");
+      return project;
+    }
+    const first = await run();
+    const clip = first.catalog!.clips[0];
+    db.command({
+      action: "save",
+      commandId: "conservar-sonido",
+      projectId,
+      expectedRevision: first.revision,
+      draft: {
+        acts: first.edl!.acts.map((act) =>
+          act.map(({ clipId, inFrame, outFrame }) => ({
+            clipId,
+            inFrame,
+            outFrame,
+            keepOriginalAudio: true,
+            muteMusic: true,
+          })),
+        ),
+      },
+    });
+    const rendered = await run();
+    expect(rendered.output?.receipt?.final.passed).toBe(true);
+
+    function frequency(file: string) {
+      const pcm = ffmpeg([
+        "-i",
+        file,
+        "-map",
+        "0:a:0",
+        "-ss",
+        "0.25",
+        "-t",
+        "0.5",
+        "-ar",
+        "48000",
+        "-ac",
+        "1",
+        "-f",
+        "s16le",
+        "pipe:1",
+      ]);
+      const crossings: number[] = [];
+      for (let start = 2; start < pcm.length; start += 2) {
+        if (pcm.readInt16LE(start - 2) <= 0 && pcm.readInt16LE(start) > 0)
+          crossings.push(start / 2);
+      }
+      return Math.round(
+        ((crossings.length - 1) * 48000) / (crossings.at(-1)! - crossings[0]),
+      );
+    }
+    expect({
+      stream: first.evidence?.[clip.clipId].audioStream,
+      offset: first.evidence?.[clip.clipId].audioOffsetSamples,
+      wavHz: frequency(db.artifact(first, clip.clipId + ".wav")),
+      proxyHz: frequency(db.mediaFile(first, clip.proxyId)!),
+      filmHz: frequency(db.mediaFile(rendered, rendered.output!.id)!),
+    }).toEqual({
+      stream: 1,
+      offset: 5760,
+      wavHz: 440,
+      proxyHz: 440,
+      filmHz: 440,
+    });
+    expect(clip.clipId).not.toBe(legacyId);
+    expect(frequency(oldWav)).toBe(990);
+    expect(await fingerprint(oldWav)).toBe(oldWavHash);
+    expect(await fingerprint(path)).toBe(original);
+  } finally {
+    vi.unstubAllEnvs();
+    rmSync(root, { recursive: true, force: true });
   }
 }, 120000);
