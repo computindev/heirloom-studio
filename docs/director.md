@@ -59,12 +59,16 @@ Un aviso sobre una conversación incompleta o delicada requiere escuchar la fuen
 
 **Mis proyectos → Conexiones → Director por chat** permite guardar por separado las claves del chat con Gemini y OpenAI en el Llavero de macOS. Pega la clave únicamente en el diálogo nativo de macOS. Para una instalación desde el repositorio también puedes definir `HEIRLOOM_AGENT_GEMINI_API_KEY` o `HEIRLOOM_AGENT_OPENAI_API_KEY` en el archivo local `.env` y reiniciar Studio. El entorno tiene prioridad sobre el Llavero. No guardes claves en Git ni en el chat.
 
-En el chat, selecciona **Gemini** (`gemini-3.5-flash-lite`) u **OpenAI** (`gpt-5-mini`). Si ya tienes Gemini para el análisis, puedes autorizar el uso de esa misma clave en el chat. La clave específica del director no habilita el análisis de tu biblioteca.
+En el chat, selecciona **Gemini** (`gemini-3.5-flash-lite`) u **OpenAI** (`gpt-6.1-terra`). Si ya tienes Gemini para el análisis, puedes autorizar el uso de esa misma clave en el chat. La clave específica del director no habilita el análisis de tu biblioteca.
 
 - Cada turno remoto requiere elegir el proveedor y tener activa la autorización de envío. Cerrar el diálogo, cambiar de proveedor o cambiar la fuente de la clave retira esa autorización. Cambiar de proveedor o de clave separa también el contexto.
 - El servidor envía tu mensaje y hasta tres de tus mensajes anteriores de ese contexto. Incluye el número de tomas, duración total, posición elegida y, para algunas tomas, duración y presencia de audio, micrófono y música. No adjunta imágenes, grabaciones, archivos, transcripciones, títulos ni nombres de proyecto. Cualquier dato que escribas en el mensaje se comparte.
 - Hay como máximo una solicitud por turno, sin reintento automático. Cancelar interrumpe la espera. El proveedor puede cobrar lo ya recibido. El chat muestra los tokens comunicados por el proveedor en ese turno. No se agregan al presupuesto del análisis inicial. Verifica los cargos en tu cuenta.
 - Las dos conexiones convierten la petición en operaciones limitadas. El editor valida esas operaciones y calcula el montaje localmente. Si el proveedor no responde, puedes seguir en modo local sin perder la prueba anterior.
+
+Si el proveedor no encuentra el modelo, el chat muestra el identificador que pidió. Comprueba el acceso de tu proyecto a ese modelo. También puedes cambiar a **Local** y seguir con tu borrador. Heirloom no envía tu petición a otro proveedor por su cuenta.
+
+OpenAI [retiró `gpt-5-mini` el 11 de diciembre de 2026](https://developers.openai.com/api/docs/deprecations/). Su [reemplazo para la API Responses](https://developers.openai.com/api/docs/models/gpt-6.1-terra) admite salidas estructuradas. La disponibilidad y el coste dependen del proveedor y de tu cuenta. Las pruebas del repositorio usan un transporte simulado y comprueban el modelo solicitado, los límites y la respuesta ante un modelo que ya no está disponible.
 
 ## Compartir la edición con un agente
 

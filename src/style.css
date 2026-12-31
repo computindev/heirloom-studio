@@ -877,6 +877,7 @@ dialog:has(.drop) .drop {
   min-width: 0;
 }
 .monitor {
+  container-type: inline-size;
   position: relative;
   aspect-ratio: 16/9;
   background: #10100f;
@@ -913,6 +914,20 @@ dialog:has(.drop) .drop {
   font: clamp(18px, 2.5vw, 36px) "Instrument Serif";
   color: white;
   text-shadow: 0 2px 4px #0009;
+}
+.monitor .filmCredit {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  width: max-content;
+  white-space: pre;
+  text-align: center;
+  font:
+    400 1em/1.18 "Noto Serif",
+    "DejaVu Serif",
+    serif;
+  background: rgb(0 0 0 / 66%);
+  color: white;
 }
 .monitor span {
   position: absolute;

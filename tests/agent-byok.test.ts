@@ -122,7 +122,7 @@ function stream(
     id: "resp-fixture",
     object: "response",
     status: "completed",
-    model: "gpt-5-mini",
+    model: "gpt-6.1-terra",
     output: [
       {
         type: "message",
@@ -289,6 +289,7 @@ for (const provider of ["gemini", "openai"] as const) {
         expect(sent.url).toMatch(
           /^https:\/\/generativelanguage.googleapis.com\//,
         );
+        expect(sent.url).toContain("/models/gemini-3.5-flash-lite:");
         expect(sent.headers.get("x-goog-api-key")).toBe(gemini);
         expect(body.generationConfig).toMatchObject({
           responseMimeType: "application/json",
@@ -297,7 +298,11 @@ for (const provider of ["gemini", "openai"] as const) {
       } else {
         expect(sent.url).toBe("https://api.openai.com/v1/responses");
         expect(sent.headers.get("authorization")).toBe("Bearer " + openai);
-        expect(body).toMatchObject({ store: false, max_output_tokens: 2048 });
+        expect(body).toMatchObject({
+          model: "gpt-6.1-terra",
+          store: false,
+          max_output_tokens: 2048,
+        });
       }
     },
   );
@@ -321,7 +326,7 @@ for (const provider of ["gemini", "openai"] as const) {
       expect(transport).toHaveBeenCalledTimes(1);
     },
   );
-  test.each([401, 429, 503])(
+  test.each([401, 404, 429, 503])(
     provider +
       " no reintenta un error HTTP %i ni devuelve el detalle del proveedor",
     async (status) => {
@@ -343,6 +348,13 @@ for (const provider of ["gemini", "openai"] as const) {
       expect(reply.answer).not.toContain("PRIVADO");
       if (status === 429) expect(reply.answer).toContain("límite");
       if (status === 401) expect(reply.answer).toContain("clave");
+      if (status === 404) {
+        expect(reply.answer).toContain(
+          provider === "openai" ? "gpt-6.1-terra" : "gemini-3.5-flash-lite",
+        );
+        expect(reply.answer).toContain("local");
+        expect(reply.candidate).toBeUndefined();
+      }
     },
   );
   test(
