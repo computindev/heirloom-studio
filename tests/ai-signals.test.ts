@@ -125,9 +125,10 @@ function fixture(source?: Buffer) {
   return {
     p,
     clip,
-    submit: (action: string) =>
+    submit: (action: "retry" | "cancel") =>
       db.command({
         action,
+        runId: p.run.id,
         commandId: crypto.randomUUID(),
         projectId,
         expectedRevision: 1,
