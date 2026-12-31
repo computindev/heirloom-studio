@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { clean, lengthOf, type Sequence } from "./arrange";
 import type { Project } from "./schemas/commands";
 import { Preview } from "./workbench";
@@ -63,9 +63,25 @@ export function CompareEdits({
   const [open, setOpen] = useState(false);
   const [useNew, select] = useState(first < after.length);
   const [position, setPosition] = useState(first);
+  const [offset, startAt] = useState(0);
+  const memory = useRef({ frame: 0, mute: false, loop: false });
+  function switchVersion(toNew: boolean) {
+    if (toNew === useNew) return;
+    const timeline = toNew ? after : before;
+    let frame = memory.current.frame;
+    let index = 0;
+    while (index < timeline.length - 1 && frame >= lengthOf(timeline[index])) {
+      frame -= lengthOf(timeline[index]);
+      index++;
+    }
+    select(toNew);
+    jump(index);
+    startAt(Math.min(frame, lengthOf(timeline[index]) - 1));
+  }
   const at =
     cursor && (useNew || position < after.length) ? cursor.shot - 1 : position;
   function jump(index: number) {
+    startAt(0);
     setPosition(index);
     cursor?.focus(Math.min(index + 1, after.length));
   }
@@ -102,14 +118,14 @@ export function CompareEdits({
             <button
               type="button"
               aria-pressed={!useNew}
-              onClick={() => select(false)}
+              onClick={() => switchVersion(false)}
             >
               Versión guardada
             </button>
             <button
               type="button"
               aria-pressed={useNew}
-              onClick={() => select(true)}
+              onClick={() => switchVersion(true)}
             >
               Propuesta
             </button>
@@ -140,6 +156,8 @@ export function CompareEdits({
             draft={draft}
             at={selected}
             jump={jump}
+            memory={memory}
+            initialOffset={offset}
           />
           <small>
             {seconds} s · {cuts.length} tomas · {finishDescription(look)}

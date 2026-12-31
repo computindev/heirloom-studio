@@ -49,24 +49,29 @@ const initial: Finish = {
 const seconds = (n: number) => (n / 30).toFixed(1) + " s";
 const labels = ["Apertura", "Desarrollo", "Cierre"];
 
+export type PreviewCursor = { frame: number; mute: boolean; loop: boolean };
 export function Preview({
   p,
   draft,
   at,
   jump,
+  initialOffset = 0,
+  memory,
 }: {
   p: Project;
   draft: Pick<Revision, "acts" | "finish">;
   at: number;
   jump: (to: number) => void;
+  initialOffset?: number;
+  memory?: { current: PreviewCursor };
 }) {
-  const target = useRef(0);
+  const target = useRef(initialOffset);
   const video = useRef<HTMLVideoElement>(null),
     music = useRef<HTMLAudioElement>(null);
   const [playing, play] = useState(false),
-    [frame, seek] = useState(0),
-    [mute, silence] = useState(false),
-    [loop, repeat] = useState(false);
+    [frame, seek] = useState(initialOffset),
+    [mute, silence] = useState(memory?.current.mute ?? false),
+    [loop, repeat] = useState(memory?.current.loop ?? false);
   useEffect(() => {
     const pause = () => play(false);
     document.addEventListener("heirloom:pause", pause);
@@ -108,6 +113,11 @@ export function Preview({
     ) / 30;
   const size = lengthOf(cut),
     pos = start + frame;
+  // Keep the comparison playhead in movie time even if an insertion
+  // changes shot numbers. Refresh without rendering the parent per frame.
+  useEffect(() => {
+    if (memory) memory.current = { frame: pos, mute, loop };
+  }, [memory, pos, mute, loop]);
   const finish = draft.finish;
   const pauses = useMemo(() => musicPauses(draft.acts.flat()), [draft.acts]);
   const volume = (delta: number) =>

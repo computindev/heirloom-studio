@@ -962,12 +962,19 @@ test("el director prepara en local y con Gemini, y el estudio recibe la propuest
   await expect(compare.getByText(/Toma 2 de 3/)).toBeVisible();
   await compare.getByLabel("Fotograma anterior").click();
   await expect(activeShot).toHaveValue("1");
+  const range = compare.getByLabel("Posición del montaje");
+  const frame = await range.inputValue();
+  expect(Number(frame)).toBeGreaterThan(0);
+  await compare.getByLabel("Silenciar prueba").click();
   await compare.getByRole("button", { name: "Versión guardada" }).click();
+  await expect(range).toHaveValue(frame);
+  await expect(compare.getByLabel("Activar sonido")).toBeVisible();
   await expect(compare.locator(".monitor")).toHaveAttribute(
     "data-tone",
     "natural",
   );
   await compare.getByRole("button", { name: "Propuesta", exact: true }).click();
+  await expect(range).toHaveValue(frame);
   await page.setViewportSize({ width: 375, height: 735 });
   await expect(compare.getByLabel("Prueba de montaje")).toBeInViewport({
     ratio: 0.9,
