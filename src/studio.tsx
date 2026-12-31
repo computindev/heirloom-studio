@@ -496,7 +496,8 @@ export function ProjectView({ id, view }: { id: string; view: string }) {
                 · {p.run.completedClips} de {p.run.totalClips}
               </span>
             )}{" "}
-            · {p.run.progress}%
+            · {p.run.progress}%{" "}
+            {p.run.eta ? " · aprox. " + p.run.eta + " s restantes" : ""}
             <progress value={p.run.progress} max="100" />
           </div>
           <button onClick={() => run("cancel")}>Cancelar</button>
@@ -548,6 +549,18 @@ export function ProjectView({ id, view }: { id: string; view: string }) {
                 "ffmpeg"}
             </p>
             <small>{data?.music.find((x) => x.id === p.musicId)?.label}</small>
+            {p.evidence && (
+              <small>
+                {Object.values(p.evidence).filter((x) => x.transfer).length}{" "}
+                conversiones HDR a SDR ·{" "}
+                {
+                  Object.values(p.evidence).filter(
+                    (x) => x.encoder === "videotoolbox",
+                  ).length
+                }{" "}
+                clips con VideoToolbox
+              </small>
+            )}
             {p.grid && (
               <small>
                 Ritmo ·{" "}
@@ -721,7 +734,8 @@ export function ProjectView({ id, view }: { id: string; view: string }) {
               {receipt?.effective ?? legacyQa?.engine ?? "Motor sin registrar"}{" "}
               {receipt?.version}
               {receipt?.backend && " (backend " + receipt.backend + ")"} · 1080p
-              · 30 fps · {p.output.frames} frames
+              · 30 fps · {p.output.frames} frames ·{" "}
+              {Number((p.output.frames / 30).toFixed(2))} s
             </p>
             {final && (
               <small>
@@ -732,6 +746,14 @@ export function ProjectView({ id, view }: { id: string; view: string }) {
             )}
             <details>
               <summary>Detalles del procesamiento</summary>
+              {receipt?.reuse != null && (
+                <small>
+                  {receipt.reuse ? "MP4 reutilizado" : "Render nuevo"} ·{" "}
+                  {receipt.stillHits ?? 0} de {receipt.stillCount ?? 0} muestras
+                  reutilizadas
+                </small>
+              )}
+              <small>Último intento</small>
               {Object.entries(p.timings ?? {}).map(([k, t]) => (
                 <small key={k}>
                   {k} · {(t / 1000).toFixed(1)} s

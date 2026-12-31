@@ -1,3 +1,39 @@
+// Preserve FFprobe's stream index through selection, offset calculation and mapping.
+export function chooseAudio(streams: Track[]) {
+  const audio = streams.filter((s) => s.codec_type === "audio");
+  const supported = audio.filter(
+    (s) =>
+      s.codec_name &&
+      s.codec_name !== "unknown" &&
+      s.codec_tag_string?.toLowerCase() !== "apac",
+  );
+  return (
+    supported.find((s) => s.codec_name === "aac") ??
+    supported.find((s) => s.disposition?.default) ??
+    supported[0]
+  );
+}
+
+export type Track = {
+  codec_type: string;
+  index: number;
+  codec_tag_string?: string;
+  color_primaries?: string;
+  color_space?: string;
+  side_data_list?: { rotation?: number }[];
+  codec_name: string;
+  channels?: number;
+  sample_rate?: string;
+  pix_fmt?: string;
+  width: number;
+  height: number;
+  nb_frames: string;
+  duration: string;
+  avg_frame_rate: string;
+  color_transfer: string;
+  start_time: string;
+  disposition?: { attached_pic: number; default?: number };
+};
 import { Effect, Stream } from "effect";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { NodeServices } from "@effect/platform-node";
@@ -81,21 +117,6 @@ export async function probe(file: string, signal?: AbortSignal) {
     ],
     signal,
   );
-  type Track = {
-    codec_type: string;
-    codec_name: string;
-    channels?: number;
-    sample_rate?: string;
-    pix_fmt?: string;
-    width: number;
-    height: number;
-    nb_frames: string;
-    duration: string;
-    avg_frame_rate: string;
-    color_transfer: string;
-    start_time: string;
-    disposition?: { attached_pic: number };
-  };
   const data = JSON.parse(out) as {
     streams: Track[];
     format: { duration: string };
@@ -103,9 +124,10 @@ export async function probe(file: string, signal?: AbortSignal) {
   const video = data.streams.find(
     (s) => s.codec_type === "video" && !s.disposition?.attached_pic,
   );
-  const audio = data.streams.find((s) => s.codec_type === "audio");
+  const audio = chooseAudio(data.streams);
   const [num, den] = video?.avg_frame_rate.split("/").map(Number) ?? [0, 1];
   return {
+    hasAudioStream: data.streams.some((s) => s.codec_type === "audio"),
     seconds: Number(video?.duration ?? audio?.duration ?? data.format.duration),
     video,
     audio,

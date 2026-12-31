@@ -1,3 +1,4 @@
+import { publishRender } from "../../render/cache";
 import {
   mkdirSync,
   mkdtempSync,
@@ -32,6 +33,7 @@ import { verify } from "../../render/ffmpeg";
 
 export async function processJob(p: Project, stop = new AbortController()) {
   const start = Date.now();
+  p.run.started = start;
   let previous = start;
   p.timings = {};
   p.usage ??= [];
@@ -44,6 +46,10 @@ export async function processJob(p: Project, stop = new AbortController()) {
     measure();
     p.run.stage = name;
     p.run.progress = progress;
+    if (progress >= 10 && progress < 100)
+      p.run.eta = Math.round(
+        ((Date.now() - start) * (100 - progress)) / progress / 1000,
+      );
     if (!update(p, undefined, checkpoint)) stop.abort();
     stop.signal.throwIfAborted();
   };
@@ -135,6 +141,10 @@ export async function processJob(p: Project, stop = new AbortController()) {
           if (a)
             evidence[a.clipId] = {
               sampling: visualMethod,
+              encoder: a.encoder,
+              transfer: a.transfer,
+              vertical: a.vertical,
+              audioStream: a.audioStream,
               sampleFrames: a.sampleFrames ?? [],
               audioOffsetSamples: a.audioOffsetSamples ?? 0,
               provider: "local",
@@ -272,19 +282,33 @@ export async function processJob(p: Project, stop = new AbortController()) {
       Effect.gen(function* () {
         const engine = yield* RenderEngine;
         for (let pass = 0; pass <= 1; pass++) {
-          const checks = [];
           let t = 0;
-          for (const x of plan.edl.acts.flat()) {
-            const n = x.outFrame - x.inFrame;
-            for (const frame of [t, t + Math.floor(n / 2), t + n - 1]) {
-              const stillId = yield* engine.still(plan, frame);
-              const result = yield* Effect.promise((s) =>
-                assess(p, stillId, s),
-              );
-              checks.push({ cutId: x.cutId, frame, stillId, ...result });
-            }
+          const samples = plan.edl.acts.flat().flatMap((cut) => {
+            const n = cut.outFrame - cut.inFrame,
+              start = t;
             t += n;
-          }
+            return [start, start + Math.floor(n / 2), start + n - 1].map(
+              (frame) => ({ cutId: cut.cutId, frame }),
+            );
+          });
+          const sample = ({ cutId, frame }: (typeof samples)[number]) =>
+            Effect.gen(function* () {
+              const stillId = yield* engine.still(plan, frame);
+              return {
+                cutId,
+                frame,
+                stillId,
+                ...(yield* Effect.promise((s) => assess(p, stillId, s))),
+              };
+            });
+          // Validate each new Bloodshot document once before concurrent reads.
+          const first = yield* sample(samples[0]);
+          const checks = [
+            first,
+            ...(yield* Effect.forEach(samples.slice(1), sample, {
+              concurrency: limits.media,
+            })),
+          ];
           p.qa = S.decodeUnknownSync(QaReport)({
             version: 1,
             revision: p.revision,
@@ -398,6 +422,7 @@ export async function processJob(p: Project, stop = new AbortController()) {
       throw Error("La exportación no supera el control técnico.");
     if (!p.run.effective || !p.run.engineVersion)
       throw Error("Falta identificar el motor de exportación.");
+    publishRender(p, id, final.sha256);
     p.output = {
       id,
       frames: final.frames,
@@ -408,6 +433,10 @@ export async function processJob(p: Project, stop = new AbortController()) {
         version: p.run.engineVersion,
         backend: p.run.backend,
         fallback: p.run.fallback,
+        renderKey: p.run.renderKey,
+        reuse: p.run.reuse,
+        stillHits: p.run.stillHits,
+        stillCount: p.run.stillCount,
         mixId: plan.mixId,
         elapsed: Date.now() - start,
         final,

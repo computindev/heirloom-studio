@@ -81,6 +81,12 @@ export type Run = {
   progress: number;
   error?: string;
   elapsed?: number;
+  started?: number;
+  eta?: number;
+  reuse?: boolean;
+  stillHits?: number;
+  stillCount?: number;
+  renderKey?: string;
   attempt?: string;
   lease?: number;
 };
@@ -89,6 +95,10 @@ export type Project = {
   evidence?: Record<
     string,
     {
+      vertical?: boolean;
+      transfer?: string;
+      encoder?: string;
+      audioStream?: number;
       sampleFrames: readonly number[];
       sampling: string;
       audioOffsetSamples: number;
@@ -142,6 +152,10 @@ export type Project = {
       version: string;
       backend?: string;
       fallback?: string;
+      renderKey?: string;
+      reuse?: boolean;
+      stillHits?: number;
+      stillCount?: number;
       mixId: string;
       elapsed: number;
       final: NonNullable<QaReport["final"]>;

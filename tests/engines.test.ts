@@ -177,3 +177,33 @@ test("el selector exige activación y la versión exacta", async () => {
     vi.unstubAllEnvs();
   }
 });
+
+test("la sonda conserva el índice AAC aunque APAC vaya primero", () => {
+  const aac = {
+    codec_type: "audio",
+    codec_name: "aac",
+    index: 3,
+  } as media.Track;
+  const apac = {
+    codec_type: "audio",
+    codec_name: "unknown",
+    codec_tag_string: "apac",
+    index: 1,
+  } as media.Track;
+  expect(media.chooseAudio([apac, aac])).toEqual(aac);
+  expect(media.chooseAudio([aac, apac])).toEqual(aac);
+  expect(media.chooseAudio([apac])).toBeUndefined();
+});
+test("HLG y PQ requieren matriz y primarias conocidas", async () => {
+  const { colorFilter } = await import("../src/server/media/normalize");
+  for (const color_transfer of ["arib-std-b67", "smpte2084"]) {
+    expect(() => colorFilter({ color_transfer } as media.Track)).toThrow("HDR");
+    expect(
+      colorFilter({
+        color_transfer,
+        color_primaries: "bt2020",
+        color_space: "bt2020nc",
+      } as media.Track),
+    ).toContain("tonemap=");
+  }
+});

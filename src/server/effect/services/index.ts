@@ -26,6 +26,10 @@ export class StorageError extends Data.TaggedError("StorageError")<Detail> {}
 export const Asset = S.Struct({
   clipId: S.NonEmptyString,
   sourceHash: S.NonEmptyString,
+  vertical: S.optional(S.Boolean),
+  encoder: S.optional(S.String),
+  transfer: S.optional(S.String),
+  audioStream: S.optional(S.Natural),
   frames: S.Natural,
   proxyId: S.NonEmptyString,
   wavId: S.NullOr(S.NonEmptyString),

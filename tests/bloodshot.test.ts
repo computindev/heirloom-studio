@@ -189,6 +189,11 @@ test("contrato de motores con orientación, cortes absolutos y mezcla externa", 
     rerender("repeat");
     const repeated = await run();
     expect(repeated.run.effective).toBe("bloodshot");
+    expect(repeated.output?.receipt).toMatchObject({
+      reuse: true,
+      stillHits: 9,
+      stillCount: 9,
+    });
     expect(repeated.output?.id).toBe(b.output?.id);
     expect(repeated.output?.receipt?.version).toBe(b.output?.receipt?.version);
     expect(repeated.qa?.checks).toEqual(b.qa?.checks);

@@ -14,7 +14,8 @@
     "test:integration": "vitest run tests/integration.test.ts tests/automatic.test.ts tests/index-retry.test.ts tests/bloodshot.test.ts --maxWorkers=1",
     "test:engines": "BLOODSHOT_ENABLED=true vitest run tests/engines.test.ts tests/bloodshot.test.ts --reporter=verbose",
     "test:gemini": "vitest run tests/gemini.test.ts",
-    "test:e2e": "playwright test"
+    "test:e2e": "playwright test",
+    "qa:zapallar": "tsx scripts/zapallar.ts"
   },
   "dependencies": {
     "@ai-sdk/google": "^3.0.156",
