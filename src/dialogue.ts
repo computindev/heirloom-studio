@@ -204,6 +204,14 @@ export function completeAudioAt(
   clipId: string,
   cue: Span,
 ) {
+  return completeSourceAt(cuts, clipId, cue, (cut) => cut.keepOriginalAudio);
+}
+export function completeSourceAt(
+  cuts: readonly Piece[],
+  clipId: string,
+  cue: Span,
+  matches: (cut: Piece) => boolean,
+) {
   const at = cuts.findIndex(
     (x) =>
       x.clipId === clipId &&
@@ -214,7 +222,7 @@ export function completeAudioAt(
   let end = cuts[at].inFrame;
   for (let i = at; i < cuts.length && end < cue.outFrame; i++) {
     const cut = cuts[i];
-    if (cut.clipId !== clipId || cut.inFrame !== end || !cut.keepOriginalAudio)
+    if (cut.clipId !== clipId || cut.inFrame !== end || !matches(cut))
       return -1;
     end = cut.outFrame;
   }

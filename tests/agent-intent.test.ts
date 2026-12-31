@@ -297,6 +297,40 @@ test("un error final deja intactas la película y la propuesta previa", () => {
   expect({ p, draft }).toEqual(before);
 });
 
+test("global warmth in plain speech changes only the color and leaves specific or negative requests alone", () => {
+  const p = project();
+  p.finish = { ...p.finish!, color: "natural" };
+  const expected = propose(p, "Tono cálido");
+  expect(expected.candidate?.finish.color).toBe("sun");
+  for (const text of [
+    "Dale calidez a la película",
+    "Dale más calidez al montaje.",
+    "Hazla más cálida",
+    "Haz el vídeo más cálido",
+    "Make it warmer.",
+    "Make the film warmer",
+    "Warm up the colors",
+  ])
+    expect(propose(p, text), text).toEqual(expected);
+  for (const text of [
+    "No le des calidez a la película",
+    "Dale calidez a la toma 2",
+    "Dale más calidez a la voz",
+    "Haz que suene más cálida",
+    "Make shot 1 warmer",
+    "Keep the film warmer at the end",
+    "Don't warm up the colors",
+    "Make the music warmer",
+  ])
+    expect(localPlan(text, 1, 3).actions, text).toEqual([]);
+  expect(
+    propose(p, "Título: Dale calidez a la película").candidate?.finish.color,
+  ).toBe("natural");
+  expect(
+    propose(p, "Dale calidez a la película", 1, expected.candidate).candidate,
+  ).toBeUndefined();
+});
+
 test("una instrucción repetida no crea un borrador por diferencias de valores predeterminados", () => {
   const p = project();
   expect(

@@ -1,4 +1,5 @@
 import { editableFrames } from "../../photo-time";
+import { momentAt, momentConflict, validMoment } from "../../kept-moment";
 import { Schema as S } from "effect";
 import { Edl, Draft, type Catalog } from "../../schemas/contracts";
 import type { Command } from "../../schemas/commands";
@@ -12,6 +13,13 @@ function fail(reason: string): never {
   throw new EdlValidationError({ reason });
 }
 // Adapted from validateClipBounds (Reels) and validateRangeWithinDuration (ProEdit).
+export function respectsMoment(
+  cuts: readonly Edl["acts"][number][number][],
+  c: Catalog,
+  mark: Edl["keptMoment"],
+) {
+  return !mark || (validMoment(mark, c) && momentAt(cuts, mark) >= 0);
+}
 export function validate(e: Edl, c: Catalog) {
   const cuts = e.acts.flat();
   const ids = new Set<string>();
@@ -20,6 +28,7 @@ export function validate(e: Edl, c: Catalog) {
     hash(c) !== e.catalogHash
   )
     fail("El catálogo cambió.");
+  if (!respectsMoment(cuts, c, e.keptMoment)) fail(momentConflict);
   if (cuts.every((c) => c.muteMusic && !c.keepOriginalAudio))
     fail("Activa la música o el sonido original en al menos una toma.");
   let total = 0;
@@ -59,6 +68,13 @@ export function validate(e: Edl, c: Catalog) {
   }
   if (total !== e.durationFrames) fail("Duración incoherente.");
   return e;
+}
+// Bind proposals and restored pictures to the owner's *current* choice.
+// A historical snapshot owns neither the right to clear nor to reinstate it.
+export function withMoment(next: Edl, c: Catalog, mark: Edl["keptMoment"]) {
+  if (!next.keptMoment && !mark) return next;
+  const { keptMoment, ...edl } = next;
+  return validate(mark ? { ...edl, keptMoment: mark } : edl, c);
 }
 export function compile(
   d: typeof Draft.Type,

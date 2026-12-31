@@ -36,6 +36,11 @@ export function VersionHistory({
   if (!available) return null;
   const selected =
     versions.data?.find((v) => v.revision === revision) ?? versions.data?.[0];
+  const canWatch =
+    selected?.protectedConflict &&
+    [...(p.history ?? []), ...(p.archive?.films ?? [])].some(
+      (f) => f.revision === selected.revision,
+    );
   return (
     <details className="act" onToggle={(e) => setOpen(e.currentTarget.open)}>
       <summary>Historial de edición</summary>
@@ -68,8 +73,13 @@ export function VersionHistory({
               >
                 {versions.data.map((v) => (
                   <option key={v.revision} value={v.revision}>
-                    Versión {v.revision} · {v.cuts} cortes ·{" "}
-                    {(v.frames / 30).toFixed(1)} s
+                    Versión {v.revision} ·{" "}
+                    {v.protectedConflict
+                      ? "Protección en conflicto"
+                      : v.cuts +
+                        " cortes · " +
+                        (v.frames / 30).toFixed(1) +
+                        " s"}
                   </option>
                 ))}
               </select>
@@ -86,14 +96,28 @@ export function VersionHistory({
               {selected.differentMusic &&
                 " · La versión anterior usaba otra pista"}
             </small>
-            <small>
-              La propuesta recupera los cortes y el acabado con la pista actual.
-              Podrás revisarla antes de exportar una nueva versión.
-            </small>
+            {selected.protectedConflict ? (
+              <small role="status">
+                Esta versión cambia la toma protegida o su sonido.{" "}
+                {canWatch && "Puedes verla en Vista previa. "}
+                Para proponerla, quita la protección en Montaje y guarda la
+                edición.
+              </small>
+            ) : (
+              <small>
+                La propuesta recupera los cortes y el acabado con la pista
+                actual. Podrás revisarla antes de exportar una nueva versión.
+              </small>
+            )}
             <div className="actions">
               <button
                 type="button"
-                disabled={disabled || !!p.proposal || versions.isFetching}
+                disabled={
+                  disabled ||
+                  selected.protectedConflict ||
+                  !!p.proposal ||
+                  versions.isFetching
+                }
                 onClick={() => propose(selected.revision)}
               >
                 <History aria-hidden="true" /> Proponer versión{" "}

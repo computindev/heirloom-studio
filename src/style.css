@@ -1061,6 +1061,42 @@ dialog:has(.drop) .drop {
 .bench .inspect {
   margin-top: 5px;
 }
+.momentActions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 12px;
+  flex-wrap: wrap;
+}
+.momentActions small {
+  flex: 1 1 200px;
+}
+.momentActions [role="alert"],
+.keptPosition strong {
+  color: #883b1b;
+}
+.keptPosition {
+  padding: 9px 12px;
+  background: #eff6f0;
+  border-radius: 10px;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.keptPosition button {
+  color: #265649;
+  border: 0;
+  background: none;
+  white-space: normal;
+  text-align: left;
+  height: auto;
+  padding: 3px 0;
+}
+.bench .filmstrip span:has(svg) {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  background: #265649;
+}
 .inspect small {
   overflow-wrap: anywhere;
 }

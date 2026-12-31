@@ -69,9 +69,15 @@ One local project is the unit of export. Version 1 is a directory of ordinary fi
 | `originals/`                  | Optional unchanged files from the project's import folders. A digest and media extension replace each original filename. Export requires every catalog source to match when including originals.                                                                                               |
 | `RECUPERAR.txt`, `SHA256SUMS` | Spanish recovery instructions and a standard sorted SHA-256 list covering the manifest, instructions and all payload files.                                                                                                                                                                    |
 
+### Protected shots
+
+Each revision may include one [protected shot](director.md#proteger-una-toma) in `edl.keptMoment`. Its source hash, clip ID, half-open frame range and mic, music and photo choices survive transcript redaction. Recovery checks each interval against that revision's own catalog and cuts. No quotation, label or event interpretation accompanies it. The marker does not change the rendering or mix digest.
+
+Older v1 copies without this field remain readable. If any archived revision contains protection, use a Studio reader that supports **Proteger esta toma**. Earlier strict v1 readers reject the added field even if the latest edit released protection. Independent MP4 playback is unaffected.
+
 ### Optional private notes
 
-An ordinary export omits `notes` and retains the original v1 schema. Explicit opt-in adds a nonempty `notes` array inside the checksummed manifest. Old v1 copies remain readable. A reader predating this optional field can reject a copy with notes. Use a current reader for recovery. For compatibility with older installations, export an ordinary copy and keep the [private JSON notebook](product/rediscovery.md) separately.
+An ordinary export omits `notes`. Explicit opt-in adds a nonempty `notes` array inside the checksummed manifest. Old v1 copies remain readable. A reader predating this optional field can reject a copy with notes. Use a current reader for recovery. The [private JSON notebook](product/rediscovery.md) can also be kept separately.
 
 Each entry uses the same strict date, attribution, exclusion and source-hash rules as the notebook. A source may appear once, with at most 230 entries. Export reads just the selected project’s row from the local notebook. It intersects those notes with the source hashes in all approved revision catalogs. Recovery checks that membership again. An unknown field, invalid date, duplicate or foreign hash rejects the whole index. Unconfirmed camera dates, profile settings, Home consent, dismissals and opened ideas never travel. A note’s own text can contain personal details.
 
