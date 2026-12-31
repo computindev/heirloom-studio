@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, onTestFinished, test, vi } from "vitest";
-import { creditLayout } from "../src/credit";
+import { creditLayout, creditTiming, finalImageFrames } from "../src/credit";
 import { formats } from "../src/schemas/formats";
 import type { Project } from "../src/schemas/commands";
 import type { RenderPlan } from "../src/schemas/contracts";
@@ -36,11 +36,14 @@ const plan = {
 } as unknown as RenderPlan;
 
 const museum = "Ilmari Hellström · Helsinki City Museum";
+const spanish = "¡Gracias, Ana D'Ávila! · Álbum familiar";
 test.each([
   ["wide", museum, "white", 1],
   ["portrait", museum, "white", 2],
   ["wide", "Zoë", "black", 1],
-  ["portrait", "W".repeat(44), "black", 2],
+  ["wide", spanish, "white", 1],
+  ["portrait", spanish, "black", 2],
+  ["portrait", "W".repeat(44), "black", 3],
   ["wide", "W".repeat(44), "white", 2],
 ] as const)(
   "closing credit stays in the lower safe area on %s (%s, %s)",
@@ -55,33 +58,48 @@ test.each([
     const text = readFileSync(join(dir, "caption-1.txt"), "utf8");
     expect(text.split("\n")).toHaveLength(lines);
     expect(text.replace(/\s/g, "")).toBe(credit.replace(/\s/g, ""));
-    // Downsample the actual filter output. A 60-frame film has a 25-frame
-    // credit window starting at 35, with six frames to reach full opacity.
+    // Inspect the encoded filter output on both sides of the final cut.
     const film = execFileSync(
       "ffmpeg",
       [
-        "-v", "error", "-filter_threads", "1", "-f", "lavfi", "-i",
+        "-v",
+        "error",
+        "-filter_threads",
+        "1",
+        "-f",
+        "lavfi",
+        "-i",
         `color=${background}:size=${width}x${height}:r=30`,
-        "-vf", graph + ",scale=iw/4:ih/4,format=gray",
-        "-frames:v", "60", "-f", "rawvideo", "-",
+        "-vf",
+        graph + ",scale=iw/4:ih/4,format=gray",
+        "-frames:v",
+        "60",
+        "-f",
+        "rawvideo",
+        "-",
       ],
       { maxBuffer: 8_000_000 },
     );
-    const w = width / 4, h = height / 4;
+    const w = width / 4,
+      h = height / 4;
     expect(film.length).toBe(60 * w * h);
     const first = film[0];
     const changed = (frame: number) => {
       const pixels = film.subarray(frame * w * h, (frame + 1) * w * h);
       return pixels.reduce(
-        (sum, x) => sum + Math.max(0, Math.abs(x - first) - 3), 0,
+        (sum, x) => sum + Math.max(0, Math.abs(x - first) - 3),
+        0,
       );
     };
     expect(changed(0)).toBe(0);
-    expect(changed(35)).toBe(0);
-    expect(changed(38)).toBeGreaterThan(0);
-    expect(changed(38)).toBeLessThan(changed(41));
-    expect(changed(59)).toBeLessThan(changed(41));
-    const still = film.subarray(41 * w * h, 42 * w * h);
+    expect(changed(39)).toBe(0);
+    const { start, fade } = creditTiming(60, 20);
+    const hold = start + fade;
+    expect(changed(start)).toBe(0);
+    expect(changed(start + 1)).toBeGreaterThan(0);
+    expect(changed(start + 1)).toBeLessThan(changed(hold));
+    expect(changed(59)).toBeLessThan(changed(hold));
+    const still = film.subarray(hold * w * h, (hold + 1) * w * h);
     const ink = Array.from(still.keys()).filter(
       (i) => Math.abs(still[i] - first) > 120,
     );
@@ -104,6 +122,7 @@ test("keep names intact where possible and scale the same composition to UHD", (
   expect(portrait.text).toBe("Ilmari Hellström ·\nHelsinki City Museum");
   const wide = creditLayout(museum, 1920, 1080)!;
   const uhd = creditLayout(museum, 3840, 2160)!;
+  expect(wide.text).toBe(museum);
   expect(uhd.text).toBe(wide.text);
   expect(Math.abs(uhd.size - 2 * wide.size)).toBeLessThanOrEqual(1);
   const accented = "W\u0301".repeat(22);
@@ -111,6 +130,49 @@ test("keep names intact where possible and scale the same composition to UHD", (
   expect(lines).toHaveLength(2);
   expect(lines.join("")).toBe(accented);
   expect(lines[1].startsWith("W")).toBe(true);
+});
+
+test("keep small-monitor credits legible and preserve punctuation and names", () => {
+  for (const [width, height, monitor] of [
+    [1920, 1080, 325],
+    [1080, 1920, 240],
+  ]) {
+    for (const label of [museum, spanish, "Zoë"]) {
+      const layout = creditLayout(label, width, height)!;
+      expect((layout.size * monitor) / width).toBeGreaterThanOrEqual(12);
+      expect(layout.text.replaceAll("\n", " ")).toBe(label);
+      expect(layout.text).not.toMatch(/\n[·,!]/u);
+    }
+    expect(creditLayout(spanish, width, height)!.text).toContain("D'Ávila!");
+    const stress = creditLayout("W".repeat(44), width, height)!;
+    expect((stress.size * monitor) / width).toBeGreaterThanOrEqual(10);
+  }
+});
+
+test("give the final image a beat, then hold the credit on that shot", () => {
+  const sample = creditTiming(216, 108);
+  expect(sample.start).toBeGreaterThanOrEqual(108 + 8);
+  expect(216 - sample.start - 2 * sample.fade).toBeGreaterThanOrEqual(84);
+  const long = creditTiming(600, 180);
+  expect(600 - long.start - 2 * long.fade).toBeGreaterThanOrEqual(120);
+  const short = creditTiming(300, 15);
+  expect(short.start).toBeGreaterThanOrEqual(285);
+  expect(300 - short.start - 2 * short.fade).toBeGreaterThan(0);
+});
+
+test("time the credit against the final visible image across act seams and inserts", () => {
+  const shot = { clipId: "a", inFrame: 0, outFrame: 100 };
+  const tail = { ...shot, inFrame: 100, outFrame: 150 };
+  expect(finalImageFrames([shot, tail], () => undefined)).toBe(150);
+  expect(
+    finalImageFrames([shot, { ...tail, inFrame: 101 }], () => undefined),
+  ).toBe(49);
+  expect(
+    finalImageFrames([shot, { ...tail, clipId: "b" }], () => undefined),
+  ).toBe(50);
+  const insert = { ...shot, cutawayPhotoId: "photo" };
+  expect(finalImageFrames([insert], () => 30)).toBe(35);
+  expect(finalImageFrames([insert, tail], () => 30)).toBe(85);
 });
 
 test("no empty backing or filter interpolation, even with punctuation", () => {
@@ -129,7 +191,9 @@ test("only visible closing credits retire old render receipts", async () => {
   const dir = scratch();
   vi.stubEnv("WORKSPACE_ROOT", join(dir, "work"));
   vi.stubEnv("IMPORT_ROOT", join(dir, "imports"));
-  onTestFinished(() => { vi.unstubAllEnvs(); });
+  onTestFinished(() => {
+    vi.unstubAllEnvs();
+  });
   const { findRender } = await import("../src/server/render/cache");
   for (const credit of ["", "  ", museum]) {
     const finish = { ...look, title: "Apertura", credit };
@@ -137,9 +201,19 @@ test("only visible closing credits retire old render receipts", async () => {
     await findRender(p, plan, new AbortController().signal);
     const version = p.run.engineVersion;
     const previous = hash([
-      "export-9", "finish-4", finish,
-      plan.edl.acts, plan.musicId, plan.mixId, plan.width, plan.height,
-      "ffmpeg", version, version, [],
+      "export-9",
+      "finish-4",
+      finish,
+      ...(credit.trim() ? ["credit-2"] : []),
+      plan.edl.acts,
+      plan.musicId,
+      plan.mixId,
+      plan.width,
+      plan.height,
+      "ffmpeg",
+      version,
+      version,
+      [],
     ]);
     expect(p.run.renderKey === previous).toBe(!credit.trim());
   }

@@ -1,4 +1,4 @@
-import { creditFade, creditLayout, creditStart } from "./credit";
+import { creditLayout, creditTiming, finalImageFrames } from "./credit";
 import { formats } from "./schemas/formats";
 import { DialoguePanel } from "./dialogue-panel";
 import { recover, recoveryKey } from "./draft";
@@ -141,7 +141,15 @@ export function Preview({
     () => creditLayout(finish.credit, width, height),
     [finish.credit, width, height],
   );
-  const onset = creditStart(total, lengthOf(cuts.at(-1)!));
+  const last = useMemo(
+    () =>
+      finalImageFrames(
+        draft.acts.flat(),
+        (id) => p.catalog!.clips.find((c) => c.clipId === id)?.frames,
+      ),
+    [draft.acts, p.catalog],
+  );
+  const { start: onset, fade } = creditTiming(total, last);
   useEffect(() => {
     video.current!.volume = attenuation(finish.sourceReduction ?? 0);
   }, [finish.sourceReduction]);
@@ -269,11 +277,7 @@ export function Preview({
               fontSize: `${(100 * credit.size) / width}cqw`,
               padding: `${(100 * credit.padding) / width}cqw`,
               bottom: `${(100 * credit.bottom) / height}%`,
-              opacity: Math.min(
-                1,
-                (pos - onset) / creditFade,
-                (total - pos) / creditFade,
-              ),
+              opacity: Math.min(1, (pos - onset) / fade, (total - pos) / fade),
             }}
           >
             {credit.text}

@@ -1,4 +1,4 @@
-import { creditFade, creditLayout, creditStart } from "../../credit";
+import { creditLayout, creditTiming, finalImageFrames } from "../../credit";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Project } from "../../schemas/commands";
@@ -60,14 +60,18 @@ export function finishFilters(
       safe +
       "':font=Serif:fontcolor=white";
     if (credit) {
-      const start = creditStart(total, frames);
+      const last = finalImageFrames(
+        plan.edl.acts.flat(),
+        (id) => plan.sources.find((s) => s.clipId === id)?.photoFrames,
+      );
+      const { start, fade } = creditTiming(total, last);
       // drawtext fades the backing and type together, even on a white frame.
       filters.push(
         draw +
           (text.includes("\n") ? ":text_align=C" : "") +
           `:fontsize=${credit.size}:box=1:boxcolor=black@0.66:boxborderw=${credit.padding}` +
           `:x=(w-text_w)/2:y=h-${credit.bottom + credit.padding}-text_h` +
-          `:alpha='clip(min((n-${start})/${creditFade},(${total}-n)/${creditFade}),0,1)'`,
+          `:alpha='clip(min((n-${start})/${fade},(${total}-n)/${fade}),0,1)'`,
       );
       continue;
     }
