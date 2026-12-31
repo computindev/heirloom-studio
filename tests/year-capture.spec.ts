@@ -1,5 +1,8 @@
 import { expect, test } from "@playwright/test";
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { readdirSync, renameSync } from "node:fs";
+import { join } from "node:path";
 import { cameraJpeg } from "./year-capture-fixture";
 
 test("revisar fechas de cámara y guardar solo las fotos elegidas", async ({
@@ -34,8 +37,12 @@ test("revisar fechas de cámara y guardar solo las fotos elegidas", async ({
   await page.goto("/");
   await page.getByText("Nuevo proyecto").click();
   await page.getByLabel("Nombre del proyecto").fill("Fechas de prueba");
+  const upload = page.waitForResponse(
+    (r) => r.url().endsWith("/api/import") && r.ok(),
+  );
   await page.getByLabel("Seleccionar archivos").setInputFiles(files);
   await expect(page.getByText(/Importación lista/)).toBeVisible();
+  const { folderId } = await (await upload).json();
   await page.getByLabel("Duración en segundos").fill("6");
   await page.getByLabel("Pista musical").selectOption("walzer-tender");
   await page.getByLabel(/Quiero elegir la historia/).check();
@@ -50,10 +57,41 @@ test("revisar fechas de cámara y guardar solo las fotos elegidas", async ({
     name: "Revisión de fechas de cámara",
   });
   await expect(review).toHaveCount(0);
+  const { IMPORT_ROOT } = JSON.parse(process.env.HS_TEST_ENV!);
+  const album = readdirSync(IMPORT_ROOT).find(
+    (name) =>
+      createHash("sha256").update(JSON.stringify(name)).digest("hex") ===
+      folderId,
+  );
+  const source = join(IMPORT_ROOT, album!);
+  const detached = join(IMPORT_ROOT, ".offline-" + album);
+  renameSync(source, detached);
+  try {
+    await scan.click();
+    await expect(
+      page.getByText(/No se pudo abrir la carpeta de originales/),
+    ).toBeVisible();
+    await expect(review).toHaveCount(0);
+    await page.getByRole("button", { name: "Añadir nota a mano" }).click();
+    await page
+      .getByRole("combobox", { name: "Original", exact: true })
+      .selectOption(createHash("sha256").update(files[3].buffer).digest("hex"));
+    await page.getByLabel("Año", { exact: true }).fill("2013");
+    await page
+      .getByLabel("Evento", { exact: true })
+      .fill("Fecha comprobada a mano");
+    await page.getByLabel(/Fuente de la fecha/).fill("Álbum de prueba");
+    await page
+      .getByRole("button", { name: "Guardar nota", exact: true })
+      .click();
+    await expect(page.getByText(/1 nota privada/)).toBeVisible();
+  } finally {
+    renameSync(detached, source);
+  }
   const scanResponse = page.waitForResponse(
     (r) => r.request().method() === "POST" && /_serverFn/.test(r.url()),
   );
-  await scan.click();
+  await page.getByRole("button", { name: "Reintentar búsqueda" }).click();
   expect((await scanResponse).headers()["cache-control"]).toContain("no-store");
   await expect(review.getByRole("checkbox")).toHaveCount(3);
   await expect(
@@ -61,7 +99,7 @@ test("revisar fechas de cámara y guardar solo las fotos elegidas", async ({
   ).toBeVisible();
   await review.getByRole("checkbox", { name: /2000/ }).check();
   await review.getByRole("button", { name: "Cerrar revisión" }).click();
-  await expect(page.getByText(/0 notas privadas/)).toBeVisible();
+  await expect(page.getByText(/1 nota privada/)).toBeVisible();
   await scan.click();
   await expect(
     review.getByRole("checkbox", { name: /2000/ }),
@@ -88,7 +126,7 @@ test("revisar fechas de cámara y guardar solo las fotos elegidas", async ({
   );
   await page.reload();
   await page.getByText("Recuerdos entre años").click();
-  await expect(page.getByText(/2 notas privadas/)).toBeVisible();
+  await expect(page.getByText(/3 notas privadas/)).toBeVisible();
   await expect(review).toHaveCount(0);
   await scan.click();
   await expect(review.getByRole("checkbox")).toHaveCount(1);

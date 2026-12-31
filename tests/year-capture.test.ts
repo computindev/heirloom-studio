@@ -7,6 +7,7 @@ import {
   existsSync,
   rmSync,
   renameSync,
+  chmodSync,
   symlinkSync,
   truncateSync,
 } from "node:fs";
@@ -120,6 +121,7 @@ test("la consulta usa el contenido exacto del proyecto y nunca publica ni guarda
   const before = await observe();
   expect(before.catalog.ok).toBe(true);
   const result = {
+    status: "scanned",
     candidates: [{ sourceHash: hash(bytes), year: 1972, month: 3, day: 9 }],
     limited: false,
   };
@@ -139,7 +141,8 @@ test("la consulta usa el contenido exacto del proyecto y nunca publica ni guarda
     expectedRevision: 0,
     action: { kind: "save", entry },
   });
-  expect(await scan()).toEqual({ candidates: [], limited: false });
+  const noDates = { status: "scanned", candidates: [], limited: false };
+  expect(await scan()).toEqual(noDates);
   expect(years.getYearNotes(projectId).entries).toEqual([entry]);
   years.editYears({
     projectId,
@@ -147,10 +150,57 @@ test("la consulta usa el contenido exacto del proyecto y nunca publica ni guarda
     action: { kind: "remove", sourceHash: entry.sourceHash },
   });
   writeFileSync(join(originals, "1911.jpg"), other);
-  expect(await scan()).toEqual({ candidates: [], limited: false });
+  expect(await scan()).toEqual(noDates);
   writeFileSync(join(originals, "large.jpg"), "");
   truncateSync(join(originals, "large.jpg"), 65 * 1024 * 1024);
-  expect(await scan()).toEqual({ candidates: [], limited: true });
+  expect(await scan()).toEqual({ ...noDates, limited: true });
   renameSync(originals, originals + "-moved");
-  expect(await scan()).toEqual({ candidates: [], limited: false });
+  expect(await scan()).toEqual({ status: "unavailable" });
+  renameSync(originals + "-moved", originals);
+  writeFileSync(join(originals, "1911.jpg"), bytes);
+  rmSync(join(originals, "large.jpg"));
+  expect(await scan()).toEqual(result);
+  if (process.getuid?.()) {
+    chmodSync(originals, 0o300);
+    try {
+      expect(await scan()).toEqual({ status: "unavailable" });
+    } finally {
+      chmodSync(originals, 0o700);
+    }
+  }
+
+  const { folderId } = p;
+  function recovered(included: boolean) {
+    const id = db.command({
+      action: "create",
+      name: "Synthetic restored project",
+      commandId: "restored-" + included,
+      folderId,
+      musicId: "walzer-tender",
+      targetFrames: 90,
+    }).projectId;
+    const restored = db.claim(id)!;
+    restored.catalog = { ...p.catalog!, projectId: id };
+    restored.archive = {
+      originals: included,
+      originalHashes: included ? [hash(bytes), hash(unstamped)] : undefined,
+      films: [],
+      captionFilms: [],
+    };
+    expect(db.update(restored, "succeeded")).toBe(true);
+    return id;
+  }
+  const withOriginals = recovered(true);
+  const withoutOriginals = recovered(false);
+  expect(await years.captureDatesForProject(withOriginals)).toEqual(result);
+  expect(await years.captureDatesForProject(withoutOriginals)).toEqual({
+    status: "not-included",
+  });
+  renameSync(originals, originals + "-moved");
+  expect(await years.captureDatesForProject(withOriginals)).toEqual({
+    status: "unavailable",
+  });
+  expect(await years.captureDatesForProject(withoutOriginals)).toEqual({
+    status: "not-included",
+  });
 });

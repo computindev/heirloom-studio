@@ -9,7 +9,7 @@ test("una conexión privada entre años se puede ver, corregir, descartar y recu
 }) => {
   test.setTimeout(190000);
   const { IMPORT_ROOT } = JSON.parse(process.env.HS_TEST_ENV!);
-  const pictures = [40, 190].map((hue) => ({
+  const pictures = [40, 190, 260, 330].map((hue) => ({
     name: "Foto" + hue + ".png",
     mimeType: "image/png",
     buffer: execFileSync("ffmpeg", [
@@ -23,6 +23,8 @@ test("una conexión privada entre años se puede ver, corregir, descartar y recu
       "hue=h=" + hue,
       "-frames:v",
       "1",
+      "-threads",
+      "1",
       "-f",
       "image2pipe",
       "-vcodec",
@@ -31,16 +33,17 @@ test("una conexión privada entre años se puede ver, corregir, descartar y recu
     ]),
   }));
   const files = [
-    ...pictures,
+    ...pictures.slice(0, 2),
     {
       name: "Paseo.mp4",
       mimeType: "video/mp4",
       buffer: readFileSync(join(IMPORT_ROOT, "Prueba", "B.mp4")),
     },
+    ...pictures.slice(2),
   ];
   const entries = files.map(({ buffer }, i) => ({
     sourceHash: createHash("sha256").update(buffer).digest("hex"),
-    year: [1995, 1990, 2000][i],
+    year: [1995, 1990, 2000, 1980, 1980][i],
     event: "Feria de prueba",
     evidence: "Álbum privado " + (i + 1),
   }));
@@ -73,7 +76,102 @@ test("una conexión privada entre años se puede ver, corregir, descartar y recu
   await load([entries[0], { ...entries[1], sourceHash: "a".repeat(64) }]);
   await expect(page.getByRole("alert")).toContainText("catálogo");
   await expect(page.getByText(/0 notas privadas/)).toBeVisible();
+
+  const notebook = page.getByText("Recuerdos entre años");
+  const originals = page.getByRole("combobox", {
+    name: "Original",
+    exact: true,
+  });
+  const evidence = page.getByLabel(/Fuente de la fecha/);
+  const discardDraft = page.getByRole("button", { name: "Descartar borrador" });
+  const saveChanges = page.getByRole("button", { name: "Guardar cambios" });
+  await page.getByRole("button", { name: "Añadir nota", exact: true }).click();
+  await originals.selectOption(entries[0].sourceHash);
+  await page.getByLabel("Año", { exact: true }).fill("1988");
+  await page.getByLabel("Evento", { exact: true }).fill("Evento en borrador");
+  await evidence.fill("Borrador del primer original");
+  await page.getByLabel(/Fecha aproximada/).check();
+  await originals.selectOption(entries[1].sourceHash);
+  await evidence.fill("Borrador del segundo original");
+  await notebook.click();
+  await expect(notebook).toContainText("2 borradores sin guardar");
+  await expect(evidence).toHaveCount(0);
+  await notebook.click();
+  await page.getByText("Fechas y fuentes de los originales").click();
+  await expect(evidence).toHaveValue("Borrador del segundo original");
+  await discardDraft.click();
+  await expect(evidence).toHaveValue("");
+  await originals.selectOption(entries[0].sourceHash);
+  await expect(evidence).toHaveValue("Borrador del primer original");
+  await expect(page.getByLabel("Año", { exact: true })).toHaveValue("1988");
+  await expect(page.getByLabel(/Fecha aproximada/)).toBeChecked();
+  const warning = page.waitForEvent("dialog", { timeout: 8000 });
+  const leave = page
+    .getByRole("link", { name: "Resumen", exact: true })
+    .click();
+  const dialog = await warning;
+  expect(dialog.type()).toBe("beforeunload");
+  await dialog.dismiss();
+  await leave;
+  await expect(page).toHaveURL(project);
+  expect(
+    await page.evaluate(() =>
+      [sessionStorage, localStorage].some((storage) =>
+        Object.values(storage).some((value) =>
+          value.includes("Borrador del primer original"),
+        ),
+      ),
+    ),
+  ).toBe(false);
+
+  await page.setViewportSize({ width: 375, height: 810 });
   await load(entries.slice(0, 2));
+  await expect(page.getByRole("alert")).toContainText(
+    "La nota guardada cambió",
+  );
+  await expect(saveChanges).toBeDisabled();
+  await expect(evidence).toHaveValue("Borrador del primer original");
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(
+    375,
+  );
+  await discardDraft.click();
+  await expect(evidence).toHaveValue(entries[0].evidence);
+  await page.setViewportSize({ width: 1280, height: 720 });
+
+  await evidence.fill("Borrador con otra pestaña abierta");
+  const otherTab = await page.context().newPage();
+  await otherTab.goto(project);
+  await otherTab.getByText("Recuerdos entre años").click();
+  await otherTab
+    .getByRole("button", { name: "Añadir nota", exact: true })
+    .click();
+  await otherTab
+    .getByRole("combobox", { name: "Original", exact: true })
+    .selectOption(entries[0].sourceHash);
+  const fromOtherTab = "Álbum actualizado en otra pestaña";
+  await otherTab.getByLabel(/Fuente de la fecha/).fill(fromOtherTab);
+  await otherTab.getByRole("button", { name: "Guardar cambios" }).click();
+  await expect(
+    otherTab.getByText("Nota guardada.", { exact: true }),
+  ).toBeVisible();
+  await otherTab.close();
+  if (await saveChanges.isEnabled()) await saveChanges.click();
+  await expect(
+    page.getByText("La nota guardada cambió. Tu borrador se conserva."),
+  ).toBeVisible();
+  await expect(saveChanges).toBeDisabled();
+  await expect(evidence).toHaveValue("Borrador con otra pestaña abierta");
+  await page.getByText("Ver nota guardada", { exact: true }).click();
+  await expect(
+    page.getByText(fromOtherTab, { exact: true }).last(),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Seguir con mi borrador" }).click();
+  await expect(saveChanges).toBeEnabled();
+  await saveChanges.click();
+  await expect(page.getByText("Nota guardada.", { exact: true })).toBeVisible();
+  await expect(discardDraft).toHaveCount(0);
+  entries[0].evidence = "Borrador con otra pestaña abierta";
+
   await expect(idea.getByRole("heading")).toHaveText("Feria de prueba");
   await expect(idea.getByRole("listitem").first()).toContainText("1990");
   await expect(idea).toContainText("Posible tradición");
@@ -166,4 +264,33 @@ test("una conexión privada entre años se puede ver, corregir, descartar y recu
   await page.getByText("Recuerdos entre años").click();
   await expect(page.getByText(/Restaurar ideas descartadas/)).toBeVisible();
   await expect(idea).toHaveCount(0);
+
+  await page.getByText("Archivos JSON y privacidad").click();
+  page.once("dialog", (dialog) => dialog.accept());
+  await page
+    .getByRole("button", { name: "Borrar notas y preferencias" })
+    .click();
+  await expect(page.getByText(/0 notas privadas/)).toBeVisible();
+  await load([
+    ...entries.slice(0, 2),
+    ...entries.slice(2).map((entry) => ({ ...entry, event: "Otra reunión" })),
+  ]);
+  const ideas = page.getByRole("combobox", { name: "Ideas para explorar" });
+  const id = await ideas
+    .getByRole("option", { name: /Feria de prueba/ })
+    .getAttribute("value");
+  await ideas.selectOption(id!);
+  await idea.getByRole("button", { name: "Descartar esta idea" }).click();
+  await expect(
+    page.getByText("Esta idea ya no está disponible en Clips."),
+  ).toBeVisible();
+  await page.goto(project + "#recuerdos-" + id);
+  await page.reload();
+  await expect(
+    page.getByText("Esta idea ya no está disponible en Clips."),
+  ).toBeVisible();
+  await expect(idea).toHaveCount(0);
+  await ideas.selectOption({ label: "Otra reunión · 1980–2000" });
+  await expect(idea.getByRole("heading")).toHaveText("Otra reunión");
+  await expect(idea).toContainText("no permiten saber cuál fue primero");
 });

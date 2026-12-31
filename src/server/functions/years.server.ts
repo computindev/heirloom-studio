@@ -48,7 +48,7 @@ export function editYears(input: unknown) {
     const { revision, state } = readRow(projectId, db);
     if (expectedRevision !== revision)
       throw new NoteError(
-        "Las notas cambiaron en otra pestaña. Recarga antes de continuar.",
+        "Las notas cambiaron en otra pestaña. Revisa la versión guardada antes de continuar.",
       );
     const next = applyYearChange(state, currentCatalog(projectId), action);
     if (next === state) return revision;
@@ -127,10 +127,20 @@ export async function captureDatesForProject(
       .catalog!.clips.filter((c) => c.photo && !saved.has(c.sourceHash))
       .map((c) => c.sourceHash),
   );
+  if (project.archive?.originals === false)
+    return { status: "not-included" as const };
+  if (!wanted.size)
+    return { status: "scanned" as const, candidates: [], limited: false };
   try {
-    return await reviewJpegDates(sourceDirectory(project), wanted, signal);
+    const review = await reviewJpegDates(
+      sourceDirectory(project),
+      wanted,
+      signal,
+    );
+    return { status: "scanned" as const, ...review };
   } catch {
-    return { candidates: [], limited: false };
+    signal?.throwIfAborted();
+    return { status: "unavailable" as const };
   }
 }
 

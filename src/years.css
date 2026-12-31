@@ -218,6 +218,16 @@
 .yearFields {
   gap: 12px;
 }
+.years .yearDraftCount {
+  display: inline;
+}
+.yearConflict {
+  display: grid;
+  justify-items: start;
+  gap: 8px;
+  padding: 10px;
+  border-left: 3px solid #994023;
+}
 .yearFields textarea {
   background: white;
   border: 1px solid var(--line);
