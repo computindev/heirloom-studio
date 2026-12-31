@@ -6,6 +6,8 @@ test("crear, revisar, acortar, cerrar y recuperar la revisión exportada", async
   await page.goto("/");
   await page.getByText("Nuevo proyecto").click();
   await page.getByLabel("Nombre del proyecto").fill("Recuerdos");
+  await page.getByLabel("Carpeta de vídeos").selectOption({ label: "Prueba" });
+  await page.getByLabel("Pista musical").selectOption({ label: "Test.wav" });
   await page.getByLabel("Duración en segundos").fill("6");
   await page.getByText("Crear montaje").click();
   await expect(page.getByText("Editar montaje")).toBeVisible();
