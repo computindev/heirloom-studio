@@ -5,6 +5,7 @@ type Span = { inFrame: number; outFrame: number };
 export type Tone = typeof Intent.Type;
 const overlap = (a: Span, b: Span) =>
   a.inFrame < b.outFrame && b.inFrame < a.outFrame;
+export const exchangePauseFrames = 48;
 // A pause is part of the exchange. Join overlapping transcript / VAD evidence
 // and nearby replies before deciding whether the conversation fits.
 export function exchanges(clip: Clip) {
@@ -17,7 +18,7 @@ export function exchanges(clip: Clip) {
   ].sort((a, b) => a.inFrame - b.inFrame)) {
     if (e.inFrame >= e.outFrame || e.outFrame > clip.frames) continue;
     const prev = groups.at(-1);
-    if (prev && e.inFrame - prev.outFrame <= 48)
+    if (prev && e.inFrame - prev.outFrame <= exchangePauseFrames)
       prev.outFrame = Math.max(prev.outFrame, e.outFrame);
     else groups.push({ inFrame: e.inFrame, outFrame: e.outFrame });
   }

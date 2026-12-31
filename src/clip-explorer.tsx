@@ -11,6 +11,7 @@ import type { Catalog } from "./schemas/contracts";
 import type { Project } from "./schemas/commands";
 import {
   previewRange,
+  previewNeedsReview,
   searchClips,
   type ClipFilters,
   type ClipHit,
@@ -295,22 +296,42 @@ export function useClipExplorer(p: Project, open: Open, listen: boolean) {
   return { rows, controls, openClip };
 }
 
-type Preview = { src: string; clip: Clip; frame: number; outFrame?: number };
+type Preview = {
+  src: string;
+  clip: Clip;
+  frame: number;
+  outFrame?: number;
+  reviewAudio?: boolean;
+  excerptOnly?: boolean;
+};
 export function ClipPreview(props: Preview) {
+  const reviewAudio =
+    props.reviewAudio ||
+    previewNeedsReview(props.clip, props.frame, props.outFrame);
   return (
     <Player
-      key={[props.src, props.frame, props.outFrame].join("/")}
+      key={[props.src, props.frame, props.outFrame, reviewAudio].join("/")}
       {...props}
+      reviewAudio={reviewAudio}
     />
   );
 }
-function Player({ clip, src, frame, outFrame }: Preview) {
+function Player({
+  clip,
+  src,
+  frame,
+  outFrame,
+  reviewAudio,
+  excerptOnly,
+}: Preview) {
   const player = useRef<HTMLVideoElement>(null);
   const range = previewRange(clip, frame, outFrame);
   const start = range.inFrame / 30;
   const end = range.outFrame / 30;
   const [limited, setLimited] = useState(outFrame !== undefined);
   const [ended, setEnded] = useState(false);
+  const [unavailable, setUnavailable] = useState(false);
+  const [awaitingReview, setAwaitingReview] = useState(!!reviewAudio);
 
   useEffect(() => {
     const video = player.current!;
@@ -364,16 +385,18 @@ function Player({ clip, src, frame, outFrame }: Preview) {
         controls
         playsInline
         src={src}
+        onError={() => setUnavailable(true)}
         onLoadedMetadata={(e) => {
           const video = e.currentTarget;
           video.currentTime = start;
           // A metadata seek can suppress native autoplay in a newly opened
           // dialog. The click chose this excerpt. Keep controls if playback
           // still needs a second gesture on this device.
-          void video.play().catch(() => {});
+          if (!reviewAudio) void video.play().catch(() => {});
         }}
         onEnded={() => setEnded(true)}
         onPlay={(e) => {
+          setAwaitingReview(false);
           const v = e.currentTarget;
           if (
             limited &&
@@ -383,7 +406,22 @@ function Player({ clip, src, frame, outFrame }: Preview) {
           setEnded(false);
         }}
       />
-      {outFrame !== undefined && (
+      {unavailable ? (
+        <p role="alert">
+          Este momento ya no está disponible. Comprueba que el archivo de
+          reproducción siga en el estudio y vuelve a buscarlo.
+        </p>
+      ) : (
+        awaitingReview && (
+          <div className="clipExcerpt">
+            <span>Este fragmento contiene audio reservado o delicado.</span>
+            <button type="button" onClick={() => play(outFrame !== undefined)}>
+              Reproducir con audio
+            </button>
+          </div>
+        )
+      )}
+      {!unavailable && !awaitingReview && outFrame !== undefined && (
         <div className="clipExcerpt">
           <span role="status">
             {limited
@@ -394,7 +432,7 @@ function Player({ clip, src, frame, outFrame }: Preview) {
             <RotateCcw aria-hidden />
             Repetir
           </button>
-          {limited && range.outFrame < clip.frames && (
+          {!excerptOnly && limited && range.outFrame < clip.frames && (
             <button type="button" onClick={() => play(false)}>
               <Play aria-hidden />
               Seguir con el clip

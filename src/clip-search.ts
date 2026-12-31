@@ -1,6 +1,6 @@
 import type { Project } from "./schemas/commands";
 import type { Catalog } from "./schemas/contracts";
-import { laughterEvents } from "./dialogue";
+import { laughterEvents, sensitiveAudio } from "./dialogue";
 
 type Clip = Catalog["clips"][number];
 type Source = Pick<Project, "catalog" | "edl" | "indexErrors" | "evidence">;
@@ -26,7 +26,7 @@ export type ClipHit = {
 };
 
 // Names, punctuation and decomposed accents vary between phones and transcripts.
-function fold(text: string) {
+export function foldClipText(text: string) {
   return text
     .normalize("NFD")
     .replace(/\p{M}/gu, "")
@@ -50,7 +50,7 @@ function valid(c: Clip, s: Span) {
 // over a description or an unrelated event elsewhere in the recording.
 function occurrences(
   c: Clip,
-  query: string,
+  matches: ((text: string) => boolean) | undefined,
   moment: ClipFilters["moment"],
   samples?: readonly number[],
 ): ClipHit[] {
@@ -65,11 +65,11 @@ function occurrences(
   )
     return [];
   const lines =
-    c.hasAudio && (query || moment === "voice" || moment === "transcript")
+    c.hasAudio && (matches || moment === "voice" || moment === "transcript")
       ? (c.transcript ?? []).filter((t) => valid(c, t) && t.text.trim())
       : [];
   const quotes = lines
-    .filter((t) => query && fold(t.text).includes(query))
+    .filter((t) => matches?.(t.text))
     .map(({ inFrame, outFrame, text }) => ({
       clipId,
       kind: "transcript" as const,
@@ -77,7 +77,7 @@ function occurrences(
       outFrame,
       text,
     }));
-  if (query && !quotes.length && !fold(description).includes(query)) return [];
+  if (matches && !quotes.length && !matches(description)) return [];
 
   const events: ClipHit[] = [];
   function add(kind: Event, s: Span, text = description) {
@@ -125,9 +125,16 @@ function occurrences(
   return [{ clipId, kind: "description", inFrame: 0, text: description }];
 }
 
-export function searchClips(source: Source, filters: ClipFilters = {}) {
+export function searchClips(
+  source: Source,
+  filters: ClipFilters = {},
+  matchText?: (text: string) => boolean,
+) {
   const clips = source.catalog?.clips ?? [];
-  const query = fold(filters.text ?? "");
+  const query = foldClipText(filters.text ?? "");
+  const matches =
+    matchText ??
+    (query ? (text: string) => foldClipText(text).includes(query) : undefined);
   const timeline = new Map<string, number>();
   for (const cut of source.edl?.acts.flat() ?? []) {
     if (!timeline.has(cut.clipId)) timeline.set(cut.clipId, timeline.size);
@@ -159,7 +166,7 @@ export function searchClips(source: Source, filters: ClipFilters = {}) {
       return [];
     const hits = occurrences(
       clip,
-      query,
+      matches,
       filters.moment,
       source.evidence?.[clip.clipId]?.sampleFrames,
     );
@@ -207,4 +214,12 @@ export function previewRange(
       outFrame: Math.min(clip.frames, end + 30),
     };
   return { inFrame: start, outFrame: end };
+}
+
+export function previewNeedsReview(
+  clip: Clip,
+  frame: number,
+  outFrame?: number,
+) {
+  return sensitiveAudio(clip, previewRange(clip, frame, outFrame));
 }

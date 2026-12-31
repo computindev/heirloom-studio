@@ -1,0 +1,319 @@
+import {
+  foldClipText,
+  previewNeedsReview,
+  searchClips,
+} from "../../clip-search";
+import {
+  finderInput,
+  finderLimits,
+  type FinderInput,
+  type FinderResult,
+  type MemoryMatch,
+  type MemoryReason,
+} from "../../library-finder-contract";
+import { exchangePauseFrames } from "../../dialogue";
+import type { Project } from "../../schemas/commands";
+import type { Catalog } from "../../schemas/contracts";
+import type { YearNote } from "./years";
+
+type Clip = Catalog["clips"][number];
+type SavedProject = Pick<
+  Project,
+  "id" | "name" | "mode" | "catalog" | "evidence" | "indexErrors"
+>;
+type Event = Extract<MemoryReason, "voice" | "laughter" | "sonrisa" | "abrazo">;
+
+const filler = new Set(
+  `a al alguna alguien algun busco busca buscar buscame clip clips completa con
+  cuales cual cuando de del donde el ella ellos empezo empece en encontre encontrar
+  ensename era estaban estaba ese esa es estan este estoy fue hay la las lo los
+  me mi mis momento momentos muestrame o para por puso que quiero recuerdo recuerdos
+  se si sin su sus te un una unas unos ve ver video videos y`.split(/\s+/),
+);
+const eventWords: Record<Event, readonly string[]> = {
+  laughter: [
+    "risa",
+    "risas",
+    "carcajada",
+    "carcajadas",
+    "reir",
+    "riendo",
+    "reia",
+    "rieron",
+  ],
+  voice: ["voz", "voces"],
+  sonrisa: ["sonrisa", "sonrisas", "sonriendo"],
+  abrazo: ["abrazo", "abrazos", "abrazando"],
+};
+const eventNames = Object.keys(eventWords) as Event[];
+
+function parse(query: string) {
+  const text = foldClipText(query);
+  if (/^\s*[«“"]/.test(query) && /[»”"]\s*$/.test(query))
+    return { phrase: text, words: [] };
+  const tokens = text.split(" ");
+  const events = eventNames.filter((kind) =>
+    eventWords[kind].some((word) => tokens.includes(word)),
+  );
+  const moment = events.length === 1 ? events[0] : undefined;
+  const years = [
+    ...new Set(tokens.filter((word) => /^[1-9]\d{3}$/.test(word))),
+  ];
+  const year = years.length === 1 ? Number(years[0]) : undefined;
+  const words = [
+    ...new Set(
+      tokens.filter(
+        (word) =>
+          !filler.has(word) &&
+          !(year && (word === "ano" || word === String(year))) &&
+          !(moment && eventWords[moment].includes(word)),
+      ),
+    ),
+  ];
+  return { words, moment, year };
+}
+
+function textMatcher(words: readonly string[], phrase?: string) {
+  return (candidate: string) => {
+    const text = ` ${foldClipText(candidate)} `;
+    if (phrase) return text.includes(` ${phrase} `);
+    return words.every((word) => text.includes(` ${word} `));
+  };
+}
+
+function searchable(clip: Clip): Clip {
+  if (!clip.reservedVoice?.length) return clip;
+  const visible = ({
+    inFrame,
+    outFrame,
+  }: {
+    inFrame: number;
+    outFrame: number;
+  }) =>
+    !clip.reservedVoice!.some(
+      (r) => r.inFrame < outFrame && r.outFrame > inFrame,
+    );
+  return {
+    ...clip,
+    transcript: clip.transcript?.filter(visible) ?? null,
+    voice: clip.voice?.filter(visible) ?? null,
+    laughter: clip.laughter?.filter(visible) ?? null,
+    moments: clip.moments?.filter(visible),
+  };
+}
+
+// A transcription boundary is often just a breath. Require the exact
+// word sequence and return only the lines it actually touches.
+function spokenPhrase(clip: Clip, phrase: string) {
+  const matches: { kind: "transcript"; inFrame: number; outFrame: number }[] =
+    [];
+  if (!clip.hasAudio || !clip.transcript?.length) return matches;
+  const words = phrase.split(" ");
+  const window: { word: string; inFrame: number; outFrame: number }[] = [];
+  for (const line of [...clip.transcript].sort(
+    (a, b) => a.inFrame - b.inFrame,
+  )) {
+    const { inFrame, outFrame } = line;
+    const text = foldClipText(line.text);
+    if (
+      !text ||
+      !Number.isSafeInteger(inFrame) ||
+      !Number.isSafeInteger(outFrame) ||
+      inFrame < 0 ||
+      inFrame >= outFrame ||
+      outFrame > clip.frames
+    ) {
+      window.length = 0;
+      continue;
+    }
+    const previous = window.at(-1);
+    if (previous && inFrame - previous.outFrame > exchangePauseFrames)
+      window.length = 0;
+    for (const word of text.split(" ")) {
+      if (window.length === words.length) window.shift();
+      window.push({ word, inFrame, outFrame });
+      if (
+        word !== words.at(-1) ||
+        window.length !== words.length ||
+        !words.every((value, i) => value === window[i].word)
+      )
+        continue;
+      const start = window[0].inFrame;
+      const end = Math.max(...window.map((t) => t.outFrame));
+      if (
+        clip.reservedVoice?.some((r) => r.inFrame < end && start < r.outFrame)
+      )
+        continue;
+      const last = matches.at(-1);
+      if (last?.inFrame !== start || last.outFrame !== end)
+        matches.push({ kind: "transcript", inFrame: start, outFrame: end });
+    }
+  }
+  return matches;
+}
+
+export function findMemories<A extends SavedProject>(
+  projects: readonly A[],
+  raw: FinderInput,
+  loadNotes?: (projectId: string) => readonly YearNote[],
+  canOpen?: (project: A, clip: Clip) => boolean,
+): FinderResult {
+  const response: FinderResult = {
+    matches: [],
+    scanLimit: projects.length > finderLimits.projects,
+    resultLimit: false,
+    suggestionsNeeded: false,
+    notesUnavailable: false,
+    mediaUnavailable: false,
+  };
+  const input = finderInput(raw);
+  if (!input) return { ...response, suggestionsNeeded: true };
+  const { words, phrase, year, moment } = parse(input.query);
+  const hasTopic = !!(words.length || phrase);
+  // “Te quiero” has no topic tokens. Search the actual words and only
+  // suggest a different clue if there is no matching speech.
+  const speechOnly = !hasTopic && !moment && !year;
+  const topicMatches = textMatcher(words, phrase);
+  const yearMatches = year
+    ? textMatcher([...words, String(year)])
+    : topicMatches;
+  // Reserve space for distinct sources before repeats. Present the selected
+  // page in evidence order, alternating projects within each tier.
+  type Ranked = {
+    match: MemoryMatch;
+    tier: number;
+    occurrence: number;
+    source: number;
+  };
+  const page: Ranked[] = [];
+  const order = (a: Ranked, b: Ranked) =>
+    a.tier - b.tier || a.occurrence - b.occurrence || a.source - b.source;
+  const priority = (a: Ranked, b: Ranked) =>
+    Number(a.occurrence > 0) - Number(b.occurrence > 0) || order(a, b);
+  const folded = foldClipText(input.query);
+  const exact =
+    phrase ??
+    (speechOnly || (folded.includes(" ") && (hasTopic || year))
+      ? folded
+      : undefined);
+  let scanned = 0;
+  for (const project of projects.slice(0, finderLimits.projects)) {
+    const { id, catalog } = project;
+    if (!catalog || catalog.projectId !== id || project.mode === "fixture")
+      continue;
+    const remaining = finderLimits.clips - scanned;
+    if (catalog.clips.length > remaining) response.scanLimit = true;
+    if (!remaining) break;
+    const notes = new Map<string, YearNote>();
+    if (!speechOnly && input.includeYearNotes && loadNotes) {
+      try {
+        for (const note of loadNotes(id))
+          if (!note.exclude && !note.approximate)
+            notes.set(note.sourceHash, note);
+      } catch {
+        response.notesUnavailable = true;
+      }
+    }
+    const sourcesPerTier = [0, 0, 0, 0];
+    for (const [index, saved] of catalog.clips.slice(0, remaining).entries()) {
+      scanned++;
+      if (
+        Object.hasOwn(project.indexErrors ?? {}, saved.clipId) ||
+        project.evidence?.[saved.clipId]?.provider === "fixture"
+      )
+        continue;
+      const clip = searchable(saved);
+      const source = {
+        catalog: { ...catalog, clips: [clip] as const },
+        evidence: project.evidence,
+      };
+      const literal = exact ? spokenPhrase(clip, exact) : [];
+      if (speechOnly && !literal.length) continue;
+      // Preserve the full exchange when evaluating sensitive laughter evidence.
+      const eventSource =
+        moment === "laughter" && clip !== saved
+          ? { ...source, catalog: { ...catalog, clips: [saved] as const } }
+          : source;
+      const cueHits =
+        moment && !literal.length
+          ? searchClips(eventSource, { moment }).hits
+          : [];
+      if (moment && !cueHits.length && !literal.length) continue;
+      const note = notes.get(clip.sourceHash);
+      const byYear = !!(year && note?.year === year);
+      const byNote = !!(
+        note &&
+        (!year || byYear) &&
+        (hasTopic
+          ? topicMatches(`${note.event ?? ""} ${note.subject ?? ""}`)
+          : byYear)
+      );
+      const byText = literal.length
+        ? literal
+        : hasTopic || (year && !byYear)
+          ? searchClips(source, {}, byYear ? topicMatches : yearMatches).hits
+          : [];
+      const textHit = byText[0];
+      if ((hasTopic || year) && !textHit && !byNote) continue;
+      if (canOpen && !canOpen(project, clip)) {
+        response.mediaUnavailable = true;
+        continue;
+      }
+      const evidence: MemoryReason[] = [];
+      if (textHit)
+        evidence.push(
+          textHit.kind === "transcript" ? "transcript" : "description",
+        );
+      if (!literal.length && (byNote || byYear)) evidence.push("note");
+      const windows = cueHits.length
+        ? cueHits
+        : byText.length
+          ? byText
+          : [{ inFrame: 0, outFrame: undefined }];
+      const tier = literal.length
+        ? 0
+        : cueHits.length || evidence.includes("transcript")
+          ? 1
+          : evidence.includes("description")
+            ? 2
+            : 3;
+      const sourceOrder = sourcesPerTier[tier]++;
+      const seen = new Set<string>();
+      for (const { inFrame, outFrame } of windows) {
+        const key = `${inFrame}:${outFrame}`;
+        if (seen.has(key)) continue;
+        const entry: Ranked = {
+          tier,
+          source: sourceOrder,
+          occurrence: seen.size,
+          match: {
+            projectId: id,
+            projectName: project.name,
+            clipId: clip.clipId,
+            clipNumber: index + 1,
+            photo: !!clip.photo,
+            hasAudio: clip.hasAudio,
+            inFrame,
+            ...(outFrame !== undefined && { outFrame }),
+            reasons:
+              cueHits.length && moment ? [moment, ...evidence] : evidence,
+          },
+        };
+        if (page.length === finderLimits.results) {
+          response.resultLimit = true;
+          if (priority(entry, page[page.length - 1]) >= 0) break;
+          page.pop();
+        }
+        if (previewNeedsReview(saved, inFrame, outFrame))
+          entry.match.reviewAudio = true;
+        seen.add(key);
+        page.push(entry);
+        page.sort(priority);
+      }
+    }
+  }
+  response.matches = page.sort(order).map((entry) => entry.match);
+  response.suggestionsNeeded =
+    speechOnly && !page.length && !response.mediaUnavailable;
+  return response;
+}
