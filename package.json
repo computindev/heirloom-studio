@@ -12,7 +12,7 @@
     "check:media": "tsx scripts/check-media.ts",
     "typecheck": "tsc --noEmit",
     "build": "vite build",
-    "test": "vitest run tests/unit.test.ts tests/kept-moment.test.ts tests/engines.test.ts tests/provider.test.ts tests/jobs.test.ts tests/photos.test.ts tests/album-import.test.ts tests/score.test.ts tests/discovery.test.ts tests/google.test.ts tests/ai-signals.test.ts tests/clip-search.test.ts tests/captions.test.ts tests/versions.test.ts tests/agent-byok.test.ts tests/agent-tools.test.ts tests/agent-intent.test.ts tests/years.test.ts tests/year-capture.test.ts tests/tv.test.ts",
+    "test": "vitest run tests/finder.test.ts tests/unit.test.ts tests/kept-moment.test.ts tests/engines.test.ts tests/provider.test.ts tests/jobs.test.ts tests/photos.test.ts tests/album-import.test.ts tests/score.test.ts tests/discovery.test.ts tests/google.test.ts tests/ai-signals.test.ts tests/clip-search.test.ts tests/captions.test.ts tests/versions.test.ts tests/agent-byok.test.ts tests/agent-tools.test.ts tests/agent-intent.test.ts tests/years.test.ts tests/year-capture.test.ts tests/tv.test.ts",
     "test:integration": "vitest run tests/integration.test.ts tests/automatic.test.ts tests/index-retry.test.ts tests/story.test.ts tests/bloodshot.test.ts tests/source.test.ts tests/archive.test.ts tests/moment-film.test.ts tests/year-film.test.ts tests/credits.test.ts --maxWorkers=1",
     "test:engines": "BLOODSHOT_ENABLED=true vitest run tests/engines.test.ts tests/bloodshot.test.ts --reporter=verbose",
     "test:gemini": "vitest run tests/gemini.test.ts",
