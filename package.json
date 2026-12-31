@@ -16,7 +16,8 @@
     "test:gemini": "vitest run tests/gemini.test.ts",
     "test:e2e": "playwright test",
     "qa:zapallar": "tsx scripts/zapallar.ts",
-    "mac:install": "node scripts/mac-install.mjs"
+    "mac:install": "node scripts/mac-install.mjs",
+    "mac:dmg": "node scripts/mac-install.mjs --dmg"
   },
   "dependencies": {
     "@ai-sdk/google": "^3.0.156",
