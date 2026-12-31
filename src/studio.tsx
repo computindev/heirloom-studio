@@ -16,6 +16,7 @@ import { Workbench } from "./workbench";
 import { VersionHistory } from "./version-history";
 import { CompareEdits } from "./compare";
 import { clean } from "./arrange";
+import { laughterEvents } from "./dialogue";
 import { ImportPanel } from "./import-panel";
 import { formats, type Format } from "./schemas/formats";
 import { useState, useRef, useEffect, type ReactNode } from "react";
@@ -1602,9 +1603,13 @@ function ClipTable({ p }: { p: Project }) {
     kind: "voice" | "laughter" | "transcript",
     label: string,
   ) {
-    const list = clip[kind];
+    const list = kind === "laughter" ? laughterEvents(clip) : clip[kind];
     if (!clip.hasAudio) return "Sin pista";
-    if (list === null) return "Sin analizar";
+    if (
+      list === null ||
+      (kind === "laughter" && !list.length && clip.laughter === null)
+    )
+      return "Sin analizar";
     if (!list.length) return "No detectada";
     return list.map((event, i) => (
       <button

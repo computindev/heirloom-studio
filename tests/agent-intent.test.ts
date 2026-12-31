@@ -1,5 +1,6 @@
 import { expect, test } from "vitest";
 import type { Candidate } from "../src/agent/types";
+import { keepShot, momentConflict } from "../src/kept-moment";
 import type { Catalog } from "../src/schemas/contracts";
 import type { Project } from "../src/schemas/commands";
 import { compile } from "../src/server/editorial/bounds";
@@ -825,4 +826,121 @@ test("un final sin partitura no promete una bajada de música que no se puede o�
   const quiet = propose(p, "Un final más tranquilo");
   expect(quiet.candidate).toBeUndefined();
   expect(quiet.answer).toMatch(/sin música/);
+});
+
+test.each([
+  [
+    "(laughs)",
+    "End with a laugh",
+    "Find a laugh",
+    "Keep the original laughter.",
+  ],
+  [
+    "[se ríe]",
+    "Termina con una risa",
+    "Busca una risa",
+    "Conserva la risa original.",
+  ],
+])(
+  "uses the full recorded reaction %s for selection and scoped audio",
+  (tag, end, find, keep) => {
+    const reaction = { inFrame: 30, outFrame: 51, text: tag };
+    const p = project({ transcript: [reaction] });
+    const before = structuredClone(p);
+    const kept = propose(p, keep).candidate!;
+    expect(kept.acts.flat()).toEqual([
+      shot("talk", true),
+      shot("middle"),
+      shot("end"),
+    ]);
+    expect(kept.finish).toEqual(p.finish);
+    expect(propose(p, keep, 1, kept)).toMatchObject({
+      answer: expect.stringMatching(/risa.*sonido original/i),
+      changes: [],
+    });
+    expect(propose(p, end).candidate?.acts.flat()).toEqual([
+      shot("middle"),
+      shot("end"),
+      shot("talk", true),
+    ]);
+    const unused = project({}, {}, [
+      clip("reaction", { hasAudio: true, transcript: [reaction] }),
+    ]);
+    expect(propose(unused, find, 2).candidate?.acts[1][0]).toMatchObject({
+      clipId: "reaction",
+      keepOriginalAudio: true,
+      inFrame: expect.any(Number),
+      outFrame: expect.any(Number),
+    });
+    expect(propose(p, find, 2, kept)).toMatchObject({
+      answer: expect.stringMatching(/risa.*toma 1/i),
+      changes: [],
+    });
+    expect(p).toEqual(before);
+  },
+);
+
+test("keeping laughter never enables a mic for missing, partial, withheld or delicate evidence", () => {
+  for (const voice of [
+    { transcript: [{ inFrame: 30, outFrame: 51, text: "We laugh about it." }] },
+    { transcript: [{ inFrame: 55, outFrame: 73, text: "(laughs)" }] },
+    {
+      transcript: [{ inFrame: 30, outFrame: 51, text: "(laughs)" }],
+      reservedVoice: [{ inFrame: 43, outFrame: 44 }],
+    },
+    {
+      transcript: [
+        { inFrame: 30, outFrame: 51, text: "(laughs) Please stop filming." },
+      ],
+    },
+  ]) {
+    const p = project(voice, {
+      hasAudio: true,
+      transcript: [{ inFrame: 29, outFrame: 53, text: "(laughs)" }],
+    });
+    const r = propose(p, "Keep the original laughter.", 1);
+    expect(r).toMatchObject({
+      changes: [],
+      hasUnconfirmedRequests: true,
+      answer: expect.stringMatching(/toma 1.*risa|risa.*toma 1/i),
+    });
+    expect(r.candidate).toBeUndefined();
+  }
+});
+
+test("a laugh can close the film without changing its protected recording and mix", () => {
+  const p = project({
+    transcript: [{ inFrame: 30, outFrame: 51, text: "[risas]" }],
+  });
+  for (const mic of [true, false]) {
+    p.edl = compile(
+      {
+        acts: [
+          [{ ...shot("talk", mic), muteMusic: true }],
+          [shot("middle")],
+          [shot("end")],
+        ],
+      },
+      p.catalog!,
+      7,
+    );
+    const mark = keepShot(p.edl.acts[0][0], p.catalog!);
+    p.edl = { ...p.edl, keptMoment: mark };
+    const result = propose(p, "End with a laugh");
+    if (mic) {
+      expect(result.candidate?.acts[2][0]).toEqual({
+        ...shot("talk", true),
+        muteMusic: true,
+      });
+      expect(proposedEdit(p, result.candidate!).keptMoment).toEqual(mark);
+    } else {
+      expect(result).toMatchObject({
+        changes: [],
+        hasUnconfirmedRequests: true,
+      });
+      expect(() => propose(p, "Keep the original laughter")).toThrow(
+        expect.objectContaining({ reason: momentConflict }),
+      );
+    }
+  }
 });

@@ -1,5 +1,6 @@
 import type { Project } from "./schemas/commands";
 import type { Catalog } from "./schemas/contracts";
+import { laughterEvents } from "./dialogue";
 
 type Clip = Catalog["clips"][number];
 type Source = Pick<Project, "catalog" | "edl" | "indexErrors" | "evidence">;
@@ -95,7 +96,7 @@ function occurrences(
         )
           add("transcript", line, line.text);
     } else if (moment === "laughter") {
-      if (c.hasAudio) for (const e of c.laughter ?? []) add("laughter", e);
+      for (const e of laughterEvents(c)) add("laughter", e);
     } else {
       for (const e of c.moments ?? [])
         if (

@@ -1,4 +1,5 @@
 import type { Action, Operation, Plan } from "../../agent/types";
+import { keepLaughterRequest } from "../../arrange";
 
 export const normalize = (s: string) =>
   s.toLowerCase().normalize("NFD").replace(/\p{M}/gu, "").trim();
@@ -181,6 +182,7 @@ function actionFor(
     .replace(/\s+/g, " ")
     .trim()
     .replace(/^:\s*/, "");
+  if (keepLaughterRequest(text)) return a("scene", "conserva la risa original");
   if (
     /^(?:(?:conserva|manten|guarda|keep|preserve) )?(?:(?:la|su|the|their|her|his) )?(?:voz original|original voice)$/.test(
       text,

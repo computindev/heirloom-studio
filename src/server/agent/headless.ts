@@ -6,7 +6,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { isDeepStrictEqual } from "node:util";
 import { Array as Arr, Schema as S } from "effect";
 import { plainLook } from "../../agent/types";
-import { audioRequest } from "../../arrange";
+import { audioRequest, laughterRequest } from "../../arrange";
 import { readyForAssembly } from "../../assembly";
 import { captionFile, captionsFor, searchCaptions } from "../../captions";
 import { searchClips } from "../../clip-search";
@@ -447,7 +447,10 @@ function checkScene(instruction: string, p: Permissions) {
   // even if we omitted the textual description from the resulting draft.
   const { subject } = audioRequest(instruction);
   if (/sonri|abra/.test(subject)) requireGestures(p);
-  else if (/risas?|riendo|reir|habla|voz|conversa|dialogo/.test(subject))
+  else if (
+    laughterRequest.test(subject) ||
+    /habla|voz|conversa|dialogo/.test(subject)
+  )
     requireTranscripts(p);
 }
 function search(query: typeof inputs.search.Type, permissions: Permissions) {
