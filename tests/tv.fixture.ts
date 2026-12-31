@@ -25,8 +25,13 @@ const { start } = await import("../src/tv/service");
 const sql = new DatabaseSync(join(root, "jobs.sqlite"));
 async function publish(name: string, source: string, historical = false) {
   const p = captionProject([
-    { inFrame: 156, outFrame: 260, text: "Volvemos al atardecer." },
+    {
+      inFrame: 156,
+      outFrame: 260,
+      text: historical ? "See you by the river." : "Volvemos al atardecer.",
+    },
   ]);
+  p.speechLanguage = historical ? "en" : "es";
   p.name = name;
   p.id = randomUUID();
   p.catalog = { ...p.catalog!, projectId: p.id };
@@ -105,6 +110,7 @@ async function publish(name: string, source: string, historical = false) {
     .run(p.id, p.revision, JSON.stringify(p));
   if (historical) {
     p.name = "Borrador privado";
+    p.speechLanguage = "es";
     p.revision++;
     p.edl = { ...p.edl, revision: p.revision };
     p.run.status = "failed";

@@ -124,7 +124,9 @@ test("approve once, play, resume, interrupt, add a historical cut, withdraw, rev
     (await tv.request.get(mp4, { headers: { Range: "bytes=99-8" } })).status(),
   ).toBe(416);
   expect((await request.get(mp4)).status()).toBe(404);
-  expect((await phone.request.get(prefix + "/es.vtt")).status()).toBe(404);
+  expect((await phone.request.get(prefix + "/captions.vtt")).status()).toBe(
+    404,
+  );
   expect(
     (
       await tv.request.post(receiver + "/manage", { data: { action: "list" } })
@@ -165,6 +167,8 @@ test("approve once, play, resume, interrupt, add a historical cut, withdraw, rev
   expect(paused.paused).toBe(true);
   expect(paused.time).toBeGreaterThanOrEqual(5);
   await expect(tv.locator(".subtitles")).toHaveText("Volvemos al atardecer.");
+  await expect(tv.locator("video track")).toHaveAttribute("srclang", "es");
+  await expect(tv.locator("video track")).toHaveAttribute("label", "Español");
   const box = await tv.locator(".subtitles").boundingBox();
   expect(box!.y + box!.height).toBeLessThan(
     (await tv.locator(".transport").boundingBox())!.y,
@@ -210,7 +214,7 @@ test("approve once, play, resume, interrupt, add a historical cut, withdraw, rev
   await owner.getByLabel("Sesión de invitados").check();
   await button(owner, "Autorizar pantalla").click();
   await expect(guest.getByText(/Todo listo/)).toBeVisible();
-  for (const file of [mp4, prefix + "/es.vtt", prefix + "/0.jpg"])
+  for (const file of [mp4, prefix + "/captions.vtt", prefix + "/0.jpg"])
     expect((await guest.request.get(file)).status()).toBe(404);
   await owner
     .getByLabel("Exportación de Studio")
@@ -235,6 +239,7 @@ test("approve once, play, resume, interrupt, add a historical cut, withdraw, rev
   await owner
     .getByLabel("Exportación de Studio")
     .selectOption({ label: "Paseo al río · v3 · 0:15" });
+  await owner.getByLabel(/Incluir los subtítulos/).check();
   await button(owner, "Compartir con Sala de los abuelos").click();
   await expect(button(tv, "Películas (2)")).toBeVisible();
   await tv.keyboard.press("ArrowUp");
@@ -249,6 +254,10 @@ test("approve once, play, resume, interrupt, add a historical cut, withdraw, rev
   await expect(button(tv, "Ver juntos")).toBeFocused();
   await tv.keyboard.press("Enter");
   await expect.poll(async () => (await state(tv)).time).toBeGreaterThan(0.2);
+  // This TV already has captions enabled. Follow the selected release,
+  // even if the owner has since opened a draft in a different language.
+  await expect(tv.locator("video track")).toHaveAttribute("srclang", "en");
+  await expect(tv.locator("video track")).toHaveAttribute("label", "English");
   const withdrawal = Date.now();
   await owner
     .locator(".grant")
@@ -328,6 +337,7 @@ test("an opt-in light copy is private to its screen and withdraws independently 
   expect(light.artifactId).toBe(original.artifactId);
   expect(light.film.chapters).toEqual([]);
   expect(light.film.subtitles).toBe(false);
+  expect(light.film).not.toHaveProperty("captionLanguage");
   const originalPath = receiver + `/watch/${original.film.id}/film.mp4`;
   const lightPath = receiver + `/watch/${light.film.id}/`;
   const hash = (body: Buffer) =>
@@ -341,7 +351,7 @@ test("an opt-in light copy is private to its screen and withdraws independently 
   expect(light.rendition!.sha256).not.toBe(original.sha256);
   expect((await tv.request.head(lightPath + "film.mp4")).status()).toBe(404);
   expect((await lightTV.request.head(originalPath)).status()).toBe(404);
-  for (const name of ["es.vtt", "0.jpg", "2.jpg", "source.mp4"])
+  for (const name of ["captions.vtt", "0.jpg", "2.jpg", "source.mp4"])
     expect((await lightTV.request.head(lightPath + name)).status()).toBe(404);
 
   await lightTV.keyboard.press("Enter");
@@ -621,6 +631,7 @@ test("share one restored cut, opt into its saved captions and withdraw it indepe
   const [grant] = (await screen()).grants;
   expect(grant.artifactId).toBe(second.artifactId);
   expect(grant.captionSha256).toBe(second.captionSha256);
+  expect(grant.film).not.toHaveProperty("captionLanguage");
   const session = await tv.request.post(receiver + "/watch/remote", {
     headers: { Origin: receiver },
     data: { action: "session" },
@@ -633,7 +644,7 @@ test("share one restored cut, opt into its saved captions and withdraw it indepe
   });
   const watch = (id: string, file: string) =>
     tv.request.get(receiver + "/watch/" + id + "/" + file);
-  const caption = await watch(grant.film.id, "es.vtt");
+  const caption = await watch(grant.film.id, "captions.vtt");
   expect(await caption.text()).toContain("Recuerdo 2.");
   expect(await caption.text()).not.toContain("Volvemos al atardecer.");
   expect((await watch(grant.film.id, "es.srt")).status()).toBe(404);
@@ -673,7 +684,7 @@ test("share one restored cut, opt into its saved captions and withdraw it indepe
   await expect(owner.locator(".grant")).toHaveCount(2);
   const earlier = (await screen()).grants[0];
   expect(earlier.revision).toBe(1);
-  expect((await watch(earlier.film.id, "es.vtt")).status()).toBe(404);
+  expect((await watch(earlier.film.id, "captions.vtt")).status()).toBe(404);
   await owner.getByLabel("Exportación de Studio").selectOption({
     label:
       alternate.title + " · v2 · 0:15 · " + alternate.artifactId.slice(0, 8),
@@ -686,14 +697,14 @@ test("share one restored cut, opt into its saved captions and withdraw it indepe
   await capture(owner, "09-restored-grants");
   const other = (await screen()).grants[0];
   expect(other.film.chapters).toEqual([]);
-  expect((await watch(other.film.id, "es.vtt")).status()).toBe(404);
+  expect((await watch(other.film.id, "captions.vtt")).status()).toBe(404);
   await owner
     .locator(".grant")
     .filter({ hasText: "Con subtítulos" })
     .getByRole("button")
     .click();
   await expect(owner.locator(".grant")).toHaveCount(2);
-  for (const file of ["film.mp4", "es.vtt", "0.jpg"])
+  for (const file of ["film.mp4", "captions.vtt", "0.jpg"])
     expect((await watch(grant.film.id, file)).status()).toBe(404);
   expect((await watch(earlier.film.id, "film.mp4")).status()).toBe(200);
   await expect(
@@ -818,7 +829,7 @@ test("explain a failed caption fetch and retry without interrupting the film", a
   page: tv,
 }) => {
   const owner = await screening(tv, "Subtítulos");
-  await tv.route("**/es.vtt", (route) => route.abort(), { times: 1 });
+  await tv.route("**/captions.vtt", (route) => route.abort(), { times: 1 });
   await select(tv);
   await expect.poll(async () => (await state(tv)).frames).toBeGreaterThan(0);
   await tv.keyboard.press("ArrowUp");

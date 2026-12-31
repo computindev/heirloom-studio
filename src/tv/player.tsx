@@ -9,6 +9,7 @@ import {
 } from "lucide-react";
 import { flushSync } from "react-dom";
 import { clock } from "./client";
+import { captionLabel } from "../caption-language";
 import type { Film } from "./contract";
 import { ok, progress } from "./remote";
 
@@ -241,10 +242,10 @@ export function Player({
       >
         {film.subtitles && cc && !captionError && (
           <track
-            src={"/watch/" + film.id + "/es.vtt"}
-            kind="subtitles"
-            srcLang="es"
-            label="Español"
+            src={"/watch/" + film.id + "/captions.vtt"}
+            kind="captions"
+            srcLang={film.captionLanguage}
+            label={captionLabel(film.captionLanguage)}
           />
         )}
       </video>

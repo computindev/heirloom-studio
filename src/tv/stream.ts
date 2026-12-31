@@ -32,20 +32,28 @@ export class Streams {
 
   send(req: IncomingMessage, res: ServerResponse, token: string) {
     const match =
-      /^\/watch\/([a-f0-9-]+)\/(film\.mp4|[012]\.jpg|es\.vtt)$/.exec(req.url!);
+      /^\/watch\/([a-f0-9-]+)\/(film\.mp4|[012]\.jpg|captions\.vtt)$/.exec(
+        req.url!,
+      );
     const screen = this.house.authenticate(token);
     if (!match || !screen) throw Error();
     const [, id, name] = match;
     const film = screen.grants.find((g) => g.film.id === id)?.film;
     if (
       !film ||
-      (name === "es.vtt" && !film.subtitles) ||
+      (name === "captions.vtt" && !film.subtitles) ||
       (name.endsWith(".jpg") &&
         name !== `${film.cover}.jpg` &&
         !film.chapters.length)
     )
       throw Error();
-    const file = join(this.house.root, film.id, name),
+    // The v1 file on disk has a historical name. It carries no language
+    // information. The track's label comes from the approved edit.
+    const file = join(
+        this.house.root,
+        film.id,
+        name === "captions.vtt" ? "es.vtt" : name,
+      ),
       size = statSync(file).size;
     const bytes = range(req.headers.range, size);
     res.setHeader("Accept-Ranges", "bytes");

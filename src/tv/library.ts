@@ -160,6 +160,7 @@ function resolveFilm(live: Project, { output, origin }: Retained) {
     source,
     lengths: edit?.lengths ?? [frames],
     captionName,
+    captionLanguage: edit?.p.speechLanguage,
     vtt,
   };
 }
@@ -359,6 +360,9 @@ export async function prepare(
         chapters,
         cover,
         subtitles,
+        ...(subtitles && film.captionLanguage
+          ? { captionLanguage: film.captionLanguage }
+          : {}),
         expires,
         position: 0,
       },

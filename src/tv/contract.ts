@@ -24,6 +24,7 @@ const film = S.Struct({
   chapters: S.Union([S.Tuple([]), S.Tuple([chapter, chapter, chapter])]),
   cover: S.Literals([0, 1, 2]),
   subtitles: S.Boolean,
+  captionLanguage: S.optionalKey(S.Literals(["en", "es"])),
   expires: S.Natural,
   position: S.Natural,
   order: S.optional(S.Natural),

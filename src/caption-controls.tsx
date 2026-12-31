@@ -12,6 +12,7 @@ import {
   searchCaptions,
   type Caption,
 } from "./captions";
+import { captionLabel } from "./caption-language";
 import "./captions.css";
 
 function fileUrl(cues: readonly Caption[], format: "srt" | "vtt") {
@@ -49,12 +50,7 @@ export function CaptionControls({
     if (!player || !enabled) return;
     const track = document.createElement("track");
     track.kind = "captions";
-    track.label =
-      language === "en"
-        ? "English"
-        : language === "es"
-          ? "Español"
-          : "Subtítulos";
+    track.label = captionLabel(language);
     if (language) track.srclang = language;
     track.src = fileUrl(cues, "vtt");
     track.default = true;
