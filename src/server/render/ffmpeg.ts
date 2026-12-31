@@ -118,6 +118,7 @@ export function mixPasses(integrated: number, peak: number) {
 export async function encodeMix(
   mix: string,
   dest: string,
+  frames: number,
   signal: AbortSignal,
 ) {
   const read = async (file: string, filter: string) =>
@@ -147,7 +148,12 @@ export async function encodeMix(
       ":measured_thresh=" +
       m.input_thresh +
       ":offset=" +
-      m.target_offset;
+      m.target_offset +
+      // Dynamic loudnorm can offset timestamps when flushing its last blocks.
+      // Restore the exact timeline after resampling, before AAC and QA.
+      ",aresample=48000,apad,atrim=end_sample=" +
+      frames * 1600 +
+      ",asetpts=N/SR/TB";
     await ff(
       [
         "-i",
@@ -343,7 +349,7 @@ export function FfmpegEngineLive(p: Project, tmp: string, picture?: string) {
       signal,
     );
     const track = join(tmp, "encoded.m4a");
-    await encodeMix(mix, track, signal);
+    await encodeMix(mix, track, total, signal);
     const look = finishFilters(p.finish, plan, tmp);
     vg.push(concat("v") + ":v=1:a=0" + (look ? "," + look : "") + "[out]");
     if (picture)

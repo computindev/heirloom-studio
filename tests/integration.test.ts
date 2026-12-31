@@ -166,12 +166,11 @@ test("la interrupción detiene FFmpeg durante una decodificación real", async (
 });
 
 import { execFileSync } from "node:child_process";
-import { bedFilter } from "../src/server/render/ffmpeg";
-import { analyzeSpeech } from "../src/server/media/speech";
 import type { Edl } from "../src/schemas/contracts";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
-test("la pista cae a cero entre cortes y vuelve después, también entre bloques de audio", () => {
+test("la pista cae a cero entre cortes y vuelve después, también entre bloques de audio", async () => {
+  const { bedFilter } = await import("../src/server/render/ffmpeg");
   const plan = {
     acts: [false, true, false].map((muteMusic) => [
       { inFrame: 0, outFrame: 61, muteMusic },
@@ -199,6 +198,7 @@ test("la pista cae a cero entre cortes y vuelve después, también entre bloques
   expect(value(141)).toBe(value(40));
 });
 test("Silero en CPU local no confunde las tres piezas de Walzer con conversación", async () => {
+  const { analyzeSpeech } = await import("../src/server/media/speech");
   const temp = mkdtempSync(join(tmpdir(), "heirloom-vad-"));
   try {
     for (const name of ["tender", "play", "memory"]) {
@@ -210,6 +210,46 @@ test("Silero en CPU local no confunde las tres piezas de Walzer con conversació
       );
       expect(found).toEqual([]);
     }
+  } finally {
+    rmSync(temp, { recursive: true, force: true });
+  }
+}, 30000);
+test("el máster AAC conserva los 388 fotogramas de una versión ampliada", async () => {
+  const { encodeMix } = await import("../src/server/render/ffmpeg");
+  const temp = mkdtempSync(join(tmpdir(), "heirloom-mix-"));
+  try {
+    const input = join(temp, "mix.wav"),
+      output = join(temp, "encoded.m4a");
+    execFileSync("ffmpeg", [
+      "-loglevel",
+      "error",
+      "-f",
+      "lavfi",
+      "-i",
+      "sine=frequency=400:r=48000:d=13",
+      "-af",
+      "atrim=end_sample=620800,volume='if(between(t,4,4.05),6,0.7)':eval=frame",
+      "-ac",
+      "2",
+      input,
+    ]);
+    await encodeMix(input, output, 388, new AbortController().signal);
+    const t = Number(
+      execFileSync(
+        "ffprobe",
+        [
+          "-v",
+          "error",
+          "-show_entries",
+          "stream=duration",
+          "-of",
+          "csv=p=0",
+          output,
+        ],
+        { encoding: "utf8" },
+      ),
+    );
+    expect(Math.abs(t - 388 / 30)).toBeLessThan(0.002);
   } finally {
     rmSync(temp, { recursive: true, force: true });
   }
