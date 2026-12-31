@@ -22,7 +22,7 @@ import {
 } from "../effect/services";
 import { hash } from "../editorial/bounds";
 import { representativeFrames, shotFeatures } from "./visual";
-import { ff, probe } from "./process";
+import { chooseAudio, ff, probe } from "./process";
 
 export async function fingerprint(file: string, signal?: AbortSignal) {
   const h = createHash("sha256");
@@ -55,10 +55,39 @@ export function MediaProbeLive(p: Project, dir: string, tmp: string) {
     const path = inside(dir, join(dir, name));
     const { width, height } = formats[p.format ?? "wide"];
     const sourceHash = await fingerprint(path, signal);
-    const clipId = hash([
+    const identity = [
       sourceHash,
       p.format && p.format !== "wide" ? p.format + "-v1" : "norm-v1",
-    ]);
+    ];
+    const photo = /\.(jpe?g|png|webp)$/i.test(name);
+    const {
+      video,
+      audio: preferred,
+      seconds,
+      hasAudioStream,
+      streams,
+    } = await probe(path, signal, photo);
+    const legacy = chooseAudio(streams, "legacy");
+    const legacyId = hash(identity);
+    const saved = p.catalog?.clips.find(
+      (clip) => clip.sourceHash === sourceHash,
+    );
+    const savedStream = saved && p.evidence?.[saved.clipId]?.audioStream;
+    // Reindex keeps the recording already used by the catalog. A reimport
+    // builds a fresh catalog and gives newly selected audio its own artifacts.
+    const audio =
+      savedStream === undefined
+        ? saved?.clipId === legacyId
+          ? legacy
+          : preferred
+        : streams.find(
+            (s) => s.codec_type === "audio" && s.index === savedStream,
+          );
+    const clipId =
+      saved?.clipId ??
+      (audio && audio.index !== legacy?.index
+        ? hash([...identity, "audio-stream", audio.index])
+        : legacyId);
     // Invalidate older full-range proxies without changing IDs used by saved edits.
     const index = artifact(p, clipId + "-5.json");
     if (existsSync(index)) {
@@ -90,12 +119,6 @@ export function MediaProbeLive(p: Project, dir: string, tmp: string) {
           throw error;
       }
     }
-    const photo = /\.(jpe?g|png|webp)$/i.test(name);
-    const { video, audio, seconds, hasAudioStream } = await probe(
-      path,
-      signal,
-      photo,
-    );
     if (!video || (!photo && (!Number.isFinite(seconds) || seconds < 1.5)))
       throw Error("Corto o ilegible");
     const tone = colorFilter(video);
