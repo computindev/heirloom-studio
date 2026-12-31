@@ -1,3 +1,4 @@
+import { Screening } from "./screening";
 import { Workbench } from "./workbench";
 import { ImportPanel } from "./import-panel";
 import { formats, type Format } from "./schemas/formats";
@@ -756,12 +757,11 @@ export function ProjectView({ id, view }: { id: string; view: string }) {
       {view === "preview" && p.output && (
         <section className="summary" data-format={p.format}>
           <div className="stack">
-            <video
-              key={p.output.id}
-              controls
-              playsInline
-              autoPlay
+            <Screening
+              key={p.output.id + "-" + p.revision}
+              p={p}
               src={media(p, p.output.id)}
+              native={!!data?.macScreen}
             />
             <History key={p.output.id + "-" + p.revision} p={p} />
           </div>

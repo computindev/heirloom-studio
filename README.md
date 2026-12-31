@@ -134,7 +134,7 @@ La primera apertura descomprime el estudio por versión en `~/Library/Applicatio
 
 ## En el salón
 
-Consulta la [propuesta de Heirloom TV](docs/roadmap-tv.md) y las pruebas de aceptación antes de implementar una app de televisión.
+Consulta la [propuesta de Heirloom TV](docs/roadmap-tv.md) y las pruebas de aceptación para la aplicación de televisión. En Vista previa elige **Ver en TV** para usar AirPlay desde la app de Mac o pantalla completa con HDMI.
 
 ## Google Fotos
 

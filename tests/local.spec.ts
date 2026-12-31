@@ -45,6 +45,28 @@ test("crear, revisar, acortar, cerrar y recuperar la revisión exportada", async
       next.locator("video").evaluate((v) => (v as HTMLVideoElement).duration),
     )
     .toBeCloseTo(5.5, 1);
+  await next.getByRole("button", { name: "Ver en TV" }).click();
+  const options = next.getByRole("dialog", { name: "Ver en TV" });
+  await expect(options).toContainText("Versión 2");
+  await options
+    .getByRole("button", { name: "Reproducir a pantalla completa" })
+    .click();
+  await expect
+    .poll(() => next.evaluate(() => document.fullscreenElement?.tagName), {
+      timeout: 7000,
+    })
+    .toBe("VIDEO");
+  await expect
+    .poll(() =>
+      next.locator("video").evaluate((v) => !(v as HTMLVideoElement).paused),
+    )
+    .toBe(true);
+  await next.evaluate(() => document.exitFullscreen());
+  await expect
+    .poll(() =>
+      next.locator("video").evaluate((v) => (v as HTMLVideoElement).paused),
+    )
+    .toBe(true);
   const selector = next.getByLabel("Motor de exportación");
   if (process.env.BLOODSHOT_ENABLED === "true") {
     await selector.selectOption("bloodshot");

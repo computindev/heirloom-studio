@@ -10,3 +10,18 @@ export const send = createServerFn({ method: "POST" })
     const api = await import("./local.server");
     return api.submit(data);
   });
+
+export const screenFilm = createServerFn({ method: "POST" })
+  .validator(
+    (data: {
+      projectId: string;
+      artifactId: string;
+      revision: number;
+      seconds: number;
+    }) => data,
+  )
+  .handler(async ({ data }) => {
+    const { getRequest } = await import("@tanstack/react-start/server");
+    const { present } = await import("./tv.server");
+    return present(getRequest(), data);
+  });

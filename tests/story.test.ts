@@ -1,6 +1,6 @@
 import { test, expect } from "vitest";
 import { join, dirname } from "node:path";
-import { copyFileSync, rmSync, existsSync } from "node:fs";
+import { appendFileSync, copyFileSync, rmSync, existsSync } from "node:fs";
 import { fixture } from "./fixtures";
 test("montaje local con fotografía, escena pendiente y versión anterior", async () => {
   const env = fixture();
@@ -119,6 +119,28 @@ test("montaje local con fotografía, escena pendiente y versión anterior", asyn
       expect(second.output?.receipt?.effective).toBe("bloodshot");
       expect(second.output?.frames).toBe(180);
     }
+    const { verifiedFilm } = await import("../src/server/functions/tv.server");
+    const film = get(projectId).output!;
+    const selection = {
+      projectId,
+      revision: film.revision,
+      artifactId: film.id,
+      seconds: 1.2,
+    };
+    const path = await verifiedFilm(selection);
+    expect(path).toBe(artifact(finished, film.id));
+    for (const changed of [
+      { revision: 1 },
+      { artifactId: spare.proxyId },
+      { seconds: -1 },
+      { seconds: 9 },
+    ]) {
+      await expect(
+        verifiedFilm({ ...selection, ...changed }),
+      ).rejects.toThrow();
+    }
+    appendFileSync(path, "changed in test fixture");
+    await expect(verifiedFilm(selection)).rejects.toThrow(/exportación/);
   } finally {
     rmSync(dirname(env.WORKSPACE_ROOT), { recursive: true, force: true });
   }
