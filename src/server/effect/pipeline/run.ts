@@ -1,3 +1,5 @@
+import { suggestedScore } from "../../../dialogue";
+import { transcribe } from "../../media/transcribe";
 import { phrase } from "../../../phrasing";
 import { localVoices } from "../../media/speech";
 import { scoreFor } from "../../../scores";
@@ -98,7 +100,7 @@ export async function processJob(p: Project, stop = new AbortController()) {
       }
     }
     const operation = p.run.operation;
-    const musicId =
+    let musicId =
       (yield* Effect.promise((s) => fingerprint(music, s))) +
       extname(music).toLowerCase();
     if (
@@ -227,6 +229,7 @@ export async function processJob(p: Project, stop = new AbortController()) {
           throw Error("No hay clips utilizables de al menos 1,5 s.");
       }
       if (p.protectVoices && !automatic) {
+        p.transcriptionWarnings = 0;
         const recorded = clips.filter((c) => c.hasAudio);
         for (const [i, clip] of recorded.entries()) {
           stage(
@@ -236,8 +239,23 @@ export async function processJob(p: Project, stop = new AbortController()) {
           const voice = yield* Effect.promise((s) =>
             localVoices(p, clip, tmp, s),
           );
-          clips[clips.indexOf(clip)] = { ...clip, voice };
+          const scanned = { ...clip, voice };
           evidence[clip.clipId].audioModel = "Silero VAD v6 · local";
+          if (p.interpretDialogue && voice?.length) {
+            stage(
+              "Transcribiendo en español · " + (i + 1) + "/" + recorded.length,
+              p.run.progress,
+            );
+            const words = yield* Effect.promise((s) =>
+              transcribe(artifact(p, clip.clipId + ".wav"), scanned, tmp, s),
+            );
+            if (words?.length) {
+              scanned.transcript = words;
+              evidence[clip.clipId].audioModel =
+                "Silero VAD v6 + Whisper · local";
+            } else p.transcriptionWarnings++;
+          }
+          clips[clips.indexOf(clip)] = scanned;
         }
       }
       let errors: Record<string, string> = {};
@@ -300,7 +318,7 @@ export async function processJob(p: Project, stop = new AbortController()) {
             " s de vídeo. Reduce la duración.",
         );
       stage("Planificando tres actos", 43, true);
-      const grid = p.grid;
+      let grid = p.grid;
       const draft = automatic
         ? yield* Effect.gen(function* () {
             return yield* (yield* AiService).direct(cat, grid);
@@ -324,6 +342,32 @@ export async function processJob(p: Project, stop = new AbortController()) {
             cat,
           )
         : assembly;
+      // Adapt only a new assembly, after the audible exchanges are known.
+      // A later edit or an explicit music choice is never overwritten.
+      const choice =
+        !p.edl && mood && p.adaptScore
+          ? suggestedScore(
+              framed.acts.map((a) => [...a]),
+              cat,
+            )
+          : undefined;
+      if (choice && choice !== p.musicId) {
+        stage("Acompañando la conversación", 43);
+        const dest = join(tmp, "dialogue.wav");
+        const bpm = yield* Effect.promise((s) =>
+          writeScore(scoreFor(choice)!, length, dest, s),
+        );
+        musicId = (yield* Effect.promise((s) => fingerprint(dest, s))) + ".wav";
+        renameSync(dest, artifact(p, musicId));
+        grid = yield* Effect.promise((s) =>
+          analyze(artifact(p, musicId), musicId, tmp, length, s, {
+            bpm,
+            first: 0,
+          }),
+        );
+        p.grid = grid;
+        p.musicId = choice;
+      }
       const adjusted = snapToBeat(framed, grid, cat);
       if (operation === "direct") {
         p.proposal = adjusted.edl;

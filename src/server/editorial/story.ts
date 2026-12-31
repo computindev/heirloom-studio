@@ -1,4 +1,4 @@
-import { exchanges } from "../../phrasing";
+import { exchanges, highlights } from "../../dialogue";
 import { similar } from "../../arrange";
 import { paceWeights, shotLength } from "../../pacing";
 import type { Catalog, Edl } from "../../schemas/contracts";
@@ -44,7 +44,11 @@ function bestStart(c: Clip, length: number, requested?: string) {
     (x) =>
       x.outFrame - x.inFrame <= length && (!requested || x.kind === requested),
   );
-  const best = candidates[0] ?? (!requested ? exchanges(c)[0] : undefined);
+  const favorite = !requested
+    ? highlights(c).find((e) => e.weight >= 3)
+    : undefined;
+  const best =
+    favorite ?? candidates[0] ?? (!requested ? exchanges(c)[0] : undefined);
   const center = best
     ? (best.inFrame + best.outFrame) / 2
     : (c.focusFrame ?? c.frames / 2);
@@ -58,6 +62,28 @@ export function storyDraft(
   style: Project["style"],
   protectVoices = false,
 ) {
+  // A single recording may be split into technical acts. Frame them as
+  // one continuous window so a late conversation can displace the setup.
+  if (protectVoices && cat.clips.length === 1) {
+    const clip = cat.clips[0];
+    const draft = assemble(cat);
+    const cues = highlights(clip);
+    const favorite = cues.find(
+      (x) => x.weight >= 3 && x.outFrame - x.inFrame <= cat.targetFrames,
+    );
+    if (favorite) {
+      const start = Math.max(
+        0,
+        Math.min(clip.frames - cat.targetFrames, favorite.inFrame - 8),
+      );
+      const shift = Math.max(start, favorite.outFrame - cat.targetFrames);
+      for (const cut of draft.acts.flat()) {
+        cut.inFrame += shift;
+        cut.outFrame += shift;
+      }
+    }
+    return draft;
+  }
   const mixed =
     cat.clips.some((c) => c.photo) && cat.clips.some((c) => !c.photo);
   const chronological = !style || style === "classic";
@@ -78,6 +104,10 @@ export function storyDraft(
   );
   const pool = [...unique, ...spare];
   const selected: Clip[] = [];
+  const priorities = new Map(
+    pool.map((c) => [c, highlights(c)[0]?.weight ?? 1]),
+  );
+  const priority = (c: Clip) => priorities.get(c) ?? 1;
   let capacity = 0;
   while (
     pool.length &&
@@ -120,10 +150,13 @@ export function storyDraft(
       protectVoices &&
       count >= 3 &&
       selected.length === Math.floor(count / 2) &&
-      !selected.some((x) => exchanges(x).length)
+      !selected.some((x) => exchanges(x).length && priority(x) >= 3)
         ? (bridge.length ? bridge : pool).filter(
             (x) =>
               (!chronological || x !== last) &&
+              priority(x) > 0 &&
+              (!selected.some((y) => exchanges(y).length) ||
+                priority(x) >= 3) &&
               exchanges(x).some(
                 (v) =>
                   v.outFrame - v.inFrame >= 27 &&
@@ -140,7 +173,10 @@ export function storyDraft(
           : desired.length
             ? desired
             : options
-    ).sort((a, b) => rank(b) - rank(a))[0];
+    ).sort(
+      (a, b) =>
+        (dialogue.length ? priority(b) - priority(a) : 0) || rank(b) - rank(a),
+    )[0];
     selected.push(c);
     capacity += c.frames;
     pool.splice(pool.indexOf(c), 1);

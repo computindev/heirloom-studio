@@ -1,3 +1,5 @@
+import { exchanges, reading } from "./dialogue";
+export { exchanges } from "./dialogue";
 import type { Catalog } from "./schemas/contracts";
 import type { Piece, Sequence } from "./arrange";
 
@@ -6,23 +8,6 @@ type Span = { inFrame: number; outFrame: number };
 const span = (x: Span) => x.outFrame - x.inFrame;
 const overlap = (a: Span, b: Span) =>
   a.inFrame < b.outFrame && b.inFrame < a.outFrame;
-
-// A pause is part of the exchange. Join overlapping transcript / VAD evidence
-// and nearby replies before deciding whether the conversation fits.
-export function exchanges(clip: Clip) {
-  if (!clip.hasAudio) return [];
-  const groups: Span[] = [];
-  for (const e of [...(clip.voice ?? []), ...(clip.transcript ?? [])].sort(
-    (a, b) => a.inFrame - b.inFrame,
-  )) {
-    if (e.inFrame >= e.outFrame || e.outFrame > clip.frames) continue;
-    const prev = groups.at(-1);
-    if (prev && e.inFrame - prev.outFrame <= 48)
-      prev.outFrame = Math.max(prev.outFrame, e.outFrame);
-    else groups.push({ inFrame: e.inFrame, outFrame: e.outFrame });
-  }
-  return groups;
-}
 
 type Run = {
   first: number;
@@ -75,7 +60,14 @@ export function clippedSpeech(acts: Sequence, cat: Catalog) {
         overlap(e, run.source) &&
         (e.inFrame < run.source.inFrame || e.outFrame > run.source.outFrame),
     );
-    if (!partial) return [];
+    if (
+      !partial ||
+      (!cuts[run.first].keepOriginalAudio &&
+        ["routine", "delicate"].includes(
+          reading(run.clip, partial)?.tone ?? "",
+        ))
+    )
+      return [];
     return [
       {
         at: run.first,
@@ -98,10 +90,40 @@ export function phrase(
   const cuts = acts.flat().map((c) => ({ ...c }));
   const list = runs(cuts, cat);
   const protectedRuns = new Set<Run>();
+  const cues = new Map(
+    list.map((run) => [
+      run,
+      run.voices
+        .filter((e) => overlap(e, run.source))
+        .map((e) => reading(run.clip, e)),
+    ]),
+  );
+  const weight = (run: Run) =>
+    Math.max(0, ...cues.get(run)!.map((c) => c?.weight ?? 1));
+  const ranked = [...list].sort((a, b) => weight(b) - weight(a));
+  const background = new Set<Run>();
+  if (repairAt === undefined)
+    for (const run of list) {
+      const notes = cues.get(run)!;
+      // Do not promote sensitive audio. Practical directions can give time
+      // to another exchange, but never borrow from a manual repair.
+      if (
+        notes.some((n) => n?.tone === "delicate") ||
+        (notes.length &&
+          notes.every((n) => n?.tone === "routine") &&
+          weight(ranked[0]) >= 3)
+      ) {
+        background.add(run);
+        for (let i = run.first; i <= run.last; i++) {
+          cuts[i].keepOriginalAudio = false;
+          delete cuts[i].muteMusic;
+        }
+      }
+    }
   const donors = list.filter(
     (r) =>
       r.first === r.last &&
-      !r.voices.length &&
+      (!r.voices.length || background.has(r)) &&
       !r.clip.moments?.length &&
       !r.clip.laughter?.length &&
       !cuts[r.first].keepOriginalAudio &&
@@ -183,8 +205,9 @@ export function phrase(
     protectedRuns.add(run);
     return true;
   }
-  for (const run of list) {
+  for (const run of ranked) {
     if (
+      background.has(run) ||
       !run.voices.length ||
       (repairAt !== undefined && run.first !== repairAt)
     )
@@ -192,13 +215,22 @@ export function phrase(
     const hits = run.voices.filter((e) => overlap(e, run.source));
     if (!hits.length) continue;
     const focus = { inFrame: hits[0].inFrame, outFrame: hits.at(-1)!.outFrame };
-    const complete = fit(run, focus, 8, 16, 0);
+    const cue = reading(run.clip, focus);
+    if (repairAt !== undefined && cue?.tone === "delicate") continue;
+    const complete = fit(run, focus, 8, cue?.tail ?? 16, 0);
     for (let i = run.first; i <= run.last; i++) {
       const cut = cuts[i];
       // Do not turn a truncated utterance into the centre of the mix.
       cut.keepOriginalAudio = complete;
-      if (!complete) delete cut.muteMusic;
-      else if (span(focus) >= 27 || hits.length > 1) cut.muteMusic = true;
+      if (!complete || cue?.tone === "celebration" || cue?.tone === "routine")
+        delete cut.muteMusic;
+      else if (
+        span(focus) >= 27 ||
+        hits.length > 1 ||
+        cue?.tone === "tender" ||
+        cue?.tone === "memory"
+      )
+        cut.muteMusic = true;
     }
   }
   for (const run of list) {

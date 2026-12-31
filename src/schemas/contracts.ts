@@ -5,7 +5,20 @@ const Frame = S.Natural;
 const Length = S.Int.check(S.isGreaterThan(0));
 const Score = S.Finite.check(S.isBetween({ minimum: 0, maximum: 1 }));
 const Engine = S.Literals(["ffmpeg", "bloodshot"]);
-const Segment = S.Struct({ inFrame: Frame, outFrame: Length, text: S.String });
+export const Intent = S.Literals([
+  "memory",
+  "tender",
+  "celebration",
+  "delicate",
+  "routine",
+  "unknown",
+]);
+const Segment = S.Struct({
+  inFrame: Frame,
+  outFrame: Length,
+  text: S.String,
+  intent: S.optional(Intent),
+});
 const Events = S.NullOr(
   S.Array(S.Struct({ inFrame: Frame, outFrame: Length })),
 );

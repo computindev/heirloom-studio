@@ -21,6 +21,8 @@ export const Command = S.Union([
   S.Struct({
     action: S.Literal("create"),
     protectVoices: S.optional(S.Boolean),
+    interpretDialogue: S.optional(S.Boolean),
+    adaptScore: S.optional(S.Boolean),
     commandId: Id,
     mode: S.optional(S.Literals(["manual", "automatic", "fixture"])),
     consent: S.optional(S.Boolean),
@@ -117,6 +119,9 @@ export type Run = {
 };
 export type Project = {
   protectVoices?: boolean;
+  interpretDialogue?: boolean;
+  adaptScore?: boolean;
+  transcriptionWarnings?: number;
   finish?: typeof Finish.Type;
   style?: "classic" | "intimate" | "lively";
   photos?: boolean;
@@ -197,6 +202,7 @@ export type Project = {
 };
 export type Library = {
   macScreen?: boolean;
+  whisper?: boolean;
   bloodshot: boolean;
   bloodshotIssue: string | null;
   gemini: boolean;

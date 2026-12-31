@@ -1,3 +1,4 @@
+import { whisperSetup } from "../media/transcribe";
 import { getRequest } from "@tanstack/react-start/server";
 import { Effect } from "effect";
 import { bloodshotAvailability } from "../render/runtime";
@@ -16,6 +17,7 @@ export async function list() {
   local(getRequest());
   const bloodshotIssue = await bloodshotAvailability();
   return {
+    whisper: !!whisperSetup(),
     macScreen: process.platform === "darwin",
     bloodshotIssue: bloodshotIssue ?? null,
     gemini: !!process.env.GOOGLE_GENERATIVE_AI_API_KEY?.trim(),

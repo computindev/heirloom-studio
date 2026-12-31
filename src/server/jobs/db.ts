@@ -207,7 +207,12 @@ export function command(raw: unknown) {
         throw Error(
           "Configura la clave de Gemini antes de iniciar el modo automático.",
         );
+      const interpretDialogue =
+        !!a.interpretDialogue && !!a.protectVoices && a.mode !== "fixture";
       p = {
+        interpretDialogue,
+        adaptScore:
+          interpretDialogue && !!a.adaptScore && !!scoreFor(a.musicId),
         format: a.format ?? "wide",
         protectVoices: a.protectVoices === true && a.mode !== "fixture",
         finish: a.finish,
@@ -283,6 +288,7 @@ export function command(raw: unknown) {
         if (a.action === "render" && a.engine) p.engine = a.engine;
         if (a.action === "music") {
           p.musicId = a.musicId;
+          p.adaptScore = false;
           sourcePaths(p);
           p.revision++;
           p.proposal = undefined;

@@ -1,3 +1,4 @@
+import { highlights } from "./dialogue";
 import { phrase } from "./phrasing";
 import { paceWeights, shotLength } from "./pacing";
 import type { Catalog, Edl } from "./schemas/contracts";
@@ -215,6 +216,7 @@ export function ideas(p: Project, text = ""): Idea[] {
       longest.slice(0, n).reduce((a, b) => a + b, 0) < total
     )
       n++;
+    const favorites = new Map(available.map((c) => [c, highlights(c)[0]]));
     const selected: Clip[] = [],
       pool = [...available];
     let needed = total;
@@ -264,6 +266,9 @@ export function ideas(p: Project, text = ""): Idea[] {
         return (
           (closing ? -8 : 8 * matchesHere) -
           (saveForLater ? 4 : 0) +
+          (style === 1 && act === 1
+            ? (favorites.get(c)?.weight ?? 0) * 0.45
+            : 0) +
           rhythm +
           quality * (style === 0 ? 0 : 0.45)
         );
@@ -298,13 +303,19 @@ export function ideas(p: Project, text = ""): Idea[] {
         )[0];
       if (remaining.length && beat !== undefined) length = beat - at;
       const events = eventList(c);
-      const focus = events
-        .sort(
-          (a, b) =>
-            Number(roles[act].includes(b.kind)) -
-            Number(roles[act].includes(a.kind)),
-        )
-        .find((x) => x.outFrame - x.inFrame <= length);
+      const favorite = favorites.get(c);
+      const focus =
+        favorite &&
+        favorite.weight >= 3 &&
+        (!roles[act].length || roles[act].includes("voz"))
+          ? favorite
+          : events
+              .sort(
+                (a, b) =>
+                  Number(roles[act].includes(b.kind)) -
+                  Number(roles[act].includes(a.kind)),
+              )
+              .find((x) => x.outFrame - x.inFrame <= length);
       const center = focus
         ? (focus.inFrame + focus.outFrame) / 2
         : style === 0

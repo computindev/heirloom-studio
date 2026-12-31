@@ -1,3 +1,4 @@
+import { DialoguePanel } from "./dialogue-panel";
 import { recover, recoveryKey } from "./draft";
 import { scoreFor } from "./scores";
 import { clippedSpeech } from "./phrasing";
@@ -471,6 +472,9 @@ export function Workbench({
           </small>
         </div>
       </div>
+      {p.interpretDialogue && (
+        <DialoguePanel p={p} acts={active.acts} at={at} jump={jump} />
+      )}
       <Suggestions p={p} acts={active.acts} apply={adjust} />
       <div className="row tools">
         <strong>

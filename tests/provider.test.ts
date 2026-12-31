@@ -13,6 +13,8 @@ test("SDK de Gemini con transporte local: autorización, 429, contrato, privacid
   vi.stubEnv("GOOGLE_GENERATIVE_AI_API_KEY", "fixture");
   const project: Project = {
     mode: "automatic",
+    interpretDialogue: true,
+    protectVoices: true,
     consent: false,
     id: "p",
     name: "test",
@@ -38,7 +40,18 @@ test("SDK de Gemini con transporte local: autorización, 429, contrato, privacid
   for (const k of [...asset.keyframeIds, asset.wavId])
     writeFileSync(join(path, k), "fixture");
   const outputs = [
-    { transcript: [], voice: [], laughter: [] },
+    {
+      transcript: [
+        {
+          inFrame: 2,
+          outFrame: 24,
+          text: "Un día especial.",
+          intent: "tender",
+        },
+      ],
+      voice: [],
+      laughter: [],
+    },
     { description: "Lago", emotionScore: 0.7, visualQuality: 0.82 },
     {
       acts: [0, 30, 60].map((inFrame) => [
@@ -84,6 +97,7 @@ test("SDK de Gemini con transporte local: autorización, 429, contrato, privacid
     const flow = Effect.gen(function* () {
       const ai = yield* AiService;
       const clip = yield* ai.index(asset);
+      expect(clip.transcript?.[0].intent).toBe("tender");
       const cat = S.decodeUnknownSync(Catalog)({
         version: 1,
         projectId: "p",
