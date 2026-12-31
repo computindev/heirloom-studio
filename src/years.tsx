@@ -29,7 +29,7 @@ import type { ReviewSide } from "./comparison";
 import { CompareEdits } from "./compare";
 import { recoveryKey } from "./draft";
 import { scoreFor } from "./scores";
-import { choosingFirstFilm, photoFilm } from "./year-film";
+import { choosingFirstFilm, photoFilm, savedPhotoPreview } from "./year-film";
 import { Preview } from "./workbench";
 import "./years.css";
 
@@ -215,6 +215,10 @@ function FilmProposal({
     p.grid?.musicHash,
   ].join("/");
   const first = choosingFirstFilm(p);
+  const savedPreview = useMemo(
+    () => (p.edl ? savedPhotoPreview(p) : undefined),
+    [p],
+  );
   const [at, jump] = useState(0);
   const [reviewed, review] = useState<{ id: string; side: ReviewSide }>();
   const reviewing = reviewed?.id === identity && reviewed.side !== "closed";
@@ -301,11 +305,15 @@ function FilmProposal({
       )}
       {scoreFor(p.musicId) && film.frames !== p.musicFrames && (
         <small>
-          La prueba usa la grabación actual. Al exportar, Walzer adaptará la
-          música a la nueva duración en este equipo.
+          Walzer adapta la música a esta duración en tu equipo. Puedes oírla
+          antes de exportar.
         </small>
       )}
-      {first ? (
+      {film.same ? (
+        <small role="status">
+          Ya es tu película actual. <a href={preview}>Ver la película</a>
+        </small>
+      ) : first ? (
         <details
           className="compareEdits"
           key={identity}
@@ -333,11 +341,12 @@ function FilmProposal({
           key={identity}
           p={p}
           acts={film.preview}
+          savedPreview={savedPreview}
           finish={film.finish}
           onReview={(side) => review({ id: identity, side })}
         />
       )}
-      {reviewing && (
+      {!film.same && reviewing && (
         <>
           {!onProposal && (
             <small role="status">

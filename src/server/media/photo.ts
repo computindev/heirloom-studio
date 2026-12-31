@@ -1,7 +1,8 @@
 import { copyFileSync, existsSync, readFileSync, renameSync } from "node:fs";
 import { join } from "node:path";
 import type { Project } from "../../schemas/commands";
-import { artifact, atomic } from "../jobs/db";
+import { artifact, atomic, inside, root } from "../jobs/db";
+import { unchangedFile } from "./verified";
 import { longPhotoFrames } from "../../photo-time";
 import { ff, probe } from "./process";
 import { normalize } from "./normalize";
@@ -99,6 +100,17 @@ export async function indexPhoto(
   };
 }
 
+export const photoMovie = (clipId: string, extended: boolean) =>
+  clipId + (extended ? "-hold.mov" : ".mov");
+
+// A playable browser proxy alone is not an export source. Check the file
+// the worker will actually read before committing the owner's first choice.
+export function photoInput(p: Project, clipId: string, extended: boolean) {
+  const mov = artifact(p, photoMovie(clipId, extended));
+  const input = existsSync(mov) ? mov : artifact(p, clipId + "-still.mkv");
+  return unchangedFile(inside(root, input));
+}
+
 export async function preparePhoto(
   p: Project,
   tmp: string,
@@ -108,7 +120,7 @@ export async function preparePhoto(
 ) {
   const frames = extended ? longPhotoFrames : 120;
   const key = clipId + (extended ? "-hold" : "");
-  const file = artifact(p, key + ".mov");
+  const file = artifact(p, photoMovie(clipId, extended));
   const record = artifact(p, key + "-photo-encoder.json");
   const evidence = p.evidence?.[clipId];
   if (existsSync(file)) {

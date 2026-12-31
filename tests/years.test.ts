@@ -10,7 +10,10 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { hash } from "../src/server/editorial/bounds";
+import { compile, hash } from "../src/server/editorial/bounds";
+import { ideas as alternatives } from "../src/arrange";
+import { suggestScene } from "../src/server/editorial/story";
+import type { Project } from "../src/schemas/commands";
 import { matchingIdeas, readSidecar } from "../src/server/editorial/years";
 import type { Catalog } from "../src/schemas/contracts";
 
@@ -38,6 +41,34 @@ const catalog: Catalog = {
   fps: 30,
   clips: [source(1), source(2), source(3), source(4)],
 };
+test("a six-second photo film keeps local recipes and a full-length substitute", () => {
+  const still = (n: number) => {
+    const clip = source(2 * n);
+    return { ...clip, frames: 120, proxyId: clip.clipId + "-6.mp4" };
+  };
+  const album: Catalog = {
+    ...catalog,
+    clips: [still(1), still(2), still(3), still(4)],
+  };
+  const cuts = album.clips
+    .slice(0, 3)
+    .map(({ clipId }) => [
+      { clipId, inFrame: 0, outFrame: 180, keepOriginalAudio: false },
+    ]);
+  const edl = compile({ acts: cuts }, album, 2);
+  const drafts = alternatives({ catalog: album, edl } as Project);
+  expect(drafts.length).toBeGreaterThan(0);
+  for (const draft of drafts)
+    expect(compile(draft, album, 3).durationFrames).toBe(540);
+  const changed = suggestScene(edl, album, edl.acts[0][0].cutId, "otra toma");
+  expect(changed.acts[0][0]).toMatchObject({
+    clipId: still(4).clipId,
+    inFrame: 0,
+    outFrame: 180,
+  });
+  expect(album.clips.map((c) => c.frames)).toEqual([120, 120, 120, 120]);
+});
+
 const entry = (n: number, year: number) => ({
   sourceHash: hash(n),
   year,

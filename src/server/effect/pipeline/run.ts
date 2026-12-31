@@ -7,7 +7,7 @@ import { localVoices } from "../../media/speech";
 import { scoreFor } from "../../../scores";
 import { writeScore } from "../../media/score";
 import { pictureCuts } from "../../../cutaway";
-import { preparePhoto } from "../../media/photo";
+import { preparePhoto, photoMovie } from "../../media/photo";
 import { formats } from "../../../schemas/formats";
 import { publishRender } from "../../render/cache";
 import {
@@ -539,7 +539,7 @@ export async function processJob(p: Project, stop = new AbortController()) {
       height: formats[p.format ?? "wide"].height,
       sources: selected.map((x) => ({
         clipId: x.clipId,
-        sourceId: x.clipId + (extended.has(x.clipId) ? "-hold.mov" : ".mov"),
+        sourceId: photoMovie(x.clipId, extended.has(x.clipId)),
         ...(inserts.has(x.clipId) ? { photoFrames: x.frames } : {}),
       })),
     });

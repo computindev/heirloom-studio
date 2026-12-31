@@ -1,5 +1,6 @@
 import { exchanges, candidate, canUseOriginalAudio } from "../../dialogue";
 import { audioRequest, eventList, similar } from "../../arrange";
+import { editableFrames } from "../../photo-time";
 import { paceWeights, shotLength } from "../../pacing";
 import type { Catalog, Edl } from "../../schemas/contracts";
 import { assemble, validate } from "./bounds";
@@ -289,8 +290,9 @@ export function suggestScene(
     (others.some((x) => x.clipId === c.clipId) ? 0 : 0.4) +
     (c.visualQuality ?? 0.5) * 0.2;
   for (const c of [...cat.clips].sort((a, b) => score(b) - score(a))) {
+    const capacity = editableFrames(c);
     if (
-      c.frames < length ||
+      capacity < length ||
       (requestedAudio && !c.hasAudio) ||
       (c.photo && c.clipId === cut.clipId)
     )
@@ -300,15 +302,15 @@ export function suggestScene(
     const used = others.filter((x) => x.clipId === c.clipId);
     const starts = [
       bestStart(c, length, kind),
-      ...events.map((e) => Math.min(c.frames - length, e.inFrame)),
+      ...events.map((e) => Math.min(capacity - length, e.inFrame)),
       0,
-      c.frames - length,
+      capacity - length,
       ...used.map((x) => x.outFrame),
     ];
     for (const start of starts) {
       const end = start + length;
       if (
-        end > c.frames ||
+        end > capacity ||
         used.some((x) => intersects(x, start, end)) ||
         (cut.clipId === c.clipId && cut.inFrame === start)
       )

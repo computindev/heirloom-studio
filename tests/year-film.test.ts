@@ -278,6 +278,13 @@ test("a private pair becomes a reversible approved edit with one visible transit
   // Disconnect the imported music and originals. Only local masters survive.
   renameSync(imports, join(temp, "offline"));
   const approved = { ...request, notesRevision: 3 };
+  const master = db.artifact(p, red.clipId + "-still.mkv");
+  const mov = db.artifact(p, red.clipId + ".mov");
+  renameSync(master, master + ".missing");
+  renameSync(mov, mov + ".missing");
+  await expect(years.approvePhotoFilm(approved)).rejects.toThrow(/fotos/);
+  expect(db.get(id)).toEqual(p);
+  renameSync(master + ".missing", master);
   expect(await years.approvePhotoFilm(approved)).toMatchObject({ revision: 2 });
   await expect(years.approvePhotoFilm(approved)).rejects.toThrow();
   const queued = db.get(id);
@@ -305,6 +312,15 @@ test("a private pair becomes a reversible approved edit with one visible transit
   expect(next.history).toContainEqual(first.output);
   expect(await sha256(path)).toBe(oldDigest);
   expect(next.grid?.musicHash).toBe(p.grid?.musicHash);
+  await expect(
+    years.approvePhotoFilm({
+      ...approved,
+      revision: 2,
+      runId: next.run.id,
+      outputId: next.output!.id,
+    }),
+  ).rejects.toThrow(/película actual/);
+  expect(db.get(id)).toEqual(next);
   const { invoke } = await import("../src/server/agent/headless");
   const exposed = await invoke(
     "project",

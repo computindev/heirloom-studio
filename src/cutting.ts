@@ -2,6 +2,7 @@ import { canUseOriginalAudio, reading } from "./dialogue";
 import { scoreFor } from "./scores";
 import { clippedSpeech, phrase } from "./phrasing";
 import { lengthOf, similar, type Piece, type Sequence } from "./arrange";
+import { editableFrames } from "./photo-time";
 import type { Project } from "./schemas/commands";
 import type { Catalog } from "./schemas/contracts";
 type Clip = Catalog["clips"][number];
@@ -238,7 +239,7 @@ export function review(p: Project, acts: Sequence) {
     if (!similar(before, clip)) continue;
     const candidate = unused.find(
       (x) =>
-        x.frames >= length &&
+        editableFrames(x) >= length &&
         !similar(x, before) &&
         (!cuts[i + 1] || !similar(x, byId.get(cuts[i + 1].clipId)!)),
     );
@@ -251,7 +252,10 @@ export function review(p: Project, acts: Sequence) {
       : (candidate.focusFrame ?? candidate.frames / 2);
     const start = Math.max(
       0,
-      Math.min(candidate.frames - length, Math.round(center - length / 2)),
+      Math.min(
+        editableFrames(candidate) - length,
+        Math.round(center - length / 2),
+      ),
     );
     add(
       "Variar dos planos parecidos",
@@ -282,7 +286,7 @@ export function review(p: Project, acts: Sequence) {
     )
       continue;
     const proposal = (delta: number) => {
-      const changed = roll(acts, i, delta, left.frames);
+      const changed = roll(acts, i, delta, editableFrames(left));
       if (changed === acts) return;
       const after = changed.flat();
       if (!changesCue(left, a, after[i]) && !changesCue(right, b, after[i + 1]))

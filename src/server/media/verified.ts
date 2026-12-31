@@ -8,13 +8,18 @@ function stamp(path: string) {
   return [file.dev, file.ino, file.size, file.ctimeNs, file.mtimeNs].join("-");
 }
 
-// Hash large movies outside the SQLite lock. Recheck the same file identity
-// and content-change timestamp immediately before committing the decision.
-export async function verifiedFile(path: string, expected: string) {
+export function unchangedFile(path: string) {
   const before = stamp(path);
-  if ((await sha256(path)) !== expected) throw Error("El archivo cambió.");
   return () => {
     if (stamp(path) !== before) throw Error("El archivo cambió.");
     return path;
   };
+}
+
+// Hash large movies outside the SQLite lock. Recheck the same file identity
+// and content-change timestamp immediately before committing the decision.
+export async function verifiedFile(path: string, expected: string) {
+  const recheck = unchangedFile(path);
+  if ((await sha256(path)) !== expected) throw Error("El archivo cambió.");
+  return recheck;
 }

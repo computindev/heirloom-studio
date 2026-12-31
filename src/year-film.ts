@@ -1,7 +1,7 @@
 import { editableFrames, longPhotoFrames } from "./photo-time";
 import { scoreFor } from "./scores";
 import type { Project } from "./schemas/commands";
-import type { Sequence } from "./arrange";
+import { clean, type Sequence } from "./arrange";
 
 // A private connection can be the first film if discovery has finished and
 // the owner has not chosen another story or published an earlier edit.
@@ -18,6 +18,28 @@ export function choosingFirstFilm(p: Project) {
     !!p.catalog &&
     !!p.grid
   );
+}
+
+// The final two acts of a photo pair are the same silent picture. Collapse
+// that storage seam only in this viewer, never in the editable timeline.
+export function savedPhotoPreview(p: Project): Sequence {
+  const original = clean(p.edl!);
+  const cuts = original.flat();
+  if (cuts.length !== 3) return original;
+  const [a, b, c] = cuts;
+  if (
+    b.clipId !== c.clipId ||
+    b.outFrame !== c.inFrame ||
+    b.keepOriginalAudio ||
+    c.keepOriginalAudio ||
+    b.muteMusic ||
+    c.muteMusic ||
+    b.cutawayPhotoId ||
+    c.cutawayPhotoId ||
+    !p.catalog?.clips.find((x) => x.clipId === b.clipId)?.photo
+  )
+    return original;
+  return [[a, { ...b, outFrame: c.outFrame }]];
 }
 
 // The public edit contains only ordered source intervals and a neutral finish.
@@ -103,7 +125,29 @@ export function photoFilm(
       b = Math.ceil((shots.length * 2) / 3);
     acts = [shots.slice(0, a), shots.slice(a, b), shots.slice(b)];
   }
+  const saved = p.edl ? savedPhotoPreview(p).flat() : [];
+  const same =
+    saved.length === shots.length &&
+    shots.every((s, i) => {
+      const old = saved[i];
+      return (
+        old.clipId === s.clipId &&
+        old.inFrame === s.inFrame &&
+        old.outFrame === s.outFrame &&
+        !old.keepOriginalAudio &&
+        !old.cutawayPhotoId &&
+        !old.muteMusic
+      );
+    }) &&
+    (!p.finish ||
+      (p.finish.color === "natural" &&
+        !p.finish.dissolve &&
+        !p.finish.crossfade &&
+        !p.finish.quietEnding &&
+        !p.finish.title &&
+        !p.finish.credit));
   return {
+    same,
     acts,
     // Present each photo once. The two-photo split is only needed for the stored edit.
     preview: [shots],

@@ -1,5 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { execFileSync } from "node:child_process";
+import { join } from "node:path";
+import { readdirSync, renameSync } from "node:fs";
 import { cameraJpeg } from "./year-capture-fixture";
 
 function examplePhotos() {
@@ -170,14 +172,45 @@ test("una tradición puede ser la primera película sin exportar otro montaje", 
     .toBeCloseTo(10 / 3, 1);
   await panel.getByLabel("Reproducir montaje").click();
   await expect(panel).toContainText("2/2");
+  const music = panel.locator("audio");
+  await expect
+    .poll(() =>
+      music.evaluate((a: HTMLAudioElement) =>
+        a.paused || a.muted || !a.volume || a.ended ? 0 : a.currentTime,
+      ),
+    )
+    .toBeGreaterThan(6.4);
+  await expect(music).toHaveJSProperty("duration", 12);
   await panel.getByLabel("Pausar montaje").click();
   await bar.fill("358");
   await panel.getByLabel("Fotograma siguiente").click();
   await expect(bar).toHaveValue("359");
+  const { WORKSPACE_ROOT } = JSON.parse(process.env.HS_TEST_ENV!);
+  const id = new URL(page.url()).pathname.split("/")[2];
+  const dir = join(WORKSPACE_ROOT, id, "artifacts");
+  const still = join(
+    dir,
+    readdirSync(dir).find((name) => name.endsWith("-still.mkv"))!,
+  );
+  renameSync(still, still + ".missing");
+  try {
+    await approve.click();
+    await expect(panel.getByRole("alert")).toContainText(
+      "Tu montaje no ha cambiado",
+    );
+    await expect(approve).toBeEnabled();
+  } finally {
+    renameSync(still + ".missing", still);
+  }
   await approve.click();
   await page.getByRole("link", { name: "Ver la exportación" }).click();
   await expect(page.getByText(/360 frames/)).toBeVisible({ timeout: 90000 });
   await expect(page.getByText(/Versión 1/).first()).toBeVisible();
   await expect(page.getByText("Una fuente privada")).toHaveCount(0);
   await expect(page.getByLabel("Comparar con otra exportación")).toHaveCount(0);
+  await page.getByRole("link", { name: "Clips" }).click();
+  await page.getByText("Recuerdos entre años", { exact: true }).click();
+  await panel.getByLabel("Dar más tiempo a cada foto").check();
+  await expect(panel).toContainText("Ya es tu película actual");
+  await expect(approve).toHaveCount(0);
 });

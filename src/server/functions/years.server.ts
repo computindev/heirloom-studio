@@ -24,6 +24,7 @@ import {
   sourceDirectory,
   saveReviewedEdit,
 } from "../jobs/db";
+import { photoInput } from "../media/photo";
 import { verifiedFile } from "../media/verified";
 import { reviewJpegDates } from "./year-capture.server";
 import { local } from "./local.server";
@@ -223,6 +224,7 @@ export async function approvePhotoFilm(input: unknown) {
     if (!idea) throw stale;
     const film = photoFilm(p, idea.sources, a.slow);
     if (!film.acts) throw new NoteError(film.error);
+    if (film.same) throw new NoteError("Ya es tu película actual.");
     const ids = idea.sources.map(
       (hash) => p.catalog!.clips.find((c) => c.sourceHash === hash)!.clipId,
     );
@@ -232,17 +234,34 @@ export async function approvePhotoFilm(input: unknown) {
       ids.some((id, i) => id !== a.clips[i])
     )
       throw stale;
+    const missing = new NoteError(
+      "No se puede leer una de las fotos. Recupera la copia de edición y vuelve a intentarlo. Tu montaje no ha cambiado.",
+    );
+    const verifyImages = film.preview.flat().map((shot) => {
+      try {
+        const clip = p.catalog!.clips.find((x) => x.clipId === shot.clipId)!;
+        return photoInput(p, shot.clipId, shot.outFrame > clip.frames);
+      } catch {
+        throw missing;
+      }
+    });
     try {
       return saveReviewedEdit(
         p,
         () => {
           verifyMovie?.();
           verifyMusic();
+          try {
+            for (const check of verifyImages) check();
+          } catch {
+            throw missing;
+          }
         },
         { acts: film.acts },
         film.finish,
       );
-    } catch {
+    } catch (e) {
+      if (e === missing) throw e;
       throw unavailable;
     }
   });

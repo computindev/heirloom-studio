@@ -6,6 +6,7 @@ import {
 } from "./dialogue";
 import { phrase } from "./phrasing";
 import { paceWeights, shotLength } from "./pacing";
+import { planningClips } from "./photo-time";
 import type { Catalog, Edl } from "./schemas/contracts";
 import type { Project } from "./schemas/commands";
 
@@ -179,7 +180,7 @@ export type Idea = {
 export function ideas(p: Project, text = ""): Idea[] {
   const cat = p.catalog!,
     total = p.edl!.durationFrames,
-    all = cat.clips;
+    all = planningClips(cat.clips, p.edl!);
   const { subject, mute, sound, muteMusic } = audioRequest(text);
   const roles = brief(subject),
     request = plain(text);

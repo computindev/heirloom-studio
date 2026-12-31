@@ -1,4 +1,4 @@
-import type { Catalog } from "./schemas/contracts";
+import type { Catalog, Edl } from "./schemas/contracts";
 
 export const longPhotoFrames = 180;
 
@@ -11,4 +11,20 @@ export function editableFrames(clip: Catalog["clips"][number]) {
     clip.proxyId === clip.clipId + "-6.mp4"
     ? longPhotoFrames
     : clip.frames;
+}
+
+// Feed the local recipe planner a view of still capacity only when needed.
+// This view must never replace or re-hash the saved physical catalog.
+export function planningClips(clips: Catalog["clips"], edl: Edl) {
+  const extended = edl.acts.flat().some((cut) => {
+    const clip = clips.find((c) => c.clipId === cut.clipId);
+    return clip && clip.photo && cut.outFrame > clip.frames;
+  });
+  return extended
+    ? clips.map((clip) =>
+        editableFrames(clip) > clip.frames
+          ? { ...clip, frames: editableFrames(clip) }
+          : clip,
+      )
+    : clips;
 }
