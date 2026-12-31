@@ -7,6 +7,7 @@ import { recoveryKey } from "./draft";
 import { configured, type GoogleAction } from "./schemas/google";
 import { moods, type measureAlbum } from "./album";
 import { scoreFor } from "./scores";
+import { ProjectYears, ReturnIdea } from "./years";
 import { StoryPicker } from "./story-picker";
 import { Portable, RecoverCopy } from "./portable";
 import { Screening } from "./screening";
@@ -852,6 +853,7 @@ export function Home() {
           </button>
         </section>
       )}
+      {p && <ReturnIdea projects={data.projects} />}
       {rest.length > 0 && (
         <>
           <div className="row library">
@@ -1665,6 +1667,7 @@ function ClipTable({ p }: { p: Project }) {
   });
   return (
     <>
+      <ProjectYears key={p.id} p={p} />
       {controls}
       <div className="scroll">
         {error && <p role="alert">{error}</p>}

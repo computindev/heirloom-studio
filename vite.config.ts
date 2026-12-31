@@ -10,6 +10,7 @@ export default defineConfig({
       deny: [
         "**/.env*",
         "**/client_secret*.json",
+        "**/private-years.sqlite*",
         process.cwd() + "/workspace/**",
         "**/imports/**",
         "**/.git/**",

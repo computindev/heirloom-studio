@@ -1,0 +1,259 @@
+import { expect, onTestFinished, test, vi } from "vitest";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { hash } from "../src/server/editorial/bounds";
+import { matchingIdeas, readSidecar } from "../src/server/editorial/years";
+import type { Catalog } from "../src/schemas/contracts";
+
+function source(n: number) {
+  return {
+    clipId: "clip" + n,
+    sourceHash: hash(n),
+    frames: 180,
+    photo: n % 2 === 0,
+    hasAudio: n % 2 === 1,
+    proxyId: hash(n) + ".mp4",
+    keyframeIds: ["1", "2", "3"],
+    description: "Alex · jardín · 20" + n + ".jpg",
+    transcript: null,
+    voice: null,
+    laughter: null,
+    emotionScore: null,
+    visualQuality: null,
+  };
+}
+const catalog: Catalog = {
+  version: 1,
+  projectId: "sample",
+  targetFrames: 90,
+  fps: 30,
+  clips: [source(1), source(2), source(3), source(4)],
+};
+const entry = (n: number, year: number) => ({
+  sourceHash: hash(n),
+  year,
+  event: "Mi feria de otoño",
+  subject: "Alex",
+  evidence: "Ficha privada " + n,
+});
+const json = (...entries: unknown[]) => JSON.stringify({ version: 1, entries });
+
+test("solo las fechas documentadas de fuentes distintas respaldan una idea", () => {
+  const a = entry(2, 2002);
+  const b = { ...entry(1, 1998), event: "mi   feria de OTOÑO" };
+  const c = { ...entry(3, 2002), month: 11 };
+  const notes = readSidecar(json(c, a, b));
+  const ideas = matchingIdeas(notes, catalog);
+  expect(ideas).toHaveLength(1);
+  expect(ideas[0]).toMatchObject({
+    kind: "event",
+    years: [1998, 2002],
+    sources: [hash(1), hash(2), hash(3)],
+  });
+  expect(matchingIdeas([a, b, c], catalog)).toEqual(ideas);
+  expect(matchingIdeas([], catalog)).toEqual([]);
+  expect(matchingIdeas([a, c, entry(99, 1997)], catalog)).toEqual([]);
+  expect(matchingIdeas([a, { ...b, approximate: true }], catalog)).toEqual([]);
+  expect(
+    matchingIdeas(readSidecar(json(a, { ...b, exclude: true })), catalog),
+  ).toEqual([]);
+  expect(
+    matchingIdeas([a, { ...b, event: "Mi feria de verano" }], catalog),
+  ).toEqual([]);
+  const topic = [a, b].map(({ event, ...rest }) => rest);
+  expect(matchingIdeas(topic, catalog)[0].kind).toBe("subject");
+  expect(
+    matchingIdeas([a, { ...topic[1], subject: a.event }], catalog),
+  ).toEqual([]);
+});
+
+test("un día requiere un mes y las fechas imposibles, duplicados y datos extra se rechazan", () => {
+  const a = entry(1, 2000);
+  expect(readSidecar(json({ ...a, month: 2, day: 29 }))).toHaveLength(1);
+  for (const bad of [
+    json(),
+    json(a, a),
+    "{}",
+    "{",
+    json({ ...a, day: 12 }),
+    json({ ...a, year: 1900, month: 2, day: 29 }),
+    json({ ...a, year: "2000" }),
+    json({ ...a, year: 1999.5 }),
+    json({ ...a, sourceHash: "clip1" }),
+    json({ ...a, evidence: "  " }),
+    json({ ...a, subject: undefined, event: undefined }),
+    json({ ...a, event: "a".repeat(101) }),
+    json({ ...a, scannedAt: "1999-03-01" }),
+    JSON.stringify({ version: 2, entries: [a] }),
+  ])
+    expect(() => readSidecar(bad)).toThrow();
+  expect(() =>
+    readSidecar(json(a, { ...entry(2, 2000), evidence: "PRIVATE", month: 30 })),
+  ).toThrow(/^(?!.*PRIVATE).*nota 2/);
+});
+
+async function setup() {
+  const dir = mkdtempSync(join(tmpdir(), "hs-years-"));
+  vi.resetModules();
+  vi.stubEnv("WORKSPACE_ROOT", join(dir, "work"));
+  vi.stubEnv("IMPORT_ROOT", join(dir, "inputs"));
+  mkdirSync(join(dir, "inputs", "folder"), { recursive: true });
+  onTestFinished(() => {
+    vi.unstubAllEnvs();
+    rmSync(dir, { recursive: true, force: true });
+  });
+  const db = await import("../src/server/jobs/db");
+  const years = await import("../src/server/functions/years.server");
+  function addProject(id: string) {
+    const { projectId } = db.command({
+      action: "create",
+      commandId: id,
+      name: id,
+      folderId: db.sources().folders[0].id,
+      musicId: "walzer-tender",
+      targetFrames: 90,
+    });
+    const p = db.claim(projectId)!;
+    p.catalog = { ...catalog, projectId };
+    expect(db.update(p, "succeeded")).toBe(true);
+    return p;
+  }
+  const p = addProject("A");
+  const other = addProject("B");
+  const path = join(db.root, "private-years.sqlite");
+  const read = () => years.getYearNotes(p.id);
+  const change = (action: unknown, expectedRevision = read().revision) =>
+    years.editYears({ projectId: p.id, expectedRevision, action });
+  return { db, p, other, years, path, read, change };
+}
+
+test("el regreso respeta el consentimiento, la apertura, el descarte y la corrección", async () => {
+  const { years, p, other, read, change, path, db } = await setup();
+  const before = db.get(p.id);
+  const a = entry(1, 1990);
+  const b = entry(2, 1992);
+  const home = years.featuredYearIdea;
+  expect(home()).toBeNull();
+  expect(read().entries).toHaveLength(0);
+  expect(existsSync(path)).toBe(false);
+  change({ kind: "import", json: json(a, b) });
+  expect(statSync(path).mode & 0o777).toBe(0o600);
+  const imported = read();
+  // Omitted boolean fields and explicit defaults mean the same thing.
+  change({
+    kind: "import",
+    json: json({ ...a, approximate: false, exclude: false }),
+  });
+  expect(read()).toEqual(imported);
+  const { id } = read().ideas[0];
+  expect(home()).toBeNull();
+  expect(years.getYearNotes(other.id).entries).toHaveLength(0);
+  change({ kind: "home", show: true });
+  expect(home()).toMatchObject({ projectId: p.id, id, years: [1990, 1992] });
+  expect(JSON.stringify(home())).not.toMatch(/privada|Alex|feria/);
+  change({ kind: "open", id });
+  expect(home()).toBeNull();
+  expect(read().ideas).toHaveLength(1);
+  change({ kind: "save", entry: entry(3, 1994) });
+  expect(home()?.years).toEqual([1990, 1992, 1994]);
+  change({ kind: "dismiss", id });
+  change({ kind: "import", json: json(a, b) });
+  expect(home()).toBeNull();
+  expect(read().ideas).toHaveLength(0);
+  expect(read().discarded).toBe(1);
+  change({ kind: "restore" });
+  change({ kind: "remove", sourceHash: hash(3) });
+  expect(home()?.years).toEqual([1990, 1992]);
+  change({ kind: "save", entry: { ...b, year: 1990 } });
+  expect(read().ideas).toHaveLength(0);
+  expect(home()).toBeNull();
+  expect(db.get(p.id)).toEqual(before);
+  expect(readFileSync(join(db.folder(p), "manifest.json"), "utf8")).not.toMatch(
+    /privada|feria/,
+  );
+  change({ kind: "clear" });
+  expect(read()).toMatchObject({ entries: [], discarded: 0, home: false });
+});
+
+test("una edición antigua, un conflicto o un archivo ajeno no dejan cambios parciales", async () => {
+  const { read, change, path, p } = await setup();
+  const a = entry(1, 1990);
+  const b = entry(2, 1992);
+  change({ kind: "save", entry: a });
+  const original = read();
+  expect(() => change({ kind: "save", entry: b }, 0)).toThrow(/cambiaron/);
+  expect(() =>
+    change({ kind: "import", json: json(b, entry(99, 2000)) }),
+  ).toThrow(/catálogo/);
+  expect(() =>
+    change({ kind: "import", json: json(b, { ...a, year: 2001 }) }),
+  ).toThrow(/corregir/);
+  expect(() => change({ kind: "dismiss", id: hash(1) })).toThrow();
+  expect(read()).toEqual(original);
+  const sql = new DatabaseSync(path);
+  sql
+    .prepare("UPDATE memories SET data=? WHERE project=?")
+    .run(json(a, b), p.id);
+  sql.close();
+  expect(() => read()).toThrow();
+  expect(() => change({ kind: "save", entry: b }, original.revision)).toThrow();
+});
+
+test("un archivo vacío tras un primer arranque interrumpido se puede recuperar", async () => {
+  const { path, read, years, change } = await setup();
+  new DatabaseSync(path).close();
+  expect(read().entries).toHaveLength(0);
+  expect(years.featuredYearIdea()).toBeNull();
+  change({ kind: "save", entry: entry(1, 1990) });
+  expect(read().entries).toHaveLength(1);
+});
+
+test("el agente no ve notas ni acciones y las ideas disponibles se agotan sin repetirse", async () => {
+  const { p, years, change, read } = await setup();
+  const { invoke } = await import("../src/server/agent/headless");
+  const permissions = {
+    write: true,
+    allowExternal: false,
+    labels: true,
+    transcripts: true,
+  };
+  const snapshot = () =>
+    Promise.all(
+      ["project", "catalog"].map((method) =>
+        invoke(method, { projectId: p.id }, permissions),
+      ),
+    );
+  const before = await snapshot();
+  expect(before.every((result) => result.ok)).toBe(true);
+  const topics = [entry(1, 1990), entry(2, 1992)].map(({ event, ...n }) => n);
+  change({
+    kind: "import",
+    json: json(...topics, entry(3, 1990), entry(4, 1995)),
+  });
+  change({ kind: "home", show: true });
+  const [event, topic] = read().ideas;
+  expect(years.featuredYearIdea()?.kind).toBe("event");
+  change({ kind: "dismiss", id: event.id });
+  expect(years.featuredYearIdea()?.kind).toBe("subject");
+  change({ kind: "open", id: topic.id });
+  expect(years.featuredYearIdea()).toBeNull();
+  expect(await snapshot()).toEqual(before);
+  const clear = {
+    projectId: p.id,
+    expectedRevision: read().revision,
+    action: { kind: "clear" },
+  };
+  expect((await invoke("command", { command: clear }, permissions)).ok).toBe(
+    false,
+  );
+  expect(read().entries).toHaveLength(4);
+});

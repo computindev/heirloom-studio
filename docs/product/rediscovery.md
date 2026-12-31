@@ -1,0 +1,70 @@
+# Private stories across years
+
+## Acceptance contract · STORY-004 and STORY-010
+
+**Question.** Can a parent notice a possible tradition without asking the editor to guess who is related, when a scan was taken or whether a date belongs to the original?
+
+1. Inside an indexed project the owner can attach dated notes with supporting evidence to exact originals, one at a time or in a local JSON file. A bad date, repeated source, unknown file or conflicting import leaves every note unchanged.
+2. A shared event label in two or more distinct, documented years produces a private chronological preview. Show the label, dates, original thumbnails, supporting notes and why the tradition is only a possibility. A shared subject can invite comparison. It cannot establish identity or kinship.
+3. Never infer dates from the filesystem, scans, filenames, catalog descriptions or visual similarity. Approximate years stay visible for correction but do not support an automatic connection.
+4. The owner can correct or remove a note. Recompute against the current catalog, including after restart. A stale tab cannot overwrite a correction.
+5. Home recommendations require a separate opt-in. Offer one explained connection without displaying private labels or evidence. Once opened it stays available in Clips and leaves Home. A dismissal persists across reloads and re-imports until the owner restores dismissed ideas.
+6. No model, agent, render, media change, public share or automatic backup is involved. The owner can deliberately download a private JSON copy, restore it against the same bytes or clear notes and preferences.
+
+The existing [first film](../validation/first-film.md) uses audio, visual and sequence evidence to make editing suggestions. Its order cannot date an event. These connections use a separate, optional source of evidence so a correction cannot change an approved film.
+
+## Sidecar v1
+
+Example with a fictional note and placeholder fingerprint. Replace the fingerprint with the lowercase SHA-256 of the indexed file's bytes.
+
+```json
+{
+  "version": 1,
+  "entries": [
+    {
+      "sourceHash": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+      "year": 1998,
+      "month": 5,
+      "day": 12,
+      "event": "Spring picnic",
+      "subject": "Blue tablecloth",
+      "evidence": "Handwritten date on the print, album B, page 24.",
+      "approximate": false
+    }
+  ]
+}
+```
+
+Use UTF-8 JSON. Supply a year from 1000 to 9999, a nonblank source attribution of up to 500 characters, and at least one of `event` and `subject` (up to 100 characters each). Month is optional. A day needs a month. Set `approximate` to `true` for an uncertain date. Omit unknown fields. Use the date of the recorded event or photograph. Keep digitization details in the evidence.
+
+Use 1–230 entries per file and a maximum size of 1 MiB. The schema rejects unknown keys. A note with `exclude: true` remains in the owner's copy but cannot support a suggestion. Use this when two events have the same name and the dates are accurate. The setting can be reversed in the note editor. Both boolean fields default to false.
+
+## Try it locally
+
+1. In an indexed project, open **Clips → Recuerdos entre años**. Select **Añadir nota**, choose the original and enter a date, a label and a source. The original's SHA-256 is available under the thumbnail. A year alone is enough. The month and day are optional.
+2. Repeat the label on an original from a different year. An alternative is **Importar notas**, which reads a v1 JSON file into the same private notebook. Identical notes may be re-imported. A different note on an existing source requires an explicit correction in the editor.
+3. Review the possible connection and play the sequence. The year follows the active image. The preview uses project proxies, up to 3.6 seconds per still or 4.5 seconds per video. Video excerpts center on the indexed focus frame or midpoint. The existing project score can play. Camera audio stays muted. No draft is changed or queued for export.
+4. Select **Corregir** to edit a note, exclude it from suggestions or remove it entirely. **Descartar esta idea** hides the entire suggested connection and keeps its sources. **Restaurar ideas descartadas** restores all dismissed labels for this project.
+5. Enable **Sugerir en Inicio con fechas y miniaturas** to see one idea when returning to **Mis proyectos**. The card shows the project name, earliest and latest thumbnails, year range and reason. **Ver juntos** opens the preview and retires that card. A different set of years can bring an opened idea back. Dismissed labels remain hidden even after adding another year.
+
+## How matching works
+
+Only explicit notes on originals in the current catalog qualify. The same bytes can have different notes in separate projects. A rename or reordering leaves a note attached to the same source. Replacing the original with different bytes cannot transfer the association. A missing source no longer contributes, and its note can be removed under **Fechas y fuentes de los originales**.
+
+Each note contributes to one group. The event label takes priority over a subject when both are supplied. Text comparison uses Unicode NFC normalization, collapsed whitespace and lowercase. It preserves accents. A shared event creates a possible tradition. A subject alone invites comparison without implying that people, places or relationships are the same. At least two distinct documented years must remain after excluding uncertain or opted-out notes. An event ranks ahead of a subject, then more distinct years and more supporting originals rank first. Within a year, less precise dates sort before dates with a month or day. That order makes no claim about the missing date.
+
+## Privacy and recovery
+
+The Studio's loopback boundary and operating system account are the trust boundary. Anyone able to use the local Studio can read these notes. Keep the workspace outside any publicly served directory. The private SQLite file is unencrypted and created on the first write with owner-only permissions. It lives directly under the workspace root as `private-years.sqlite`, separate from the job database, project folders, catalogs, agent tools and render artifacts. Local server functions send private responses with caching disabled. Each write checks the notebook revision under a SQLite transaction. A stale tab needs to reload.
+
+**Descargar notas** asks for confirmation before writing the unencrypted file `heirloom-notas-privadas.json`. Protect this copy separately. It contains the notes, including their individual exclusions, and omits Home preferences and dismissal state. To recover, index the same originals in a new project and select **Importar notas**. Verify all source fingerprints before correcting a rejected import. A copy containing missing originals requires those originals to be indexed or the affected entries to be removed from a working copy of the JSON.
+
+The studio retains notes until deletion. Under **Archivos JSON y privacidad**, **Borrar notas y preferencias** clears the project’s notes, dismissal keys and Home settings. A revision number remains to prevent old tabs restoring deleted notes. SQLite secure deletion is enabled on writes. Independent downloads, operating system backups and storage snapshots require separate deletion. There is no guarantee of forensic erasure.
+
+## Verification
+
+Run `pnpm exec vitest run tests/years.test.ts` and `pnpm exec playwright test tests/years.spec.ts`. The browser scenario generates two color-bar photos and uses a synthetic recording. Its dates and festival are fictional. It covers a rejected import, chronological evidence, local playback, a draft during a privacy toggle, exclusion without losing provenance, deletion, private download, recovery and dismissal after reload. The storage tests additionally check prior agent output, unchanged manifests, duplicate sources, invalid dates, stale writes and an interrupted first database initialization.
+
+A desktop and 375-pixel Chromium review found that the explanation fell below the player on a phone, and a privacy toggle erased an unsaved note. The explanation now precedes the player on narrow screens, the active year stays visible, and changing Home preferences leaves the draft intact. No test establishes that a proposed tradition is historically accurate or emotionally meaningful. Matching is confined to an indexed project with owner-supplied context. Automatic date extraction, cross-project identity and family feedback remain outside this validation.
+
+**31 December 2026 · Local candidate.** Type checking, the production build and formatting checks passed. The private note, discovery and agent suites passed 24 tests in total. The final isolated Chromium scenario took 46.7 seconds including startup. A separate synthetic 230-entry import exercise returned five groups of 46 originals spanning 23 distinct years each. These checks establish local behavior on controlled inputs. The real collection and family reactions need separate review.

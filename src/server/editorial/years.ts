@@ -1,0 +1,239 @@
+import { isDeepStrictEqual } from "node:util";
+import { Schema as S } from "effect";
+import { mixedAlbumLimit } from "../../album";
+import type { Catalog } from "../../schemas/contracts";
+import { hash } from "./bounds";
+
+export class NoteError extends Error {}
+const strict = { onExcessProperty: "error" } as const;
+const digest = S.String.check(S.isPattern(/^[a-f0-9]{64}$/));
+const text = (max: number) =>
+  S.NonEmptyString.check(S.isMaxLength(max), S.isPattern(/\S/u));
+const number = (minimum: number, maximum: number) =>
+  S.Int.check(S.isBetween({ minimum, maximum }));
+const Entry = S.Struct({
+  sourceHash: digest,
+  year: number(1000, 9999),
+  month: S.optionalKey(number(1, 12)),
+  day: S.optionalKey(number(1, 31)),
+  approximate: S.optionalKey(S.Boolean),
+  exclude: S.optionalKey(S.Boolean),
+  subject: S.optionalKey(text(100)),
+  event: S.optionalKey(text(100)),
+  evidence: text(500),
+}).check(
+  S.makeFilter(
+    ({ event, subject, year, month, day }) =>
+      !!(event || subject) &&
+      (!day ||
+        (!!month &&
+          new Date(Date.UTC(year, month - 1, day)).getUTCDate() === day)),
+  ),
+);
+export type YearNote = typeof Entry.Type;
+const entries = S.Array(Entry).check(
+  S.isMaxLength(mixedAlbumLimit),
+  S.makeFilter(
+    (notes) => new Set(notes.map((n) => n.sourceHash)).size === notes.length,
+  ),
+);
+const Sidecar = S.Struct({
+  version: S.Literal(1),
+  entries: S.Array(S.Unknown).check(S.isBetweenLength(1, mixedAlbumLimit)),
+});
+const maxBytes = 1024 * 1024;
+export function readSidecar(json: string) {
+  if (Buffer.byteLength(json) > maxBytes)
+    throw new NoteError("El archivo de notas supera 1 MB.");
+  let sidecar: typeof Sidecar.Type;
+  try {
+    sidecar = S.decodeUnknownSync(Sidecar, strict)(JSON.parse(json));
+  } catch {
+    // Schema and JSON parser errors can include entire private notes.
+    throw new NoteError(
+      `Revisa el JSON v1. Incluye entre 1 y ${mixedAlbumLimit} notas.`,
+    );
+  }
+  const seen = new Set<string>();
+  return sidecar.entries.map((raw, index) => {
+    let note: YearNote;
+    try {
+      note = S.decodeUnknownSync(Entry, strict)(raw);
+    } catch {
+      throw new NoteError(
+        `Revisa la nota ${index + 1}. Incluye la huella, la fecha, la fuente y un evento o tema.`,
+      );
+    }
+    if (seen.has(note.sourceHash))
+      throw new NoteError(
+        `La nota ${index + 1} repite el original de otra nota.`,
+      );
+    seen.add(note.sourceHash);
+    return note;
+  });
+}
+
+const State = S.Struct({
+  version: S.Literal(1),
+  entries,
+  home: S.Boolean,
+  dismissed: S.Array(digest),
+  opened: S.Array(digest),
+});
+export type YearState = typeof State.Type;
+export const emptyNotes: YearState = {
+  version: 1,
+  entries: [],
+  home: false,
+  dismissed: [],
+  opened: [],
+};
+export const decodeNotes = S.decodeUnknownSync(State, strict);
+export const ProjectId = text(100);
+const Update = S.Struct({
+  projectId: ProjectId,
+  expectedRevision: S.Natural,
+  action: S.Union([
+    S.Struct({ kind: S.Literal("save"), entry: Entry }),
+    S.Struct({ kind: S.Literal("import"), json: S.String }),
+    S.Struct({ kind: S.Literal("remove"), sourceHash: digest }),
+    S.Struct({ kind: S.Literal("home"), show: S.Boolean }),
+    S.Struct({ kind: S.Literals(["dismiss", "open"]), id: digest }),
+    S.Struct({ kind: S.Literals(["restore", "clear"]) }),
+  ]),
+});
+export type YearUpdate = typeof Update.Type;
+export function readUpdate(input: unknown): YearUpdate {
+  try {
+    return S.decodeUnknownSync(Update, strict)(input);
+  } catch {
+    throw new NoteError(
+      "Revisa la fecha, la fuente y el evento o tema de la nota.",
+    );
+  }
+}
+
+const label = (n: YearNote) =>
+  (n.event ?? n.subject!).trim().normalize().replace(/\s+/gu, " ");
+const kind = (n: YearNote) =>
+  n.event ? ("event" as const) : ("subject" as const);
+export function matchingIdeas(notes: readonly YearNote[], catalog: Catalog) {
+  const originals = new Set(catalog.clips.map((clip) => clip.sourceHash));
+  // Match one explicit label per source. A subject never substitutes for
+  // an event, even if two labels or two faces happen to look alike.
+  const groups = new Map<string, YearNote[]>();
+  for (const note of notes) {
+    if (!originals.has(note.sourceHash) || note.approximate || note.exclude)
+      continue;
+    const id = hash([catalog.projectId, kind(note), label(note).toLowerCase()]);
+    const group = groups.get(id) ?? [];
+    group.push(note);
+    groups.set(id, group);
+  }
+  return [...groups.entries()]
+    .flatMap(([id, group]) => {
+      group.sort(
+        (a, b) =>
+          a.year - b.year ||
+          (a.month ?? 0) - (b.month ?? 0) ||
+          (a.day ?? 0) - (b.day ?? 0) ||
+          a.sourceHash.localeCompare(b.sourceHash),
+      );
+      const years = [...new Set(group.map((n) => n.year))];
+      if (years.length < 2) return [];
+      return [
+        {
+          id,
+          kind: kind(group[0]),
+          label: label(group[0]),
+          years,
+          sources: group.map((n) => n.sourceHash),
+        },
+      ];
+    })
+    .sort(
+      (a, b) =>
+        a.kind.localeCompare(b.kind) ||
+        b.years.length - a.years.length ||
+        b.sources.length - a.sources.length ||
+        a.id.localeCompare(b.id),
+    );
+}
+export type YearIdea = ReturnType<typeof matchingIdeas>[number];
+export const edition = (idea: YearIdea) => hash([idea.id, idea.years]);
+
+const withDefaults = (note: YearNote) => ({
+  approximate: false,
+  exclude: false,
+  ...note,
+});
+
+export function applyYearChange(
+  state: YearState,
+  catalog: Catalog,
+  action: YearUpdate["action"],
+): YearState {
+  function revised(entries: readonly YearNote[]) {
+    const editions = new Set(matchingIdeas(entries, catalog).map(edition));
+    return {
+      ...state,
+      entries,
+      opened: state.opened.filter((id) => editions.has(id)),
+    };
+  }
+  switch (action.kind) {
+    case "clear":
+      return emptyNotes;
+    case "home":
+      return { ...state, home: action.show };
+    case "restore":
+      return { ...state, dismissed: [] };
+    case "open":
+    case "dismiss": {
+      const ideas = matchingIdeas(state.entries, catalog);
+      const idea = ideas.find((i) => i.id === action.id);
+      if (!idea || state.dismissed.includes(idea.id))
+        throw new NoteError("Esta idea ya no está disponible.");
+      if (action.kind === "dismiss")
+        return { ...state, dismissed: [...state.dismissed, idea.id] };
+      // Keep a single bit per current idea and year set, no viewing history.
+      const opened = ideas
+        .map(edition)
+        .filter((id) => state.opened.includes(id) || id === edition(idea));
+      return { ...state, opened };
+    }
+    case "remove":
+      return revised(
+        state.entries.filter((n) => n.sourceHash !== action.sourceHash),
+      );
+    case "save":
+    case "import": {
+      const next = new Map(state.entries.map((n) => [n.sourceHash, n]));
+      const originals = new Set(catalog.clips.map((clip) => clip.sourceHash));
+      for (const note of action.kind === "save"
+        ? [action.entry]
+        : readSidecar(action.json)) {
+        if (!originals.has(note.sourceHash))
+          throw new NoteError(
+            "Hay originales que no pertenecen a este catálogo.",
+          );
+        const previous = next.get(note.sourceHash);
+        if (action.kind === "import" && previous) {
+          if (!isDeepStrictEqual(withDefaults(previous), withDefaults(note)))
+            throw new NoteError(
+              "Una nota ya existe con otros datos. Puedes corregir la nota aquí antes de importar.",
+            );
+          continue;
+        }
+        next.set(note.sourceHash, note);
+      }
+      if (action.kind === "import" && next.size === state.entries.length)
+        return state;
+      if (next.size > mixedAlbumLimit)
+        throw new NoteError(
+          "No caben más notas. Revisa los originales fuera del catálogo.",
+        );
+      return revised([...next.values()]);
+    }
+  }
+}

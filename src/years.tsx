@@ -1,0 +1,726 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import {
+  ArrowUpRight,
+  Download,
+  LockKeyhole,
+  Plus,
+  Trash2,
+} from "lucide-react";
+import type { Project } from "./schemas/commands";
+import type { Catalog } from "./schemas/contracts";
+import type { YearIdea, YearNote, YearUpdate } from "./server/editorial/years";
+import { changeYears, homeYears, projectYears } from "./server/functions/years";
+import { Preview } from "./workbench";
+import "./years.css";
+
+type Clip = Catalog["clips"][number];
+const image = (p: Project, c: Clip) =>
+  "/api/media/" + p.id + "/" + c.keyframeIds[1];
+const privateQuery = {
+  gcTime: 0,
+  retry: false,
+  networkMode: "always",
+} as const;
+const anchor = "#recuerdos-";
+
+function useNotes(
+  projectId: string,
+  revision: number,
+  refresh: () => Promise<unknown>,
+) {
+  const [busy, saving] = useState(false);
+  const [error, warn] = useState("");
+  const [notice, report] = useState("");
+  const alert = useRef<HTMLParagraphElement>(null);
+  useEffect(() => {
+    if (error) alert.current?.scrollIntoView({ block: "nearest" });
+  }, [error]);
+  async function edit(action: YearUpdate["action"], success = "") {
+    if (busy) return false;
+    saving(true);
+    warn("");
+    report("");
+    try {
+      const result = await changeYears({
+        data: { projectId, expectedRevision: revision, action },
+      });
+      if (!result.ok) {
+        warn(result.error);
+        return false;
+      }
+      await refresh();
+      report(success);
+      return true;
+    } catch {
+      warn("Revisa la conexión con el estudio y recarga las notas.");
+      return false;
+    } finally {
+      saving(false);
+    }
+  }
+  return {
+    edit,
+    busy,
+    warn,
+    status: error ? (
+      <p ref={alert} role="alert">
+        {error}
+      </p>
+    ) : notice ? (
+      <small role="status">{notice}</small>
+    ) : null,
+  };
+}
+
+export function ReturnIdea({ projects }: { projects: Project[] }) {
+  const query = useQuery({
+    ...privateQuery,
+    queryKey: ["privateIdeas"],
+    queryFn: () => homeYears(),
+  });
+  const idea = query.data?.ok && query.data.value;
+  const p = idea && projects.find((project) => project.id === idea.projectId);
+  const { edit, busy, status } = useNotes(
+    p ? p.id : "",
+    idea ? idea.revision : 0,
+    query.refetch,
+  );
+  if (!p || !idea || query.isError || query.isFetching) return null;
+  const [first, last] = idea.sources.map((source) =>
+    p.catalog?.clips.find((c) => c.sourceHash === source),
+  );
+  if (!first || !last) return null;
+  return (
+    <aside className="yearReturn" aria-label="Recuerdo entre años">
+      <div className="yearPair">
+        {[first, last].map((clip, i) => (
+          <figure key={clip.clipId}>
+            <img src={image(p, clip)} alt="" />
+            <figcaption>
+              {i === 0 ? idea.years[0] : idea.years.at(-1)}
+            </figcaption>
+          </figure>
+        ))}
+      </div>
+      <div>
+        <small>{p.name} · Solo en este estudio</small>
+        <h2>
+          {idea.kind === "event"
+            ? "¿Una tradición que vuelve?"
+            : "Un tema a través del tiempo"}
+        </h2>
+        <p>
+          Tus notas repiten el mismo {idea.kind === "event" ? "evento" : "tema"}{" "}
+          en {idea.years.length} años. Al abrir esta idea, quedará en Clips.
+        </p>
+      </div>
+      <div className="actions">
+        <button
+          disabled={busy}
+          onClick={async () => {
+            if (await edit({ kind: "open", id: idea.id }))
+              location.assign(
+                "/projects/" + p.id + "/catalog" + anchor + idea.id,
+              );
+          }}
+        >
+          Ver juntos <ArrowUpRight aria-hidden />
+        </button>
+        <button
+          disabled={busy}
+          onClick={() => void edit({ kind: "dismiss", id: idea.id })}
+        >
+          Descartar
+        </button>
+        {status}
+      </div>
+    </aside>
+  );
+}
+
+function date(note: YearNote) {
+  const value = new Date(
+    Date.UTC(note.year, (note.month ?? 1) - 1, note.day ?? 1),
+  );
+  return (
+    (note.approximate ? "Aprox. " : "") +
+    value.toLocaleDateString("es", {
+      timeZone: "UTC",
+      day: note.day ? "numeric" : undefined,
+      month: note.month ? "long" : undefined,
+      year: "numeric",
+    })
+  );
+}
+
+type Support = { clip: Clip; note: YearNote; number: number };
+
+function Connection({
+  p,
+  idea,
+  sources,
+  correct,
+  dismiss,
+  busy,
+}: {
+  p: Project;
+  idea: YearIdea;
+  sources: Support[];
+  correct: (hash: string) => void;
+  dismiss: () => void;
+  busy: boolean;
+}) {
+  const [at, jump] = useState(0);
+  const support = useRef<HTMLOListElement>(null);
+  useEffect(() => {
+    // Keep the active source visible without scrolling the page away from the player.
+    const list = support.current!;
+    const item = list.children[at].getBoundingClientRect();
+    const bounds = list.getBoundingClientRect();
+    if (item.top < bounds.top || item.bottom > bounds.bottom)
+      list.scrollTop += item.top - bounds.top;
+  }, [at]);
+  const draft = useMemo(
+    () => ({
+      acts: [
+        sources.map(({ clip }) => {
+          const length = Math.min(clip.frames, clip.photo ? 108 : 135);
+          const center = clip.focusFrame ?? clip.frames / 2;
+          const start = clip.photo
+            ? 0
+            : Math.max(
+                0,
+                Math.min(clip.frames - length, Math.floor(center - length / 2)),
+              );
+          return {
+            clipId: clip.clipId,
+            inFrame: start,
+            outFrame: start + length,
+            keepOriginalAudio: false,
+          };
+        }),
+      ],
+      finish: {
+        color: "natural" as const,
+        title: "",
+        credit: "",
+        dissolve: false,
+      },
+    }),
+    [sources],
+  );
+  const event = idea.kind === "event";
+  return (
+    <section className="yearConnection" aria-label="Historia sugerida">
+      <div className="yearIntro">
+        <small>
+          {event ? "Posible tradición" : "Tema en común"} · {idea.years.length}{" "}
+          años
+        </small>
+        <h2>{idea.label}</h2>
+        <p>
+          {event
+            ? "El evento se repite en tus notas. ¿Podría ser una tradición?"
+            : "Tus notas comparten un tema. La coincidencia no identifica a nadie ni demuestra parentesco."}
+        </p>
+      </div>
+      <div className="yearWatch">
+        <Preview p={p} draft={draft} at={at} jump={jump} />
+        <time aria-label="Año de la toma">{sources[at].note.year}</time>
+        <small>Prueba sin audio de cámara. Tu montaje no cambia.</small>
+      </div>
+      <div className="yearEvidence">
+        <ol ref={support} aria-label="Fuentes de la idea">
+          {sources.map(({ note, clip, number }, index) => (
+            <li key={note.sourceHash}>
+              <button
+                type="button"
+                aria-pressed={index === at}
+                onClick={() => jump(index)}
+              >
+                <img src={image(p, clip)} alt="" loading="lazy" />
+                <span>
+                  {date(note)} · Clip {number}
+                  <small>{note.evidence}</small>
+                </span>
+              </button>
+              <button
+                type="button"
+                aria-label={"Corregir clip " + number}
+                onClick={() => correct(note.sourceHash)}
+              >
+                Corregir
+              </button>
+            </li>
+          ))}
+        </ol>
+        <button type="button" onClick={dismiss} disabled={busy}>
+          Descartar esta idea
+        </button>
+      </div>
+    </section>
+  );
+}
+
+function exportNotes(entries: readonly YearNote[]) {
+  if (
+    !window.confirm(
+      "La copia incluye fechas, etiquetas y fuentes privadas sin cifrar. Guárdala en un lugar seguro. ¿Descargar el archivo JSON?",
+    )
+  )
+    return;
+  const blob = new Blob([JSON.stringify({ version: 1, entries }, null, 2)], {
+    type: "application/json",
+  });
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(blob);
+  link.download = "heirloom-notas-privadas.json";
+  link.click();
+  window.setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+}
+
+type Editing = ReturnType<typeof useNotes>;
+function NoteForm({
+  p,
+  entries,
+  source,
+  select,
+  editing,
+}: {
+  p: Project;
+  entries: readonly YearNote[];
+  source: string;
+  select: (source: string) => void;
+  editing: Editing;
+}) {
+  const clips = p.catalog!.clips;
+  const notes = new Map(entries.map((n) => [n.sourceHash, n]));
+  const current =
+    clips.find((clip) => clip.sourceHash === source) ??
+    clips.find((clip) => !notes.has(clip.sourceHash)) ??
+    clips[0];
+  const note = notes.get(current.sourceHash);
+  const { busy, edit } = editing;
+  return (
+    <form
+      className="yearNote"
+      autoComplete="off"
+      key={current.sourceHash + (note ? "-saved" : "-new")}
+      onSubmit={async (e) => {
+        e.preventDefault();
+        const data = new FormData(e.currentTarget);
+        const value = (key: string) => String(data.get(key) ?? "").trim();
+        const entry: YearNote = {
+          sourceHash: current.sourceHash,
+          year: Number(value("year")),
+          ...(value("month") && { month: Number(value("month")) }),
+          ...(value("day") && { day: Number(value("day")) }),
+          ...(value("event") && { event: value("event") }),
+          ...(value("subject") && { subject: value("subject") }),
+          ...(data.has("approximate") && { approximate: true }),
+          ...(data.has("exclude") && { exclude: true }),
+          evidence: value("evidence"),
+        };
+        if (await edit({ kind: "save", entry }, "Nota guardada.")) select("");
+      }}
+    >
+      <div className="yearSource">
+        <img src={image(p, current)} alt="" />
+        <label>
+          Original
+          <select
+            value={current.sourceHash}
+            disabled={busy}
+            onChange={(e) => select(e.target.value)}
+          >
+            {clips.map((c, i) => {
+              const n = notes.get(c.sourceHash);
+              return (
+                <option key={c.sourceHash} value={c.sourceHash}>
+                  Clip {i + 1} · {n && date(n) + " · "}
+                  {n?.exclude && "Excluido · "}
+                  {c.description || (c.photo ? "Foto" : "Vídeo")}
+                </option>
+              );
+            })}
+          </select>
+        </label>
+        <details>
+          <summary>Huella SHA-256 del original</summary>
+          <code>{current.sourceHash}</code>
+        </details>
+      </div>
+      <div className="yearFields">
+        <div className="yearDate">
+          <label>
+            Año
+            <input
+              name="year"
+              required
+              type="number"
+              min={1000}
+              max={9999}
+              placeholder="1998"
+              defaultValue={note?.year}
+            />
+          </label>
+          <label>
+            Mes
+            <input
+              name="month"
+              type="number"
+              min={1}
+              max={12}
+              placeholder="MM"
+              defaultValue={note?.month}
+            />
+          </label>
+          <label>
+            Día
+            <input
+              name="day"
+              type="number"
+              min={1}
+              max={31}
+              placeholder="DD"
+              defaultValue={note?.day}
+            />
+          </label>
+        </div>
+        <label className="consent">
+          <input
+            type="checkbox"
+            name="approximate"
+            defaultChecked={note?.approximate}
+          />
+          Fecha aproximada · Se excluye de las ideas
+        </label>
+        <p>
+          Indica un evento o un tema. Usa la misma etiqueta para reconocerlo en
+          otros años.
+        </p>
+        {(["event", "subject"] as const).map((field) => (
+          <label key={field}>
+            {field === "event" ? "Evento" : "Tema"}
+            <input
+              name={field}
+              maxLength={100}
+              defaultValue={note?.[field]}
+              list={"year-" + field}
+              placeholder={
+                field === "event" ? "La feria de otoño" : "La mesa del jardín"
+              }
+            />
+            <datalist id={"year-" + field}>
+              {[...new Set(entries.map((n) => n[field]))].map(
+                (value) => value && <option key={value} value={value} />,
+              )}
+            </datalist>
+          </label>
+        ))}
+        <label>
+          Fuente de la fecha y del contexto
+          <textarea
+            name="evidence"
+            required
+            maxLength={500}
+            rows={2}
+            defaultValue={note?.evidence}
+            placeholder="Anotación al dorso de la foto, álbum 2, página 8"
+          />
+        </label>
+        <label className="consent">
+          <input
+            type="checkbox"
+            name="exclude"
+            defaultChecked={note?.exclude}
+          />
+          Excluir esta nota de las ideas y conservar su información
+        </label>
+        <div className="actions">
+          <button className="primary" disabled={busy}>
+            {note ? "Guardar cambios" : "Guardar nota"}
+          </button>
+          {note && (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={async () => {
+                if (
+                  window.confirm(
+                    "¿Eliminar esta nota y quitar el original de la idea?",
+                  ) &&
+                  (await edit(
+                    { kind: "remove", sourceHash: note.sourceHash },
+                    "Nota eliminada.",
+                  ))
+                )
+                  select("");
+              }}
+            >
+              Eliminar nota
+            </button>
+          )}
+        </div>
+      </div>
+    </form>
+  );
+}
+
+function YearNotebook({ p, initial }: { p: Project; initial: string }) {
+  const query = useQuery({
+    ...privateQuery,
+    queryKey: [
+      "privateNotes",
+      p.id,
+      p.catalog!.clips.map((clip) => clip.sourceHash),
+    ],
+    queryFn: () => projectYears({ data: p.id }),
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+  });
+  const data = query.data?.ok ? query.data.value : undefined;
+  const editing = useNotes(p.id, data?.revision ?? 0, query.refetch);
+  const { busy, edit, status, warn } = editing;
+  const [ideaId, choose] = useState(initial);
+  const [source, select] = useState("");
+  const editor = useRef<HTMLDetailsElement>(null);
+  if (query.isError || query.data?.ok === false)
+    return (
+      <p role="alert">
+        No se pudieron abrir las notas.{" "}
+        <button onClick={() => void query.refetch()}>Reintentar</button>
+      </p>
+    );
+  if (!data) return <small role="status">Consultando las notas…</small>;
+  const { entries, ideas, home, discarded, revision } = data;
+  const idea = ideas.find((i) => i.id === ideaId) ?? ideas[0];
+  const catalog = new Map(
+    p.catalog!.clips.map((clip, i) => [
+      clip.sourceHash,
+      { clip, number: i + 1 },
+    ]),
+  );
+  const notes = new Map(entries.map((n) => [n.sourceHash, n]));
+  const sources = idea?.sources.flatMap((key) => {
+    const original = catalog.get(key);
+    const note = notes.get(key);
+    return original && note ? [{ ...original, note }] : [];
+  });
+  function correct(hash: string) {
+    document.dispatchEvent(new Event("heirloom:pause"));
+    select(hash);
+    editor.current!.open = true;
+    requestAnimationFrame(() => {
+      editor.current?.scrollIntoView({ block: "nearest" });
+      editor.current?.querySelector<HTMLInputElement>('[name="year"]')?.focus();
+    });
+  }
+  return (
+    <div className="yearBook">
+      <div className="yearHeading">
+        <div>
+          <small>
+            {entries.length}{" "}
+            {entries.length === 1 ? "nota privada" : "notas privadas"} · Sin
+            compartir con la IA
+          </small>
+          {!idea && (
+            <p>
+              Anota el mismo evento o tema en dos años distintos para ver los
+              recuerdos juntos. Usa la fecha de la toma. Si solo conoces la del
+              escaneo, deja la foto sin fechar.
+            </p>
+          )}
+        </div>
+        <label className="consent">
+          <input
+            type="checkbox"
+            checked={home}
+            disabled={busy}
+            onChange={(e) =>
+              void edit({ kind: "home", show: e.target.checked })
+            }
+          />
+          Sugerir en Inicio con fechas y miniaturas
+        </label>
+      </div>
+      {ideas.length > 1 && (
+        <label>
+          Ideas para explorar
+          <select value={idea.id} onChange={(e) => choose(e.target.value)}>
+            {ideas.map((item) => (
+              <option key={item.id} value={item.id}>
+                {item.label} · {item.years[0]}–{item.years.at(-1)}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+      {idea &&
+        (sources.length === idea.sources.length ? (
+          <Connection
+            key={idea.id + revision}
+            p={p}
+            idea={idea}
+            sources={sources}
+            correct={correct}
+            busy={busy}
+            dismiss={() =>
+              void edit(
+                { kind: "dismiss", id: idea.id },
+                "Idea descartada. Tus notas se conservan.",
+              )
+            }
+          />
+        ) : (
+          <p role="alert">El catálogo cambió. Recarga el proyecto.</p>
+        ))}
+      <div className="actions">
+        <button disabled={busy} onClick={() => correct("")}>
+          <Plus aria-hidden />{" "}
+          {entries.length < catalog.size ? "Añadir nota" : "Revisar notas"}
+        </button>
+        <label className="btn yearImport">
+          Importar notas
+          <input
+            type="file"
+            accept=".json,application/json"
+            disabled={busy}
+            onChange={async (e) => {
+              const file = e.target.files?.[0];
+              e.target.value = "";
+              if (!file) return;
+              if (file.size > 1024 * 1024)
+                return warn("El archivo de notas supera 1 MB.");
+              try {
+                const json = await file.text();
+                if (await edit({ kind: "import", json }, "Notas importadas.")) {
+                  select("");
+                  if (editor.current) editor.current.open = false;
+                }
+              } catch {
+                warn("No se pudo leer el archivo de notas.");
+              }
+            }}
+          />
+        </label>
+        {entries.length > 0 && (
+          <button disabled={busy} onClick={() => exportNotes(entries)}>
+            <Download aria-hidden /> Descargar notas
+          </button>
+        )}
+        {discarded > 0 && (
+          <button
+            disabled={busy}
+            onClick={() => void edit({ kind: "restore" })}
+          >
+            Restaurar ideas descartadas ({discarded})
+          </button>
+        )}
+      </div>
+      {status}
+      <details ref={editor} className="yearEditor">
+        <summary>Fechas y fuentes de los originales</summary>
+        <NoteForm
+          p={p}
+          entries={entries}
+          editing={editing}
+          source={source}
+          select={select}
+        />
+        {entries
+          .filter((n) => !catalog.has(n.sourceHash))
+          .map((n) => (
+            <div key={n.sourceHash} className="actions">
+              <small>
+                Fuera del catálogo · {date(n)} · {n.evidence}
+              </small>
+              <button
+                disabled={busy}
+                onClick={() => {
+                  if (
+                    window.confirm(
+                      "¿Eliminar esta nota sin original en el catálogo?",
+                    )
+                  )
+                    void edit({ kind: "remove", sourceHash: n.sourceHash });
+                }}
+              >
+                Eliminar nota
+              </button>
+            </div>
+          ))}
+      </details>
+      <details className="yearPrivacy">
+        <summary>Archivos JSON y privacidad</summary>
+        <p>
+          Las notas se guardan en este estudio. Quien tenga acceso al estudio
+          podrá leerlas. La copia JSON contiene información privada sin cifrar.
+          Al importar, cada huella debe coincidir con un original de este
+          proyecto. Una nota distinta para la misma huella cancela la
+          importación.
+        </p>
+        <p>Ejemplo · Sustituye la huella por la de la ficha del original.</p>
+        <code>
+          {JSON.stringify({
+            version: 1,
+            entries: [
+              {
+                sourceHash: "…",
+                year: 1998,
+                event: "Feria",
+                evidence: "Álbum 2, página 8",
+              },
+            ],
+          })}
+        </code>
+        <p>
+          El mes (month) y el día (day) son opcionales. Puedes indicar un tema
+          (subject) en lugar de un evento. Marca la fecha como aproximada con
+          approximate en true.
+        </p>
+        {revision > 0 && (
+          <button
+            disabled={busy}
+            onClick={async () => {
+              if (
+                window.confirm(
+                  "¿Eliminar todas las notas y preferencias de este proyecto? Las copias descargadas se conservan.",
+                ) &&
+                (await edit(
+                  { kind: "clear" },
+                  "Notas y preferencias eliminadas.",
+                ))
+              )
+                select("");
+            }}
+          >
+            <Trash2 aria-hidden /> Borrar notas y preferencias
+          </button>
+        )}
+      </details>
+    </div>
+  );
+}
+
+export function ProjectYears({ p }: { p: Project }) {
+  const initial =
+    typeof location !== "undefined" && location.hash.startsWith(anchor)
+      ? location.hash.slice(anchor.length)
+      : "";
+  const [open, toggle] = useState(!!initial);
+  return (
+    <details
+      className="years"
+      open={open}
+      onToggle={(e) => toggle(e.currentTarget.open)}
+    >
+      <summary>
+        Recuerdos entre años <LockKeyhole size={15} aria-hidden />
+      </summary>
+      {open && <YearNotebook p={p} initial={initial} />}
+    </details>
+  );
+}
