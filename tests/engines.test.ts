@@ -278,10 +278,31 @@ test("la sonda conserva el índice AAC aunque APAC vaya primero", () => {
     codec_name: "unknown",
     codec_tag_string: "apac",
     index: 1,
+    disposition: { attached_pic: 0, default: 1 },
   } as media.Track;
   expect(media.chooseAudio([apac, aac])).toEqual(aac);
   expect(media.chooseAudio([aac, apac])).toEqual(aac);
   expect(media.chooseAudio([apac])).toBeUndefined();
+  expect(media.chooseAudio([{ ...apac, codec_name: "aac" }, aac])).toEqual(aac);
+});
+test("la pista de audio predeterminada tiene prioridad sobre AAC alternativo", () => {
+  const aac = {
+    codec_type: "audio",
+    codec_name: "aac",
+    index: 3,
+  } as media.Track;
+  const pcm = {
+    codec_type: "audio",
+    codec_name: "pcm_s16le",
+    index: 1,
+  } as media.Track;
+  const principal = { ...pcm, disposition: { attached_pic: 0, default: 1 } };
+  const aacPrincipal = { ...aac, disposition: principal.disposition };
+  expect(media.chooseAudio([aac, principal])).toEqual(principal);
+  expect(media.chooseAudio([principal, aac])).toEqual(principal);
+  expect(media.chooseAudio([principal, aacPrincipal])).toEqual(aacPrincipal);
+  expect(media.chooseAudio([pcm, aac])).toEqual(aac);
+  expect(media.chooseAudio([pcm])).toEqual(pcm);
 });
 test("HLG y PQ requieren matriz y primarias conocidas", async () => {
   const { colorFilter } = await import("../src/server/media/normalize");
