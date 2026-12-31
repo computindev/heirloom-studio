@@ -188,12 +188,7 @@
       "average_approved_film_minutes": 8
     }
   },
-  "cohort_families": [
-    100,
-    1000,
-    10000,
-    100000
-  ],
+  "cohort_families": [100, 1000, 10000, 100000],
   "llm_openai_61_terra_standard": {
     "input_per_million": 1,
     "output_per_million": 5
@@ -252,17 +247,11 @@
     "heavy_stream_and_ai": {
       "origin": "stream",
       "hosted_ai_fraction": 1,
-      "cohorts": [
-        "heavy"
-      ]
+      "cohorts": ["heavy"]
     },
     "pilot_caps": {
-      "cohort_families": [
-        100
-      ],
-      "cohorts": [
-        "heavy"
-      ],
+      "cohort_families": [100],
+      "cohorts": ["heavy"],
       "email_plan": "pro",
       "additional_origin_gb_per_family": 0.25,
       "upload_attempt_multiplier": 1.25,
@@ -281,11 +270,7 @@
     }
   },
   "break_even": {
-    "scenarios": [
-      "base",
-      "stream",
-      "age_mix_and_recovery"
-    ],
+    "scenarios": ["base", "stream", "age_mix_and_recovery"],
     "cohort": "mixed",
     "max_families": 100000,
     "fixed_overhead_usd_month": {
@@ -301,16 +286,8 @@
       "signing_update_allocation_usd": 8
     },
     "archive": {
-      "original_sizes_gb": [
-        100,
-        500,
-        2000
-      ],
-      "copies": [
-        "b2",
-        "r2",
-        "b2+r2"
-      ],
+      "original_sizes_gb": [100, 500, 2000],
+      "copies": ["b2", "r2", "b2+r2"],
       "example_restore_gb": 500,
       "example_b2_average_stored_gb": 50,
       "restore_link_mbps": 25,
