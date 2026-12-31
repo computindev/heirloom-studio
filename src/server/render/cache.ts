@@ -1,3 +1,4 @@
+import { hasScoredEnding, musicPauses } from "../../mix";
 import { movieId, matchesMovie } from "./identity";
 import { existsSync, readFileSync, linkSync } from "node:fs";
 import type { Project } from "../../schemas/commands";
@@ -17,7 +18,9 @@ function renderKey(p: Project, plan: RenderPlan, version: string) {
   return hash([
     "export-9",
     ...(p.finish ? ["finish-4", p.finish] : []),
-    ...(p.finish?.quietEnding && plan.edl.acts.flat().at(-1)?.muteMusic
+    ...(p.finish?.quietEnding &&
+    plan.edl.acts.flat().at(-1)?.muteMusic &&
+    hasScoredEnding(plan.edl.durationFrames, musicPauses(plan.edl.acts.flat()))
       ? ["score-ending-2"]
       : []),
     ...(p.finish?.credit.trim() ? ["credit-3"] : []),

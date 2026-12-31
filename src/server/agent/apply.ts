@@ -19,6 +19,7 @@ import {
   hasCompleteLaughter,
   reading,
 } from "../../dialogue";
+import { musicPauses, hasScoredEnding } from "../../mix";
 import { momentAt } from "../../kept-moment";
 import { scoreFor } from "../../scores";
 import { edgeRequest, localPlan, normalize } from "./local";
@@ -530,7 +531,13 @@ export function applyPlan(
           fail(
             "Indica si prefieres un cierre tranquilo o recuperar la música del final.",
           );
-        if (amount === 1 && cuts.every((c) => c.muteMusic)) {
+        if (
+          amount === 1 &&
+          !hasScoredEnding(
+            cuts.reduce((n, c) => n + lengthOf(c), 0),
+            musicPauses(cuts),
+          )
+        ) {
           notices.push("El final ya está sin música. Las pausas se mantienen.");
           break;
         }

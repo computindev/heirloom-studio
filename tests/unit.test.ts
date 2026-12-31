@@ -1444,7 +1444,9 @@ test("el cierre tranquilo llega antes de una grabación final sin música y no l
     clipId: String(i),
     keepOriginalAudio: i > 0,
   }));
-  expect(endingRamp(90, musicPauses(cuts))).toEqual(endingRamp(15));
+  expect(endingRamp(90, musicPauses(cuts))).toEqual(endingRamp(90));
+  const outro = musicPauses([{ ...cuts[0], outFrame: 120 }, cuts[1], cuts[2]]);
+  expect(endingRamp(195, outro)).toEqual(endingRamp(120));
 });
 
 test("una foto insertada no cambia el objetivo del director en tomas posteriores", async () => {

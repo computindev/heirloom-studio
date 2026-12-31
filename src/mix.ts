@@ -2,21 +2,28 @@
 export const attenuation = (db = 14) => 10 ** (-db / 20);
 
 import type { Piece } from "./arrange";
-// A quiet close caps the music at its normal dialogue level during the
-// final photo. A ceiling never raises a bed already reduced for a speaker.
-// Keep the same half-cosine transition in the preview and in the renderer.
 type Pause = { start: number; end: number };
-// A closing shot may be deliberately unscored. Reaching the ceiling
-// after the music has already stopped would miss the final chord.
+
+// Share the half-cosine ceiling between the monitor and FFmpeg. It can
+// lower music that returns after speech, never raise an already quiet bed.
+function ramp(scored: number) {
+  const end = scored - Math.min(120, Math.floor(scored / 5));
+  const start = end - Math.min(180, Math.floor(scored / 3));
+  return { start, end, level: attenuation(18) };
+}
+
+// Only follow a pause within the closing window. When that entire window
+// already has no score, changing an earlier scene would alter a different
+// part of the story. A fully silent bed also needs no alternate mix.
+export function hasScoredEnding(total: number, pauses: readonly Pause[]) {
+  const last = pauses.at(-1);
+  return last?.end !== total || last.start > ramp(total).start;
+}
 export function endingRamp(total: number, pauses: readonly Pause[] = []) {
   const last = pauses.at(-1);
-  const scored = last?.end === total ? last.start : total;
-  const end = Math.max(1, scored - Math.min(120, Math.floor(scored / 5)));
-  const start = Math.max(
-    0,
-    end - Math.min(180, Math.max(1, Math.floor(scored / 3))),
+  return ramp(
+    last?.end === total && hasScoredEnding(total, pauses) ? last.start : total,
   );
-  return { start, end, level: attenuation(18) };
 }
 export function endingGain(
   total: number,

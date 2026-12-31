@@ -784,7 +784,17 @@ test("un final de voces sin pista hace bajar el último pasaje musical antes de 
   const p = project({}, { hasAudio: true });
   const end = { ...shot("talk", true), muteMusic: true };
   const middle = { ...shot("middle", true), muteMusic: true };
-  p.edl = compile({ acts: [[shot("end")], [middle], [end]] }, p.catalog!, 7);
+  p.edl = compile(
+    {
+      acts: [
+        [shot("end", false, 0, 120)],
+        [{ ...middle, outFrame: 30 }],
+        [end],
+      ],
+    },
+    p.catalog!,
+    7,
+  );
   const result = propose(p, "Un final más tranquilo");
   expect(result.candidate?.finish.quietEnding).toBe(true);
   expect(result.candidate?.acts.flat().at(-1)).toMatchObject(end);
