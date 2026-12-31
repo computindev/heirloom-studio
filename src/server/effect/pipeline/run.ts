@@ -336,7 +336,7 @@ export async function processJob(p: Project, stop = new AbortController()) {
                 recorded.length,
               p.run.progress,
             );
-            const words = yield* Effect.promise((s) =>
+            const result = yield* Effect.promise((s) =>
               transcribe(
                 artifact(p, clip.clipId + ".wav"),
                 scanned,
@@ -345,11 +345,14 @@ export async function processJob(p: Project, stop = new AbortController()) {
                 p.speechLanguage,
               ),
             );
-            if (words?.length) {
-              scanned.transcript = words;
+            if (result.lines) {
+              scanned.transcript = result.lines;
               evidence[clip.clipId].audioModel =
                 "Silero VAD v6 + Whisper · local";
-            } else p.transcriptionWarnings++;
+            } else {
+              evidence[clip.clipId].localTranscriptionIssue = result.issue;
+              p.transcriptionWarnings++;
+            }
           }
           clips[clips.indexOf(clip)] = scanned;
         }

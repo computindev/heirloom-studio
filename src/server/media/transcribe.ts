@@ -68,7 +68,7 @@ export async function transcribe(
   language: "es" | "en" = "es",
 ) {
   const setup = whisperSetup();
-  if (!setup) return null;
+  if (!setup) return { issue: "unavailable" as const };
   const base = join(tmp, clip.clipId + "-" + language);
   try {
     await ff(
@@ -108,11 +108,13 @@ export async function transcribe(
       ],
       signal,
     );
-    return alignWords(JSON.parse(readFileSync(base + ".json", "utf8")), clip);
+    return {
+      lines: alignWords(JSON.parse(readFileSync(base + ".json", "utf8")), clip),
+    };
   } catch (error) {
     signal.throwIfAborted();
     if (isStorageFailure(error)) throw error;
-    return null;
+    return { issue: "failed" as const };
   } finally {
     rmSync(base + ".wav", { force: true });
     rmSync(base + ".json", { force: true });
