@@ -17,6 +17,9 @@ function renderKey(p: Project, plan: RenderPlan, version: string) {
   return hash([
     "export-9",
     ...(p.finish ? ["finish-4", p.finish] : []),
+    ...(p.finish?.quietEnding && plan.edl.acts.flat().at(-1)?.muteMusic
+      ? ["score-ending-2"]
+      : []),
     ...(p.finish?.credit.trim() ? ["credit-3"] : []),
     ...(p.finish?.softenAmbience ? ["ambience-2", plan.edl.catalogHash] : []),
     plan.edl.acts,

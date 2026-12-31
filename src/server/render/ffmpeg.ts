@@ -441,7 +441,7 @@ export function FfmpegEngineLive(p: Project, tmp: string, picture?: string) {
     let score =
       "(1-" + (1 - attenuation(p.finish?.duckDb)) + "*(" + alpha + "))";
     if (p.finish?.quietEnding) {
-      const { start, end, level } = endingRamp(total);
+      const { start, end, level } = endingRamp(total, musicPauses(cuts));
       const phase =
         "clip((t-" + start / 30 + ")/" + (end - start) / 30 + ",0,1)";
       score =

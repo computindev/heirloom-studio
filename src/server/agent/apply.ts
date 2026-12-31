@@ -20,7 +20,6 @@ import {
   reading,
 } from "../../dialogue";
 import { momentAt } from "../../kept-moment";
-import { endingRamp } from "../../mix";
 import { scoreFor } from "../../scores";
 import { edgeRequest, localPlan, normalize } from "./local";
 import { edit } from "../editorial/bounds";
@@ -531,25 +530,14 @@ export function applyPlan(
           fail(
             "Indica si prefieres un cierre tranquilo o recuperar la música del final.",
           );
-        if (amount === 1) {
-          const total = cuts.reduce((n, c) => n + lengthOf(c), 0);
-          const { start } = endingRamp(total);
-          let time = 0;
-          const audible = cuts.some((c) => {
-            time += lengthOf(c);
-            return time > start && !c.muteMusic;
-          });
-          if (!audible) {
-            notices.push(
-              "El final ya está sin música. Las pausas se mantienen.",
-            );
-            break;
-          }
+        if (amount === 1 && cuts.every((c) => c.muteMusic)) {
+          notices.push("El final ya está sin música. Las pausas se mantienen.");
+          break;
         }
         finish = { ...finish, quietEnding: amount === 1 };
         changes.push(
           amount === 1
-            ? "Limito la música al final si supera el nivel de acompañamiento. Conservo las grabaciones y su duración."
+            ? "Bajo el volumen del último tramo con música si supera el nivel de acompañamiento. Conservo las grabaciones y las pausas."
             : "Recupero la música del final sin cambiar las pausas.",
         );
         break;

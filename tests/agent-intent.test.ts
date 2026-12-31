@@ -780,6 +780,25 @@ test("un cierre discreto afecta solo la música, es reversible y no cambia ningu
   expect(restored.candidate?.acts).toEqual(q.candidate?.acts);
 });
 
+test("un final de voces sin pista hace bajar el último pasaje musical antes de la pausa", () => {
+  const p = project({}, { hasAudio: true });
+  const end = { ...shot("talk", true), muteMusic: true };
+  const middle = { ...shot("middle", true), muteMusic: true };
+  p.edl = compile({ acts: [[shot("end")], [middle], [end]] }, p.catalog!, 7);
+  const result = propose(p, "Un final más tranquilo");
+  expect(result.candidate?.finish.quietEnding).toBe(true);
+  expect(result.candidate?.acts.flat().at(-1)).toMatchObject(end);
+  expect(result.changes.join(" ")).toMatch(/último tramo con música/i);
+  p.edl = compile(
+    { acts: [[{ ...shot("end"), muteMusic: true }], [middle], [end]] },
+    p.catalog!,
+    7,
+  );
+  const silent = propose(p, "Un final más tranquilo");
+  expect(silent.candidate).toBeUndefined();
+  expect(silent.answer).toMatch(/sin música/);
+});
+
 test("una decisión de dejar visible al hablante sobrevive a más fotos, incluso en el siguiente mensaje", () => {
   const p = project({}, { hasAudio: true, moments: [] }, [
     clip("first", { photo: true }),

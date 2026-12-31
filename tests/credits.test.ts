@@ -187,6 +187,40 @@ test("no empty backing or filter interpolation, even with punctuation", () => {
   );
 });
 
+test("quiet endings with a final music pause require a new mix and keep all other render keys", async () => {
+  const dir = scratch();
+  vi.stubEnv("WORKSPACE_ROOT", join(dir, "work"));
+  vi.stubEnv("IMPORT_ROOT", join(dir, "imports"));
+  onTestFinished(() => {
+    vi.unstubAllEnvs();
+  });
+  const { findRender } = await import("../src/server/render/cache");
+  for (const quietEnding of [true, false])
+    for (const muteMusic of [true, false]) {
+      const changed = structuredClone(plan);
+      Object.assign(changed.edl.acts[2][0], { muteMusic });
+      const finish = { ...look, quietEnding };
+      const p = { id: "film", run: { effective: "ffmpeg" }, finish } as Project;
+      await findRender(p, changed, new AbortController().signal);
+      const version = p.run.engineVersion;
+      const old = hash([
+        "export-9",
+        "finish-4",
+        finish,
+        changed.edl.acts,
+        plan.musicId,
+        plan.mixId,
+        plan.width,
+        plan.height,
+        "ffmpeg",
+        version,
+        version,
+        [],
+      ]);
+      expect(p.run.renderKey === old).toBe(!(quietEnding && muteMusic));
+    }
+});
+
 test("only visible closing credits retire old render receipts", async () => {
   const dir = scratch();
   vi.stubEnv("WORKSPACE_ROOT", join(dir, "work"));
