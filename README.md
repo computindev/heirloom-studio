@@ -131,3 +131,7 @@ La primera apertura descomprime el estudio por versión en `~/Library/Applicatio
 - Abre el estudio, elige el álbum en **Nuevo proyecto** y activa **Incluir fotos** si corresponde. Añade una pista local y selecciona el modo manual para trabajar sin proveedores de IA. **Mostrar biblioteca** abre la carpeta de importaciones.
 - **Buscar actualizaciones al abrir** es opcional. Consulta la última compilación correcta de main en GitHub y ofrece un enlace al instalador. No transmite material familiar. El usuario conserva el control de la instalación. No se reemplaza el código automáticamente.
 - Para crear un DMG ejecuta `pnpm mac:dmg` en el Mac desde un checkout limpio. El paquete usa el código de HEAD y una instalación limpia con el lockfile. No incorpora las carpetas imports, workspace ni la configuración de desarrollo.
+
+## En el salón
+
+Consulta la [propuesta de Heirloom TV](docs/roadmap-tv.md) y las pruebas de aceptación antes de implementar una app de televisión.
