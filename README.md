@@ -152,7 +152,7 @@ En **Mis proyectos → Conexiones** puedes guardar en el Llavero del Mac el JSON
 4. En **Montaje → Color, fundidos y títulos** ajusta el acabado y el crédito. La previsualización utiliza copias ligeras y el resultado de la transición se comprueba en el MP4 exportado. En **Resumen** puedes cambiar de música y conservar la exportación anterior para comparar.
 5. En **Vista previa → Ver en TV**, usa el reproductor de la app de Mac con AirPlay o reproduce a pantalla completa en tu monitor o televisor. La selección de la TV requiere un dispositivo compatible.
 
-El motor [Walzer](https://github.com/DominikScholz/walzer) está fijado a `walzerjs@0.2.0` por su interfaz WASM. Las muestras de `public/music` se regeneran con `pnpm exec tsx scripts/music-previews.ts`. No se descargan instrumentos ni se evalúan programas enviados por usuarios. Al actualizar el paquete, comprobar las pruebas de audio, la duración del PCM, los encadenados en ambos motores y la generación de una película sin pista importada.
+El motor [Walzer](https://github.com/DominikScholz/walzer) está fijado a `walzerjs@0.2.0` para componer la partitura. Un instrumento local sintetiza la resonancia de las cuerdas y la sala en estéreo a 48 kHz. Las pistas que ya guardaste con tu película se mantienen hasta que decidas cambiarlas. Las muestras de `public/music` se regeneran con `pnpm exec tsx scripts/music-previews.ts`. No se descargan instrumentos ni se evalúan programas enviados por usuarios. Al actualizar el paquete, comprobar las pruebas de audio, la duración del PCM, los encadenados en ambos motores y la generación de una película sin pista importada.
 
 ## Edición en familia
 
