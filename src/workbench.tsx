@@ -1,6 +1,7 @@
 import { DialoguePanel } from "./dialogue-panel";
 import { recover, recoveryKey } from "./draft";
 import { scoreFor } from "./scores";
+import { cutawayWindow } from "./cutaway";
 import { clippedSpeech } from "./phrasing";
 import { replaceAt } from "./cutting";
 import { attenuation, bedVolume, musicPauses } from "./mix";
@@ -82,6 +83,10 @@ export function Preview({
         const t = p.evidence?.[clip.clipId]?.sampleFrames?.[i];
         return t != null && t >= cut.inFrame && t < cut.outFrame;
       });
+  const photo = cut.cutawayPhotoId
+    ? p.catalog!.clips.find((c) => c.clipId === cut.cutawayPhotoId && c.photo)
+    : undefined;
+  const windowOnScreen = photo && cutawayWindow(cut, photo.frames);
   const start = cuts.slice(0, at).reduce((n, c) => n + lengthOf(c), 0);
   const total = cuts.reduce((n, x) => n + lengthOf(x), 0);
   // For a longer Walzer draft, audition the existing score from its
@@ -221,6 +226,15 @@ export function Preview({
           src={media(p, clip.proxyId)}
           aria-label="Prueba de montaje"
         />
+        {photo && windowOnScreen && (
+          <img
+            key={photo.clipId}
+            className="cutawayStill"
+            src={media(p, photo.keyframeIds[1])}
+            alt={"Foto sobre la grabación · " + photo.description}
+            hidden={frame < windowOnScreen.start || frame >= windowOnScreen.end}
+          />
+        )}
         {activeTitle && <strong>{activeTitle}</strong>}
         <span>
           {loop ? "En bucle" : "Prueba local"} · {at + 1}/{cuts.length}

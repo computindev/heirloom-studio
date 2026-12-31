@@ -490,3 +490,92 @@ test("dar aire conserva las otras tomas y termina antes de otra voz o de un gest
   ).toBe(80);
   expect(p.edl!.durationFrames).toBe(180);
 });
+
+test("la misma petición familiar en ambos idiomas añade fotos sin tapar gestos ni partir la voz", () => {
+  const p = project(
+    {},
+    { hasAudio: true, moments: [], voice: [{ inFrame: 18, outFrame: 59 }] },
+    [clip("photo", { photo: true }), clip("photo-b", { photo: true })],
+  );
+  const edl = compile(
+    {
+      acts: [
+        [shot("talk", true)],
+        [{ ...shot("middle", true), muteMusic: true }],
+        [shot("end")],
+      ],
+    },
+    p.catalog!,
+    7,
+  );
+  p.edl = edl;
+  const before = structuredClone(p);
+  const original =
+    "Make it more intimate, include more photographs and keep the original voice in the second scene.";
+  const answer = propose(p, original);
+  expect(answer.candidate).toBeDefined();
+  expect(
+    propose(
+      p,
+      "Hazla más íntima, incluye más fotos y conserva la voz original en la segunda escena.",
+    ),
+  ).toEqual(answer);
+  const result = answer.candidate!;
+  const after = proposedEdit(p, result);
+  expect(
+    new Set(
+      result.acts
+        .flat()
+        .map((c) => c.cutawayPhotoId)
+        .filter(Boolean),
+    ),
+  ).toHaveLength(2);
+  expect(after.durationFrames).toBe(edl.durationFrames);
+  expect(after.acts[1][0]).toMatchObject({
+    ...shot("middle", true),
+    muteMusic: true,
+    cutawayPhotoId: "photo",
+  });
+  expect(result.finish).toMatchObject({
+    crossfade: true,
+    dissolve: false,
+    duckDb: 18,
+    title: "Verano",
+  });
+  expect(p).toEqual(before);
+  const next = propose(p, "Título: Este verano", 2, result).candidate!;
+  expect(next.acts).toEqual(result.acts);
+  const removed = propose(
+    p,
+    "Quita la foto de la segunda escena",
+    2,
+    next,
+  ).candidate!;
+  expect(removed.acts[1][0].cutawayPhotoId).toBeUndefined();
+  expect(removed.acts[1][0].keepOriginalAudio).toBe(true);
+  expect(removed.acts[0]).toEqual(next.acts[0]);
+  expect(() => propose(p, "Silencia la segunda toma", 2, next)).toThrow(
+    /Quita la foto/,
+  );
+  expect(() => propose(p, "Otra toma", 2, next)).toThrow(/Quita la foto/);
+  expect(() => propose(p, "Cronológico", 2, next)).toThrow(
+    /ajustes anteriores/,
+  );
+  expect(
+    propose(p, "Silencia la segunda toma", 2, removed).candidate?.acts[1][0]
+      .keepOriginalAudio,
+  ).toBe(false);
+});
+test("una sugerencia de fotos no abre otro micrófono ni esconde un abrazo", () => {
+  const p = project({}, { hasAudio: true }, [clip("photo", { photo: true })]);
+  expect(propose(p, "More photos").candidate).toBeUndefined();
+  const result = propose(p, "Conserva su voz y muestra una foto", 1);
+  expect(result.candidate?.acts[0][0]).toMatchObject({
+    cutawayPhotoId: "photo",
+    keepOriginalAudio: true,
+  });
+  expect(result.candidate?.acts[1][0]).toEqual(shot("middle"));
+  expect(
+    propose(p, "More photos", 1, result.candidate).candidate,
+  ).toBeUndefined();
+});

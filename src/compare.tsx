@@ -48,6 +48,7 @@ export function CompareEdits({
         a.clipId !== c.clipId ||
         a.inFrame !== c.inFrame ||
         a.outFrame !== c.outFrame ||
+        a.cutawayPhotoId !== c.cutawayPhotoId ||
         a.keepOriginalAudio !== c.keepOriginalAudio ||
         !!a.muteMusic !== !!c.muteMusic
         ? [i]
@@ -129,6 +130,7 @@ export function CompareEdits({
               ? "Audio original"
               : "Sin audio original"}{" "}
             · {cuts[selected].muteMusic ? "Sin música" : "Con música"}
+            {cuts[selected].cutawayPhotoId && " · Foto sobre la grabación"}
             {at >= cuts.length && " · Esta versión termina antes"}
           </small>
           <Preview

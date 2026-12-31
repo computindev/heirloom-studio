@@ -98,6 +98,8 @@ export function edit(
       if (a.op === "audio") next.keepOriginalAudio = a.keep;
       else if (a.op === "shorten") next.outFrame -= a.frames;
       else {
+        if (x.cutawayPhotoId)
+          fail("Quita la foto de la toma antes de sustituir la grabación.");
         next.clipId = a.clipId;
         next.inFrame = a.start;
         next.outFrame = a.start + x.outFrame - x.inFrame;

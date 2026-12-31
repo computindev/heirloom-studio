@@ -262,6 +262,12 @@ function project(p: Project, permissions: Permissions) {
         outFrame: c.outFrame,
         keepOriginalAudio: c.keepOriginalAudio,
         muteMusic: !!c.muteMusic,
+        ...(c.cutawayPhotoId
+          ? {
+              cutawayPhotoId: c.cutawayPhotoId,
+              cutawayPhotoAlias: aliases.get(c.cutawayPhotoId),
+            }
+          : {}),
         locked: c.locked,
       })),
     );

@@ -23,6 +23,7 @@ import {
   type Candidate,
   type Look,
 } from "../../agent/types";
+import { addPhotographs } from "./photographs";
 import { proposedEdit } from "./proposal";
 import { Schema as S } from "effect";
 
@@ -46,6 +47,7 @@ function snapshot(acts: Sequence, finish: Look) {
         c.outFrame,
         c.keepOriginalAudio,
         !!c.muteMusic,
+        c.cutawayPhotoId,
       ]),
     ),
     finish.title,
@@ -157,7 +159,10 @@ function retainDraftMix(
     "La nueva selección sustituiría ajustes anteriores. Elige primero el montaje y después ajusta las tomas.";
   if (
     saved.length !== current.length ||
-    current.some((c, i) => !sameWindow(c, saved[i]))
+    current.some(
+      (c, i) =>
+        !sameWindow(c, saved[i]) || c.cutawayPhotoId || saved[i].cutawayPhotoId,
+    )
   )
     fail(conflict);
   for (const [i, c] of current.entries()) {
@@ -273,7 +278,16 @@ export function applyPlan(
     const cuts = acts.flat(),
       cut = cuts[i];
     if (
-      ["scene", "move", "shorten", "slip", "roll", "hold"].includes(op) &&
+      [
+        "scene",
+        "move",
+        "shorten",
+        "slip",
+        "roll",
+        "hold",
+        "photos",
+        "cutaway",
+      ].includes(op) &&
       !cut
     )
       fail(
@@ -296,6 +310,12 @@ export function applyPlan(
       request = local[0]?.text ?? text;
       const mix = mixEdits.get(request);
       if (mix) {
+        if (cut.cutawayPhotoId && mix.keepOriginalAudio === false)
+          fail(
+            "Quita la foto de la toma " +
+              shot +
+              " antes de silenciar la grabación.",
+          );
         if (
           mix.keepOriginalAudio &&
           !catalog.clips.find((c) => c.clipId === cut.clipId)?.hasAudio
@@ -452,6 +472,53 @@ export function applyPlan(
           unconfirmed = true;
           notices.push("Sin confirmar · " + idea.missing.join(", "));
         }
+        break;
+      }
+      case "intimate": {
+        finish = {
+          ...finish,
+          duckDb: Math.max(18, finish.duckDb ?? 14),
+          dissolve: false,
+          crossfade: true,
+        };
+        changes.push(
+          "Encadenados suaves entre actos. Bajo la música " +
+            finish.duckDb +
+            " dB durante las grabaciones sin mover los cortes.",
+        );
+        break;
+      }
+      case "photos":
+      case "cutaway": {
+        if (op === "cutaway" && text === "quitar") {
+          const { cutawayPhotoId, ...recording } = cut;
+          if (cutawayPhotoId) {
+            acts = replaceAt(acts, i, recording);
+            changes.push(
+              "Toma " + shot + " · Vuelve a verse la grabación completa.",
+            );
+          }
+          break;
+        }
+        if (text) fail("Para añadir una foto indica solo la toma.");
+        const result = addPhotographs(acts, catalog, i, op === "cutaway");
+        if (!result.added.length) {
+          unconfirmed = true;
+          notices.push(
+            "No encontré una combinación disponible. Necesito una foto sin usar y una toma de al menos dos segundos con el sonido original activo y sin gestos marcados.",
+          );
+          continue;
+        }
+        acts = result.acts;
+        for (const n of result.added)
+          changes.push(
+            "Toma " +
+              (n + 1) +
+              " · Una foto sobre la grabación, sin interrumpir el audio.",
+          );
+        notices.push(
+          "Elegí fotos cercanas en el orden del álbum. Comprueba que correspondan a la escena.",
+        );
         break;
       }
       case "move": {

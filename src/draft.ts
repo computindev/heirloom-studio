@@ -1,3 +1,4 @@
+import { cutawayWindow } from "./cutaway";
 import { scoreFor } from "./scores";
 import { Schema as S } from "effect";
 import { Finish, type Project } from "./schemas/commands";
@@ -41,6 +42,19 @@ export function recover(p: Project, raw: string, reviewOlder = false) {
       return;
     for (const c of cuts) {
       const source = p.catalog.clips.find((x) => x.clipId === c.clipId);
+      if (c.cutawayPhotoId) {
+        const photo = p.catalog.clips.find(
+          (x) => x.clipId === c.cutawayPhotoId,
+        );
+        if (
+          !photo?.photo ||
+          photo.hasAudio ||
+          source?.photo ||
+          !c.keepOriginalAudio ||
+          !cutawayWindow(c, photo.frames)
+        )
+          return;
+      }
       if (
         !source ||
         lengthOf(c) < 15 ||

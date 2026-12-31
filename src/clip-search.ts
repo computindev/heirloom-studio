@@ -116,8 +116,11 @@ export function searchClips(source: Source, filters: ClipFilters = {}) {
   const clips = source.catalog?.clips ?? [];
   const query = fold(filters.text ?? "");
   const timeline = new Map<string, number>();
-  for (const cut of source.edl?.acts.flat() ?? [])
+  for (const cut of source.edl?.acts.flat() ?? []) {
     if (!timeline.has(cut.clipId)) timeline.set(cut.clipId, timeline.size);
+    if (cut.cutawayPhotoId && !timeline.has(cut.cutawayPhotoId))
+      timeline.set(cut.cutawayPhotoId, timeline.size);
+  }
   const order = filters.order;
   let pending = 0;
   const results = clips.flatMap((clip, position) => {

@@ -12,7 +12,12 @@ import type { Project } from "./schemas/commands";
 type Clip = Catalog["clips"][number];
 export type Piece = Pick<
   Edl["acts"][number][number],
-  "clipId" | "inFrame" | "outFrame" | "keepOriginalAudio" | "muteMusic"
+  | "clipId"
+  | "inFrame"
+  | "outFrame"
+  | "keepOriginalAudio"
+  | "muteMusic"
+  | "cutawayPhotoId"
 >;
 export type Sequence = Piece[][];
 export const recipes = [
@@ -114,13 +119,23 @@ function brief(text: string) {
 export const lengthOf = (x: Piece) => x.outFrame - x.inFrame;
 export const clean = (e: Edl): Sequence =>
   e.acts.map((act) =>
-    act.map(({ clipId, inFrame, outFrame, keepOriginalAudio, muteMusic }) => ({
-      ...(muteMusic !== undefined ? { muteMusic } : {}),
-      clipId,
-      inFrame,
-      outFrame,
-      keepOriginalAudio,
-    })),
+    act.map(
+      ({
+        clipId,
+        inFrame,
+        outFrame,
+        keepOriginalAudio,
+        muteMusic,
+        cutawayPhotoId,
+      }) => ({
+        ...(cutawayPhotoId !== undefined ? { cutawayPhotoId } : {}),
+        ...(muteMusic !== undefined ? { muteMusic } : {}),
+        clipId,
+        inFrame,
+        outFrame,
+        keepOriginalAudio,
+      }),
+    ),
   );
 export function move(acts: Sequence, from: number, to: number) {
   const order = acts.flat();
