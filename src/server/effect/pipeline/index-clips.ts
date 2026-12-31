@@ -63,7 +63,9 @@ export function indexClips(
           ),
       { concurrency: limits.ai },
     );
-    const results = new Map(indexed.map((c) => [c.clipId, c]));
+    const results = new Map(
+      indexed.map((c, i) => [c.clipId, { ...pending[i], ...c }]),
+    );
     return {
       clips: clips.map((c) => results.get(c.clipId) ?? c),
       errors,

@@ -1,3 +1,4 @@
+import { findRender, sampleHit } from "./cache";
 import { Layer, Effect } from "effect";
 import { renameSync, existsSync } from "node:fs";
 import { join } from "node:path";
@@ -40,8 +41,14 @@ export function FfmpegEngineLive(p: Project, tmp: string, picture?: string) {
     for (const c of plan.edl.acts.flat()) {
       const length = c.outFrame - c.inFrame;
       if (frame < length) {
-        const id = hash([c.clipId, frame + c.inFrame, "still2"]) + ".jpg";
-        if (!existsSync(file(id))) {
+        const id =
+          hash([
+            c.clipId,
+            frame + c.inFrame,
+            "still4",
+            p.evidence?.[c.clipId]?.encoder,
+          ]) + ".jpg";
+        if (!sampleHit(p, existsSync(file(id)))) {
           await ff(
             [
               "-ss",
@@ -67,20 +74,11 @@ export function FfmpegEngineLive(p: Project, tmp: string, picture?: string) {
   async function render(plan: RenderPlan, signal: AbortSignal) {
     const cuts = plan.edl.acts.flat(),
       total = plan.edl.durationFrames;
-    const version = await ff(["-version"], signal);
-    const ffmpegVersion = version.out.match(/^ffmpeg version (\S+)/)?.[1];
-    if (!ffmpegVersion) throw Error("Versión de FFmpeg desconocida.");
-    if (!picture) p.run.engineVersion = ffmpegVersion;
-    const id =
-      hash([
-        "render-v2",
-        cuts,
-        plan.musicId,
-        plan.mixId,
-        ffmpegVersion,
-        picture ? ["bloodshot", p.run.engineVersion, p.run.backend] : "ffmpeg",
-      ]) + ".mp4";
-    if (existsSync(file(id))) return id;
+    if (!picture) {
+      const cached = await findRender(p, plan, signal);
+      if (cached) return cached;
+    }
+    const id = hash([p.run.renderKey, p.run.backend]) + ".mp4";
     const video: string[] = [],
       audio: string[] = [],
       vg: string[] = [],
@@ -293,6 +291,7 @@ export async function verify(
   path: string,
   expected: number,
   signal?: AbortSignal,
+  target: { width: number; height: number } = { width: 1920, height: 1080 },
 ) {
   const { video, audio, fps } = await probe(path, signal);
   if (!video) throw Error("No se encontró imagen.");
@@ -314,8 +313,8 @@ export async function verify(
     Math.abs(Number(video.duration) - Number(audio.duration)) <= 1 / 30 &&
     Number.isFinite(peakDbtp) &&
     fps === 30 &&
-    width === 1920 &&
-    height === 1080 &&
+    width === target.width &&
+    height === target.height &&
     Math.abs(frames - expected) <= 1 &&
     Math.abs(Number(audio.duration) - expected / 30) < 0.034 &&
     Math.abs(lufs + 14) <= 1 &&

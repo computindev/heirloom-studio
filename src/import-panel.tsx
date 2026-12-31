@@ -1,0 +1,115 @@
+import { useState, useRef } from "react";
+import { UploadCloud } from "lucide-react";
+import { useQueryClient } from "@tanstack/react-query";
+export function ImportPanel({
+  onImported,
+  onBusy,
+}: {
+  onImported: (
+    folder: string | null,
+    track: string | null,
+    photos: boolean,
+  ) => void;
+  onBusy: (busy: boolean) => void;
+}) {
+  const picker = useRef<HTMLInputElement>(null);
+  const [active, highlight] = useState(false),
+    [error, setError] = useState(""),
+    [message, show] = useState("");
+  const request = useRef<XMLHttpRequest | null>(null);
+  const q = useQueryClient();
+  async function add(files: FileList | null) {
+    if (!files?.length || request.current) return;
+    setError("");
+    const media = Array.from(files),
+      audio = media.filter((f) => /\.(mp3|wav)$/i.test(f.name));
+    const photos = media.some((f) => /\.(png|webp|jpe?g)$/i.test(f.name));
+    if (
+      audio.length > 1 ||
+      media.length - audio.length > (photos ? 200 : 30) ||
+      media.some(
+        (f) =>
+          !f.size ||
+          f.size >= 8 * 1024 ** 3 ||
+          !/\.(mp4|m4v|webm|mkv|mov|wav|mp3|jpe?g|png|webp)$/i.test(f.name),
+      )
+    ) {
+      setError(
+        "Elige hasta 30 vídeos o 200 archivos con fotos y una pista WAV o MP3. Cada archivo debe pesar menos de 8 GB.",
+      );
+      return;
+    }
+    const form = new FormData();
+    media.forEach((f) => form.append("media", f));
+    onBusy(true);
+    show("Copiando…");
+    try {
+      const result = await new Promise<{
+        folderId: string | null;
+        musicId: string | null;
+        photos: boolean;
+      }>((resolve, reject) => {
+        const xhr = (request.current = new XMLHttpRequest());
+        xhr.open("POST", "/api/import");
+        xhr.setRequestHeader("X-Heirloom-Import", "1");
+        xhr.responseType = "json";
+        xhr.upload.onprogress = (e) => {
+          if (e.lengthComputable)
+            show("Copiando · " + Math.round((e.loaded / e.total) * 100) + " %");
+        };
+        xhr.onload = () =>
+          xhr.status === 200 && xhr.response ? resolve(xhr.response) : reject();
+        xhr.onerror = xhr.onabort = () => reject();
+        xhr.send(form);
+      });
+      await q.invalidateQueries({ queryKey: ["library"] });
+      onImported(result.folderId, result.musicId, result.photos);
+      show("Importación lista · " + media.length + " archivos");
+    } catch {
+      show("");
+      setError(
+        "No se pudo completar la copia. Revisa el formato y el espacio libre.",
+      );
+    } finally {
+      request.current = null;
+      onBusy(false);
+      if (picker.current) picker.current.value = "";
+    }
+  }
+  return (
+    <div>
+      <input
+        hidden
+        type="file"
+        ref={picker}
+        multiple
+        accept=".mp4,.mov,.m4v,.webm,.mkv,.jpeg,.jpg,.png,.webp,.wav,.mp3"
+        aria-label="Seleccionar archivos"
+        onChange={(e) => add(e.target.files)}
+      />
+      <button
+        type="button"
+        className="drop"
+        data-active={active}
+        onClick={() => picker.current?.click()}
+        onDragOver={(e) => {
+          e.preventDefault();
+          highlight(true);
+        }}
+        onDragLeave={() => highlight(false)}
+        onDrop={(e) => {
+          e.preventDefault();
+          highlight(false);
+          add(e.dataTransfer.files);
+        }}
+      >
+        <UploadCloud size={23} />
+        <span>
+          {message || "Arrastra archivos o elígelos aquí"}
+          <small>Vídeos, fotos y una pista WAV o MP3</small>
+        </span>
+      </button>
+      {error && <p role="alert">{error}</p>}
+    </div>
+  );
+}

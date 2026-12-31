@@ -167,3 +167,65 @@ test("las ventanas contiguas comparten una sola atenuación, sin deriva", () => 
     { start: 0, end: 1530 },
   ]);
 });
+
+import {
+  storyDraft,
+  protectSound,
+  suggestScene,
+} from "../src/server/editorial/story";
+test("el director local evita duplicados visuales y mantiene tres actos", () => {
+  const catalog = S.decodeUnknownSync(Catalog)({
+    ...cat,
+    clips: ["a", "b", "c", "d"].map((id, i) => ({
+      ...clips[0],
+      clipId: id,
+      signature: i === 1 ? "a" : id,
+      focusFrame: 65,
+      motion: i * 0.3,
+    })),
+  });
+  const story = compile(storyDraft(catalog, "intimate"), catalog, 1, false);
+  expect(story.acts.flat().map((c) => c.clipId)).not.toContain("b");
+  expect(story.durationFrames).toBe(180);
+  expect(story.acts.every((a) => a.length === 1)).toBe(true);
+});
+test("la instrucción propone una escena con risa sin editar las demás", () => {
+  const catalog = S.decodeUnknownSync(Catalog)({
+    ...cat,
+    clips: [
+      ...clips,
+      { ...clips[1], clipId: "R", laughter: [{ inFrame: 50, outFrame: 69 }] },
+    ],
+  });
+  const before = compile(draft, catalog, 1, false);
+  const after = suggestScene(before, catalog, "0-0", "Busca una risa");
+  expect(after.acts[0][0]).toMatchObject({
+    clipId: "R",
+    keepOriginalAudio: true,
+    locked: true,
+  });
+  expect(after.acts.slice(1)).toEqual(before.acts.slice(1));
+  expect(after.durationFrames).toEqual(before.durationFrames);
+  expect(before.revision).toBe(1);
+  expect(() => suggestScene(before, catalog, "0-0", "Un abrazo")).toThrow(
+    "No hay",
+  );
+  expect(() => suggestScene(before, catalog, "0-0", "xyz")).toThrow("Prueba");
+});
+test("las propuestas de IA protegen conversaciones y risas", () => {
+  const catalog = S.decodeUnknownSync(Catalog)({
+    ...cat,
+    clips: [clips[0], { ...clips[1], voice: [{ inFrame: 20, outFrame: 36 }] }],
+  });
+  const raw = compile(
+    {
+      acts: draft.acts.map((a) =>
+        a.map((x) => ({ ...x, keepOriginalAudio: false })),
+      ),
+    },
+    catalog,
+    1,
+    false,
+  );
+  expect(protectSound(raw, catalog).acts[1][0].keepOriginalAudio).toBe(true);
+});

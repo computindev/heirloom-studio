@@ -1,3 +1,5 @@
+import { ImportPanel } from "./import-panel";
+import { formats, type Format } from "./schemas/formats";
 import { useMemo, useState, useRef, useEffect, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useForm } from "@tanstack/react-form";
@@ -112,6 +114,10 @@ function Modal({
 function Create({ data, close }: { data: Library; close: () => void }) {
   const { submit, busy, error } = useCommand();
   const [mode, setMode] = useState<NonNullable<Project["mode"]>>("manual");
+  const [style, setStyle] = useState<NonNullable<Project["style"]>>("classic");
+  const [importing, setImporting] = useState(false);
+  const [format, setFormat] = useState<Format>("wide");
+  const [photos, setPhotos] = useState(false);
   const [consent, allow] = useState(false);
   const [bpm, setBpm] = useState(""),
     [first, setFirst] = useState("0");
@@ -127,6 +133,9 @@ function Create({ data, close }: { data: Library; close: () => void }) {
         action: "create",
         commandId: crypto.randomUUID(),
         mode,
+        style,
+        format,
+        photos,
         consent: mode === "automatic" && consent,
         tempo: bpm ? { bpm: Number(bpm), first: Number(first) } : undefined,
         name: v.name,
@@ -138,7 +147,11 @@ function Create({ data, close }: { data: Library; close: () => void }) {
     },
   });
   return (
-    <Modal close={close}>
+    <Modal
+      close={() => {
+        if (!importing) close();
+      }}
+    >
       <h2>Nuevo proyecto</h2>
       <form
         className="stack"
@@ -147,6 +160,17 @@ function Create({ data, close }: { data: Library; close: () => void }) {
           form.handleSubmit();
         }}
       >
+        <ImportPanel
+          onBusy={setImporting}
+          onImported={(folder, music, withPhotos) => {
+            if (folder) {
+              form.setFieldValue("folderId", folder);
+              setPhotos(withPhotos);
+            }
+            if (music) form.setFieldValue("musicId", music);
+            allow(false);
+          }}
+        />
         <form.Field name="name">
           {(f) => (
             <label>
@@ -169,7 +193,10 @@ function Create({ data, close }: { data: Library; close: () => void }) {
                 <select
                   required
                   value={f.state.value}
-                  onChange={(e) => f.handleChange(e.target.value)}
+                  onChange={(e) => {
+                    f.handleChange(e.target.value);
+                    allow(false);
+                  }}
                 >
                   {(k === "folderId" ? data.folders : data.music).map((x) => (
                     <option key={x.id} value={x.id}>
@@ -186,6 +213,41 @@ function Create({ data, close }: { data: Library; close: () => void }) {
           imports/ o en tu raíz de importación. Los originales permanecen en
           este equipo.
         </small>
+        <label className="consent">
+          <input
+            type="checkbox"
+            checked={photos}
+            onChange={(e) => {
+              setPhotos(e.target.checked);
+              allow(false);
+            }}
+          />
+          Incluir fotos JPG, PNG y WebP · 4 s por foto
+        </label>
+        <label>
+          Estilo de montaje
+          <select
+            value={style}
+            onChange={(e) => setStyle(e.target.value as typeof style)}
+          >
+            <option value="classic">Crónica · orden original</option>
+            <option value="intimate">Íntimo · planos largos</option>
+            <option value="lively">Dinámico · más movimiento</option>
+          </select>
+        </label>
+        <label>
+          Formato de salida
+          <select
+            value={format}
+            onChange={(e) => setFormat(e.target.value as Format)}
+          >
+            {Object.entries(formats).map(([key, f]) => (
+              <option value={key} key={key}>
+                {f.label} · {f.width} × {f.height}
+              </option>
+            ))}
+          </select>
+        </label>
         <form.Field name="seconds">
           {(f) => (
             <label>
@@ -271,7 +333,7 @@ function Create({ data, close }: { data: Library; close: () => void }) {
         </details>
         {error && <p role="alert">{error}</p>}
         <button
-          disabled={busy || (mode === "automatic" && !data.gemini)}
+          disabled={importing || busy || (mode === "automatic" && !data.gemini)}
           className="primary"
         >
           Crear montaje <ChevronRight />
@@ -325,7 +387,9 @@ export function Home() {
               <Film />
               {p.catalog?.clips.length ?? 0} clips <b /> <Clock3 />
               {time(p.edl?.durationFrames ?? p.targetFrames)} <b />{" "}
-              {pending(p) || p.run.status !== "succeeded" ? status(p) : "1080p"}
+              {pending(p) || p.run.status !== "succeeded"
+                ? status(p)
+                : formats[p.format ?? "wide"].label}
             </div>
             <div className="actions">
               <a className="btn light" href={url(p, p.edl ? "director" : "")}>
@@ -496,7 +560,8 @@ export function ProjectView({ id, view }: { id: string; view: string }) {
                 · {p.run.completedClips} de {p.run.totalClips}
               </span>
             )}{" "}
-            · {p.run.progress}%
+            · {p.run.progress}%{" "}
+            {p.run.eta ? " · aprox. " + p.run.eta + " s restantes" : ""}
             <progress value={p.run.progress} max="100" />
           </div>
           <button onClick={() => run("cancel")}>Cancelar</button>
@@ -548,6 +613,18 @@ export function ProjectView({ id, view }: { id: string; view: string }) {
                 "ffmpeg"}
             </p>
             <small>{data?.music.find((x) => x.id === p.musicId)?.label}</small>
+            {p.evidence && (
+              <small>
+                {Object.values(p.evidence).filter((x) => x.transfer).length}{" "}
+                conversiones HDR a SDR ·{" "}
+                {
+                  Object.values(p.evidence).filter(
+                    (x) => x.encoder === "videotoolbox",
+                  ).length
+                }{" "}
+                clips con VideoToolbox
+              </small>
+            )}
             {p.grid && (
               <small>
                 Ritmo ·{" "}
@@ -676,14 +753,17 @@ export function ProjectView({ id, view }: { id: string; view: string }) {
         <Director key={p.revision} p={p} />
       )}
       {view === "preview" && p.output && (
-        <section className="summary">
-          <video
-            key={p.output.id}
-            controls
-            playsInline
-            autoPlay
-            src={media(p, p.output.id)}
-          />
+        <section className="summary" data-format={p.format}>
+          <div className="stack">
+            <video
+              key={p.output.id}
+              controls
+              playsInline
+              autoPlay
+              src={media(p, p.output.id)}
+            />
+            <History key={p.output.id + "-" + p.revision} p={p} />
+          </div>
           <div className="stack">
             <h2>Versión {p.output.revision}</h2>
             {(!sameRevision ||
@@ -720,8 +800,9 @@ export function ProjectView({ id, view }: { id: string; view: string }) {
             <p>
               {receipt?.effective ?? legacyQa?.engine ?? "Motor sin registrar"}{" "}
               {receipt?.version}
-              {receipt?.backend && " (backend " + receipt.backend + ")"} · 1080p
-              · 30 fps · {p.output.frames} frames
+              {receipt?.backend && " (backend " + receipt.backend + ")"} ·{" "}
+              {formats[p.format ?? "wide"].label}· 30 fps · {p.output.frames}{" "}
+              frames · {Number((p.output.frames / 30).toFixed(2))} s
             </p>
             {final && (
               <small>
@@ -732,6 +813,14 @@ export function ProjectView({ id, view }: { id: string; view: string }) {
             )}
             <details>
               <summary>Detalles del procesamiento</summary>
+              {receipt?.reuse != null && (
+                <small>
+                  {receipt.reuse ? "MP4 reutilizado" : "Render nuevo"} ·{" "}
+                  {receipt.stillHits ?? 0} de {receipt.stillCount ?? 0} muestras
+                  reutilizadas
+                </small>
+              )}
+              <small>Último intento</small>
               {Object.entries(p.timings ?? {}).map(([k, t]) => (
                 <small key={k}>
                   {k} · {(t / 1000).toFixed(1)} s
@@ -927,6 +1016,91 @@ function ClipTable({ p }: { p: Project }) {
   );
 }
 type Cut = Edl["acts"][number][number];
+function History({ p }: { p: Project }) {
+  const [id, select] = useState("");
+  const old = p.history?.find((x) => x.id === id);
+  if (!p.history?.length) return null;
+  return (
+    <div className="stack">
+      <label>
+        Comparar con otra exportación
+        <select value={id} onChange={(e) => select(e.target.value)}>
+          <option value="">Solo versión actual</option>
+          {p.history.map((x) => (
+            <option key={x.id} value={x.id}>
+              Versión {x.revision} · {x.receipt?.effective ?? "anterior"} ·{" "}
+              {(x.frames / 30).toFixed(2)} s
+            </option>
+          ))}
+        </select>
+      </label>
+      {old && (
+        <>
+          <video
+            key={old.id}
+            controls
+            playsInline
+            muted
+            src={media(p, old.id)}
+          />
+          <a
+            className="btn"
+            download={p.name + "-v" + old.revision + ".mp4"}
+            href={media(p, old.id)}
+          >
+            Descargar versión {old.revision}
+          </a>
+        </>
+      )}
+    </div>
+  );
+}
+function Timeline({ p }: { p: Project }) {
+  const edits = p.edl!;
+  let offset = 0;
+  return (
+    <div className="timeline">
+      <div className="ruler">
+        <span>0 s</span>
+        <span>{(edits.durationFrames / 60).toFixed(1)} s</span>
+        <span>{(edits.durationFrames / 30).toFixed(1)} s</span>
+      </div>
+      <div className="filmstrip" aria-label="Línea de tiempo">
+        {edits.acts.map((act, i) =>
+          act.map((cut, j) => {
+            const clip = p.catalog!.clips.find((c) => c.clipId === cut.clipId)!;
+            const n = cut.outFrame - cut.inFrame;
+            const label =
+              ["Apertura", "Desarrollo", "Cierre"][i] +
+              " · " +
+              (offset / 30).toFixed(1) +
+              " s · " +
+              clip.description;
+            offset += n;
+            const still =
+              p.qa?.checks.filter((x) => x.cutId === cut.cutId)[1]?.stillId ??
+              clip.keyframeIds[1];
+            return (
+              <a
+                key={cut.cutId}
+                href={"#cut-" + cut.cutId}
+                style={{ flex: n }}
+                title={label}
+                aria-label={label}
+                data-act={i}
+              >
+                <img src={media(p, still)} alt="" />
+                <span>
+                  {i + 1}.{j + 1}
+                </span>
+              </a>
+            );
+          }),
+        )}
+      </div>
+    </div>
+  );
+}
 function Director({ p }: { p: Project }) {
   const { busy, submit, error } = useCommand();
   const [chosen, choose] = useState<Cut>(),
@@ -972,6 +1146,7 @@ function Director({ p }: { p: Project }) {
           </a>
         )}
       </div>
+      <Timeline p={p} />
       {p.qa?.checks.some((x) => x.status === "review") && (
         <small>
           Revisa los fotogramas con borde naranja. Pueden estar borrosos o tener
@@ -998,7 +1173,12 @@ function Director({ p }: { p: Project }) {
                 .filter((y) => y.cutId === x.cutId)
                 .map((y) => y.stillId) ?? clip.keyframeIds;
             return (
-              <div className="cut" key={x.cutId}>
+              <div
+                className="cut"
+                data-format={p.format}
+                id={"cut-" + x.cutId}
+                key={x.cutId}
+              >
                 <div className="frames">
                   {stills.map((id) => (
                     <button
@@ -1016,6 +1196,16 @@ function Director({ p }: { p: Project }) {
                 </div>
                 <div>
                   <strong>{clip.description}</strong>
+                  {clip.photo && <small>Fotografía</small>}
+                  {clip.moments
+                    ?.filter(
+                      (m) => m.inFrame >= x.inFrame && m.inFrame < x.outFrame,
+                    )
+                    .map((m, index) => (
+                      <small key={index}>
+                        {m.kind} · {(m.inFrame / 30).toFixed(2)} s
+                      </small>
+                    ))}
                   {p.qa?.adjustment?.cutId === x.cutId && (
                     <small>
                       Encuadre ajustado · {p.qa.adjustment.beforeIn} →{" "}
@@ -1076,6 +1266,40 @@ function Director({ p }: { p: Project }) {
       {chosen && (
         <Modal close={() => choose(undefined)}>
           <h2>Editar corte</h2>
+          <form
+            className="stack"
+            onSubmit={async (e) => {
+              e.preventDefault();
+              const instruction = String(
+                new FormData(e.currentTarget).get("instruction") || "",
+              ).trim();
+              if (
+                instruction &&
+                (await submit({
+                  ...base(),
+                  action: "scene",
+                  cutId: chosen.cutId,
+                  instruction,
+                }))
+              )
+                choose(undefined);
+            }}
+          >
+            <label>
+              Probar otra escena
+              <input
+                name="instruction"
+                maxLength={240}
+                required
+                placeholder="Otra toma con más movimiento"
+              />
+            </label>
+            <small>
+              Local · Prueba «más calma», «otra toma» o «sin audio». Si hay
+              eventos analizados, prueba «busca una risa» o «un abrazo».
+            </small>
+            <button disabled={busy || pending(p)}>Proponer cambio</button>
+          </form>
           <CutForm cut={chosen} clips={clips} save={save} busy={busy} />
           {error && <p role="alert">{error}</p>}
         </Modal>

@@ -1,3 +1,5 @@
+import { formats } from "../../schemas/formats";
+import { colorFilter, cpu, normalize, framing } from "./normalize";
 import {
   createReadStream,
   existsSync,
@@ -17,7 +19,7 @@ import {
   StorageError,
 } from "../effect/services";
 import { hash } from "../editorial/bounds";
-import { representativeFrames } from "./visual";
+import { representativeFrames, shotFeatures } from "./visual";
 import { ff, probe } from "./process";
 
 export async function fingerprint(file: string, signal?: AbortSignal) {
@@ -49,10 +51,14 @@ export function WorkspaceStorageLive(p: Project) {
 export function MediaProbeLive(p: Project, dir: string, tmp: string) {
   async function ingest(name: string, signal: AbortSignal) {
     const path = inside(dir, join(dir, name));
+    const { width, height } = formats[p.format ?? "wide"];
     const sourceHash = await fingerprint(path, signal);
-    const clipId = hash([sourceHash, "norm-v1"]);
+    const clipId = hash([
+      sourceHash,
+      p.format && p.format !== "wide" ? p.format + "-v1" : "norm-v1",
+    ]);
     // Invalidate older full-range proxies without changing IDs used by saved edits.
-    const index = artifact(p, clipId + "-3.json");
+    const index = artifact(p, clipId + "-5.json");
     if (existsSync(index)) {
       const cached = S.decodeUnknownSync(Asset)(
         JSON.parse(readFileSync(index, "utf8")),
@@ -68,39 +74,73 @@ export function MediaProbeLive(p: Project, dir: string, tmp: string) {
       )
         return cached;
     }
-    const { video, audio, seconds } = await probe(path, signal);
-    if (!video || !Number.isFinite(seconds) || seconds < 1.5)
+    const { video, audio, seconds, hasAudioStream } = await probe(path, signal);
+    const photo = /\.(jpe?g|png|webp)$/i.test(name);
+    if (!video || (!photo && (!Number.isFinite(seconds) || seconds < 1.5)))
       throw Error("Corto o ilegible");
-    if (["smpte2084", "arib-std-b67"].includes(video.color_transfer))
-      throw Error("HDR sin conversión SDR");
+    const tone = colorFilter(video);
+    const rotation =
+      video.side_data_list?.find((x) => x.rotation != null)?.rotation ?? 0;
+    const vertical =
+      Math.abs(rotation) % 180 === 90
+        ? video.width > video.height
+        : video.height > video.width;
+    if (hasAudioStream && !audio)
+      throw Error("Audio incompatible. Importa una copia con AAC o sin audio.");
     const videoId = clipId + ".mov",
       proxyId = clipId + "-2.mp4",
       wavId = audio ? clipId + ".wav" : null;
     const framePattern = clipId + "-2-%d.jpg";
     const temp = (id: string) => join(tmp, hash(name) + id);
-    const input = ["-protocol_whitelist", "file,pipe", "-xerror", "-i", path];
-    const encode = [
-      "-c:v",
-      "libx264",
-      "-preset",
-      "veryfast",
-      "-threads",
-      "2",
-      "-pix_fmt",
-      "yuv420p",
+    const input = [
+      "-protocol_whitelist",
+      "file,pipe",
+      "-xerror",
+      ...(photo
+        ? [
+            "-f",
+            "image2",
+            "-pattern_type",
+            "none",
+            "-loop",
+            "1",
+            "-framerate",
+            "30",
+            "-t",
+            "4",
+          ]
+        : []),
+      "-i",
+      path,
     ];
-    await ff(
+    const rgb = temp("samples.rgb");
+    const encoder = await normalize(
       [
         ...input,
         "-map",
-        "0:V:0",
+        "0:" + video.index,
         "-vf",
-        "fps=30,scale=1920:1080:force_original_aspect_ratio=decrease:force_divisible_by=2:out_range=tv,format=yuv420p,pad=1920:1080:(ow-iw)/2:(oh-ih)/2,setsar=1",
-        ...encode,
-        "-crf",
-        "16",
-        temp(videoId),
+        framing(
+          width,
+          height,
+          tone,
+          vertical !== height > width &&
+            (height > width || (!!p.style && p.style !== "classic")),
+        ),
       ],
+      [
+        temp(videoId),
+        "-map",
+        "0:" + video.index,
+        "-vf",
+        "fps=4:start_time=0:round=near,scale=32:18:flags=area,format=rgb24",
+        "-threads",
+        "1",
+        "-f",
+        "rawvideo",
+        rgb,
+      ],
+      !!tone,
       signal,
     );
     const frames = Number(
@@ -122,7 +162,7 @@ export function MediaProbeLive(p: Project, dir: string, tmp: string) {
         [
           ...input,
           "-map",
-          "0:a:0",
+          "0:" + audio!.index,
           "-af",
           "aresample=48000," +
             adjust +
@@ -135,22 +175,8 @@ export function MediaProbeLive(p: Project, dir: string, tmp: string) {
         signal,
       );
     }
-    const rgb = temp("samples.rgb");
-    await ff(
-      [
-        "-i",
-        temp(videoId),
-        "-vf",
-        "fps=4:start_time=0:round=near,scale=32:18:flags=area,format=rgb24",
-        "-threads",
-        "1",
-        "-f",
-        "rawvideo",
-        rgb,
-      ],
-      signal,
-    );
-    const positions = representativeFrames(readFileSync(rgb), frames);
+    const pixels = readFileSync(rgb);
+    const positions = representativeFrames(pixels, frames);
     const keyframeIds = positions.map(
       (_, i) => clipId + "-2-" + (i + 1) + ".jpg",
     );
@@ -164,7 +190,7 @@ export function MediaProbeLive(p: Project, dir: string, tmp: string) {
         ...(wavId ? ["-map", "1:a:0", "-c:a", "aac", "-b:a", "96k"] : []),
         "-vf",
         "scale=-2:480",
-        ...encode,
+        ...cpu,
         "-crf",
         "25",
         temp(proxyId),
@@ -173,7 +199,7 @@ export function MediaProbeLive(p: Project, dir: string, tmp: string) {
         "-vf",
         "select='" +
           positions.map((n) => "eq(n," + n + ")").join("+") +
-          "',scale=960:540",
+          (height > width ? "',scale=540:960" : "',scale=960:540"),
         "-fps_mode",
         "vfr",
         "-q:v",
@@ -190,6 +216,12 @@ export function MediaProbeLive(p: Project, dir: string, tmp: string) {
     ])
       renameSync(temp(id), artifact(p, id));
     const asset = {
+      ...shotFeatures(pixels, frames),
+      photo,
+      vertical,
+      encoder,
+      transfer: tone ? video.color_transfer : undefined,
+      audioStream: audio?.index,
       sampleFrames: positions,
       audioOffsetSamples: offset,
       clipId,

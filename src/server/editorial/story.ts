@@ -1,0 +1,211 @@
+import type { Catalog, Edl } from "../../schemas/contracts";
+import { assemble, validate } from "./bounds";
+import type { Project } from "../../schemas/commands";
+
+type Clip = Catalog["clips"][number];
+type Cut = Edl["acts"][number][number];
+const audible = (c: Clip) => [
+  ...(c.laughter ?? []),
+  ...(c.transcript ?? []),
+  ...(c.voice ?? []),
+];
+const intersects = (
+  x: { inFrame: number; outFrame: number },
+  a: number,
+  b: number,
+) => x.outFrame > a && x.inFrame < b;
+
+// Adapt ProEdit's beat alignment to three family-film beats, without commercial roles.
+export function arcScore(c: Clip, act: number, style: Project["style"]) {
+  const target = style === "lively" ? [0.55, 1, 0.72] : [0.28, 0.78, 0.4];
+  const energy = c.emotionScore ?? c.motion ?? 0.45;
+  const moment = (c.moments?.length ?? 0) > 0 || audible(c).length > 0;
+  return (
+    (c.visualQuality ?? 0.5) * 0.4 +
+    (1 - Math.abs(energy - target[act])) * 0.6 +
+    (act === 1 && moment ? 0.35 : 0)
+  );
+}
+function moments(c: Clip) {
+  return [
+    ...(c.moments ?? []),
+    ...(c.laughter ?? []).map((x) => ({ ...x, kind: "risa" })),
+    ...[...(c.transcript ?? []), ...(c.voice ?? [])].map((x) => ({
+      ...x,
+      kind: "voz",
+    })),
+  ];
+}
+function bestStart(c: Clip, length: number, requested?: string) {
+  const candidates = moments(c).filter(
+    (x) =>
+      x.outFrame - x.inFrame <= length && (!requested || x.kind === requested),
+  );
+  const best = candidates[0];
+  const center = best
+    ? (best.inFrame + best.outFrame) / 2
+    : (c.focusFrame ?? c.frames / 2);
+  return Math.max(
+    0,
+    Math.min(c.frames - length, Math.round(center - length / 2)),
+  );
+}
+export function storyDraft(cat: Catalog, style: Project["style"]) {
+  if (!style || style === "classic") return assemble(cat);
+  // Use each visual group once unless capacity would be insufficient.
+  const unique: Clip[] = [],
+    spare: Clip[] = [];
+  for (const c of cat.clips)
+    (c.signature && unique.some((x) => x.signature === c.signature)
+      ? spare
+      : unique
+    ).push(c);
+  let count = Math.min(
+    unique.length,
+    Math.max(3, Math.round(cat.targetFrames / (style === "lively" ? 45 : 90))),
+    Math.floor(cat.targetFrames / 15),
+  );
+  const pool = [...unique, ...spare];
+  const selected: Clip[] = [];
+  let capacity = 0;
+  while (
+    pool.length &&
+    (selected.length < count || capacity < cat.targetFrames)
+  ) {
+    const act = Math.min(
+      2,
+      Math.floor((3 * selected.length) / Math.max(1, count)),
+    );
+    const ranked = pool.filter((c) => unique.includes(c));
+    const c = (ranked.length ? ranked : pool).sort(
+      (a, b) => arcScore(b, act, style) - arcScore(a, act, style),
+    )[0];
+    selected.push(c);
+    capacity += c.frames;
+    pool.splice(pool.indexOf(c), 1);
+  }
+  const draft = assemble({
+    ...cat,
+    clips: selected as unknown as Catalog["clips"],
+  });
+  for (const x of draft.acts.flat()) {
+    const c = selected.find((c) => c.clipId === x.clipId)!;
+    const length = x.outFrame - x.inFrame;
+    if (
+      draft.acts.flat().filter((other) => other.clipId === x.clipId).length ===
+      1
+    ) {
+      x.inFrame = bestStart(c, length);
+      x.outFrame = x.inFrame + length;
+    }
+    x.keepOriginalAudio =
+      c.hasAudio &&
+      audible(c).some((e) => intersects(e, x.inFrame, x.outFrame));
+  }
+  return draft;
+}
+
+export function protectSound(edl: Edl, catalog: Catalog) {
+  return validate(
+    {
+      ...edl,
+      acts: edl.acts.map((a) =>
+        a.map((cut) => {
+          const c = catalog.clips.find((c) => c.clipId === cut.clipId)!;
+          return !cut.locked &&
+            c.hasAudio &&
+            audible(c).some((e) => intersects(e, cut.inFrame, cut.outFrame))
+            ? { ...cut, keepOriginalAudio: true }
+            : cut;
+        }),
+      ) as unknown as Edl["acts"],
+    },
+    catalog,
+  );
+}
+
+// Local natural-language commands never send a prompt, catalog or footage off-device.
+export function suggestScene(
+  edl: Edl,
+  cat: Catalog,
+  id: string,
+  instruction: string,
+) {
+  const cut = edl.acts.flat().find((c) => c.cutId === id);
+  if (!cut) throw Error("Corte desconocido.");
+  const text = instruction
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "");
+  const mute = /sin audio|silencia|quita.*audio|sin sonido/.test(text);
+  const sound = /mant[eé]n.*audio|con audio|con sonido|conserva.*audio/.test(
+    text,
+  );
+  const kind =
+    /risas?|riendo|reir/.test(text) && !text.includes("sonris")
+      ? "risa"
+      : /sonri/.test(text)
+        ? "sonrisa"
+        : /abra/.test(text)
+          ? "abrazo"
+          : /habla|voz|conversa|dialogo/.test(text)
+            ? "voz"
+            : undefined;
+  const lively = /accion|rapido|movimiento|energia/.test(text);
+  const quiet = /calma|tranquil|seren/.test(text);
+  const length = cut.outFrame - cut.inFrame;
+  function replace(patch: Partial<Cut>) {
+    const acts = edl.acts.map((a) =>
+      a.map((x) => (x === cut ? { ...x, ...patch, locked: true } : x)),
+    ) as unknown as Edl["acts"];
+    return validate({ ...edl, revision: edl.revision + 1, acts }, cat);
+  }
+  if (!kind && !lively && !quiet && !/otr[oa]|cambia|distint/.test(text)) {
+    if (mute || sound) return replace({ keepOriginalAudio: !mute });
+    throw Error(
+      "Prueba «otra toma», «más movimiento», «busca una risa» o «sin audio».",
+    );
+  }
+  const others = edl.acts.flat().filter((x) => x !== cut);
+  const score = (c: Clip) =>
+    (lively ? 1 : quiet ? -1 : 0) * (c.motion ?? 0) +
+    (others.some((x) => x.clipId === c.clipId) ? 0 : 0.4) +
+    (c.visualQuality ?? 0.5) * 0.2;
+  for (const c of [...cat.clips].sort((a, b) => score(b) - score(a))) {
+    if (c.frames < length || (sound && !c.hasAudio)) continue;
+    const events = moments(c).filter((e) => e.kind === kind);
+    if (kind && !events.length) continue;
+    const used = others.filter((x) => x.clipId === c.clipId);
+    const starts = [
+      bestStart(c, length, kind),
+      ...events.map((e) => Math.min(c.frames - length, e.inFrame)),
+      0,
+      c.frames - length,
+      ...used.map((x) => x.outFrame),
+    ];
+    for (const start of starts) {
+      const end = start + length;
+      if (
+        end > c.frames ||
+        used.some((x) => intersects(x, start, end)) ||
+        (cut.clipId === c.clipId && cut.inFrame === start)
+      )
+        continue;
+      if (kind && !events.some((e) => intersects(e, start, end))) continue;
+      return replace({
+        clipId: c.clipId,
+        inFrame: start,
+        outFrame: end,
+        keepOriginalAudio:
+          !mute &&
+          c.hasAudio &&
+          (sound ||
+            cut.keepOriginalAudio ||
+            audible(c).some((e) => intersects(e, start, end))),
+      });
+    }
+  }
+  throw Error(
+    "No hay un tramo disponible con esas características y duración.",
+  );
+}

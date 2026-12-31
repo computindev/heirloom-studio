@@ -9,6 +9,13 @@ const Segment = S.Struct({ inFrame: Frame, outFrame: Length, text: S.String });
 const Events = S.NullOr(
   S.Array(S.Struct({ inFrame: Frame, outFrame: Length })),
 );
+export const Moments = S.Array(
+  S.Struct({
+    kind: S.Literals(["sonrisa", "abrazo"]),
+    inFrame: Frame,
+    outFrame: Length,
+  }),
+);
 const Clip = S.Struct({
   clipId: Id,
   sourceHash: Id,
@@ -17,6 +24,11 @@ const Clip = S.Struct({
   proxyId: Id,
   keyframeIds: S.Array(Id).check(S.isBetweenLength(3, 5)),
   description: S.String,
+  moments: S.optional(Moments),
+  motion: S.optional(Score),
+  signature: S.optional(S.String),
+  focusFrame: S.optional(Frame),
+  photo: S.optional(S.Boolean),
   transcript: S.NullOr(S.Array(Segment)),
   voice: Events,
   laughter: Events,
@@ -61,8 +73,8 @@ export const RenderPlan = S.Struct({
   edl: Edl,
   musicId: Id,
   mixId: Id,
-  width: S.Literal(1920),
-  height: S.Literal(1080),
+  width: S.Literals([1920, 1080, 3840]),
+  height: S.Literals([1080, 1920, 2160]),
   sources: S.Array(S.Struct({ clipId: Id, sourceId: Id })),
 });
 export const QaReport = S.Struct({

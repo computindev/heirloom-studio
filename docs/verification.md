@@ -60,3 +60,16 @@ Se ejecutó `pnpm test:engines` con FFmpeg 7.1.5 y Bloodshot 0.1.1 en Linux x64,
 Las capas de prueba provocan fallos al generar una muestra, al renderizar y al fallar ambos motores. Verifican limpieza de temporales, repetición de muestras y conservación de ambos motivos. También comprueban que la interrupción, los errores de almacenamiento, la edición inválida y el rechazo de QA no disparan el segundo motor. La integración usa FFmpeg real para verificar que se conserva el resultado publicado al volver a ejecutar solo QA.
 
 FFmpeg sigue siendo el motor predeterminado. La prueba opcional contra Gemini sigue pendiente por falta de credenciales. Las comprobaciones de IA sin red se describen en la fase 2.
+
+## Zapallar · validaciones posteriores a la fase 3
+
+El diagnóstico en Apple Silicon de la versión anterior dejó 11 fuentes HDR fuera. La prueba de 434,7 s utilizó copias SDR sin audio de cámara. La nueva prueba de referencia se ejecutó con `pnpm qa:zapallar --synthetic` en Linux con FFmpeg 7.1.5 y Bloodshot 0.1.1. Incluyó 11 HEVC HLG de 10 bits y un SDR, 7 rotados y 5 horizontales. No se emplearon originales familiares.
+
+| Salida | Primera medición | Repetición |
+|---|---:|---:|
+| Bloodshot, backend FFmpeg | 82,808 s con importación | 4,375 s |
+| FFmpeg directo | 24,430 s con catálogo ya preparado | 2,490 s |
+
+La edición mantuvo 900 fotogramas y las repeticiones reutilizaron los 36 encuadres y cada MP4. En otra prueba de tres clips se registraron nueve llamadas a `project still` y una a `project render` en la primera salida de Bloodshot. Su repetición solo consultó versión y validación. Los tiempos no son una comparación de hardware ni un resultado del Mac.
+
+Una prueba adicional de 90 fotogramas con dos vídeos HLG y una foto pasó con ambos motores a 1080 × 1920 y 3840 × 2160. Playwright cubre importación de archivos, propuesta de escena y comparación de versiones en vertical. Las pruebas de IA usan el adaptador local o el SDK con transporte simulado. Siguen pendientes APAC de iPhone con pista AAC, VideoToolbox físico, valoración creativa, prueba del lanzador en el escritorio del usuario y Gemini con autorización específica.

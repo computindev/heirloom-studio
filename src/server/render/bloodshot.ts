@@ -1,3 +1,4 @@
+import { findRender, sampleHit } from "./cache";
 import { Effect, Layer } from "effect";
 import { existsSync, renameSync, mkdtempSync, rmSync, statSync } from "node:fs";
 import { relative, join } from "node:path";
@@ -35,7 +36,13 @@ export function projectJson(plan: RenderPlan, dir: string, p: Project) {
     at += duration;
     return c;
   });
-  return { version: 1, size: [1920, 1080], rate: "30", media, clips };
+  return {
+    version: 1,
+    size: [plan.width, plan.height],
+    rate: "30",
+    media,
+    clips,
+  };
 }
 export function BloodshotEngineLive(p: Project, tmp: string) {
   const bin = bloodshotBin();
@@ -104,7 +111,7 @@ export function BloodshotEngineLive(p: Project, tmp: string) {
               validated.revision,
               frame,
             ]) + ".jpg";
-          if (!existsSync(artifact(p, id))) {
+          if (!sampleHit(p, existsSync(artifact(p, id)))) {
             const png = join(tmp, id + ".png");
             const shot = await execute(
               bin,
@@ -120,6 +127,8 @@ export function BloodshotEngineLive(p: Project, tmp: string) {
           }
           return id;
         }
+        const cached = await findRender(p, plan, signal);
+        if (cached) return cached;
         const receipt = await execute(
           bin,
           [
@@ -153,10 +162,12 @@ export function BloodshotEngineLive(p: Project, tmp: string) {
     still: (plan, f) => run(plan, f),
     render: (plan) =>
       run(plan).pipe(
-        Effect.flatMap(() =>
-          Effect.gen(function* () {
-            return yield* (yield* RenderEngine).render(plan);
-          }).pipe(Effect.provide(FfmpegEngineLive(p, tmp, picture))),
+        Effect.flatMap((value) =>
+          value !== picture
+            ? Effect.succeed(value)
+            : Effect.gen(function* () {
+                return yield* (yield* RenderEngine).render(plan);
+              }).pipe(Effect.provide(FfmpegEngineLive(p, tmp, picture))),
         ),
       ),
   });
@@ -170,6 +181,10 @@ export function withEngine<A, E>(
   engines = { ffmpeg: FfmpegEngineLive, bloodshot: BloodshotEngineLive },
 ) {
   p.run.fallback = undefined;
+  p.run.reuse = undefined;
+  p.run.renderKey = undefined;
+  p.run.stillCount = 0;
+  p.run.stillHits = 0;
   p.run.engineVersion = undefined;
   p.run.backend = undefined;
   const ffmpeg = () => {
@@ -199,6 +214,8 @@ export function withEngine<A, E>(
   return attempt.pipe(
     Effect.catchTag("BloodshotRenderError", (err) => {
       p.run.fallback = (err as BloodshotRenderError).reason;
+      p.run.stillCount = 0;
+      p.run.stillHits = 0;
       return ffmpeg();
     }),
   );

@@ -1,4 +1,5 @@
 import "dotenv/config";
+import { suggestScene } from "../editorial/story";
 import { DatabaseSync } from "node:sqlite";
 import {
   statSync,
@@ -65,6 +66,7 @@ export function mediaFile(p: Project, id: string) {
   if (!/^[a-f0-9-]+\.(mp4|jpg)$/.test(id)) return;
   const allowed = [
     p.output?.id,
+    ...(p.history ?? []).map((o) => o.id),
     ...(p.catalog?.clips.flatMap((x) => [x.proxyId, ...x.keyframeIds]) ?? []),
     ...(p.qa?.checks.map((x) => x.stillId) ?? []),
   ];
@@ -200,6 +202,9 @@ export function command(raw: unknown) {
           "Configura la clave de Gemini antes de iniciar el modo automático.",
         );
       p = {
+        format: a.format ?? "wide",
+        style: a.style ?? "classic",
+        photos: a.photos ?? false,
         engine:
           process.env.RENDER_ENGINE === "bloodshot" ? "bloodshot" : "ffmpeg",
         mode: a.mode ?? "manual",
@@ -237,6 +242,11 @@ export function command(raw: unknown) {
           p.changes = undefined;
           p.proposal = undefined;
         } else if (pending(p)) throw Error("Ya hay un trabajo en curso.");
+        if (a.action === "scene") {
+          if (!p.edl || !p.catalog) throw Error("Falta el montaje.");
+          p.proposal = suggestScene(p.edl, p.catalog, a.cutId, a.instruction);
+          p.proposalChanges = p.changes?.filter((c) => c.cutId !== a.cutId);
+        }
         if (a.action === "shorterTarget") {
           if (
             p.edl ||
@@ -293,7 +303,7 @@ export function command(raw: unknown) {
           transition(p.run, "cancelled");
           saveRun(p.run);
         }
-        if (a.action !== "discard") {
+        if (a.action !== "discard" && a.action !== "scene") {
           const operation =
             a.action === "retry"
               ? Object.keys(p.indexErrors ?? {}).length

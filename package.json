@@ -11,14 +11,17 @@
     "typecheck": "tsc --noEmit",
     "build": "vite build",
     "test": "vitest run tests/unit.test.ts tests/engines.test.ts tests/provider.test.ts tests/jobs.test.ts",
-    "test:integration": "vitest run tests/integration.test.ts tests/automatic.test.ts tests/index-retry.test.ts tests/bloodshot.test.ts --maxWorkers=1",
+    "test:integration": "vitest run tests/integration.test.ts tests/automatic.test.ts tests/index-retry.test.ts tests/story.test.ts tests/bloodshot.test.ts --maxWorkers=1",
     "test:engines": "BLOODSHOT_ENABLED=true vitest run tests/engines.test.ts tests/bloodshot.test.ts --reporter=verbose",
     "test:gemini": "vitest run tests/gemini.test.ts",
-    "test:e2e": "playwright test"
+    "test:e2e": "playwright test",
+    "qa:zapallar": "tsx scripts/zapallar.ts",
+    "mac:install": "node scripts/mac-install.mjs"
   },
   "dependencies": {
     "@ai-sdk/google": "^3.0.156",
     "@effect/platform-node": "4.1.4",
+    "@fastify/busboy": "^3.2.7",
     "@fontsource-variable/dm-sans": "^6.0.1",
     "@fontsource/instrument-serif": "^6.0.0",
     "@tanstack/react-form": "^1.33.6",

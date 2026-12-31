@@ -20,6 +20,9 @@ export const Command = S.Union([
         first: S.Finite.check(S.isBetween({ minimum: 0, maximum: 600 })),
       }),
     ),
+    style: S.optional(S.Literals(["classic", "intimate", "lively"])),
+    photos: S.optional(S.Boolean),
+    format: S.optional(S.Literals(["wide", "portrait", "uhd"])),
     name: Id,
     folderId: Id,
     musicId: Id,
@@ -29,6 +32,12 @@ export const Command = S.Union([
     ...base,
     action: S.Literal("shorterTarget"),
     targetFrames: S.Int.check(S.isBetween({ minimum: 45, maximum: 18000 })),
+  }),
+  S.Struct({
+    ...base,
+    action: S.Literal("scene"),
+    cutId: Id,
+    instruction: S.NonEmptyString.check(S.isMaxLength(240)),
   }),
   S.Struct({ ...base, action: S.Literal("retryClip"), clipId: Id }),
   S.Struct({ ...base, action: S.Literal("music"), musicId: Id }),
@@ -81,14 +90,28 @@ export type Run = {
   progress: number;
   error?: string;
   elapsed?: number;
+  started?: number;
+  eta?: number;
+  reuse?: boolean;
+  stillHits?: number;
+  stillCount?: number;
+  renderKey?: string;
   attempt?: string;
   lease?: number;
 };
 export type Project = {
+  style?: "classic" | "intimate" | "lively";
+  photos?: boolean;
+  format?: import("./formats").Format;
+  history?: NonNullable<Project["output"]>[];
   indexErrors?: Record<string, string>;
   evidence?: Record<
     string,
     {
+      vertical?: boolean;
+      transfer?: string;
+      encoder?: string;
+      audioStream?: number;
       sampleFrames: readonly number[];
       sampling: string;
       audioOffsetSamples: number;
@@ -142,6 +165,10 @@ export type Project = {
       version: string;
       backend?: string;
       fallback?: string;
+      renderKey?: string;
+      reuse?: boolean;
+      stillHits?: number;
+      stillCount?: number;
       mixId: string;
       elapsed: number;
       final: NonNullable<QaReport["final"]>;

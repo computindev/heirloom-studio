@@ -1,3 +1,5 @@
+import { formats } from "../../../schemas/formats";
+import { publishRender } from "../../render/cache";
 import {
   mkdirSync,
   mkdtempSync,
@@ -26,12 +28,14 @@ import { limits } from "../services/config";
 import { indexClips } from "./index-clips";
 import { assess, visualMethod } from "../../media/visual";
 import { probe } from "../../media/process";
-import { assemble, validate, hash } from "../../editorial/bounds";
+import { storyDraft, protectSound } from "../../editorial/story";
+import { validate, hash } from "../../editorial/bounds";
 import { withEngine } from "../../render/bloodshot";
 import { verify } from "../../render/ffmpeg";
 
 export async function processJob(p: Project, stop = new AbortController()) {
   const start = Date.now();
+  p.run.started = start;
   let previous = start;
   p.timings = {};
   p.usage ??= [];
@@ -44,6 +48,10 @@ export async function processJob(p: Project, stop = new AbortController()) {
     measure();
     p.run.stage = name;
     p.run.progress = progress;
+    if (progress >= 10 && progress < 100)
+      p.run.eta = Math.round(
+        ((Date.now() - start) * (100 - progress)) / progress / 1000,
+      );
     if (!update(p, undefined, checkpoint)) stop.abort();
     stop.signal.throwIfAborted();
   };
@@ -98,12 +106,19 @@ export async function processJob(p: Project, stop = new AbortController()) {
         stage("Preparando clips", 5);
         const files = readdirSync(dir, { withFileTypes: true })
           .filter(
-            (x) => x.isFile() && /\.(mp4|m4v|mov|webm|mkv)$/i.test(x.name),
+            (x) =>
+              x.isFile() &&
+              (/\.(mp4|m4v|mov|webm|mkv)$/i.test(x.name) ||
+                (p.photos && /\.(jpe?g|png|webp)$/i.test(x.name))),
           )
           .map((x) => x.name)
           .sort();
-        if (!files.length || files.length > 30)
-          throw Error("Elige una carpeta con 1 a 30 vídeos.");
+        if (!files.length || files.length > (p.photos ? 200 : 30))
+          throw Error(
+            p.photos
+              ? "Elige entre 1 y 200 archivos."
+              : "Elige una carpeta con 1 a 30 vídeos.",
+          );
         p.excluded = [];
         let done = 0;
         p.run.totalClips = files.length;
@@ -135,6 +150,10 @@ export async function processJob(p: Project, stop = new AbortController()) {
           if (a)
             evidence[a.clipId] = {
               sampling: visualMethod,
+              encoder: a.encoder,
+              transfer: a.transfer,
+              vertical: a.vertical,
+              audioStream: a.audioStream,
               sampleFrames: a.sampleFrames ?? [],
               audioOffsetSamples: a.audioOffsetSamples ?? 0,
               provider: "local",
@@ -143,6 +162,10 @@ export async function processJob(p: Project, stop = new AbortController()) {
           a && assets.findIndex((b) => b?.clipId === a.clipId) === i
             ? [
                 {
+                  motion: a.motion,
+                  focusFrame: a.focusFrame,
+                  signature: a.signature,
+                  photo: a.photo,
                   clipId: a.clipId,
                   sourceHash: a.sourceHash,
                   frames: a.frames,
@@ -227,13 +250,17 @@ export async function processJob(p: Project, stop = new AbortController()) {
         ? yield* Effect.gen(function* () {
             return yield* (yield* AiService).direct(cat, grid);
           }).pipe(Effect.provide(AiServiceLive(p)))
-        : assemble(cat);
+        : storyDraft(cat, p.style);
       const raw = fit(
         draft,
         cat,
         operation === "direct" ? p.revision + 1 : p.revision,
       );
-      const adjusted = snapToBeat(raw, grid, cat);
+      const adjusted = snapToBeat(
+        automatic ? protectSound(raw, cat) : raw,
+        grid,
+        cat,
+      );
       if (operation === "direct") {
         p.proposal = adjusted.edl;
         p.proposalChanges = adjusted.changes;
@@ -259,8 +286,8 @@ export async function processJob(p: Project, stop = new AbortController()) {
       edl,
       musicId,
       mixId: hash([musicId, edl.acts]),
-      width: 1920,
-      height: 1080,
+      width: formats[p.format ?? "wide"].width,
+      height: formats[p.format ?? "wide"].height,
       sources: cat.clips.map((x) => ({
         clipId: x.clipId,
         sourceId: x.clipId + ".mov",
@@ -272,19 +299,33 @@ export async function processJob(p: Project, stop = new AbortController()) {
       Effect.gen(function* () {
         const engine = yield* RenderEngine;
         for (let pass = 0; pass <= 1; pass++) {
-          const checks = [];
           let t = 0;
-          for (const x of plan.edl.acts.flat()) {
-            const n = x.outFrame - x.inFrame;
-            for (const frame of [t, t + Math.floor(n / 2), t + n - 1]) {
-              const stillId = yield* engine.still(plan, frame);
-              const result = yield* Effect.promise((s) =>
-                assess(p, stillId, s),
-              );
-              checks.push({ cutId: x.cutId, frame, stillId, ...result });
-            }
+          const samples = plan.edl.acts.flat().flatMap((cut) => {
+            const n = cut.outFrame - cut.inFrame,
+              start = t;
             t += n;
-          }
+            return [start, start + Math.floor(n / 2), start + n - 1].map(
+              (frame) => ({ cutId: cut.cutId, frame }),
+            );
+          });
+          const sample = ({ cutId, frame }: (typeof samples)[number]) =>
+            Effect.gen(function* () {
+              const stillId = yield* engine.still(plan, frame);
+              return {
+                cutId,
+                frame,
+                stillId,
+                ...(yield* Effect.promise((s) => assess(p, stillId, s))),
+              };
+            });
+          // Validate each new Bloodshot document once before concurrent reads.
+          const first = yield* sample(samples[0]);
+          const checks = [
+            first,
+            ...(yield* Effect.forEach(samples.slice(1), sample, {
+              concurrency: limits.media,
+            })),
+          ];
           p.qa = S.decodeUnknownSync(QaReport)({
             version: 1,
             revision: p.revision,
@@ -319,6 +360,7 @@ export async function processJob(p: Project, stop = new AbortController()) {
               clip &&
               !cut.locked &&
               !cut.keepOriginalAudio &&
+              !clip.laughter?.length &&
               !clip.voice?.length &&
               !clip.transcript?.length &&
               (cut.inFrame >= 6 || cut.outFrame + 6 <= clip.frames)
@@ -391,13 +433,21 @@ export async function processJob(p: Project, stop = new AbortController()) {
       return yield* (yield* WorkspaceStorage).localFile(id);
     }).pipe(Effect.provide(WorkspaceStorageLive(p)));
     const final = yield* Effect.promise((s) =>
-      verify(path, edl.durationFrames, s),
+      verify(path, edl.durationFrames, s, plan),
     );
     p.qa = S.decodeUnknownSync(QaReport)({ ...p.qa, final });
     if (!final.passed)
       throw Error("La exportación no supera el control técnico.");
     if (!p.run.effective || !p.run.engineVersion)
       throw Error("Falta identificar el motor de exportación.");
+    publishRender(p, id, final.sha256);
+    if (p.output && p.output.id !== id) {
+      const old = p.output;
+      p.history = [
+        old,
+        ...(p.history ?? []).filter((x) => x.id !== id && x.id !== old.id),
+      ].slice(0, 5);
+    }
     p.output = {
       id,
       frames: final.frames,
@@ -408,6 +458,10 @@ export async function processJob(p: Project, stop = new AbortController()) {
         version: p.run.engineVersion,
         backend: p.run.backend,
         fallback: p.run.fallback,
+        renderKey: p.run.renderKey,
+        reuse: p.run.reuse,
+        stillHits: p.run.stillHits,
+        stillCount: p.run.stillCount,
         mixId: plan.mixId,
         elapsed: Date.now() - start,
         final,
