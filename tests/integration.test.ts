@@ -339,3 +339,48 @@ test("a short piano phrase survives AAC delivery at the original sample position
     rmSync(dir, { force: true, recursive: true });
   }
 }, 30000);
+
+test("el ruido sostenido entra después del silencio sin perder muestras", async () => {
+  const { ambienceMeter, ambienceFilter } =
+    await import("../src/server/render/ffmpeg");
+  const { ff } = await import("../src/server/media/process");
+  // The first 80 ms are silent, as on a camera with a late microphone.
+  const input = [
+    "-f",
+    "lavfi",
+    "-i",
+    "anoisesrc=color=pink:amplitude=0.21:r=48000:d=1.92:seed=1,adelay=80,aformat=channel_layouts=stereo",
+  ];
+  const { err } = await ff([...input, "-af", ambienceMeter, "-f", "null", "-"]);
+  expect(Number(err.match(/mean_volume: ([-.\d]+)/)?.[1])).toBeLessThan(-30);
+  const filter = ambienceFilter(err, 96000, false);
+  const render = (fx: string) =>
+    execFileSync("ffmpeg", [
+      "-loglevel",
+      "error",
+      ...input,
+      "-af",
+      "anull" + fx,
+      "-f",
+      "s16le",
+      "-",
+    ]);
+  const original = render(""),
+    softened = render(filter);
+  expect(softened.length).toBe(96000 * 4);
+  const change = (startMs: number, endMs: number) => {
+    const energy = (buf: Buffer) => {
+      let sum = 0;
+      for (let i = startMs * 48 * 4; i < endMs * 48 * 4; i += 2)
+        sum += buf.readInt16LE(i) ** 2;
+      return sum;
+    };
+    return 10 * Math.log10(energy(softened) / energy(original));
+  };
+  const body = change(700, 1100);
+  expect(body).toBeLessThan(-2);
+  expect(body).toBeGreaterThan(-6);
+  expect(change(80, 110)).toBeLessThan(body - 30);
+  expect(change(1200, 1500)).toBeCloseTo(body, 1);
+  expect(change(1900, 2000)).toBeLessThan(body - 15);
+});

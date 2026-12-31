@@ -1361,3 +1361,32 @@ test("la exportación muestra solo fotogramas completos, incluso con datos parci
   read("ame=33\r\nframe=1e6\nframe=300\nprogress=end\n");
   expect(steps).toEqual([12, 33, 300]);
 });
+
+test("la energía del corte limita la corrección de los sonidos fuertes", () => {
+  expect(ambienceReduction(-31, -27.6)).toBeCloseTo(4.4);
+  expect(ambienceReduction(-31.3, -27.4)).toBeCloseTo(4.6);
+  expect(ambienceReduction(-55.6, -53.1)).toBe(0);
+  expect(ambienceReduction(-41, -21)).toBe(0);
+  expect(ambienceReduction(-35, -21)).toBe(1);
+  expect(ambienceReduction(-18, -12)).toBe(10);
+  expect(ambienceReduction(-26, NaN)).toBe(4);
+  expect(ambienceReduction(NaN, -18)).toBe(0);
+});
+
+test("la pista solo acompaña los bordes exteriores del ambiente fuerte", () => {
+  const shot = e.acts[1][0];
+  const plan: Edl = { ...e, acts: [[shot], [shot], [shot]] };
+  const all = [true, true, true];
+  expect(ducking(plan, all, [false, true, false])).toEqual([
+    { start: 0, end: 180 },
+  ]);
+  expect(ducking(plan, all, [true, false, false])).toEqual([
+    { start: 0, end: 180, down: 0.45 },
+  ]);
+  expect(ducking(plan, all, [false, false, true])).toEqual([
+    { start: 0, end: 180, up: 0.4 },
+  ]);
+  expect(ducking(plan, [false, true, false], all)).toEqual([
+    { start: 60, end: 120, down: 0.45, up: 0.4 },
+  ]);
+});

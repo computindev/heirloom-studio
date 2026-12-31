@@ -28,7 +28,7 @@ export async function findRender(
   const key = hash([
     "export-9",
     ...(p.finish ? ["finish-4", p.finish] : []),
-    ...(p.finish?.softenAmbience ? ["ambience-1", plan.edl.catalogHash] : []),
+    ...(p.finish?.softenAmbience ? ["ambience-2", plan.edl.catalogHash] : []),
     plan.edl.acts,
     plan.musicId,
     plan.mixId,
