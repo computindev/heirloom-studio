@@ -121,7 +121,11 @@ JSON
 pnpm --silent agent project '{"projectId":"ID"}'
 ```
 
-Compara `acts` y `finish` con `proposal.acts` y `proposal.finish`. Los intervalos usan fotogramas a 30 fps y excluyen `outFrame`. Si apruebas el cambio, usa el identificador exacto de la propuesta revisada.
+Compara `acts` y `finish` con `proposal.acts` y `proposal.finish`. Los intervalos usan fotogramas a 30 fps y excluyen `outFrame`.
+
+En el catálogo, `frames` indica la duración física. Al preparar un corte usa `editableFrames ?? frames` como límite. Una foto sin sonido con máster compatible permite 180 fotogramas (6 s) aunque su copia de reproducción tenga 120. Los vídeos conservan su duración original. Las notas privadas y las conexiones entre años quedan fuera de las herramientas del agente, incluso con `--labels --transcripts`.
+
+Si apruebas el cambio, usa el identificador exacto de la propuesta revisada.
 
 ```sh
 pnpm --silent agent command --write <<'JSON'

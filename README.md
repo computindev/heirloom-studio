@@ -86,7 +86,7 @@ Los límites `AI_CONCURRENCY` y `MEDIA_CONCURRENCY` aceptan 1–4 y usan 2 por d
 
 ## Fases 4 a 6 · Editar material del teléfono
 
-En **Nuevo proyecto**, arrastra vídeos o elige archivos. Se copian por streaming en una carpeta nueva de la biblioteca. Una pista WAV o MP3 incluida se guarda en la raíz y queda seleccionada. Se admiten hasta 30 vídeos o hasta 230 elementos al incluir fotos, con menos de 8 GB por archivo. Para evitar duplicar originales grandes, sigue disponible la selección de carpetas de `imports/`. Las fotos JPG, PNG y WebP aportan hasta cuatro segundos cada una. HEIC no se admite en esta versión.
+En **Nuevo proyecto**, arrastra vídeos o elige archivos. Se copian por streaming en una carpeta nueva de la biblioteca. Una pista WAV o MP3 incluida se guarda en la raíz y queda seleccionada. Se admiten hasta 30 vídeos o hasta 230 elementos al incluir fotos, con menos de 8 GB por archivo. Para evitar duplicar originales grandes, sigue disponible la selección de carpetas de `imports/`. Las fotos JPG, PNG y WebP duran cuatro segundos en el catálogo. En un montaje puedes mantener hasta seis segundos las fotos que tienen un máster de edición compatible. HEIC no se admite en esta versión.
 
 Elige estilo, formato y duración al crear el proyecto. **Íntimo** busca planos más largos y **Dinámico** favorece los cambios de imagen. Ambos reparten las tomas en tres actos y evitan firmas visuales repetidas mientras haya alternativas suficientes. El ajuste al pulso protege intervalos de voz y risas. Al mezclar orientaciones, los perfiles creativos y la salida vertical conservan el primer plano completo y extienden el fondo con desenfoque. No hay seguimiento facial. Se normaliza desde la fuente al tamaño del proyecto. Un archivo pequeño se amplía en 4K sin recuperar detalle ausente.
 
@@ -195,6 +195,8 @@ Las exportaciones vuelven a usar la copia identificada de la pista. Si cambias u
 El consumo de análisis aparece en **Resumen**, incluso cuando falla el primer montaje. Una respuesta ya enviada a Gemini puede llegar después de cancelar. Su consumo se suma al proyecto y el trabajador deja de iniciar las solicitudes pendientes. Si falta el desglose necesario para aplicar las tarifas, Studio avisa que el coste se desconoce.
 
 ### Encontrar un recuerdo y probar otra versión
+
+En **Clips → Recuerdos entre años** confirma las fechas de cámara o anota el año y la fuente. Repite el nombre de una ocasión en dos años distintos. Revisa las fotos, escucha la propuesta y elige si quieres exportarla. Puedes hacerlo incluso antes de elegir tu primera historia. Para que aparezca una sugerencia al abrir la app, activa **Sugerir en Inicio con fechas y miniaturas**. Las [notas privadas](docs/product/rediscovery.md) se quedan en la biblioteca, salvo que decidas incluirlas en una copia.
 
 En **Clips** busca palabras de una descripción o transcripción, con o sin tildes. Filtra por fotos, vídeos, voz, risas, gestos, uso en el montaje o análisis pendiente. Al abrir una coincidencia con tiempo conocido se reproduce ese tramo. Puedes repetirlo o seguir con la grabación. La búsqueda usa solo el catálogo local.
 
