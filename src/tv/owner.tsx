@@ -139,6 +139,7 @@ function Pair({ data, send }: { data: Dashboard; send: Send }) {
 
 function Cover({ c }: { c: Candidate }) {
   const [visible, open] = useState(false);
+  const [chapters, includeChapters] = useState(false);
   const {
     data: images,
     isFetching,
@@ -173,10 +174,18 @@ function Cover({ c }: { c: Candidate }) {
           central como portada.
         </p>
       ) : (
-        <p>
-          Elegimos un fotograma del centro de cada acto. Marca el que será la
-          portada.
-        </p>
+        <>
+          <p>Elige un fotograma para la portada.</p>
+          <label className="check">
+            <input
+              type="checkbox"
+              name="chapters"
+              checked={chapters}
+              onChange={(e) => includeChapters(e.target.checked)}
+            />{" "}
+            Incluir capítulos
+          </label>
+        </>
       )}
       {isFetching && <p role="status">Comprobando los fotogramas…</p>}
       {isError && (
@@ -203,6 +212,7 @@ function Cover({ c }: { c: Candidate }) {
                 maxLength={32}
                 defaultValue={title}
                 required
+                disabled={!chapters}
               />
             </div>
           ))}
@@ -251,26 +261,31 @@ function Share({
           revision: c.revision,
           sha256: c.sha256,
           title: text("title"),
-          chapters: c.playbackOnly
-            ? []
-            : [text("part0"), text("part1"), text("part2")],
+          chapters: fields.has("chapters")
+            ? [text("part0"), text("part1"), text("part2")]
+            : [],
           cover: Number(fields.get("cover")) as Publish["cover"],
           subtitles: fields.has("cc"),
           ...(fields.has("cc") && c.captionSha256
             ? { captionSha256: c.captionSha256 }
             : {}),
           days: Number(fields.get("days") ?? 1) as Publish["days"],
+          quality: fields.get("quality") === "light" ? "light" : "original",
         });
       }}
     >
       {publication.isError && (
         <p role="alert">
-          No se pudo compartir. Comprueba la versión, el permiso y el espacio en
-          disco.
+          No se pudo compartir. Comprueba la versión, el permiso, FFmpeg y el
+          espacio en disco.
         </p>
       )}
       {publishing && (
-        <p role="status">Verificando la copia y preparando la portada…</p>
+        <p role="status">
+          {publication.variables?.quality === "light"
+            ? "Creando y verificando la copia ligera…"
+            : "Verificando la copia y preparando la portada…"}
+        </p>
       )}
       <fieldset
         disabled={publishing}
@@ -316,6 +331,13 @@ function Share({
                   Studio
                 </label>
               )}
+              <label>
+                Copia para la TV
+                <select name="quality" defaultValue="original">
+                  <option value="original">Calidad original</option>
+                  <option value="light">Copia ligera · hasta 720p</option>
+                </select>
+              </label>
             </section>
             {!screen.guest && (
               <label>
@@ -366,7 +388,7 @@ function Profile({
       {screen.grants.length === 0 ? (
         <p>Aún no has compartido ninguna película.</p>
       ) : (
-        screen.grants.map(({ film: f, artifactId }) => (
+        screen.grants.map(({ film: f, artifactId, rendition }) => (
           <div className="grant" key={f.id}>
             <Film />
             <div>
@@ -374,6 +396,7 @@ function Profile({
               <small>
                 Versión {f.revision}
                 {artifactId && " · " + artifactId.slice(0, 8)}
+                {rendition && " · Copia ligera"}
                 {f.subtitles && " · Con subtítulos"} · Hasta el{" "}
                 {localDate(f.expires)}
               </small>

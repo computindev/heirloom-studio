@@ -18,6 +18,8 @@ import { range, Streams } from "../src/tv/stream";
 import { Progress } from "../src/tv/progress";
 import { ownerAddress } from "../src/tv/ports";
 import type { Publication } from "../src/tv/contract";
+import { lightCopy } from "../src/tv/rendition";
+import { ff, probe } from "../src/server/media/process";
 
 function studio() {
   const root = mkdtempSync(join(tmpdir(), "tv-owner-"));
@@ -147,6 +149,50 @@ test("single bounded, open and suffix ranges with invalid or empty requests reje
   ])
     expect(range(bad, 10)).toBeUndefined();
 });
+
+test.each([
+  [1920, 1080, 1280, 720],
+  [1080, 1920, 720, 1280],
+])(
+  "fits a %ix%i export into %ix%i",
+  async (width, height, expectedWidth, expectedHeight) => {
+    const dir = mkdtempSync(join(tmpdir(), "tv-rendition-"));
+    onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
+    const source = join(dir, "source.mp4"),
+      dest = join(dir, "light.mp4");
+    const signal = AbortSignal.timeout(20_000);
+    await ff(
+      [
+        "-f",
+        "lavfi",
+        "-i",
+        `testsrc2=s=${width}x${height}:r=30:d=1`,
+        "-f",
+        "lavfi",
+        "-i",
+        "sine=r=48000:d=1",
+        "-c:v",
+        "libx264",
+        "-threads",
+        "2",
+        "-preset",
+        "ultrafast",
+        "-c:a",
+        "aac",
+        source,
+      ],
+      signal,
+    );
+    await lightCopy(source, dest, 30, signal);
+    const { video } = await probe(dest, signal);
+    expect(video).toMatchObject({
+      width: expectedWidth,
+      height: expectedHeight,
+      nb_frames: "30",
+    });
+  },
+  25_000,
+);
 
 test("withdrawing stops an existing open range, not just the next request", async () => {
   const s = studio(),

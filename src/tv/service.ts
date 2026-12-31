@@ -66,7 +66,17 @@ export async function start() {
     receiver = await bundle("receiver");
   const house = new House(join(root, ".television")),
     streams = new Streams(house);
-  let publishing = false;
+  let publishing: { controller: AbortController; screen?: string } | undefined;
+
+  function interrupt() {
+    streams.interrupt();
+    if (!publishing?.screen) return;
+    try {
+      house.screen(publishing.screen);
+    } catch {
+      publishing.controller.abort();
+    }
+  }
 
   async function manage(req: IncomingMessage, res: ServerResponse) {
     const input = decodeOwner(await payload(req, manager));
@@ -92,8 +102,11 @@ export async function start() {
       case "preview":
       case "publish": {
         if (publishing) throw Error();
-        publishing = true;
         const controller = new AbortController();
+        publishing = {
+          controller,
+          screen: input.action === "publish" ? input.screen : undefined,
+        };
         res.once("close", () => controller.abort());
         try {
           if (input.action === "preview")
@@ -113,12 +126,12 @@ export async function start() {
           );
           house.publish(input.screen, grant);
         } finally {
-          publishing = false;
+          publishing = undefined;
         }
         break;
       }
     }
-    streams.interrupt();
+    interrupt();
     json(res, {});
   }
 
@@ -163,7 +176,7 @@ export async function start() {
       // Retrying after a lost acknowledgement or an expired lease is safe.
       if (screen) {
         house.revoke(screen.id);
-        streams.interrupt();
+        interrupt();
       }
       cookie("", 0);
     }
@@ -229,7 +242,7 @@ export async function start() {
     throw error;
   }
   const cleanup = setInterval(() => {
-    streams.interrupt();
+    interrupt();
     try {
       house.cleanup();
     } catch {
@@ -247,6 +260,7 @@ export async function start() {
   function close() {
     if (closed) return;
     closed = true;
+    publishing?.controller.abort();
     clearInterval(cleanup);
     for (const server of [admin, screen]) {
       server.close();

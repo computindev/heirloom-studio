@@ -1,6 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { spawn, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
+import { createHash } from "node:crypto";
 import { join } from "node:path";
 
 import type { Dashboard } from "../src/tv/contract";
@@ -92,6 +93,7 @@ test("approve once, play, resume, interrupt, add a historical cut, withdraw, rev
     .selectOption({ label: "Al caer la tarde · v3 · 0:15" });
   await owner.getByLabel(/Incluir los subtítulos/).check();
   await owner.getByText("Portada y capítulos").click();
+  await owner.getByLabel("Incluir capítulos").check();
   await owner.getByLabel("Capítulo 2").fill("El atardecer");
   await expect(owner.locator(".chapter img")).toHaveCount(3);
   await capture(owner, "03-share");
@@ -288,7 +290,7 @@ async function dashboard(page: Page): Promise<Dashboard> {
   return response.json();
 }
 
-async function screening(tv: Page, name: string, guest = false) {
+async function screening(tv: Page, name: string, guest = false, light = false) {
   const owner = await tv.context().newPage();
   const { candidates } = await dashboard(owner);
   const film = candidates.find((item) => item.title === "Al caer la tarde")!;
@@ -302,11 +304,69 @@ async function screening(tv: Page, name: string, guest = false) {
   if (guest) await owner.getByLabel("Sesión de invitados").check();
   await button(owner, "Autorizar pantalla").click();
   await expect(owner.getByLabel("Título en la TV")).toHaveValue(film.title);
-  await owner.getByLabel(/Incluir los subtítulos/).check();
+  const quality = owner.getByLabel("Copia para la TV");
+  await expect(quality).toHaveValue("original");
+  if (light) await quality.selectOption("light");
+  else await owner.getByLabel(/Incluir los subtítulos/).check();
   await button(owner, "Compartir con " + name).click();
   await expect(button(tv, "Ver juntos")).toBeFocused();
   return owner;
 }
+
+test("an opt-in light copy is private to its screen and withdraws independently of the original", async ({
+  browser,
+  page: tv,
+}) => {
+  const owner = await screening(tv, "Copia original");
+  const lightContext = await browser.newContext();
+  const lightTV = await lightContext.newPage();
+  const lightOwner = await screening(lightTV, "Copia ligera", false, true);
+  const { screens } = await dashboard(lightOwner);
+  const [original] = screens.find((s) => s.name === "Copia original")!.grants;
+  const [light] = screens.find((s) => s.name === "Copia ligera")!.grants;
+  expect(light.sha256).toBe(original.sha256);
+  expect(light.artifactId).toBe(original.artifactId);
+  expect(light.film.chapters).toEqual([]);
+  expect(light.film.subtitles).toBe(false);
+  const originalPath = receiver + `/watch/${original.film.id}/film.mp4`;
+  const lightPath = receiver + `/watch/${light.film.id}/`;
+  const hash = (body: Buffer) =>
+    createHash("sha256").update(body).digest("hex");
+  expect(hash(await (await tv.request.get(originalPath)).body())).toBe(
+    original.sha256,
+  );
+  expect(
+    hash(await (await lightTV.request.get(lightPath + "film.mp4")).body()),
+  ).toBe(light.rendition!.sha256);
+  expect(light.rendition!.sha256).not.toBe(original.sha256);
+  expect((await tv.request.head(lightPath + "film.mp4")).status()).toBe(404);
+  expect((await lightTV.request.head(originalPath)).status()).toBe(404);
+  for (const name of ["es.vtt", "0.jpg", "2.jpg", "source.mp4"])
+    expect((await lightTV.request.head(lightPath + name)).status()).toBe(404);
+
+  await lightTV.keyboard.press("Enter");
+  await expect
+    .poll(async () => (await state(lightTV)).frames)
+    .toBeGreaterThan(0);
+  expect(
+    await lightTV
+      .locator("video")
+      .evaluate((v: HTMLVideoElement) => [
+        v.videoWidth,
+        v.videoHeight,
+        v.duration,
+      ]),
+  ).toEqual([480, 270, 15]);
+  await expect(lightOwner.locator(".grant")).toContainText("Copia ligera");
+  await button(lightOwner, "Retirar").click();
+  await expect(lightTV.getByText(/Todo listo/)).toBeVisible();
+  expect((await lightTV.request.head(lightPath + "film.mp4")).status()).toBe(
+    404,
+  );
+  expect((await tv.request.head(originalPath)).status()).toBe(200);
+  await lightContext.close();
+  await owner.close();
+});
 
 test("withdraw and revoke remain available during a delayed publication", async ({
   page: tv,

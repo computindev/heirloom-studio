@@ -15,6 +15,7 @@ const selection = {
 };
 
 const chapter = S.Struct({ title: label, start: S.Natural });
+const quality = S.Literals(["original", "light"]);
 const film = S.Struct({
   id: uuid,
   title: label,
@@ -32,6 +33,9 @@ const publication = S.Struct({
   // Grants issued before artifact-specific selection still own their copied bytes.
   artifactId: S.optionalKey(artifactId),
   captionSha256: S.optionalKey(digest),
+  rendition: S.optionalKey(
+    S.Struct({ kind: S.Literal("light"), sha256: digest }),
+  ),
   film,
 });
 const screen = S.Struct({
@@ -68,6 +72,7 @@ export const ownerAction = S.Union([
     cover: film.fields.cover,
     subtitles: S.Boolean,
     days: S.Literals([1, 7, 30]),
+    quality: S.optionalKey(quality),
   }),
 ]);
 export const remoteAction = S.Union([

@@ -37,7 +37,14 @@ export class Streams {
     if (!match || !screen) throw Error();
     const [, id, name] = match;
     const film = screen.grants.find((g) => g.film.id === id)?.film;
-    if (!film || (name === "es.vtt" && !film.subtitles)) throw Error();
+    if (
+      !film ||
+      (name === "es.vtt" && !film.subtitles) ||
+      (name.endsWith(".jpg") &&
+        name !== `${film.cover}.jpg` &&
+        !film.chapters.length)
+    )
+      throw Error();
     const file = join(this.house.root, film.id, name),
       size = statSync(file).size;
     const bytes = range(req.headers.range, size);

@@ -5,6 +5,7 @@ import {
   constants,
   statSync,
   mkdirSync,
+  unlinkSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -26,6 +27,7 @@ import { hash } from "../server/editorial/bounds";
 import { fingerprint } from "../server/media/ingest";
 import { ff } from "../server/media/process";
 import type { Candidate, Publication, Publish } from "./contract";
+import { lightCopy } from "./rendition";
 
 type Output = NonNullable<Project["output"]>;
 type Retained = { output: Output; origin: "studio" | "ledger" | "archive" };
@@ -201,6 +203,7 @@ async function thumbnails(
   dir: string,
   signal: AbortSignal,
   cover?: number,
+  includeChapters = true,
 ) {
   const {
     candidate: { frames },
@@ -209,6 +212,7 @@ async function thumbnails(
   const starts =
     lengths.length === 1 ? [0] : [0, lengths[0], lengths[0] + lengths[1]];
   for (const [i, start] of starts.entries()) {
+    if (!includeChapters && i !== cover) continue;
     if (start >= frames) throw Error();
     const frame = Math.min(frames - 1, start + Math.floor(lengths[i] / 2));
     const size = i === cover ? 1920 : 640;
@@ -283,33 +287,44 @@ export async function prepare(
     source,
     candidate: { frames, playbackOnly },
   } = film;
-  if (
-    playbackOnly
-      ? input.chapters.length !== 0 || cover !== 0
-      : input.chapters.length !== 3
-  )
+  if (playbackOnly && (input.chapters.length !== 0 || cover !== 0))
     throw Error("Comprueba los capítulos de la película.");
   const id = randomUUID(),
     dir = join(root, id),
-    video = join(dir, "film.mp4");
+    video = join(dir, "film.mp4"),
+    light = input.quality === "light",
+    pinned = light ? join(dir, "source.mp4") : video;
   mkdirSync(dir, { mode: 0o700 });
   try {
     signal.throwIfAborted();
     await copyFile(
       source,
-      video,
+      pinned,
       constants.COPYFILE_FICLONE | constants.COPYFILE_EXCL,
     );
-    chmodSync(video, 0o400);
-    if ((await fingerprint(video, signal)) !== sha256) throw Error();
-    const starts = await thumbnails(film, video, dir, signal, cover);
+    chmodSync(pinned, 0o400);
+    if ((await fingerprint(pinned, signal)) !== sha256) throw Error();
+    if (light) {
+      await lightCopy(pinned, video, frames, signal);
+      unlinkSync(pinned);
+      chmodSync(video, 0o400);
+    }
+    const includeChapters = input.chapters.length === 3;
+    const starts = await thumbnails(
+      film,
+      video,
+      dir,
+      signal,
+      cover,
+      includeChapters,
+    );
     const moment = (i: number) => ({
       start: starts[i],
       title: input.chapters[i]!,
     });
-    const chapters = playbackOnly
-      ? ([] as const)
-      : ([moment(0), moment(1), moment(2)] as const);
+    const chapters = includeChapters
+      ? ([moment(0), moment(1), moment(2)] as const)
+      : ([] as const);
     if (subtitles) {
       const dest = join(dir, "es.vtt");
       if (film.captionName) {
@@ -323,6 +338,9 @@ export async function prepare(
       if ((await fingerprint(dest, signal)) !== input.captionSha256)
         throw Error();
     }
+    const rendition = light
+      ? { kind: "light" as const, sha256: await fingerprint(video, signal) }
+      : undefined;
     signal.throwIfAborted();
     const checked = current(input);
     if (checked.lengths.join() !== film.lengths.join()) throw Error();
@@ -332,6 +350,7 @@ export async function prepare(
       sha256,
       revision,
       ...(input.captionSha256 ? { captionSha256: input.captionSha256 } : {}),
+      ...(rendition ? { rendition } : {}),
       film: {
         id,
         title,

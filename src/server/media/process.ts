@@ -27,6 +27,7 @@ export type Track = {
   pix_fmt?: string;
   width: number;
   height: number;
+  sample_aspect_ratio?: string;
   nb_frames: string;
   duration: string;
   avg_frame_rate: string;
