@@ -1,0 +1,505 @@
+import { useState, useEffect, useMemo, useRef } from "react";
+import {
+  Play,
+  Pause,
+  Undo2,
+  Redo2,
+  ArrowRight,
+  ArrowLeft,
+  Volume2,
+  VolumeX,
+  Clapperboard,
+} from "lucide-react";
+import {
+  clean,
+  ideas,
+  lengthOf,
+  move,
+  similar,
+  type Sequence,
+} from "./arrange";
+import type { Project } from "./schemas/commands";
+
+type Finish = NonNullable<Project["finish"]>;
+type Revision = {
+  acts: Sequence;
+  finish: Finish;
+  name: string;
+  missing: string[];
+};
+const media = (p: Project, id: string) => "/api/media/" + p.id + "/" + id;
+const initial: Finish = {
+  color: "natural",
+  dissolve: false,
+  title: "",
+  credit: "",
+};
+const seconds = (n: number) => (n / 30).toFixed(1) + " s";
+const labels = ["Apertura", "Desarrollo", "Cierre"];
+
+function Preview({
+  p,
+  draft,
+  at,
+  jump,
+}: {
+  p: Project;
+  draft: Revision;
+  at: number;
+  jump: (to: number) => void;
+}) {
+  const target = useRef(0);
+  const video = useRef<HTMLVideoElement>(null),
+    music = useRef<HTMLAudioElement>(null);
+  const [playing, play] = useState(false),
+    [frame, seek] = useState(0),
+    [mute, silence] = useState(false);
+  const cuts = draft.acts.flat(),
+    cut = cuts[at],
+    clip = p.catalog!.clips.find((c) => c.clipId === cut.clipId)!;
+  const start = cuts.slice(0, at).reduce((n, c) => n + lengthOf(c), 0);
+  const total = p.edl!.durationFrames;
+  const size = lengthOf(cut),
+    pos = start + frame;
+  const finish = draft.finish;
+  const activeTitle =
+    pos < Math.min(86, total * 0.42)
+      ? finish.title
+      : pos >= total - Math.min(105, total * 0.42)
+        ? finish.credit
+        : "";
+  useEffect(() => {
+    const v = video.current!,
+      a = music.current;
+    const offset = target.current;
+    target.current = 0;
+    function load() {
+      v.currentTime = (cut.inFrame + offset) / 30;
+      seek(offset);
+    }
+    if (v.readyState) load();
+    else v.addEventListener("loadedmetadata", load);
+    return () => {
+      v.removeEventListener("loadedmetadata", load);
+      v.pause();
+      a?.pause();
+    };
+  }, [at, draft]);
+  useEffect(() => {
+    const v = video.current!,
+      a = music.current;
+    let tick = 0,
+      stale = false;
+    const next = () => {
+      if (stale) return;
+      const delta = Math.max(0, Math.round(v.currentTime * 30) - cut.inFrame);
+      if (delta >= size || v.ended) {
+        v.pause();
+        a?.pause();
+        if (at + 1 < cuts.length) jump(at + 1);
+        else {
+          play(false);
+          jump(0);
+          v.currentTime = cut.inFrame / 30;
+          seek(0);
+        }
+        return;
+      }
+      seek(delta);
+      if (a && v.readyState >= 3) {
+        const t = (start + delta) / 30;
+        if (Math.abs(a.currentTime - t) > 0.14) a.currentTime = t;
+        if (a.paused && !a.ended) a.play().catch(() => {});
+      } else a?.pause();
+      tick = requestAnimationFrame(next);
+    };
+    if (playing) {
+      if (a) {
+        a.currentTime = (start + frame) / 30;
+        a.volume = cut.keepOriginalAudio ? 0.18 : 0.8;
+      }
+      v.play()
+        .then(() => {
+          if (!stale) next();
+        })
+        .catch(() => {
+          if (!stale) play(false);
+        });
+    }
+    return () => {
+      stale = true;
+      cancelAnimationFrame(tick);
+      v.pause();
+      a?.pause();
+    };
+  }, [at, draft, playing]);
+  return (
+    <div className="rush">
+      <div className="monitor" data-tone={finish.color}>
+        <video
+          ref={video}
+          playsInline
+          muted={mute || !cut.keepOriginalAudio}
+          preload="auto"
+          src={media(p, clip.proxyId)}
+          aria-label="Prueba de montaje"
+        />
+        {activeTitle && <strong>{activeTitle}</strong>}
+        <span>Prueba local</span>
+      </div>
+      {p.grid?.musicHash && (
+        <audio
+          ref={music}
+          muted={mute}
+          preload="metadata"
+          src={media(p, p.grid.musicHash)}
+        />
+      )}
+      <div className="transport">
+        <button
+          aria-label={playing ? "Pausar montaje" : "Reproducir montaje"}
+          onClick={() => play(!playing)}
+        >
+          {playing ? <Pause /> : <Play fill="currentColor" />}
+        </button>
+        <span>{seconds(pos)}</span>
+        <input
+          type="range"
+          aria-label="Posición del montaje"
+          min={0}
+          max={total - 1}
+          value={pos}
+          onChange={(e) => {
+            play(false);
+            let n = Number(e.target.value),
+              i = 0;
+            while (i < cuts.length - 1 && n >= lengthOf(cuts[i]))
+              n -= lengthOf(cuts[i++]);
+            if (i !== at) {
+              target.current = n;
+              jump(i);
+            } else {
+              video.current!.currentTime = (cut.inFrame + n) / 30;
+              seek(n);
+            }
+          }}
+        />
+        <span>{seconds(total)}</span>
+        <button
+          aria-label={mute ? "Activar sonido" : "Silenciar prueba"}
+          onClick={() => silence(!mute)}
+        >
+          {mute ? <VolumeX /> : <Volume2 />}
+        </button>
+      </div>
+    </div>
+  );
+}
+export function Workbench({
+  p,
+  save,
+  disabled,
+  dirty,
+}: {
+  p: Project;
+  save: (draft: Revision) => void;
+  disabled: boolean;
+  dirty: (active: boolean) => void;
+}) {
+  const original: Revision = {
+    name: "Original",
+    acts: clean(p.edl!),
+    finish: p.finish ?? initial,
+    missing: [],
+  };
+  const [stack, history] = useState([original]),
+    [cursor, setCursor] = useState(0);
+  const [at, jump] = useState(0),
+    [text, type] = useState(""),
+    [request, ask] = useState("");
+  const active = stack[cursor],
+    cuts = active.acts.flat(),
+    finish = active.finish;
+  const options = useMemo(() => ideas(p, request), [p, request]);
+  const clips = p.catalog!.clips;
+  const byId = new Map(clips.map((c) => [c.clipId, c]));
+  const selected = byId.get(cuts[at].clipId)!;
+  const missed = clips.filter(
+    (c) => c.moments?.length && !cuts.some((x) => x.clipId === c.clipId),
+  ).length;
+  const repeated = cuts.filter(
+    (c, i) =>
+      i > 0 && similar(byId.get(c.clipId)!, byId.get(cuts[i - 1].clipId)!),
+  ).length;
+  const note = repeated
+    ? "Hay tomas consecutivas parecidas. Prueba otro orden."
+    : missed
+      ? missed + " tomas con gestos fuera de esta versión. Prueba Cerca."
+      : p.grid?.beats.length
+        ? "Pulsos de la pista marcados en la línea de tiempo."
+        : "Arrastra las tomas para probar otro orden.";
+  const changed = cursor !== 0;
+  useEffect(() => {
+    dirty(changed);
+    if (!changed) return;
+    const warn = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = true;
+    };
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [changed]);
+  function commit(next: Revision, target = 0) {
+    const updates = [...stack.slice(0, cursor + 1), next];
+    if (updates.length > 80) updates.splice(1, 1);
+    history(updates);
+    setCursor(updates.length - 1);
+    jump(target);
+  }
+  const finishWith = (patch: Partial<Finish>) =>
+    commit({ ...active, finish: { ...finish, ...patch } }, at);
+  function reorder(from: number, to: number) {
+    const acts = move(active.acts, from, to);
+    if (acts !== active.acts)
+      commit({ ...active, name: "Mi versión", acts }, to);
+  }
+  const total = p.edl!.durationFrames;
+  let offset = 0,
+    index = 0;
+  return (
+    <section className="bench">
+      <div className="desk">
+        <Preview p={p} draft={active} at={at} jump={jump} />
+        <div className="recipes">
+          <div className="eyebrow">
+            <Clapperboard size={16} /> Director local
+          </div>
+          <h2>¿Qué quieres recordar?</h2>
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              ask(text);
+            }}
+          >
+            <input
+              aria-label="Dirigir la película"
+              value={text}
+              maxLength={240}
+              onChange={(e) => type(e.target.value)}
+              placeholder="Empieza en la playa, termina con un abrazo"
+            />
+            <button aria-label="Buscar en el catálogo" type="submit">
+              <ArrowRight />
+            </button>
+          </form>
+          {request && (
+            <small>
+              Buscando «{request}» en nombres, descripciones y eventos. Elige
+              una versión para ver el resultado.
+            </small>
+          )}
+          {options.map((option) => (
+            <button
+              key={option.name}
+              aria-pressed={active.name === option.name}
+              onClick={() => commit({ ...option, finish })}
+            >
+              <img
+                alt=""
+                src={media(
+                  p,
+                  byId.get(option.acts[0][0].clipId)!.keyframeIds[1],
+                )}
+              />
+              <span>
+                <b>{option.name}</b>
+                <small>{option.detail}</small>
+              </span>
+              <em>{option.acts.flat().length} tomas</em>
+            </button>
+          ))}
+          <small role="status">
+            {active.missing.length
+              ? "Sin confirmar en el tramo solicitado · " +
+                active.missing.join(", ")
+              : note}
+          </small>
+        </div>
+      </div>
+      <div className="row tools">
+        <strong>
+          {active.name} · {at + 1}/{cuts.length}
+        </strong>
+        <div className="actions">
+          <button
+            disabled={!cursor}
+            aria-label="Deshacer"
+            onClick={() => {
+              setCursor(cursor - 1);
+              jump(0);
+            }}
+          >
+            <Undo2 />
+          </button>
+          <button
+            disabled={cursor === stack.length - 1}
+            aria-label="Rehacer"
+            onClick={() => {
+              setCursor(cursor + 1);
+              jump(0);
+            }}
+          >
+            <Redo2 />
+          </button>
+          {changed && (
+            <>
+              <button
+                onClick={() => {
+                  setCursor(0);
+                  jump(0);
+                }}
+              >
+                Volver al original
+              </button>
+              <button
+                className="primary"
+                disabled={disabled}
+                onClick={() => save(active)}
+              >
+                Guardar y exportar
+              </button>
+            </>
+          )}
+        </div>
+      </div>
+      <div className="ruler">
+        {[0, 0.25, 0.5, 0.75, 1].map((x) => (
+          <span key={x}>{seconds(total * x)}</span>
+        ))}
+      </div>
+      <div className="filmstrip" aria-label="Línea de tiempo">
+        {active.acts.map((act, i) =>
+          act.map((c, j) => {
+            const clip = byId.get(c.clipId)!,
+              n = index++,
+              start = offset;
+            offset += lengthOf(c);
+            const label =
+              labels[i] + " · " + seconds(start) + " · " + clip.description;
+            return (
+              <a
+                draggable
+                key={i + "-" + j}
+                href={"#cut-" + i + "-" + j}
+                title={label}
+                aria-label={label}
+                aria-current={at === n}
+                style={{ flex: lengthOf(c) }}
+                data-act={i}
+                onClick={(e) => {
+                  e.preventDefault();
+                  jump(n);
+                }}
+                onDragStart={(e) =>
+                  e.dataTransfer.setData("application/x-heirloom", String(n))
+                }
+                onDragOver={(e) => e.preventDefault()}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  const from = e.dataTransfer.getData("application/x-heirloom");
+                  if (/^\d+$/.test(from)) reorder(Number(from), n);
+                }}
+              >
+                <img
+                  draggable={false}
+                  alt=""
+                  src={media(p, clip.keyframeIds[1])}
+                />
+                <span>
+                  {i + 1}.{j + 1}
+                </span>
+                {p.grid?.beats
+                  .filter((b) => b >= start && b < offset)
+                  .map((b) => (
+                    <i
+                      key={b}
+                      style={{ left: ((b - start) / lengthOf(c)) * 100 + "%" }}
+                    />
+                  ))}
+              </a>
+            );
+          }),
+        )}
+      </div>
+      <div className="row inspect">
+        <small>
+          {selected.description} · {seconds(lengthOf(cuts[at]))}
+        </small>
+        <div className="actions">
+          <button
+            disabled={!at}
+            aria-label="Mover a la izquierda"
+            onClick={() => reorder(at, at - 1)}
+          >
+            <ArrowLeft />
+          </button>
+          <button
+            disabled={at === cuts.length - 1}
+            aria-label="Mover a la derecha"
+            onClick={() => reorder(at, at + 1)}
+          >
+            <ArrowRight />
+          </button>
+        </div>
+      </div>
+      <details>
+        <summary>Color, fundidos y títulos</summary>
+        <div className="finishing">
+          <label>
+            Color
+            <select
+              value={finish.color}
+              onChange={(e) =>
+                finishWith({ color: e.target.value as Finish["color"] })
+              }
+            >
+              <option value="natural">Natural</option>
+              <option value="sun">Sol de tarde</option>
+              <option value="silver">Blanco y negro</option>
+            </select>
+          </label>
+          <label>
+            Título
+            <input
+              maxLength={44}
+              placeholder={p.name}
+              value={finish.title}
+              onChange={(e) => finishWith({ title: e.target.value })}
+            />
+          </label>
+          <label>
+            Créditos
+            <input
+              maxLength={44}
+              value={finish.credit}
+              placeholder="Con cariño"
+              onChange={(e) => finishWith({ credit: e.target.value })}
+            />
+          </label>
+          <label>
+            <input
+              type="checkbox"
+              checked={finish.dissolve}
+              onChange={(e) => finishWith({ dissolve: e.target.checked })}
+            />{" "}
+            Fundidos entre actos
+          </label>
+        </div>
+        <small>
+          La prueba usa copias ligeras. Los fundidos, la mezcla y el color
+          definitivos se calculan al exportar.
+        </small>
+      </details>
+    </section>
+  );
+}

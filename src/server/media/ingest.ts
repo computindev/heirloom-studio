@@ -97,18 +97,7 @@ export function MediaProbeLive(p: Project, dir: string, tmp: string) {
       "file,pipe",
       "-xerror",
       ...(photo
-        ? [
-            "-f",
-            "image2",
-            "-pattern_type",
-            "none",
-            "-loop",
-            "1",
-            "-framerate",
-            "30",
-            "-t",
-            "4",
-          ]
+        ? ["-f", "image2", "-pattern_type", "none", "-framerate", "30"]
         : []),
       "-i",
       path,
@@ -126,14 +115,16 @@ export function MediaProbeLive(p: Project, dir: string, tmp: string) {
           tone,
           vertical !== height > width &&
             (height > width || (!!p.style && p.style !== "classic")),
-        ),
+        ) + (photo ? ",tpad=stop_mode=clone:stop=119" : ""),
       ],
       [
         temp(videoId),
         "-map",
         "0:" + video.index,
         "-vf",
-        "fps=4:start_time=0:round=near,scale=32:18:flags=area,format=rgb24",
+        photo
+          ? "scale=32:18:flags=area,format=rgb24,tpad=stop_mode=clone:stop=15"
+          : "fps=4:start_time=0:round=near,scale=32:18:flags=area,format=rgb24",
         "-threads",
         "1",
         "-f",

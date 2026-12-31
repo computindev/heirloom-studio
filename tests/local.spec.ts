@@ -201,6 +201,34 @@ test("importación local, formato vertical, propuesta por escena y comparación"
   ).toBeVisible({ timeout: 110000 });
   await page.getByText("Montaje", { exact: true }).click();
   await expect(page.locator(".filmstrip a")).toHaveCount(3);
+  const strip = page.locator(".filmstrip a");
+  const before = await strip.first().getAttribute("title");
+  await strip.first().dragTo(strip.last());
+  await expect(strip.last()).toHaveAttribute(
+    "title",
+    new RegExp(before!.split(" · ").at(-1)!),
+  );
+  await page.getByRole("button", { name: "Deshacer" }).click();
+  await expect(strip.first()).toHaveAttribute("title", before!);
+  await page.getByRole("button", { name: "Rehacer" }).click();
+  await page.getByRole("button", { name: "Volver al original" }).click();
+  await page.getByLabel("Dirigir la película").fill("Termina con un abrazo");
+  await page.getByLabel("Buscar en el catálogo").click();
+  await page.locator(".recipes>button").first().click();
+  await expect(page.getByText(/Sin confirmar.*abrazo/)).toBeVisible();
+  await page.getByRole("button", { name: "Reproducir montaje" }).click();
+  await expect
+    .poll(() =>
+      page
+        .locator(".monitor video")
+        .evaluate((v) => (v as HTMLVideoElement).currentTime),
+    )
+    .toBeGreaterThan(0.1);
+  await expect(strip.nth(1)).toHaveAttribute("aria-current", "true", {
+    timeout: 12000,
+  });
+  await page.getByRole("button", { name: "Pausar montaje" }).click();
+  await page.getByRole("button", { name: "Volver al original" }).click();
   if (process.env.QA_CAPTURES)
     await page.screenshot({
       path: process.env.QA_CAPTURES + "/montaje.png",

@@ -229,3 +229,97 @@ test("las propuestas de IA protegen conversaciones y risas", () => {
   );
   expect(protectSound(raw, catalog).acts[1][0].keepOriginalAudio).toBe(true);
 });
+
+import { ideas, move, similar, clean } from "../src/arrange";
+import type { Project } from "../src/schemas/commands";
+test("tres propuestas locales con inicio y cierre respaldados por el catálogo", () => {
+  const catalog = S.decodeUnknownSync(Catalog)({
+    ...cat,
+    targetFrames: 450,
+    clips: Array.from({ length: 12 }, (_, i) => ({
+      ...clips[1],
+      frames: 150,
+      clipId: "t" + i,
+      description:
+        i === 1 ? "paisaje de playa" : i === 10 ? "atardecer" : "toma " + i,
+      motion: i / 12,
+      moments: i === 4 ? [{ kind: "abrazo", inFrame: 60, outFrame: 72 }] : [],
+    })),
+  });
+  const edl = compile(assemble(catalog), catalog, 1);
+  const p = { catalog, edl } as Project;
+  const phrase =
+    "Empieza con paisaje de playa, luego un abrazo y termina al atardecer";
+  const options = ideas(p, phrase);
+  expect(options).toHaveLength(3);
+  expect(ideas(p, phrase)).toEqual(options);
+  for (const option of options) {
+    expect(option.missing).toEqual([]);
+    expect(option.acts[0][0].clipId).toBe("t1");
+    expect(
+      option.acts[1].some(
+        (c) => c.clipId === "t4" && c.inFrame <= 60 && c.outFrame >= 72,
+      ),
+    ).toBe(true);
+    expect(option.acts[2].at(-1)?.clipId).toBe("t10");
+    expect(compile(option, catalog, 2).durationFrames).toBe(450);
+  }
+  expect(ideas(p, "Termina con una sonrisa")[0].missing).toContain("sonrisa");
+  expect(move(move(clean(edl), 0, 5), 5, 0)).toEqual(clean(edl));
+});
+test("alternativas válidas con duraciones desiguales, incluso sin margen", () => {
+  for (const frames of [
+    [45],
+    [75, 46],
+    [46, 50, 600, 45],
+    [62, 100, 73, 45, 46, 45, 300],
+  ]) {
+    for (const targetFrames of [
+      45,
+      77,
+      150,
+      370,
+      frames.reduce((a, b) => a + b),
+    ]) {
+      if (targetFrames > frames.reduce((a, b) => a + b)) continue;
+      const catalog = S.decodeUnknownSync(Catalog)({
+        ...cat,
+        targetFrames,
+        clips: frames.map((length, i) => ({
+          ...clips[0],
+          clipId: "x" + i,
+          frames: length,
+        })),
+      });
+      const edl = compile(assemble(catalog), catalog, 1);
+      const options = ideas({ catalog, edl } as Project);
+      expect(options.length).toBeGreaterThan(0);
+      for (const d of options)
+        expect(compile(d, catalog, 1).durationFrames).toBe(targetFrames);
+    }
+  }
+  expect(
+    similar(
+      { ...clips[0], signature: "01".repeat(108) },
+      { ...clips[0], signature: "01".repeat(80) + "02".repeat(28) },
+    ),
+  ).toBe(true);
+});
+test("una sonrisa no requiere risa y el audio solicitado se respeta con dos fuentes", () => {
+  const catalog = S.decodeUnknownSync(Catalog)({
+    ...cat,
+    clips: clips.map((c) => ({
+      ...c,
+      moments: [{ kind: "sonrisa", inFrame: 70, outFrame: 75 }],
+    })),
+  });
+  const edl = compile(assemble(catalog), catalog, 1);
+  const small = { catalog, edl } as Project;
+  expect(edl.acts.flat().some((c) => c.keepOriginalAudio)).toBe(true);
+  const picks = ideas(small, "Solo música, sin audio. Termina con una sonrisa");
+  expect(picks[0].missing).toEqual([]);
+  for (const pick of picks) {
+    expect(pick.missing).not.toContain("risa");
+    expect(pick.acts.flat().every((c) => !c.keepOriginalAudio)).toBe(true);
+  }
+});

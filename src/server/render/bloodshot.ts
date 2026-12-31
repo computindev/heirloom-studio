@@ -47,12 +47,13 @@ export function projectJson(plan: RenderPlan, dir: string, p: Project) {
 export function BloodshotEngineLive(p: Project, tmp: string) {
   const bin = bloodshotBin();
   const picture = join(tmp, "picture.mp4");
-  let validated: { key: string; revision: string } | undefined;
-  const project = join(tmp, "bloodshot.json");
+  const validated = new Map<string, Promise<string>>();
+  let checked: Promise<string | undefined> | undefined;
   const checkReceipt = (
     raw: string,
     plan: RenderPlan,
     path: string,
+    revision: string,
     frame?: number,
   ) => {
     const info = JSON.parse(raw);
@@ -60,7 +61,7 @@ export function BloodshotEngineLive(p: Project, tmp: string) {
     const length = frame === undefined ? plan.edl.durationFrames : 1;
     if (
       info.ok !== true ||
-      info.revision !== validated?.revision ||
+      info.revision !== revision ||
       info.frames !== length ||
       info.range?.[0] !== start ||
       info.range?.[1] !== start + length ||
@@ -79,46 +80,76 @@ export function BloodshotEngineLive(p: Project, tmp: string) {
   const run = (plan: RenderPlan, frame?: number) =>
     Effect.tryPromise({
       try: async (signal) => {
-        const document = projectJson(plan, tmp, p);
-        const key = hash(document);
-        if (!validated) {
-          const reason = await checkBloodshot(signal);
-          if (reason) throw new BloodshotRenderError({ reason });
-          p.run.engineVersion = bloodshotVersion;
-        }
-        if (validated?.key !== key) {
-          atomic(project, document);
-          const info = JSON.parse(
-            (await execute(bin, ["project", "validate", project], signal)).out,
-          );
-          if (
-            info.ok !== true ||
-            info.frames !== plan.edl.durationFrames ||
-            info.rate !== "30" ||
-            info.size?.[0] !== plan.width ||
-            info.size?.[1] !== plan.height ||
-            info.clips !== document.clips.length ||
-            !/^[0-9a-f]{64}$/.test(info.revision)
-          )
-            throw Error("project");
-          validated = { key, revision: info.revision };
-        }
+        let document = projectJson(plan, tmp, p);
+        let expected = plan.edl.durationFrames;
+        let localFrame = frame;
+        // Cuts occupy a single track with no temporal overlap. An isolated
+        // still uses the same source interval without probing the other clips.
         if (frame !== undefined) {
+          const cut = document.clips.find(
+            (c) => c.at <= frame && frame < c.at + c.duration,
+          );
+          if (!cut) throw Error("Frame fuera de rango");
+          expected = cut.duration;
+          localFrame = frame - cut.at;
+          document = {
+            ...document,
+            media: { [cut.src]: document.media[cut.src] },
+            clips: [{ ...cut, id: "clip1", at: 0 }],
+          };
+        }
+        const key = hash(document);
+        const project = join(tmp, key + ".json");
+        const reason = await (checked ??= checkBloodshot(signal));
+        if (reason) throw new BloodshotRenderError({ reason });
+        p.run.engineVersion = bloodshotVersion;
+        let result = validated.get(key);
+        if (!result) {
+          result = (async () => {
+            atomic(project, document);
+            const info = JSON.parse(
+              (await execute(bin, ["project", "validate", project], signal))
+                .out,
+            );
+            if (
+              info.ok !== true ||
+              info.frames !== expected ||
+              info.rate !== "30" ||
+              info.size?.[0] !== plan.width ||
+              info.size?.[1] !== plan.height ||
+              info.clips !== document.clips.length ||
+              !/^[0-9a-f]{64}$/.test(info.revision)
+            )
+              throw Error("project");
+            return String(info.revision);
+          })();
+          validated.set(key, result);
+        }
+        const revision = await result;
+        if (localFrame !== undefined) {
           const id =
             hash([
-              "bloodshot-still-v2",
+              "bloodshot-still-v3",
               bloodshotVersion,
-              validated.revision,
-              frame,
+              revision,
+              localFrame,
             ]) + ".jpg";
           if (!sampleHit(p, existsSync(artifact(p, id)))) {
             const png = join(tmp, id + ".png");
             const shot = await execute(
               bin,
-              ["project", "still", project, "--at", "f" + frame, "-o", png],
+              [
+                "project",
+                "still",
+                project,
+                "--at",
+                "f" + localFrame,
+                "-o",
+                png,
+              ],
               signal,
             );
-            checkReceipt(shot.out, plan, png, frame);
+            checkReceipt(shot.out, plan, png, revision, localFrame);
             await ff(
               ["-i", png, "-frames:v", "1", "-q:v", "3", join(tmp, id)],
               signal,
@@ -143,14 +174,14 @@ export function BloodshotEngineLive(p: Project, tmp: string) {
           ],
           signal,
         );
-        p.run.backend = checkReceipt(receipt.out, plan, picture);
+        p.run.backend = checkReceipt(receipt.out, plan, picture, revision);
         return picture;
       },
       catch: (e) => {
         if (e instanceof BloodshotRenderError) return e;
         if (isStorageFailure(e))
           return new StorageError({ reason: "Error de almacenamiento." });
-        const reason = !validated
+        const reason = !validated.size
           ? "No se pudo validar el proyecto de Bloodshot."
           : frame === undefined
             ? "Falló el render de Bloodshot."

@@ -51,7 +51,9 @@ function bestStart(c: Clip, length: number, requested?: string) {
   );
 }
 export function storyDraft(cat: Catalog, style: Project["style"]) {
-  if (!style || style === "classic") return assemble(cat);
+  const mixed =
+    cat.clips.some((c) => c.photo) && cat.clips.some((c) => !c.photo);
+  if ((!style || style === "classic") && !mixed) return assemble(cat);
   // Use each visual group once unless capacity would be insufficient.
   const unique: Clip[] = [],
     spare: Clip[] = [];
@@ -77,7 +79,12 @@ export function storyDraft(cat: Catalog, style: Project["style"]) {
       Math.floor((3 * selected.length) / Math.max(1, count)),
     );
     const ranked = pool.filter((c) => unique.includes(c));
-    const c = (ranked.length ? ranked : pool).sort(
+    const options = ranked.length ? ranked : pool;
+    // Give photos a beat to breathe, while letting live footage carry the arc.
+    const desired = mixed
+      ? options.filter((c) => !!c.photo === (selected.length % 3 === 1))
+      : [];
+    const c = (desired.length ? desired : options).sort(
       (a, b) => arcScore(b, act, style) - arcScore(a, act, style),
     )[0];
     selected.push(c);

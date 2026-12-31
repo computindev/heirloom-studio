@@ -8,6 +8,12 @@ import {
 } from "./contracts";
 const Id = S.NonEmptyString.check(S.isMaxLength(100));
 const base = { projectId: Id, commandId: Id, expectedRevision: S.Natural };
+export const Finish = S.Struct({
+  color: S.Literals(["natural", "sun", "silver"]),
+  dissolve: S.Boolean,
+  title: S.String.check(S.isMaxLength(44)),
+  credit: S.String.check(S.isMaxLength(44)),
+});
 export const Command = S.Union([
   S.Struct({
     action: S.Literal("create"),
@@ -41,7 +47,12 @@ export const Command = S.Union([
   }),
   S.Struct({ ...base, action: S.Literal("retryClip"), clipId: Id }),
   S.Struct({ ...base, action: S.Literal("music"), musicId: Id }),
-  S.Struct({ ...base, action: S.Literal("save"), draft: Draft }),
+  S.Struct({
+    ...base,
+    action: S.Literal("save"),
+    draft: Draft,
+    finish: S.optional(Finish),
+  }),
   S.Struct({
     ...base,
     action: S.Literal("edit"),
@@ -100,6 +111,7 @@ export type Run = {
   lease?: number;
 };
 export type Project = {
+  finish?: typeof Finish.Type;
   style?: "classic" | "intimate" | "lively";
   photos?: boolean;
   format?: import("./formats").Format;
