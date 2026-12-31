@@ -1,3 +1,4 @@
+import { creditLayout, creditTiming, finalImageFrames } from "../../credit";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Project } from "../../schemas/commands";
@@ -43,7 +44,8 @@ export function finishFilters(
     }
   }
   for (const [i, raw] of [look.title, look.credit].entries()) {
-    const text = raw.replace(/\s+/gu, " ").trim();
+    const credit = i ? creditLayout(raw, plan.width, plan.height) : undefined;
+    const text = credit?.text ?? raw.replace(/\s+/gu, " ").trim();
     if (!text) continue;
     const path = join(tmp, "caption-" + i + ".txt");
     writeFileSync(path, text, { mode: 0o600 });
@@ -52,30 +54,47 @@ export function finishFilters(
       .replaceAll("'", "'\\\\\\''")
       .replaceAll(":", "\\:");
     const shot = plan.edl.acts.flat().at(i ? -1 : 0)!;
+    const frames = shot.outFrame - shot.inFrame;
+    const draw =
+      "drawtext=expansion=none:textfile='" +
+      safe +
+      "':font=Serif:fontcolor=white";
+    if (credit) {
+      const last = finalImageFrames(
+        plan.edl.acts.flat(),
+        (id) => plan.sources.find((s) => s.clipId === id)?.photoFrames,
+      );
+      const { start, fade } = creditTiming(total, last);
+      // drawtext fades the backing and type together, even on a white frame.
+      filters.push(
+        draw +
+          (text.includes("\n") ? ":text_align=C" : "") +
+          `:fontsize=${credit.size}:box=1:boxcolor=black@0.66:boxborderw=${credit.padding}` +
+          `:x=(w-text_w)/2:y=h-${credit.bottom + credit.padding}-text_h` +
+          `:alpha='clip(min((n-${start})/${fade},(${total}-n)/${fade}),0,1)'`,
+      );
+      continue;
+    }
     const length = Math.min(
-      i ? 105 : 86,
+      86,
       Math.floor(total * 0.42),
-      Math.max(50, shot.outFrame - shot.inFrame - 5),
+      Math.max(50, frames - 5),
     );
-    const start = i ? total - length : 0;
     const size = Math.floor(
       Math.min(
-        plan.height * (i ? 0.064 : 0.078),
+        plan.height * 0.078,
         (plan.width * 0.86) / Math.max(1, Array.from(text).length),
       ),
     );
-    const alpha =
-      "clip(min((n-" + start + ")/6,(" + (start + length) + "-n)/6),0,1)";
     filters.push(
-      "drawtext=expansion=none:textfile='" +
-        safe +
-        "':font=Serif:fontcolor=white:shadowcolor=black@0.82:shadowx=2:shadowy=2:bordercolor=black@0.56:borderw=" +
+      draw +
+        ":shadowcolor=black@0.82:shadowx=2:shadowy=2:bordercolor=black@0.56:borderw=" +
         Math.max(1, Math.round(size / 36)) +
         ":fontsize=" +
         size +
-        ":x=(w-text_w)/2:y=h*0.76-text_h/2:alpha='" +
-        alpha +
-        "'",
+        ":x=(w-text_w)/2:y=h*0.76-text_h/2:alpha='clip(min((n-0)/6,(" +
+        length +
+        "-n)/6),0,1)'",
     );
   }
   return filters.join(",");
