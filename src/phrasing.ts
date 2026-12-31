@@ -1,4 +1,4 @@
-import { exchanges, reading } from "./dialogue";
+import { exchanges, reading, highlights } from "./dialogue";
 export { exchanges } from "./dialogue";
 import type { Catalog } from "./schemas/contracts";
 import type { Piece, Sequence } from "./arrange";
@@ -165,6 +165,7 @@ export function phrase(
     const start =
       last - first <= length
         ? Math.max(
+            lo,
             last - length,
             Math.min(first, run.source.inFrame, hi - length),
           )
@@ -214,10 +215,22 @@ export function phrase(
       continue;
     const hits = run.voices.filter((e) => overlap(e, run.source));
     if (!hits.length) continue;
-    const focus = { inFrame: hits[0].inFrame, outFrame: hits.at(-1)!.outFrame };
-    const cue = reading(run.clip, focus);
+    let focus = { inFrame: hits[0].inFrame, outFrame: hits.at(-1)!.outFrame };
+    let cue = reading(run.clip, focus);
     if (repairAt !== undefined && cue?.tone === "delicate") continue;
-    const complete = fit(run, focus, 8, cue?.tail ?? 16, 0);
+    let complete = fit(run, focus, 8, cue?.tail ?? 16, 0);
+    // A high-priority exchange can still be too long once the other
+    // performances have been protected. Failed fits never consume time.
+    // A repair requested by the editor must stay on the original words.
+    if (!complete && cue && repairAt === undefined) {
+      for (const other of highlights(run.clip)) {
+        if (other.weight < 1 || !fit(run, other, 8, other.tail, 0)) continue;
+        focus = other;
+        cue = other;
+        complete = true;
+        break;
+      }
+    }
     for (let i = run.first; i <= run.last; i++) {
       const cut = cuts[i];
       // Do not turn a truncated utterance into the centre of the mix.
@@ -226,7 +239,6 @@ export function phrase(
         delete cut.muteMusic;
       else if (
         span(focus) >= 27 ||
-        hits.length > 1 ||
         cue?.tone === "tender" ||
         cue?.tone === "memory"
       )

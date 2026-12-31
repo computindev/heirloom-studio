@@ -932,3 +932,48 @@ test("descarta texto sin voz, recorta el exceso de Whisper y conserva los límit
   expect(alignWords({ transcription: [] }, clip)).toEqual([]);
   expect(() => alignWords({ transcription: [null] }, clip)).toThrow();
 });
+
+test.each([400, 205])(
+  "elige la celebración si no caben los %i fotogramas del recuerdo",
+  (frames) => {
+    const album = S.decodeUnknownSync(Catalog)({
+      ...cat,
+      targetFrames: 270,
+      clips: [
+        { ...clips[0], frames: 150 },
+        {
+          ...clips[1],
+          frames: 670,
+          transcript: [
+            {
+              inFrame: 18,
+              outFrame: 78,
+              text: "¡Lo logramos!",
+              intent: "unknown",
+            },
+            {
+              inFrame: 200,
+              outFrame: 200 + frames,
+              text: "Cuando naciste",
+              intent: "unknown",
+            },
+          ],
+        },
+        { ...clips[0], clipId: "C", frames: 150 },
+      ],
+    });
+    const draft = storyDraft(album, "classic", true);
+    const next = phrase(draft.acts, album);
+    const validated = compile(
+      S.decodeUnknownSync(Draft)({ acts: next }),
+      album,
+      1,
+    );
+    expect(validated.durationFrames).toBe(270);
+    expect(next[1][0].inFrame).toBeLessThanOrEqual(18);
+    expect(next[1][0].outFrame).toBeGreaterThanOrEqual(78);
+    expect(next[1][0].outFrame).toBeLessThanOrEqual(200);
+    expect(next[1][0].keepOriginalAudio).toBe(true);
+    expect(suggestedScore(next, album)).toBe("walzer-play");
+  },
+);

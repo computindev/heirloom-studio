@@ -1,4 +1,4 @@
-import { highlights } from "./dialogue";
+import { candidate } from "./dialogue";
 import { phrase } from "./phrasing";
 import { paceWeights, shotLength } from "./pacing";
 import type { Catalog, Edl } from "./schemas/contracts";
@@ -216,7 +216,9 @@ export function ideas(p: Project, text = ""): Idea[] {
       longest.slice(0, n).reduce((a, b) => a + b, 0) < total
     )
       n++;
-    const favorites = new Map(available.map((c) => [c, highlights(c)[0]]));
+    const favorites = new Map(
+      available.map((c) => [c, candidate(c, total, n)]),
+    );
     const selected: Clip[] = [],
       pool = [...available];
     let needed = total;

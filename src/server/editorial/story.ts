@@ -1,4 +1,4 @@
-import { exchanges, highlights } from "../../dialogue";
+import { exchanges, candidate } from "../../dialogue";
 import { similar } from "../../arrange";
 import { paceWeights, shotLength } from "../../pacing";
 import type { Catalog, Edl } from "../../schemas/contracts";
@@ -39,16 +39,20 @@ function moments(c: Clip) {
     })),
   ];
 }
-function bestStart(c: Clip, length: number, requested?: string) {
+function bestStart(
+  c: Clip,
+  length: number,
+  requested?: string,
+  favorite?: ReturnType<typeof candidate>,
+) {
   const candidates = moments(c).filter(
     (x) =>
       x.outFrame - x.inFrame <= length && (!requested || x.kind === requested),
   );
-  const favorite = !requested
-    ? highlights(c).find((e) => e.weight >= 3)
-    : undefined;
   const best =
-    favorite ?? candidates[0] ?? (!requested ? exchanges(c)[0] : undefined);
+    (favorite && favorite.weight >= 3 ? favorite : undefined) ??
+    candidates[0] ??
+    (!requested ? exchanges(c)[0] : undefined);
   const center = best
     ? (best.inFrame + best.outFrame) / 2
     : (c.focusFrame ?? c.frames / 2);
@@ -67,11 +71,8 @@ export function storyDraft(
   if (protectVoices && cat.clips.length === 1) {
     const clip = cat.clips[0];
     const draft = assemble(cat);
-    const cues = highlights(clip);
-    const favorite = cues.find(
-      (x) => x.weight >= 3 && x.outFrame - x.inFrame <= cat.targetFrames,
-    );
-    if (favorite) {
+    const favorite = candidate(clip, cat.targetFrames, 1);
+    if (favorite && favorite.weight >= 3) {
       const start = Math.max(
         0,
         Math.min(clip.frames - cat.targetFrames, favorite.inFrame - 8),
@@ -105,7 +106,7 @@ export function storyDraft(
   const pool = [...unique, ...spare];
   const selected: Clip[] = [];
   const priorities = new Map(
-    pool.map((c) => [c, highlights(c)[0]?.weight ?? 1]),
+    pool.map((c) => [c, candidate(c, cat.targetFrames, count)?.weight ?? 1]),
   );
   const priority = (c: Clip) => priorities.get(c) ?? 1;
   let capacity = 0;
@@ -205,7 +206,12 @@ export function storyDraft(
       draft.acts.flat().filter((other) => other.clipId === x.clipId).length ===
       1
     ) {
-      x.inFrame = bestStart(c, length);
+      x.inFrame = bestStart(
+        c,
+        length,
+        undefined,
+        candidate(c, cat.targetFrames, cuts.length),
+      );
       x.outFrame = x.inFrame + length;
     }
     x.keepOriginalAudio =

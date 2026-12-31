@@ -199,3 +199,12 @@ export function suggestedScore(acts: Sequence, cat: Catalog) {
   if (kept.some((x) => x.tone === "delicate")) return;
   return kept.find((x) => x.score)?.score;
 }
+
+// Even if every other shot could shrink to its legal minimum, a longer
+// exchange would never fit. The final phrasing pass checks actual handles.
+export function candidate(clip: Clip, total: number, count: number) {
+  const available = total - 15 * (count - 1);
+  return highlights(clip).find(
+    (cue) => cue.outFrame - cue.inFrame <= available,
+  );
+}
