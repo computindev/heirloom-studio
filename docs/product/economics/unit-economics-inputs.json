@@ -1,0 +1,329 @@
+{
+  "schema_version": 1,
+  "currency": "USD",
+  "as_of_utc": "2026-12-31",
+  "family_monthly_price_hypothesis": 9.99,
+  "stripe_domestic_card_rate": 0.029,
+  "stripe_domestic_fixed_usd": 0.3,
+  "stripe_billing_rate": 0.007,
+  "app_store_commission_sensitivities": {
+    "app_15pct": 0.15,
+    "app_30pct": 0.3
+  },
+  "hot_cloudflare_r2": {
+    "storage_per_gb_month": 0.0185,
+    "storage_free_gb_month": 10,
+    "class_a_per_million": 4.5,
+    "class_a_free_millions": 1,
+    "class_b_per_million": 0.36,
+    "class_b_free_millions": 10,
+    "direct_internet_egress_per_gb": 0,
+    "default_download_limit_gbps": 100
+  },
+  "backup_backblaze_b2": {
+    "storage_per_gb_30d": 0.00695,
+    "storage_free_gb": 10,
+    "direct_egress_multiple_free": 3,
+    "direct_egress_overage_per_gb": 0.01
+  },
+  "workers_paid": {
+    "monthly_minimum": 5,
+    "requests_included": 10000000,
+    "requests_per_million": 0.3,
+    "cpu_ms_included": 30000000,
+    "cpu_ms_per_million": 0.02
+  },
+  "d1_paid": {
+    "read_rows_included": 25000000000,
+    "read_rows_per_million": 0.001,
+    "write_rows_included": 50000000,
+    "write_rows_per_million": 1,
+    "storage_gb_included": 5,
+    "storage_per_gb_month": 0.75,
+    "max_gb_per_database": 10
+  },
+  "queues_paid": {
+    "operations_included": 1000000,
+    "operations_per_million": 0.4
+  },
+  "resend": {
+    "free_monthly_email": 3000,
+    "free_daily_email": 100,
+    "pro_price": 20,
+    "pro_included_email": 50000,
+    "pro_overage_per_thousand": 0.9
+  },
+  "stream": {
+    "video_storage_minute_block": 1000,
+    "storage_block_price": 5,
+    "delivery_per_thousand_video_minutes": 1,
+    "pending_upload_minutes_per_family": 3
+  },
+  "llm_gemini_35_flash_lite_paid_standard": {
+    "input_per_million": 0.3,
+    "output_per_million": 2.5
+  },
+  "asr_assemblyai_37": {
+    "per_hour": 0.21
+  },
+  "aws_mediaconvert_basic_ohio": {
+    "single_avc_hd_normalization": 2,
+    "two_hd_one_sd_normalization": 5,
+    "included_normalized_tiers": [
+      {
+        "up_to": 100000,
+        "per_minute": 0.0075
+      },
+      {
+        "up_to": 1000000,
+        "per_minute": 0.0053
+      },
+      {
+        "up_to": 20000000,
+        "per_minute": 0.0038
+      }
+    ],
+    "unverified_above_published_tiers_per_minute": 0.0075,
+    "minimum_seconds_per_output": 10
+  },
+  "usage_assumptions": {
+    "gb_per_minute_per_mbps": 0.0075,
+    "hot_storage_overhead_factor": 1.1,
+    "delivery_overhead_factor": 1.15,
+    "r2_write_operations_per_new_output_minute": 10,
+    "r2_other_writes_per_household_month": 20,
+    "worker_cpu_ms_per_invocation": 5,
+    "queue_operations_per_job": 3,
+    "support_minutes_per_contact": 15,
+    "support_loaded_hourly_usd": 30,
+    "origin_gets_per_billed_viewed_minute": 10,
+    "month_days": 30,
+    "email_plan": "auto",
+    "email_peak_day_fraction": 0.05,
+    "replication_copies": 1,
+    "retained_versions_per_film": 1,
+    "additional_origin_gb_per_family": 0,
+    "upload_attempt_multiplier": 1,
+    "staging_days": 0,
+    "read_retry_multiplier": 1,
+    "queue_retry_reads_per_job": 0,
+    "library_age_months": {},
+    "recovery_events_per_family": 0,
+    "recovery_gb_per_event": 0,
+    "recovery_gets_per_gb": 20,
+    "support_minutes_per_recovery": 30,
+    "additional_delivery_per_gb": 0,
+    "additional_vendor_usd_per_family": 0,
+    "additional_vendor_fixed_usd": 0,
+    "peak_to_average_network_ratio": 4,
+    "origin": "r2",
+    "hosted_ai_fraction": 0,
+    "hosted_transcode_fraction": 0,
+    "hosted_transcode_outputs": "hd",
+    "hosted_additional_usd_per_source_minute": 0,
+    "caps": {},
+    "stored_mbps_multiplier": 1,
+    "vendor_budget_usd": 0
+  },
+  "personas": {
+    "light": {
+      "mix": 0.35,
+      "retained_output_minutes": 30,
+      "rendered_output_minutes_month": 15,
+      "aggregate_watch_minutes_month": 90,
+      "stored_mbps": 2,
+      "watched_mbps": 2,
+      "app_requests_month": 100,
+      "db_read_rows_month": 1000,
+      "db_write_rows_month": 20,
+      "db_gb": 0.001,
+      "background_jobs_month": 4,
+      "emails_month": 5,
+      "support_contacts_month": 0.03,
+      "optional_asr_minutes_month": 30,
+      "optional_llm_turns_month": 20,
+      "input_tokens_per_turn": 2000,
+      "output_tokens_per_turn": 500,
+      "average_approved_film_minutes": 3
+    },
+    "typical": {
+      "mix": 0.55,
+      "retained_output_minutes": 180,
+      "rendered_output_minutes_month": 60,
+      "aggregate_watch_minutes_month": 480,
+      "stored_mbps": 3,
+      "watched_mbps": 3,
+      "app_requests_month": 300,
+      "db_read_rows_month": 5000,
+      "db_write_rows_month": 100,
+      "db_gb": 0.005,
+      "background_jobs_month": 15,
+      "emails_month": 15,
+      "support_contacts_month": 0.1,
+      "optional_asr_minutes_month": 120,
+      "optional_llm_turns_month": 75,
+      "input_tokens_per_turn": 3000,
+      "output_tokens_per_turn": 800,
+      "average_approved_film_minutes": 5
+    },
+    "heavy": {
+      "mix": 0.1,
+      "retained_output_minutes": 900,
+      "rendered_output_minutes_month": 240,
+      "aggregate_watch_minutes_month": 2400,
+      "stored_mbps": 5,
+      "watched_mbps": 5,
+      "app_requests_month": 1000,
+      "db_read_rows_month": 25000,
+      "db_write_rows_month": 600,
+      "db_gb": 0.02,
+      "background_jobs_month": 60,
+      "emails_month": 60,
+      "support_contacts_month": 0.3,
+      "optional_asr_minutes_month": 600,
+      "optional_llm_turns_month": 300,
+      "input_tokens_per_turn": 8000,
+      "output_tokens_per_turn": 2000,
+      "average_approved_film_minutes": 8
+    }
+  },
+  "cohort_families": [
+    100,
+    1000,
+    10000,
+    100000
+  ],
+  "llm_openai_61_terra_standard": {
+    "input_per_million": 1,
+    "output_per_million": 5
+  },
+  "scenarios": {
+    "base": {},
+    "b2_origin": {
+      "origin": "b2"
+    },
+    "stream": {
+      "origin": "stream"
+    },
+    "hosted_ai": {
+      "hosted_ai_fraction": 1
+    },
+    "hosted_one_hd": {
+      "hosted_transcode_fraction": 1
+    },
+    "hosted_three_outputs": {
+      "hosted_transcode_fraction": 1,
+      "hosted_transcode_outputs": "sd_two_hd",
+      "stored_mbps_multiplier": 2.5
+    },
+    "metered_delivery": {
+      "additional_delivery_per_gb": 0.09
+    },
+    "invite_burst": {
+      "email_peak_day_fraction": 0.3
+    },
+    "age_24_months": {
+      "library_age_months": {
+        "24": 1
+      }
+    },
+    "stream_age_24_months": {
+      "origin": "stream",
+      "library_age_months": {
+        "24": 1
+      }
+    },
+    "age_mix_and_recovery": {
+      "library_age_months": {
+        "6": 0.35,
+        "24": 0.5,
+        "60": 0.15
+      },
+      "retained_versions_per_film": 1.5,
+      "staging_days": 2,
+      "read_retry_multiplier": 1.05,
+      "upload_attempt_multiplier": 1.1,
+      "queue_retry_reads_per_job": 0.15,
+      "recovery_events_per_family": 0.01,
+      "recovery_gb_per_event": 5,
+      "additional_vendor_usd_per_family": 0.15
+    },
+    "heavy_stream_and_ai": {
+      "origin": "stream",
+      "hosted_ai_fraction": 1,
+      "cohorts": [
+        "heavy"
+      ]
+    },
+    "pilot_caps": {
+      "cohort_families": [
+        100
+      ],
+      "cohorts": [
+        "heavy"
+      ],
+      "email_plan": "pro",
+      "additional_origin_gb_per_family": 0.25,
+      "upload_attempt_multiplier": 1.25,
+      "read_retry_multiplier": 1.05,
+      "recovery_events_per_family": 0.02,
+      "recovery_gb_per_event": 8,
+      "caps": {
+        "retained_minutes": 240,
+        "retained_gb": 8,
+        "billed_watch_minutes": 1000,
+        "new_output_minutes": 60,
+        "monthly_ingress_gb": 4,
+        "emails_month": 30
+      },
+      "vendor_budget_usd": 50
+    }
+  },
+  "break_even": {
+    "scenarios": [
+      "base",
+      "stream",
+      "age_mix_and_recovery"
+    ],
+    "cohort": "mixed",
+    "max_families": 100000,
+    "fixed_overhead_usd_month": {
+      "lean": 5000,
+      "staffed": 25000
+    }
+  },
+  "offers": {
+    "studio": {
+      "price_usd": 59,
+      "lifetime_support_contacts": 1,
+      "support_minutes_per_contact": 30,
+      "signing_update_allocation_usd": 8
+    },
+    "archive": {
+      "original_sizes_gb": [
+        100,
+        500,
+        2000
+      ],
+      "copies": [
+        "b2",
+        "r2",
+        "b2+r2"
+      ],
+      "example_restore_gb": 500,
+      "example_b2_average_stored_gb": 50,
+      "restore_link_mbps": 25,
+      "support_minutes_per_restore": 30
+    },
+    "gift": {
+      "term_months": 3,
+      "assume_activation_fraction": 0.8,
+      "assume_refund_fraction": 0.05,
+      "mean_activation_days": 7,
+      "mean_days_from_activation_to_first_play": 3,
+      "support_contacts_per_purchase": 0.1,
+      "support_minutes_per_contact": 20,
+      "planning_families": 1000
+    }
+  }
+}

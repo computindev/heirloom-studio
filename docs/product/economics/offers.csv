@@ -1,0 +1,15 @@
+offer,scenario,horizon,gross,payment,net_receipt,support,other_cost,contribution,originals_or_restore_gb,minimum_restore_hours_at_link_speed,expected_refund,expected_activated_share,mean_days_from_payment_to_consent,mean_days_from_consent_to_first_play
+studio,web,one_time_usd,59.0000,2.0110,56.9890,15.0000,8.0000,33.9890,,,,,,
+studio,app_15pct,one_time_usd,59.0000,8.8500,50.1500,15.0000,8.0000,27.1500,,,,,,
+studio,app_30pct,one_time_usd,59.0000,17.7000,41.3000,15.0000,8.0000,18.3000,,,,,,
+archive,b2,monthly_storage_only_usd,,,,,0.6950,,100.0000,,,,,
+archive,r2,monthly_storage_only_usd,,,,,1.8500,,100.0000,,,,,
+archive,b2+r2,monthly_storage_only_usd,,,,,2.5450,,100.0000,,,,,
+archive,b2,monthly_storage_only_usd,,,,,3.4750,,500.0000,,,,,
+archive,r2,monthly_storage_only_usd,,,,,9.2500,,500.0000,,,,,
+archive,b2+r2,monthly_storage_only_usd,,,,,12.7250,,500.0000,,,,,
+archive,b2,monthly_storage_only_usd,,,,,13.9000,,2000.0000,,,,,
+archive,r2,monthly_storage_only_usd,,,,,37.0000,,2000.0000,,,,,
+archive,b2+r2,monthly_storage_only_usd,,,,,50.9000,,2000.0000,,,,,
+archive,b2_example_restore,per_restore_usd,,,,15.0000,3.5000,,500.0000,44.4444,,,,
+gift,prepaid_web,per_purchase_usd,29.9700,1.1691,27.3024,1.0000,2.5718,23.7305,,,1.4985,0.8000,7.0000,3.0000
