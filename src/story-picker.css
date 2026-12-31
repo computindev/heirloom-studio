@@ -3,7 +3,7 @@
   display: grid;
   gap: 22px;
 }
-.storyPicker header {
+.storyHeading {
   display: grid;
   gap: 7px;
 }
@@ -17,7 +17,7 @@
 .storyPicker h2 {
   font-size: clamp(34px, 4vw, 54px);
 }
-.storyPicker header p,
+.storyHeading p,
 .storyNote small {
   font-size: 14px;
   color: #65645b;

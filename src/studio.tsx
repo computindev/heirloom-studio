@@ -985,6 +985,11 @@ export function ProjectView({ id, view }: { id: string; view: string }) {
   }, [id, p?.revision]);
   if (!data || !p)
     return <p>{data || isError ? "Proyecto no disponible." : "Cargando…"}</p>;
+  const choosing =
+    !!p.stories?.length &&
+    !p.edl &&
+    !!p.catalog &&
+    p.run.status === "succeeded";
   const receipt = p.output?.receipt;
   const sameRevision = p.output && p.output.revision === p.revision;
   const legacyQa = sameRevision && p.qa?.final?.passed ? p.qa : undefined;
@@ -1063,15 +1068,19 @@ export function ProjectView({ id, view }: { id: string; view: string }) {
         </span>
       </div>
       <nav>
-        {tabs.map(([path, title]) => (
-          <a
-            key={path}
-            href={url(p, path === "index" ? "" : path)}
-            aria-current={path === view ? "page" : undefined}
-          >
-            {title}
-          </a>
-        ))}
+        {tabs
+          .filter(
+            ([path]) => !choosing || path === "index" || path === "catalog",
+          )
+          .map(([path, title]) => (
+            <a
+              key={path}
+              href={url(p, path === "index" ? "" : path)}
+              aria-current={path === view ? "page" : undefined}
+            >
+              {title}
+            </a>
+          ))}
       </nav>
       {pending(p) && (
         <div className="notice row">
@@ -1190,27 +1199,24 @@ export function ProjectView({ id, view }: { id: string; view: string }) {
           <a href={url(p, "director")}>Revisar el borrador en Montaje</a>
         </p>
       )}
-      {p.stories?.length &&
-        !p.edl &&
-        p.catalog &&
-        p.run.status === "succeeded" && (
-          <StoryPicker
-            key={p.run.id}
-            p={p}
-            busy={busy}
-            onChoose={(storyId) =>
-              submit({
-                action: "chooseStory",
-                commandId: crypto.randomUUID(),
-                expectedRevision: p.revision,
-                runId: p.run.id,
-                projectId: p.id,
-                storyId,
-              })
-            }
-          />
-        )}
-      {view === "index" && (
+      {choosing && view !== "catalog" && (
+        <StoryPicker
+          key={p.run.id}
+          p={p}
+          busy={busy}
+          onChoose={(storyId) =>
+            submit({
+              action: "chooseStory",
+              commandId: crypto.randomUUID(),
+              expectedRevision: p.revision,
+              runId: p.run.id,
+              projectId: p.id,
+              storyId,
+            })
+          }
+        />
+      )}
+      {view === "index" && !choosing && (
         <section className="summary">
           <Thumb p={p} />
           <div className="stack">
@@ -1285,7 +1291,7 @@ export function ProjectView({ id, view }: { id: string; view: string }) {
           </div>
         </section>
       )}
-      {view === "index" && !pending(p) && (
+      {view === "index" && !choosing && !pending(p) && (
         <section className="act stack">
           <h3>Procesamiento</h3>
           <div className="actions">
@@ -1508,10 +1514,10 @@ export function ProjectView({ id, view }: { id: string; view: string }) {
           </div>
         </section>
       )}
-      {view === "preview" && !p.output && (
+      {view === "preview" && !choosing && !p.output && (
         <p>El vídeo aparecerá aquí después de la verificación.</p>
       )}
-      {view !== "catalog" && (
+      {!choosing && view !== "catalog" && (
         <VersionHistory
           p={p}
           disabled={busy || pending(p) || drafting}

@@ -40,7 +40,7 @@ export function StoryPicker({
   const duration = story.edl.durationFrames / 30;
   return (
     <section className="storyPicker" aria-label="Historias del álbum">
-      <header>
+      <div className="storyHeading">
         <h2>
           {ideas.length > 1
             ? "¿Cómo quieres recordarlo?"
@@ -51,7 +51,7 @@ export function StoryPicker({
           {duration.toLocaleString("es", { maximumFractionDigits: 1 })} s ·
           Prueba local
         </p>
-      </header>
+      </div>
       <div
         className="storyChoices"
         role="group"
@@ -63,7 +63,11 @@ export function StoryPicker({
             s.kind === "voice"
               ? shots[1]
               : s.kind === "photos"
-                ? shots.find((c) => lookup.get(c.clipId)?.photo)
+                ? (shots.find(
+                    (c) =>
+                      c.clipId !== shots[0].clipId &&
+                      lookup.get(c.clipId)?.photo,
+                  ) ?? shots.find((c) => lookup.get(c.clipId)?.photo))
                 : shots[0];
           const img = lookup.get((hero ?? shots[0]).clipId)!;
           return (
