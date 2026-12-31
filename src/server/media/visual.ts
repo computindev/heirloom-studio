@@ -63,3 +63,37 @@ export function representativeFrames(rgb: Buffer, frames: number) {
   }
   return picks.sort((a, b) => a - b);
 }
+
+// Reels RGB windows, summarized locally. Motion is not a proxy for emotion.
+export function shotFeatures(rgb: Buffer, frames: number) {
+  const size = Math.floor(rgb.length / frameBytes);
+  let peak = 0,
+    focusFrame = Math.floor(frames / 2),
+    total = 0;
+  const signature: number[] = [];
+  for (let i = 0; i < size; i++) {
+    const start = i * frameBytes;
+    if ([0.15, 0.5, 0.85].some((x) => Math.floor(size * x) === i)) {
+      for (let j = 0; j < frameBytes; j += 48) {
+        let sum = 0;
+        for (let k = 0; k < 48; k++) sum += rgb[start + j + k];
+        signature.push(Math.round(sum / 48 / 16));
+      }
+    }
+    if (i === 0) continue;
+    let delta = 0;
+    for (let j = 0; j < frameBytes; j++)
+      delta += Math.abs(rgb[start + j] - rgb[start + j - frameBytes]);
+    const score = delta / (255 * frameBytes);
+    total += score;
+    if (score < 0.22 && score > peak) {
+      peak = score;
+      focusFrame = Math.min(frames - 1, Math.round(i * 7.5));
+    }
+  }
+  return {
+    focusFrame,
+    motion: Math.min(1, (8 * total) / Math.max(1, size - 1)),
+    signature: Buffer.from(signature).toString("hex"),
+  };
+}

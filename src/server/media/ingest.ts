@@ -1,4 +1,4 @@
-import { colorFilter, cpu, normalize } from "./normalize";
+import { colorFilter, cpu, normalize, framing } from "./normalize";
 import {
   createReadStream,
   existsSync,
@@ -18,7 +18,7 @@ import {
   StorageError,
 } from "../effect/services";
 import { hash } from "../editorial/bounds";
-import { representativeFrames } from "./visual";
+import { representativeFrames, shotFeatures } from "./visual";
 import { ff, probe } from "./process";
 
 export async function fingerprint(file: string, signal?: AbortSignal) {
@@ -53,7 +53,7 @@ export function MediaProbeLive(p: Project, dir: string, tmp: string) {
     const sourceHash = await fingerprint(path, signal);
     const clipId = hash([sourceHash, "norm-v1"]);
     // Invalidate older full-range proxies without changing IDs used by saved edits.
-    const index = artifact(p, clipId + "-4.json");
+    const index = artifact(p, clipId + "-5.json");
     if (existsSync(index)) {
       const cached = S.decodeUnknownSync(Asset)(
         JSON.parse(readFileSync(index, "utf8")),
@@ -70,7 +70,8 @@ export function MediaProbeLive(p: Project, dir: string, tmp: string) {
         return cached;
     }
     const { video, audio, seconds, hasAudioStream } = await probe(path, signal);
-    if (!video || !Number.isFinite(seconds) || seconds < 1.5)
+    const photo = /\.(jpe?g|png|webp)$/i.test(name);
+    if (!video || (!photo && (!Number.isFinite(seconds) || seconds < 1.5)))
       throw Error("Corto o ilegible");
     const tone = colorFilter(video);
     const rotation =
@@ -86,7 +87,27 @@ export function MediaProbeLive(p: Project, dir: string, tmp: string) {
       wavId = audio ? clipId + ".wav" : null;
     const framePattern = clipId + "-2-%d.jpg";
     const temp = (id: string) => join(tmp, hash(name) + id);
-    const input = ["-protocol_whitelist", "file,pipe", "-xerror", "-i", path];
+    const input = [
+      "-protocol_whitelist",
+      "file,pipe",
+      "-xerror",
+      ...(photo
+        ? [
+            "-f",
+            "image2",
+            "-pattern_type",
+            "none",
+            "-loop",
+            "1",
+            "-framerate",
+            "30",
+            "-t",
+            "4",
+          ]
+        : []),
+      "-i",
+      path,
+    ];
     const rgb = temp("samples.rgb");
     const encoder = await normalize(
       [
@@ -94,9 +115,12 @@ export function MediaProbeLive(p: Project, dir: string, tmp: string) {
         "-map",
         "0:" + video.index,
         "-vf",
-        "fps=30,scale=1920:1080:force_original_aspect_ratio=decrease:force_divisible_by=2:out_range=tv," +
-          tone +
-          "format=yuv420p,pad=1920:1080:(ow-iw)/2:(oh-ih)/2,setsar=1",
+        framing(
+          1920,
+          1080,
+          tone,
+          vertical && !!p.style && p.style !== "classic",
+        ),
       ],
       [
         temp(videoId),
@@ -145,7 +169,8 @@ export function MediaProbeLive(p: Project, dir: string, tmp: string) {
         signal,
       );
     }
-    const positions = representativeFrames(readFileSync(rgb), frames);
+    const pixels = readFileSync(rgb);
+    const positions = representativeFrames(pixels, frames);
     const keyframeIds = positions.map(
       (_, i) => clipId + "-2-" + (i + 1) + ".jpg",
     );
@@ -185,6 +210,8 @@ export function MediaProbeLive(p: Project, dir: string, tmp: string) {
     ])
       renameSync(temp(id), artifact(p, id));
     const asset = {
+      ...shotFeatures(pixels, frames),
+      photo,
       vertical,
       encoder,
       transfer: tone ? video.color_transfer : undefined,

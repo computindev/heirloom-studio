@@ -57,7 +57,11 @@ export function snapToBeat(e: Edl, g: typeof BeatGrid.Type, c: Catalog) {
     });
   const speech = (id: string, from: number, to: number) => {
     const clip = c.clips.find((x) => x.clipId === id);
-    return [...(clip?.voice ?? []), ...(clip?.transcript ?? [])].some(
+    return [
+      ...(clip?.voice ?? []),
+      ...(clip?.laughter ?? []),
+      ...(clip?.transcript ?? []),
+    ].some(
       (x) => x.inFrame < Math.max(from, to) && Math.min(from, to) < x.outFrame,
     );
   };

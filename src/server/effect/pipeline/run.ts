@@ -27,7 +27,8 @@ import { limits } from "../services/config";
 import { indexClips } from "./index-clips";
 import { assess, visualMethod } from "../../media/visual";
 import { probe } from "../../media/process";
-import { assemble, validate, hash } from "../../editorial/bounds";
+import { storyDraft, protectSound } from "../../editorial/story";
+import { validate, hash } from "../../editorial/bounds";
 import { withEngine } from "../../render/bloodshot";
 import { verify } from "../../render/ffmpeg";
 
@@ -104,12 +105,19 @@ export async function processJob(p: Project, stop = new AbortController()) {
         stage("Preparando clips", 5);
         const files = readdirSync(dir, { withFileTypes: true })
           .filter(
-            (x) => x.isFile() && /\.(mp4|m4v|mov|webm|mkv)$/i.test(x.name),
+            (x) =>
+              x.isFile() &&
+              (/\.(mp4|m4v|mov|webm|mkv)$/i.test(x.name) ||
+                (p.photos && /\.(jpe?g|png|webp)$/i.test(x.name))),
           )
           .map((x) => x.name)
           .sort();
-        if (!files.length || files.length > 30)
-          throw Error("Elige una carpeta con 1 a 30 vídeos.");
+        if (!files.length || files.length > (p.photos ? 200 : 30))
+          throw Error(
+            p.photos
+              ? "Elige entre 1 y 200 archivos."
+              : "Elige una carpeta con 1 a 30 vídeos.",
+          );
         p.excluded = [];
         let done = 0;
         p.run.totalClips = files.length;
@@ -153,6 +161,10 @@ export async function processJob(p: Project, stop = new AbortController()) {
           a && assets.findIndex((b) => b?.clipId === a.clipId) === i
             ? [
                 {
+                  motion: a.motion,
+                  focusFrame: a.focusFrame,
+                  signature: a.signature,
+                  photo: a.photo,
                   clipId: a.clipId,
                   sourceHash: a.sourceHash,
                   frames: a.frames,
@@ -237,13 +249,17 @@ export async function processJob(p: Project, stop = new AbortController()) {
         ? yield* Effect.gen(function* () {
             return yield* (yield* AiService).direct(cat, grid);
           }).pipe(Effect.provide(AiServiceLive(p)))
-        : assemble(cat);
+        : storyDraft(cat, p.style);
       const raw = fit(
         draft,
         cat,
         operation === "direct" ? p.revision + 1 : p.revision,
       );
-      const adjusted = snapToBeat(raw, grid, cat);
+      const adjusted = snapToBeat(
+        automatic ? protectSound(raw, cat) : raw,
+        grid,
+        cat,
+      );
       if (operation === "direct") {
         p.proposal = adjusted.edl;
         p.proposalChanges = adjusted.changes;
@@ -343,6 +359,7 @@ export async function processJob(p: Project, stop = new AbortController()) {
               clip &&
               !cut.locked &&
               !cut.keepOriginalAudio &&
+              !clip.laughter?.length &&
               !clip.voice?.length &&
               !clip.transcript?.length &&
               (cut.inFrame >= 6 || cut.outFrame + 6 <= clip.frames)

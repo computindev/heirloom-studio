@@ -112,6 +112,8 @@ function Modal({
 function Create({ data, close }: { data: Library; close: () => void }) {
   const { submit, busy, error } = useCommand();
   const [mode, setMode] = useState<NonNullable<Project["mode"]>>("manual");
+  const [style, setStyle] = useState<NonNullable<Project["style"]>>("classic");
+  const [photos, setPhotos] = useState(false);
   const [consent, allow] = useState(false);
   const [bpm, setBpm] = useState(""),
     [first, setFirst] = useState("0");
@@ -127,6 +129,8 @@ function Create({ data, close }: { data: Library; close: () => void }) {
         action: "create",
         commandId: crypto.randomUUID(),
         mode,
+        style,
+        photos,
         consent: mode === "automatic" && consent,
         tempo: bpm ? { bpm: Number(bpm), first: Number(first) } : undefined,
         name: v.name,
@@ -186,6 +190,25 @@ function Create({ data, close }: { data: Library; close: () => void }) {
           imports/ o en tu raíz de importación. Los originales permanecen en
           este equipo.
         </small>
+        <label className="consent">
+          <input
+            type="checkbox"
+            checked={photos}
+            onChange={(e) => setPhotos(e.target.checked)}
+          />
+          Incluir fotos JPG, PNG y WebP · 4 s por foto
+        </label>
+        <label>
+          Estilo de montaje
+          <select
+            value={style}
+            onChange={(e) => setStyle(e.target.value as typeof style)}
+          >
+            <option value="classic">Crónica · orden original</option>
+            <option value="intimate">Íntimo · planos largos</option>
+            <option value="lively">Dinámico · más movimiento</option>
+          </select>
+        </label>
         <form.Field name="seconds">
           {(f) => (
             <label>
@@ -1038,6 +1061,16 @@ function Director({ p }: { p: Project }) {
                 </div>
                 <div>
                   <strong>{clip.description}</strong>
+                  {clip.photo && <small>Fotografía</small>}
+                  {clip.moments
+                    ?.filter(
+                      (m) => m.inFrame >= x.inFrame && m.inFrame < x.outFrame,
+                    )
+                    .map((m, index) => (
+                      <small key={index}>
+                        {m.kind} · {(m.inFrame / 30).toFixed(2)} s
+                      </small>
+                    ))}
                   {p.qa?.adjustment?.cutId === x.cutId && (
                     <small>
                       Encuadre ajustado · {p.qa.adjustment.beforeIn} →{" "}
@@ -1098,6 +1131,40 @@ function Director({ p }: { p: Project }) {
       {chosen && (
         <Modal close={() => choose(undefined)}>
           <h2>Editar corte</h2>
+          <form
+            className="stack"
+            onSubmit={async (e) => {
+              e.preventDefault();
+              const instruction = String(
+                new FormData(e.currentTarget).get("instruction") || "",
+              ).trim();
+              if (
+                instruction &&
+                (await submit({
+                  ...base(),
+                  action: "scene",
+                  cutId: chosen.cutId,
+                  instruction,
+                }))
+              )
+                choose(undefined);
+            }}
+          >
+            <label>
+              Probar otra escena
+              <input
+                name="instruction"
+                maxLength={240}
+                required
+                placeholder="Otra toma con más movimiento"
+              />
+            </label>
+            <small>
+              Local · Prueba «más calma», «otra toma» o «sin audio». Si hay
+              eventos analizados, prueba «busca una risa» o «un abrazo».
+            </small>
+            <button disabled={busy || pending(p)}>Proponer cambio</button>
+          </form>
           <CutForm cut={chosen} clips={clips} save={save} busy={busy} />
           {error && <p role="alert">{error}</p>}
         </Modal>

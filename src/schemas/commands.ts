@@ -20,6 +20,8 @@ export const Command = S.Union([
         first: S.Finite.check(S.isBetween({ minimum: 0, maximum: 600 })),
       }),
     ),
+    style: S.optional(S.Literals(["classic", "intimate", "lively"])),
+    photos: S.optional(S.Boolean),
     name: Id,
     folderId: Id,
     musicId: Id,
@@ -29,6 +31,12 @@ export const Command = S.Union([
     ...base,
     action: S.Literal("shorterTarget"),
     targetFrames: S.Int.check(S.isBetween({ minimum: 45, maximum: 18000 })),
+  }),
+  S.Struct({
+    ...base,
+    action: S.Literal("scene"),
+    cutId: Id,
+    instruction: S.NonEmptyString.check(S.isMaxLength(240)),
   }),
   S.Struct({ ...base, action: S.Literal("retryClip"), clipId: Id }),
   S.Struct({ ...base, action: S.Literal("music"), musicId: Id }),
@@ -91,6 +99,8 @@ export type Run = {
   lease?: number;
 };
 export type Project = {
+  style?: "classic" | "intimate" | "lively";
+  photos?: boolean;
   indexErrors?: Record<string, string>;
   evidence?: Record<
     string,

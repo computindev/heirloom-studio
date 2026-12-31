@@ -75,3 +75,21 @@ export async function normalize(
   }
   return "libx264";
 }
+
+// Preserve all of the foreground. For mixed orientations extend only the
+// background, with a low-resolution blur instead of clipping faces at the edge.
+export function framing(
+  width: number,
+  height: number,
+  tone: string,
+  extend: boolean,
+) {
+  const fit = `fps=30,scale=${width}:${height}:force_original_aspect_ratio=decrease:force_divisible_by=2:out_range=tv,${tone}format=yuv420p,setsar=1`;
+  if (!extend) return fit + `,pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2`;
+  const w = width / 4,
+    h = height / 4;
+  return (
+    fit +
+    `,split[fg][src];[src]scale=${w}:${h}:force_original_aspect_ratio=increase,crop=${w}:${h},gblur=sigma=16,eq=brightness=-0.15,scale=${width}:${height},setsar=1[bg];[bg][fg]overlay=(W-w)/2:(H-h)/2,setsar=1`
+  );
+}
