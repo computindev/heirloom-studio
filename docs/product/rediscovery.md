@@ -4,14 +4,24 @@
 
 **Question.** Can a parent notice a possible tradition without asking the editor to guess who is related, when a scan was taken or whether a date belongs to the original?
 
-1. Inside an indexed project the owner can attach dated notes with supporting evidence to exact originals, one at a time or in a local JSON file. A bad date, repeated source, unknown file or conflicting import leaves every note unchanged.
+1. Inside an indexed project the owner can attach dated notes with supporting evidence to exact originals, by reviewing local camera dates, adding a note, or importing a local JSON copy. A bad date, repeated source, unknown file or conflicting import leaves every note unchanged.
 2. A shared event label in two or more distinct, documented years produces a private chronological preview. Show the label, dates, original thumbnails, supporting notes and why the tradition is only a possibility. A shared subject can invite comparison. It cannot establish identity or kinship.
-3. Never infer dates from the filesystem, scans, filenames, catalog descriptions or visual similarity. Approximate years stay visible for correction but do not support an automatic connection.
+3. A camera date is a proposal for owner review. Never infer dates from the filesystem, scans, filenames, catalog descriptions or visual similarity. Approximate years stay visible for correction but do not support an automatic connection.
 4. The owner can correct or remove a note. Recompute against the current catalog, including after restart. A stale tab cannot overwrite a correction.
 5. Home recommendations require a separate opt-in. Offer one explained connection without displaying private labels or evidence. Once opened it stays available in Clips and leaves Home. A dismissal persists across reloads and re-imports until the owner restores dismissed ideas.
 6. No model, agent, render, media change, public share or automatic backup is involved. The owner can deliberately download a private JSON copy, restore it against the same bytes or clear notes and preferences.
 
 The existing [first film](../validation/first-film.md) uses audio, visual and sequence evidence to make editing suggestions. Its order cannot date an event. These connections use a separate, optional source of evidence so a correction cannot change an approved film.
+
+## Review local camera dates
+
+In **Clips → Recuerdos entre años**, select **Buscar fechas en mis fotos**. The studio checks JPEGs in the project’s local import folder against the content fingerprints of indexed photos without notes. The review shows dated thumbnails with no selection. Photos taken on the same calendar day in different years appear together first. A calendar coincidence alone cannot identify an event, a person or a tradition.
+
+Check the dates against what you know, particularly for a scan or a camera with an incorrect clock. Select photos you recognize, enter their event once, and choose **Guardar … notas**. Each saved note attributes its date to the original JPEG’s EXIF `DateTimeOriginal` and its event to the reviewer. The ordinary note editor can correct or remove it. **Cerrar revisión** discards the current selection. Closing the notebook or reloading discards the proposals. Existing notes are skipped, and a conflicting save uses the existing notebook revision and import checks.
+
+The reader accepts the original capture timestamp in the JPEG’s EXIF subdirectory and only returns its local civil year, month and day. It checks the full timestamp and Gregorian date. It never reads GPS fields, follows thumbnail directories or falls back to file dates, names, digitization timestamps or TIFF modification time. Compatible JPEGs can be renamed within the project folder. Missing or changed originals, videos, unsupported metadata and dates beyond the reader’s limits can still be documented by hand.
+
+A review checks at most 230 JPEGs and 4,096 directory entries. It streams at most 64 MiB per file and 512 MiB total, with a 256 KiB header window. Only files whose complete byte stream matches a current project photo are parsed. The review reports a directory limit, oversized file or exhausted read budget. Proposals stay in memory in the owner’s uncached local session. Opening a project, enabling Home ideas, indexing, agent calls and provider analysis do not trigger the reader.
 
 ## Sidecar v1
 
@@ -41,7 +51,7 @@ Use 1–230 entries per file and a maximum size of 1 MiB. The schema rejects unk
 
 ## Try it locally
 
-1. In an indexed project, open **Clips → Recuerdos entre años**. Select **Añadir nota**, choose the original and enter a date, a label and a source. The original's SHA-256 is available under the thumbnail. A year alone is enough. The month and day are optional.
+1. In an indexed project, open **Clips → Recuerdos entre años**. Review the local camera dates above, or select **Añadir nota**, choose the original and enter a date, a label and a source. The original's SHA-256 is available under the thumbnail. A year alone is enough. The month and day are optional.
 2. Repeat the label on an original from a different year. An alternative is **Importar notas**, which reads a v1 JSON file into the same private notebook. Identical notes may be re-imported. A different note on an existing source requires an explicit correction in the editor.
 3. Review the possible connection and play the sequence. The year follows the active image. The preview uses project proxies, up to 3.6 seconds per still or 4.5 seconds per video. Video excerpts center on the indexed focus frame or midpoint. The existing project score can play. Camera audio stays muted. No draft is changed or queued for export.
 4. Select **Corregir** to edit a note, exclude it from suggestions or remove it entirely. **Descartar esta idea** hides the entire suggested connection and keeps its sources. **Restaurar ideas descartadas** restores all dismissed labels for this project.
@@ -63,8 +73,10 @@ The studio retains notes until deletion. Under **Archivos JSON y privacidad**, *
 
 ## Verification
 
-Run `pnpm exec vitest run tests/years.test.ts` and `pnpm exec playwright test tests/years.spec.ts`. The browser scenario generates two color-bar photos and uses a synthetic recording. Its dates and festival are fictional. It covers a rejected import, chronological evidence, local playback, a draft during a privacy toggle, exclusion without losing provenance, deletion, private download, recovery and dismissal after reload. The storage tests additionally check prior agent output, unchanged manifests, duplicate sources, invalid dates, stale writes and an interrupted first database initialization.
+Run `pnpm exec vitest run tests/years.test.ts tests/year-capture.test.ts` and `pnpm exec playwright test tests/years.spec.ts tests/year-capture.spec.ts`. The capture-date scenario uses synthetic JPEGs and tests camera-date review, dismissal, selective confirmation, a same-day comparison, mobile layout and reload. Its unit suite checks both TIFF byte orders, invalid dates, wrong tags, stale or missing originals, byte limits and isolation from the project, agent, manifest and private notebook. The original years scenario generates two color-bar photos and uses a synthetic recording. Its dates and festival are fictional. It covers a rejected import, chronological evidence, local playback, a draft during a privacy toggle, exclusion without losing provenance, deletion, private download, recovery and dismissal after reload. The storage tests additionally check prior agent output, unchanged manifests, duplicate sources, invalid dates, stale writes and an interrupted first database initialization.
 
-A desktop and 375-pixel Chromium review found that the explanation fell below the player on a phone, and a privacy toggle erased an unsaved note. The explanation now precedes the player on narrow screens, the active year stays visible, and changing Home preferences leaves the draft intact. No test establishes that a proposed tradition is historically accurate or emotionally meaningful. Matching is confined to an indexed project with owner-supplied context. Automatic date extraction, cross-project identity and family feedback remain outside this validation.
+A desktop and 375-pixel Chromium review found that the explanation fell below the player on a phone, and a privacy toggle erased an unsaved note. The explanation now precedes the player on narrow screens, the active year stays visible, and changing Home preferences leaves the draft intact. No test establishes that a proposed tradition is historically accurate or emotionally meaningful. Matching is confined to an indexed project with owner-supplied context. Cross-project identity and family feedback remain outside this validation.
 
 **31 December 2026 · Local candidate.** Type checking, the production build and formatting checks passed. The private note, discovery and agent suites passed 24 tests in total. The final isolated Chromium scenario took 46.7 seconds including startup. A separate synthetic 230-entry import exercise returned five groups of 46 originals spanning 23 distinct years each. These checks establish local behavior on controlled inputs. The real collection and family reactions need separate review.
+
+The camera-date addition passed the type check, production build, formatting check and 26 tests across the year notes, date reader, agent tools and discovery suites. Both Chromium stories passed using generated media. The final camera-date scenario also passed separately at desktop and 375-pixel widths. A JPEG independently generated with Pillow contained three different timestamps for original capture, digitization and modification. The reader returned only the original capture day.

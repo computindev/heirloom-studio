@@ -21,3 +21,10 @@ export const homeYears = createServerFn({ method: "POST" }).handler(
     return api.privateResponse(api.featuredYearIdea);
   },
 );
+
+export const reviewYearDates = createServerFn({ method: "POST" })
+  .validator((input: string) => input)
+  .handler(async ({ data }) => {
+    const api = await import("./years.server");
+    return api.privateYearDates(data);
+  });

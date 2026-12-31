@@ -19,7 +19,8 @@ import {
   ProjectId,
   readUpdate,
 } from "../editorial/years";
-import { get, inside, root } from "../jobs/db";
+import { get, inside, root, sourceDirectory } from "../jobs/db";
+import { reviewJpegDates } from "./year-capture.server";
 import { local } from "./local.server";
 
 const path = join(root, "private-years.sqlite");
@@ -178,4 +179,35 @@ export function privateResponse<A>(operation: () => A) {
       Effect.catch((error) => Effect.succeed({ ok: false as const, error })),
     ),
   );
+}
+
+export async function captureDatesForProject(
+  input: unknown,
+  signal?: AbortSignal,
+) {
+  const id = S.decodeUnknownSync(ProjectId)(input);
+  const project = get(id);
+  const notes = getYearNotes(id);
+  const saved = new Set(notes.entries.map((n) => n.sourceHash));
+  const wanted = new Set(
+    project
+      .catalog!.clips.filter((c) => c.photo && !saved.has(c.sourceHash))
+      .map((c) => c.sourceHash),
+  );
+  try {
+    return await reviewJpegDates(sourceDirectory(project), wanted, signal);
+  } catch {
+    return { candidates: [], limited: false };
+  }
+}
+
+export async function privateYearDates(input: unknown) {
+  const request = getRequest();
+  local(request);
+  setResponseHeader("Cache-Control", "private, no-store");
+  try {
+    return await captureDatesForProject(input, request.signal);
+  } catch {
+    throw new Error("No se pudieron consultar las fotos del proyecto.");
+  }
 }

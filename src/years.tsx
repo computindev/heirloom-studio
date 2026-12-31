@@ -10,7 +10,12 @@ import {
 import type { Project } from "./schemas/commands";
 import type { Catalog } from "./schemas/contracts";
 import type { YearIdea, YearNote, YearUpdate } from "./server/editorial/years";
-import { changeYears, homeYears, projectYears } from "./server/functions/years";
+import {
+  changeYears,
+  homeYears,
+  projectYears,
+  reviewYearDates,
+} from "./server/functions/years";
 import { Preview } from "./workbench";
 import "./years.css";
 
@@ -139,7 +144,7 @@ export function ReturnIdea({ projects }: { projects: Project[] }) {
   );
 }
 
-function date(note: YearNote) {
+function date(note: Pick<YearNote, "year" | "month" | "day" | "approximate">) {
   const value = new Date(
     Date.UTC(note.year, (note.month ?? 1) - 1, note.day ?? 1),
   );
@@ -281,6 +286,197 @@ function exportNotes(entries: readonly YearNote[]) {
 }
 
 type Editing = ReturnType<typeof useNotes>;
+type DateReview = Awaited<ReturnType<typeof reviewYearDates>>;
+
+function PhotoDates({
+  p,
+  entries,
+  editing,
+}: {
+  p: Project;
+  entries: readonly YearNote[];
+  editing: Editing;
+}) {
+  const [review, show] = useState<DateReview | null>(null);
+  const [loading, search] = useState(false);
+  const [selected, select] = useState<Set<string>>(new Set());
+  const [event, label] = useState("");
+  const saved = new Set(entries.map((n) => n.sourceHash));
+  const photos = p
+    .catalog!.clips.map((clip, index) => ({ clip, number: index + 1 }))
+    .filter(({ clip }) => clip.photo && !saved.has(clip.sourceHash));
+  if (!photos.length) return null;
+  async function scan() {
+    search(true);
+    try {
+      show(await reviewYearDates({ data: p.id }));
+    } catch {
+      editing.warn("No se pudieron consultar las fotos. Vuelve a intentarlo.");
+    } finally {
+      search(false);
+    }
+  }
+  if (!review)
+    return (
+      <div className="yearScan">
+        <button
+          type="button"
+          disabled={loading || editing.busy}
+          onClick={() => void scan()}
+        >
+          {loading ? "Buscando fechas…" : "Buscar fechas en mis fotos"}
+        </button>
+        <small>
+          Consulta la fecha que guardó la cámara en los JPEG de este proyecto.
+        </small>
+      </div>
+    );
+
+  const byHash = new Map(review.candidates.map((c) => [c.sourceHash, c]));
+  const rows = photos
+    .flatMap((p) => {
+      const candidate = byHash.get(p.clip.sourceHash);
+      return candidate ? [{ ...p, candidate }] : [];
+    })
+    .sort(
+      (a, b) =>
+        a.candidate.month - b.candidate.month ||
+        a.candidate.day - b.candidate.day ||
+        a.candidate.year - b.candidate.year ||
+        a.number - b.number,
+    );
+  const chosen = rows.filter(({ clip }) => selected.has(clip.sourceHash));
+  const groups = new Map<number, typeof rows>();
+  for (const row of rows) {
+    const key = row.candidate.month * 100 + row.candidate.day;
+    const group = groups.get(key) ?? [];
+    group.push(row);
+    groups.set(key, group);
+  }
+  const sections = [...groups]
+    .map(([key, items]) => ({
+      key,
+      items,
+      years: new Set(items.map(({ candidate }) => candidate.year)).size,
+    }))
+    .sort((a, b) => b.years - a.years || a.key - b.key);
+  function close() {
+    show(null);
+    select(new Set());
+    label("");
+  }
+  return (
+    <section
+      className="yearScan yearReview"
+      aria-label="Revisión de fechas de cámara"
+    >
+      <div className="yearReviewHead">
+        <h3>Fechas de la cámara</h3>
+        <button type="button" disabled={editing.busy} onClick={close}>
+          Cerrar revisión
+        </button>
+      </div>
+      {review.limited && (
+        <small>
+          La búsqueda alcanzó el límite de lectura. Puede haber más fotos con
+          fecha.
+        </small>
+      )}
+      {!rows.length ? (
+        <p>
+          No hay fechas de cámara disponibles para las fotos sin nota. Puedes
+          añadir una nota si conoces su fecha.
+        </p>
+      ) : (
+        <form
+          onSubmit={async (e) => {
+            e.preventDefault();
+            if (!chosen.length || !event.trim()) return;
+            const entries = chosen.map(({ candidate }) => ({
+              ...candidate,
+              event: event.trim(),
+              evidence:
+                "Fecha de cámara del JPEG original (EXIF DateTimeOriginal). Evento indicado al revisar la foto.",
+            }));
+            if (
+              await editing.edit(
+                {
+                  kind: "import",
+                  json: JSON.stringify({ version: 1, entries }),
+                },
+                entries.length === 1 ? "Nota guardada." : "Notas guardadas.",
+              )
+            ) {
+              select(new Set());
+              label("");
+            }
+          }}
+        >
+          <p>
+            El reloj de la cámara puede estar equivocado. En un escaneo,
+            comprueba la fecha de la foto con otra fuente. Marca solo las fotos
+            que reconozcas como parte del mismo evento.
+          </p>
+          <div className="yearCandidates">
+            {sections.map(({ key, items, years }) => (
+              <div
+                key={key}
+                className={years > 1 ? "yearCoincidence" : undefined}
+              >
+                {years > 1 && (
+                  <p>
+                    <strong>Mismo día y mes en distintos años</strong> · {years}{" "}
+                    años
+                  </p>
+                )}
+                {items.map(({ clip, number, candidate }) => (
+                  <label key={clip.sourceHash} className="yearCandidate">
+                    <input
+                      type="checkbox"
+                      checked={selected.has(clip.sourceHash)}
+                      disabled={editing.busy}
+                      onChange={(e) => {
+                        const next = new Set(selected);
+                        if (e.target.checked) next.add(clip.sourceHash);
+                        else next.delete(clip.sourceHash);
+                        select(next);
+                      }}
+                    />
+                    <img src={image(p, clip)} loading="lazy" alt="" />
+                    <span>
+                      {date(candidate)}
+                      <small>Clip {number} · Fecha de cámara</small>
+                    </span>
+                  </label>
+                ))}
+              </div>
+            ))}
+          </div>
+          <label>
+            Evento de las fotos marcadas
+            <input
+              value={event}
+              onChange={(e) => label(e.target.value)}
+              maxLength={100}
+              disabled={editing.busy}
+              list="year-event"
+              placeholder="¿Qué estaba pasando?"
+            />
+          </label>
+          <button
+            className="primary"
+            disabled={editing.busy || !chosen.length || !event.trim()}
+          >
+            {chosen.length === 1
+              ? "Guardar 1 nota"
+              : "Guardar " + chosen.length + " notas"}
+          </button>
+        </form>
+      )}
+    </section>
+  );
+}
+
 function NoteForm({
   p,
   entries,
@@ -546,6 +742,7 @@ function YearNotebook({ p, initial }: { p: Project; initial: string }) {
           Sugerir en Inicio con fechas y miniaturas
         </label>
       </div>
+      <PhotoDates key={p.id} p={p} entries={entries} editing={editing} />
       {ideas.length > 1 && (
         <label>
           Ideas para explorar
