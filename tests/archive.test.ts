@@ -627,6 +627,31 @@ test("a seven revision copy keeps every film and its own captions offline", asyn
       inputs: db.imports,
     });
     expect((await verifyProject(savedAgain)).revisions).toBe(7);
+    const inventory = (m: ReturnType<typeof read>) =>
+      [
+        ...new Set(
+          [...m.revisions.map((r) => r.output), ...m.playbackHistory].map(
+            (o) => filmPath(o) + " " + o.receipt.final.sha256,
+          ),
+        ),
+      ].sort();
+    expect(inventory(read(savedAgain))).toEqual(inventory(manifest));
+    expect(await sha256(join(savedAgain, filmPath(alternative)))).toBe(
+      alternative.receipt.final.sha256,
+    );
+    const second = join(tmp, "seven-twice");
+    const roundTrip = cli("restore", savedAgain, second);
+    expect(roundTrip.status, roundTrip.stderr).toBe(0);
+    const again = JSON.parse(
+      readFileSync(join(second, "workspace", id, "manifest.json"), "utf8"),
+    );
+    expect(
+      again.archive.films
+        .map(
+          (o: typeof alternative) => filmPath(o) + " " + o.receipt.final.sha256,
+        )
+        .sort(),
+    ).toEqual(inventory(manifest));
     for (const n of [3, 4, 5, 6, 7]) {
       const r = manifest.revisions[n - 1];
       for (const ext of ["vtt", "srt"]) {
@@ -769,6 +794,16 @@ test("reopen a private backup under a fresh ID, preserving all projects, control
   expect(failed.output).toEqual(local.output);
   expect(db.get(id)).toEqual(old);
   writeFileSync(changedPath, preserved);
+  // A duplicate filename must not trigger fresh normalization into the
+  // recovered source's existing, verified media path.
+  const copy = join(
+    db.sourceDirectory(local),
+    "Other name" + changedPath.slice(changedPath.lastIndexOf(".")),
+  );
+  cpSync(changedPath, copy);
+  const inode = local.catalog!.clips.map(
+    (c) => statSync(db.artifact(local, c.proxyId)).ino,
+  );
   db.command({
     projectId: local.id,
     action: "retry",
@@ -780,6 +815,12 @@ test("reopen a private backup under a fresh ID, preserving all projects, control
   const redone = db.get(local.id);
   expect(redone.run.status, redone.run.error).toBe("succeeded");
   expect(redone.catalog).toEqual(local.catalog);
+  expect(
+    redone.catalog!.clips.map(
+      (c) => statSync(db.artifact(redone, c.proxyId)).ino,
+    ),
+  ).toEqual(inode);
+  expect(redone.evidence).toEqual(local.evidence);
   expect(redone.revision).toBe(3);
   expect(redone.output?.revision).toBe(3);
   expect(db.editVersions(local.id, 3).map((x) => x.revision)).toEqual([2, 1]);
@@ -787,4 +828,61 @@ test("reopen a private backup under a fresh ID, preserving all projects, control
   await expect(api.backups()).rejects.toThrow();
   expect(existsSync(join(tmp, "missing-disk"))).toBe(false);
   vi.stubEnv("HEIRLOOM_BACKUP_ROOT", "");
+});
+
+test("all verified renders travel after recent history has rotated", async () => {
+  const sql = new DatabaseSync(join(work, "jobs.sqlite"));
+  const destination = join(tmp, "rotated-films");
+  try {
+    const rows = sql
+      .prepare(
+        "SELECT rev,movie FROM published_films WHERE project=? ORDER BY rev",
+      )
+      .all(id);
+    expect(rows.map((r) => r.rev)).toEqual([1, 2]);
+    // Simulate a prior engine producing previously approved bytes for the
+    // same revision. The five recent comparisons no longer mention this pair.
+    const extra = structuredClone(read(bundle).revisions[0].output);
+    const other = { ...extra, revision: 2 };
+    sql
+      .prepare("INSERT INTO published_films VALUES(?,?,?,?)")
+      .run(id, 2, other.id, JSON.stringify(other));
+    await exportProject(id, destination, opts);
+    expect(
+      read(destination).playbackHistory.some(
+        (o) => o.revision === 2 && o.id === other.id,
+      ),
+    ).toBe(true);
+    expect(await sha256(join(destination, filmPath(other)))).toBe(
+      other.receipt.final.sha256,
+    );
+  } finally {
+    sql
+      .prepare(
+        "DELETE FROM published_films WHERE project=? AND rev=2 AND movie<>?",
+      )
+      .run(id, approved.output!.id);
+    sql.close();
+  }
+});
+
+test("originals needed only by a different edit don't count toward the current album limit", async () => {
+  const { selectionFiles } = await import("../src/server/jobs/selection");
+  const folder = join(tmp, "two-edits");
+  mkdirSync(folder);
+  const past = Array.from({ length: 30 }, (_, i) => hash(["other", i]));
+  for (const name of [...past, "today"])
+    writeFileSync(join(folder, name + ".mp4"), "test");
+  expect(() => selectionFiles(folder)).toThrow(/30/);
+  expect(
+    selectionFiles(folder, false, {
+      archive: {
+        originals: true,
+        films: [],
+        captionFilms: [],
+        originalHashes: past,
+      },
+      catalog: approved.catalog,
+    }),
+  ).toEqual(["today.mp4"]);
 });

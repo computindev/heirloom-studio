@@ -39,6 +39,28 @@ function snapshots(path: string, id: string) {
       current.id === id && current.run?.status === "succeeded",
       "Elige un proyecto con una exportación terminada.",
     );
+    // Older databases have no publication table. Recover additional
+    // renders retained in the historical snapshots where possible.
+    const key = (o: NonNullable<Project["output"]>) => o.revision + "-" + o.id;
+    const films = new Map<string, NonNullable<Project["output"]>>();
+    function collect(o: Project["output"]) {
+      if (o && o.receipt && o.revision <= current.revision)
+        films.set(key(o), o);
+    }
+    if (
+      db
+        .prepare(
+          "SELECT 1 FROM sqlite_schema WHERE type='table' AND name='published_films'",
+        )
+        .get()
+    ) {
+      for (const row of db
+        .prepare(
+          "SELECT data FROM published_films WHERE project=? ORDER BY rev DESC, movie",
+        )
+        .iterate(id))
+        collect(JSON.parse(String(row.data)));
+    }
     const previous: Project[] = [];
     for (const row of db
       .prepare(
@@ -50,6 +72,8 @@ function snapshots(path: string, id: string) {
         saved.id === id && saved.revision === row.rev,
         "Una revisión guardada no corresponde al proyecto.",
       );
+      for (const o of saved.history ?? []) collect(o);
+      collect(saved.output);
       // Interrupted and queued checkpoints can refer to an older movie.
       if (
         saved.edl?.revision === saved.revision &&
@@ -57,7 +81,13 @@ function snapshots(path: string, id: string) {
       )
         previous.push(saved);
     }
-    return [...previous, current];
+    for (const o of current.archive?.films ?? []) collect(o);
+    for (const o of current.history ?? []) collect(o);
+    if (current.output) films.delete(key(current.output));
+    return {
+      data: [...previous, current],
+      history: [...films.values()].sort((a, b) => b.revision - a.revision),
+    };
   } finally {
     db.close();
   }
@@ -102,7 +132,7 @@ export async function exportProject(
 ) {
   projectId(id);
   const work = await realpath(options.work);
-  const data = snapshots(await regular(work, "jobs.sqlite"), id);
+  const { data, history } = snapshots(await regular(work, "jobs.sqlite"), id);
   const current = data.at(-1)!;
   if (options.expected)
     requireArchive(
@@ -131,13 +161,7 @@ export async function exportProject(
       : [],
     originals: null,
     revisions: data.map((p) => captureRevision(p, selected)),
-    playbackHistory: [
-      ...new Map(
-        [...(current.history ?? []), ...(current.archive?.films ?? [])]
-          .filter((o) => o.id !== current.output?.id)
-          .map((o) => [o.id, portableOutput(o)]),
-      ).values(),
-    ],
+    playbackHistory: history.map(portableOutput),
   });
   const originals = options.originals
     ? await findOriginals(

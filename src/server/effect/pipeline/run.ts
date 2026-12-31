@@ -191,7 +191,7 @@ export async function processJob(p: Project, stop = new AbortController()) {
         evidence = p.evidence ?? {};
       } else {
         stage("Preparando clips", 5);
-        let files = selectionFiles(dir, p.photos);
+        let files = selectionFiles(dir, p.photos, p);
         if (p.archive && p.catalog) {
           // Originals in a recovery are named by digest, not album order.
           // Preserve the verified catalog, speech windows and private captions
@@ -224,7 +224,20 @@ export async function processJob(p: Project, stop = new AbortController()) {
             if (p.evidence?.[c.clipId])
               evidence[c.clipId] = p.evidence[c.clipId];
           }
-          files = files.filter((name) => !included.has(name));
+          // A renamed second copy can have the same fingerprint. Skip it
+          // before ingest can overwrite a verified editing master or its
+          // speech evidence. Restores intentionally contain no ingest cache.
+          const incoming: string[] = [];
+          const known =
+            originalHashes ?? new Set(clips.map((c) => c.sourceHash));
+          for (const name of files) {
+            if (included.has(name)) continue;
+            const digest = yield* Effect.promise((signal) =>
+              fingerprint(join(dir, name), signal),
+            );
+            if (!known.has(digest)) incoming.push(name);
+          }
+          files = incoming;
         }
         p.excluded = [];
         let done = 0;

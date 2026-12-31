@@ -31,3 +31,9 @@ Follow [the recovery guide](../portability.md) in an isolated local workspace. T
 
 Copies are plaintext. Preserve attribution and the source rights manifest alongside the project. The checksum list detects damage. An independent trusted copy is needed to establish provenance. A disk crash or power loss can leave an incomplete staging directory. The production packaging check is separate from physical Mac and external disk testing. A long-term preservation claim would also require repeated recovery with future versions and media migration. HUMAN_VALIDATION_PENDING.
 
+
+## Repeated recovery and re-import
+
+The extended synthetic trial now restores the seven-revision export twice with an intervening export. The entire set of revision, output ID and SHA-256 tuples must survive. This includes a second engine's output associated with revision 2 that shares bytes with revision 1. A publication table records each verified master independently of the five recent comparisons. Existing libraries can also recover associations retained in earlier snapshots. An old output whose last receipt was already lost cannot be reconstructed safely from a filename.
+
+A renamed duplicate next to the recovered originals leaves proxy inodes and evidence unchanged. Originals belonging exclusively to prior edits do not count against the current intake limit. A browser regression exposed a test that could follow the library's previous play link before navigation and interrupt the first export. The recovery test now waits for the new project and its own first film before making a second edit.

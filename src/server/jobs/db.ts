@@ -41,6 +41,10 @@ db.exec(`PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL;
 CREATE TABLE IF NOT EXISTS projects(id TEXT PRIMARY KEY,data TEXT);
 CREATE TABLE IF NOT EXISTS commands(id TEXT PRIMARY KEY,signature TEXT,receipt TEXT);
 CREATE TABLE IF NOT EXISTS revisions(project TEXT,rev INTEGER,data TEXT,PRIMARY KEY(project,rev));
+CREATE TABLE IF NOT EXISTS published_films(
+  project TEXT,rev INTEGER,movie TEXT,data TEXT,
+  PRIMARY KEY(project,rev,movie)
+);
 CREATE TABLE IF NOT EXISTS runs(id TEXT PRIMARY KEY,data TEXT);`);
 export function inside(base: string, path: string) {
   const real = realpathSync(path);
@@ -296,6 +300,17 @@ function tx<T>(fn: () => T) {
     throw e;
   }
 }
+// The live comparison menu is deliberately short. A later render through a
+// different engine must not evict this revision's first verified publication.
+function rememberFilm(id: string, o: Project["output"]) {
+  if (!o?.receipt?.final?.passed) return;
+  db.prepare("INSERT OR IGNORE INTO published_films VALUES(?,?,?,?)").run(
+    id,
+    o.revision,
+    o.id,
+    JSON.stringify(o),
+  );
+}
 function save(p: Project, checkpoint = false) {
   if (!p.proposal) {
     p.proposalFinish = undefined;
@@ -316,6 +331,8 @@ function save(p: Project, checkpoint = false) {
     JSON.stringify(p.run),
   );
   if (checkpoint) {
+    rememberFilm(p.id, p.output);
+    for (const o of p.history ?? []) rememberFilm(p.id, o);
     db.prepare("INSERT OR REPLACE INTO revisions VALUES(?,?,?)").run(
       p.id,
       p.revision,
@@ -341,9 +358,11 @@ export function registerRecovery(versions: Project[]) {
     );
     const runs = db.prepare("INSERT INTO runs(id,data) VALUES(?,?)");
     for (const p of versions) {
+      rememberFilm(p.id, p.output);
       revis.run(p.id, p.revision, JSON.stringify(p));
       runs.run(p.run.id, JSON.stringify(p.run));
     }
+    for (const o of last.archive?.films ?? []) rememberFilm(last.id, o);
     db.prepare("INSERT INTO projects(id,data) VALUES(?,?)").run(
       last.id,
       JSON.stringify(last),
@@ -583,7 +602,7 @@ export function command(raw: unknown) {
             throw Error(
               "Esta copia solo tiene material de edición. Puedes seguir editando y exportando el montaje.",
             );
-          const names = selectionFiles(sourceDirectory(p), p.photos);
+          const names = selectionFiles(sourceDirectory(p), p.photos, p);
           if (p.archive && p.catalog) {
             const found = new Set(names.map((n) => n.split(".")[0]));
             if (
