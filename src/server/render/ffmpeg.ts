@@ -1,4 +1,5 @@
 import { attenuation, musicPauses, downFrames, upFrames } from "../../mix";
+import { pictureCuts } from "../../cutaway";
 import { finishFilters } from "./finish";
 import { findRender, sampleHit } from "./cache";
 import { Layer, Effect } from "effect";
@@ -187,7 +188,7 @@ export async function encodeMix(
 export function FfmpegEngineLive(p: Project, tmp: string, picture?: string) {
   const file = (id: string) => artifact(p, id);
   async function still(plan: RenderPlan, frame: number, signal: AbortSignal) {
-    for (const c of plan.edl.acts.flat()) {
+    for (const c of pictureCuts(plan.edl.acts.flat(), plan.sources)) {
       const length = c.outFrame - c.inFrame;
       if (frame < length) {
         const id =
@@ -203,7 +204,7 @@ export function FfmpegEngineLive(p: Project, tmp: string, picture?: string) {
               "-ss",
               String((c.inFrame + frame) / 30),
               "-i",
-              file(c.clipId + ".mov"),
+              file(c.sourceId),
               "-frames:v",
               "1",
               "-q:v",
@@ -233,7 +234,8 @@ export function FfmpegEngineLive(p: Project, tmp: string, picture?: string) {
       vg: string[] = [],
       ag: string[] = [],
       audible: boolean[] = [];
-    for (const [i, c] of cuts.entries()) {
+    const pictures = pictureCuts(cuts, plan.sources);
+    for (const [i, c] of pictures.entries()) {
       const length = c.outFrame - c.inFrame;
       video.push(
         "-ss",
@@ -241,7 +243,7 @@ export function FfmpegEngineLive(p: Project, tmp: string, picture?: string) {
         "-threads",
         "1",
         "-i",
-        file(c.clipId + ".mov"),
+        file(c.sourceId),
       );
       vg.push(
         "[" +
@@ -252,6 +254,9 @@ export function FfmpegEngineLive(p: Project, tmp: string, picture?: string) {
           i +
           "]",
       );
+    }
+    for (const [i, c] of cuts.entries()) {
+      const length = c.outFrame - c.inFrame;
       if (c.keepOriginalAudio) {
         const wav = file(c.clipId + ".wav");
         const args = [
@@ -299,10 +304,14 @@ export function FfmpegEngineLive(p: Project, tmp: string, picture?: string) {
         "+0.15-t)/0.15)))",
     );
     const alpha = maximum(ramps);
-    const concat = (k: string) =>
-      cuts.map((_, i) => "[" + k + i + "]").join("") +
-      "concat=n=" +
-      cuts.length;
+    const concat = (k: "v" | "a") => {
+      const segments = k === "v" ? pictures : cuts;
+      return (
+        segments.map((_, i) => "[" + k + i + "]").join("") +
+        "concat=n=" +
+        segments.length
+      );
+    };
     ag.push(
       concat("a") +
         ":v=0:a=1,volume=" +
@@ -400,7 +409,7 @@ export function FfmpegEngineLive(p: Project, tmp: string, picture?: string) {
           "-map",
           "[out]",
           "-map",
-          cuts.length + ":a",
+          pictures.length + ":a",
           "-c:a",
           "copy",
           "-c:v",

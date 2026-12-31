@@ -1,3 +1,4 @@
+import { pictureCuts } from "../../cutaway";
 import { findRender, sampleHit } from "./cache";
 import { Effect, Layer } from "effect";
 import { existsSync, renameSync, mkdtempSync, rmSync, statSync } from "node:fs";
@@ -23,7 +24,7 @@ export function projectJson(plan: RenderPlan, dir: string, p: Project) {
       relative(dir, artifact(p, x.sourceId)),
     ]),
   );
-  const clips = plan.edl.acts.flat().map((x, i) => {
+  const clips = pictureCuts(plan.edl.acts.flat(), plan.sources).map((x, i) => {
     const duration = x.outFrame - x.inFrame;
     const c = {
       id: "clip" + (i + 1),

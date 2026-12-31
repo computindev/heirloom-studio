@@ -3,6 +3,7 @@ import { Edl, Draft, type Catalog } from "../../schemas/contracts";
 import type { Command } from "../../schemas/commands";
 import { EdlValidationError } from "../effect/services";
 import { createHash } from "node:crypto";
+import { cutawayWindow } from "../../cutaway";
 import { canUseOriginalAudio } from "../../dialogue";
 export const hash = (data: unknown) =>
   createHash("sha256").update(JSON.stringify(data)).digest("hex");
@@ -32,6 +33,15 @@ export function validate(e: Edl, c: Catalog) {
       cut.outFrame > clip.frames
     )
       fail("El corte debe durar al menos 0,5 s y caber en el clip.");
+    if (cut.cutawayPhotoId !== undefined) {
+      const photo = c.clips.find((x) => x.clipId === cut.cutawayPhotoId);
+      if (!photo?.photo || photo.hasAudio)
+        fail("Elige una foto del catálogo para mostrar sobre la voz.");
+      if (clip.photo || !cut.keepOriginalAudio)
+        fail("Para mostrar la foto, conserva el audio original del vídeo.");
+      if (!cutawayWindow(cut, photo.frames))
+        fail("Elige una toma de al menos 2 s y una foto de al menos 1 s.");
+    }
     if (cut.keepOriginalAudio && !clip.hasAudio)
       fail("El clip no tiene audio original.");
     if (

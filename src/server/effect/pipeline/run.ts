@@ -6,6 +6,7 @@ import { phrase } from "../../../phrasing";
 import { localVoices } from "../../media/speech";
 import { scoreFor } from "../../../scores";
 import { writeScore } from "../../media/score";
+import { pictureCuts } from "../../../cutaway";
 import { preparePhoto } from "../../media/photo";
 import { formats } from "../../../schemas/formats";
 import { publishRender } from "../../render/cache";
@@ -454,8 +455,15 @@ export async function processJob(p: Project, stop = new AbortController()) {
           (p.musicFrames / 30).toFixed(1) +
           " s. Elige una duración menor.",
       );
-    const used = new Set(edl.acts.flat().map((x) => x.clipId));
-    const selected = cat.clips.filter((c) => used.has(c.clipId));
+    const used = new Set<string>();
+    const inserts = new Set<string>();
+    for (const cut of edl.acts.flat()) {
+      used.add(cut.clipId);
+      if (cut.cutawayPhotoId) inserts.add(cut.cutawayPhotoId);
+    }
+    const selected = cat.clips.filter(
+      (c) => used.has(c.clipId) || inserts.has(c.clipId),
+    );
     const photos = selected.filter((c) => c.photo);
     if (photos.length) {
       stage("Preparando fotos", 44);
@@ -475,6 +483,7 @@ export async function processJob(p: Project, stop = new AbortController()) {
       sources: selected.map((x) => ({
         clipId: x.clipId,
         sourceId: x.clipId + ".mov",
+        ...(inserts.has(x.clipId) ? { photoFrames: x.frames } : {}),
       })),
     });
     let adjustment: QaReport["adjustment"];
@@ -484,7 +493,8 @@ export async function processJob(p: Project, stop = new AbortController()) {
         const engine = yield* RenderEngine;
         for (let pass = 0; pass <= 1; pass++) {
           let t = 0;
-          const samples = plan.edl.acts.flat().flatMap((cut) => {
+          const pictures = pictureCuts(plan.edl.acts.flat(), plan.sources);
+          const samples = pictures.flatMap((cut) => {
             const n = cut.outFrame - cut.inFrame,
               start = t;
             t += n;

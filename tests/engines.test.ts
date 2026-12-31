@@ -1,7 +1,9 @@
 import { existsSync } from "node:fs";
 import { checkBloodshot } from "../src/server/render/runtime";
 import * as media from "../src/server/media/process";
-import type { RenderPlan } from "../src/schemas/contracts";
+import { cutawayWindow, pictureCuts } from "../src/cutaway";
+import { compile } from "../src/server/editorial/bounds";
+import type { Catalog, RenderPlan } from "../src/schemas/contracts";
 import { tmpdir } from "node:os";
 import { Effect, Layer, Exit, Cause } from "effect";
 import { test, expect, vi } from "vitest";
@@ -206,4 +208,117 @@ test("HLG y PQ requieren matriz y primarias conocidas", async () => {
       } as media.Track),
     ).toContain("tonemap=");
   }
+});
+
+const recording = {
+  clipId: "a",
+  sourceHash: "hash",
+  frames: 600,
+  hasAudio: true,
+  proxyId: "a.mp4",
+  keyframeIds: ["1", "2", "3"],
+  description: "Relato",
+  transcript: null,
+  voice: [{ inFrame: 51, outFrame: 117 }],
+  laughter: null,
+  emotionScore: null,
+  visualQuality: null,
+};
+const catalog: Catalog = {
+  version: 1,
+  fps: 30,
+  projectId: "project",
+  targetFrames: 150,
+  clips: [
+    recording,
+    {
+      ...recording,
+      clipId: "still",
+      frames: 39,
+      photo: true,
+      hasAudio: false,
+      voice: null,
+    },
+    {
+      ...recording,
+      clipId: "short",
+      frames: 29,
+      photo: true,
+      hasAudio: false,
+      voice: null,
+    },
+  ],
+};
+const take = {
+  clipId: "a",
+  inFrame: 40,
+  outFrame: 130,
+  keepOriginalAudio: true,
+  cutawayPhotoId: "still",
+};
+function draft(cut: typeof take) {
+  return {
+    acts: [
+      [{ clipId: "a", inFrame: 0, outFrame: 30, keepOriginalAudio: true }],
+      [cut],
+      [{ clipId: "a", inFrame: 140, outFrame: 170, keepOriginalAudio: true }],
+    ],
+  };
+}
+
+test("la foto centrada dura de 1 a 4 s, con al menos medio segundo a cada lado", () => {
+  expect(cutawayWindow({ ...take, outFrame: 100 })).toEqual({
+    start: 15,
+    end: 45,
+  });
+  expect(cutawayWindow({ ...take, outFrame: 101 })).toEqual({
+    start: 15,
+    end: 45,
+  });
+  expect(cutawayWindow({ ...take, outFrame: 340 })).toEqual({
+    start: 90,
+    end: 210,
+  });
+  expect(cutawayWindow(take, 39)).toEqual({ start: 25, end: 64 });
+  expect(cutawayWindow(plan.edl.acts[0][0])).toBeNull();
+});
+
+test.each([
+  { cutawayPhotoId: "missing" },
+  { cutawayPhotoId: "a" },
+  { cutawayPhotoId: "short" },
+  { outFrame: 99 },
+  { keepOriginalAudio: false },
+  { clipId: "still", inFrame: 0, outFrame: 39 },
+])("rechaza una foto incompatible con la toma %j", (change) => {
+  expect(() => compile(draft({ ...take, ...change }), catalog, 1)).toThrow(
+    EdlValidationError,
+  );
+});
+
+test("divide la imagen, conserva la voz en un solo tramo y vuelve al cuadro correcto", () => {
+  const edl = compile(draft(take), catalog, 1);
+  const cuts = edl.acts.flat();
+  expect(cuts[1]).toMatchObject(take);
+  const original = structuredClone(cuts);
+  const sources = [
+    ...plan.sources,
+    { clipId: "still", sourceId: "still.mov", photoFrames: 39 },
+  ];
+  expect(
+    pictureCuts(cuts, sources).map((x) => [
+      x.cutId,
+      x.clipId,
+      x.inFrame,
+      x.outFrame,
+    ]),
+  ).toEqual([
+    ["0-0", "a", 0, 30],
+    ["1-0", "a", 40, 65],
+    ["1-0", "still", 0, 39],
+    ["1-0", "a", 104, 130],
+    ["2-0", "a", 140, 170],
+  ]);
+  expect(cuts).toEqual(original);
+  expect(() => pictureCuts(cuts, plan.sources)).toThrow();
 });

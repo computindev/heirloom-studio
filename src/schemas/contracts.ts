@@ -63,6 +63,7 @@ export const BeatGrid = S.Struct({
   onsets: S.Array(Frame),
 });
 const Pick = S.Struct({
+  cutawayPhotoId: S.optionalKey(Id),
   muteMusic: S.optionalKey(S.Boolean),
   clipId: Id,
   inFrame: Frame,
@@ -89,7 +90,9 @@ export const RenderPlan = S.Struct({
   mixId: Id,
   width: S.Literals([1920, 1080, 3840]),
   height: S.Literals([1080, 1920, 2160]),
-  sources: S.Array(S.Struct({ clipId: Id, sourceId: Id })),
+  sources: S.Array(
+    S.Struct({ clipId: Id, sourceId: Id, photoFrames: S.optionalKey(Length) }),
+  ),
 });
 export const QaReport = S.Struct({
   version: S.Literal(1),
