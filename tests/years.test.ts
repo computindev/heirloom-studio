@@ -215,6 +215,42 @@ test("el regreso respeta el consentimiento, la apertura, el descarte y la correc
   expect(read()).toMatchObject({ entries: [], discarded: 0, home: false });
 });
 
+test("Inicio sirve una idea por vez aunque dos proyectos compartan las mismas fotos y fechas", async () => {
+  const { years, p, other } = await setup();
+  for (const { id: projectId } of [p, other]) {
+    years.editYears({
+      projectId,
+      expectedRevision: 0,
+      action: { kind: "import", json: json(entry(1, 1990), entry(2, 1992)) },
+    });
+    years.editYears({
+      projectId,
+      expectedRevision: 1,
+      action: { kind: "home", show: true },
+    });
+  }
+  const home = years.featuredYearIdea;
+  const first = home()!;
+  expect(home()).toEqual(first);
+  years.editYears({
+    projectId: first.projectId,
+    expectedRevision: first.revision,
+    action: { kind: "open", id: first.id },
+  });
+  const second = home()!;
+  expect([first.projectId, second.projectId].sort()).toEqual(
+    [p.id, other.id].sort(),
+  );
+  years.editYears({
+    projectId: second.projectId,
+    expectedRevision: second.revision,
+    action: { kind: "dismiss", id: second.id },
+  });
+  expect(home()).toBeNull();
+  expect(years.getYearNotes(first.projectId).ideas).toHaveLength(1);
+  expect(years.getYearNotes(second.projectId).ideas).toHaveLength(0);
+});
+
 test("una edición antigua, un conflicto o un archivo ajeno no dejan cambios parciales", async () => {
   const { read, change, path, p } = await setup();
   const a = entry(1, 1990);

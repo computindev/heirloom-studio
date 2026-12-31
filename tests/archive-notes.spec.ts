@@ -46,8 +46,17 @@ test("las notas viajan solo al elegirlas y vuelven con Inicio desactivado", asyn
     buffer: Buffer.from(JSON.stringify({ version: 1, entries })),
   });
   await expect(page.getByText("Feria imaginaria").first()).toBeVisible();
+  // The recovered project must inherit neither dismissal nor Home consent.
+  // The original should never add a card to the shared test library.
+  const idea = page.getByRole("region", { name: "Historia sugerida" });
+  await idea.getByRole("button", { name: "Descartar esta idea" }).click();
+  await expect(idea).toHaveCount(0);
+  await expect(
+    page.getByRole("button", { name: /Restaurar ideas descartadas/ }),
+  ).toBeVisible();
   await home.click();
   await expect(home).toBeChecked();
+  await expect(home).toBeEnabled();
   await preview.click();
   await open.click();
   await expect(include).toBeVisible();
@@ -89,8 +98,6 @@ test("las notas viajan solo al elegirlas y vuelven con Inicio desactivado", asyn
   ).toBeVisible();
   await clips.click();
   await notebook.click();
-  await expect(
-    page.getByRole("region", { name: "Historia sugerida" }),
-  ).toContainText("Feria imaginaria");
+  await expect(idea).toContainText("Feria imaginaria");
   await expect(home).not.toBeChecked();
 });
