@@ -18,6 +18,7 @@ Sin opciones el agente solo consulta los proyectos. Una herramienta no puede amp
 
 | Opción | Acceso que concedes |
 | --- | --- |
+| `--propose-only` | Guardar exclusivamente una propuesta nueva mediante `propose` o `restoreVersion`. No puede reemplazar una pendiente, aceptar, descartar, arrancar trabajos ni exportar. |
 | `--write` | Crear, cambiar, aceptar o descartar propuestas, cancelar trabajos y exportar. Las órdenes se aplican a la biblioteca local. |
 | `--write --allow-external` | Permitir también trabajos que puedan enviar material a Gemini y consumir cuota. El proyecto debe tener consentimiento. Al crearlo en modo automático hay que incluir `consent: true` y, para Google Fotos, confirmar además `limitedUse: true`. |
 | `--labels` | Incluir nombres de proyectos, carpetas y pistas, descripciones, títulos y créditos. |
@@ -40,7 +41,7 @@ Configura el cliente para iniciar el proceso en la raíz de Heirloom Studio. Est
 }
 ```
 
-También puedes usar `pnpm --silent agent mcp`. Para editar, añade `--write` a los argumentos del proceso. Consulta primero `heirloom_capabilities` para confirmar los permisos y el esquema de órdenes disponible.
+También puedes usar `pnpm --silent agent mcp`. Para dejar una propuesta en el estudio añade `--propose-only` a los argumentos del proceso. Para delegar también la aprobación y exportación, elige `--write`. Consulta primero `heirloom_capabilities` para confirmar los permisos y el esquema de órdenes disponible.
 
 | CLI | Herramienta MCP | Entrada |
 | --- | --- | --- |
@@ -53,7 +54,7 @@ También puedes usar `pnpm --silent agent mcp`. Para editar, añade `--write` a 
 | `captions` | `heirloom_captions` | `{"projectId":"ID","expectedRevision":3,"format":"srt"}` con `--transcripts` |
 | `director` | `heirloom_director` | `{"projectId":"ID","expectedRevision":3,"expectedCatalogHash":"HUELLA","message":"Acorta la toma 1 en 3 fotogramas"}` |
 | `wait` | `heirloom_wait` | `{"projectId":"ID","after":"TOKEN","timeoutMs":10000}` |
-| `command` | `heirloom_command` | En MCP, `{"command":{...}}`. En la CLI, el objeto de la orden directamente. Requiere `--write`. |
+| `command` | `heirloom_command` | En MCP, `{"command":{...}}`. En la CLI, el objeto de la orden directamente. Requiere `--propose-only` o `--write`. |
 
 El recurso `heirloom://projects` admite `resources/read` y `resources/subscribe`. Mientras haya suscripción se comprueba el estado cada segundo. Cuando recibas `notifications/resources/updated`, vuelve a leer el recurso. Para seguir un solo proyecto, usa `wait` con el último `stateToken`. Devuelve `changed: false` al agotar la espera, de hasta 30 segundos. Interrumpir la espera conserva el trabajo en curso.
 
@@ -82,7 +83,7 @@ Revisa las operaciones y el borrador de la respuesta. El director funciona sin c
 
 Pedir una voz o una risa en una escena requiere `--transcripts`. Para elegir un gesto, reorganizar por contenido o aplicar una sugerencia automática, activa también `--labels`. Estas operaciones pueden identificar el lugar exacto de un evento aunque la respuesta solo muestre los cortes.
 
-Solo con la aprobación de la persona, entrega el objeto `command` de la respuesta a `pnpm --silent agent command --write` por la entrada estándar. En MCP, envíalo a `heirloom_command` dentro de `{"command":...}`. Esto deja una propuesta para revisar en el estudio. Aceptarla es un paso posterior.
+Entrega el objeto `command` de la respuesta a `pnpm --silent agent command --propose-only` por la entrada estándar. En MCP, envíalo a `heirloom_command` dentro de `{"command":...}`. Esto deja una propuesta para revisar en el estudio. Aceptarla es un paso posterior.
 
 Para recuperar cortes y acabado de una edición anterior, elige una revisión de `project.versions`. Por ejemplo, la orden `{"action":"restoreVersion","projectId":"ID","commandId":"recuperar-1","expectedRevision":3,"revision":1}` crea una propuesta con `proposalSource: "history"`. Se mantiene la pista actual. Una versión sin acabado restaura los valores predeterminados, incluidos los títulos vacíos. Revisa la propuesta antes de aceptar o descartar.
 

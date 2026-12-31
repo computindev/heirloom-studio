@@ -7,7 +7,7 @@ import { audioRequest } from "../../arrange";
 import { readyForAssembly } from "../../assembly";
 import { captionFile, captionsFor, searchCaptions } from "../../captions";
 import { searchClips } from "../../clip-search";
-import { Command, type Project } from "../../schemas/commands";
+import { Command, ProposalCommand, type Project } from "../../schemas/commands";
 import type { Catalog, Edl } from "../../schemas/contracts";
 import { scoreFor } from "../../scores";
 import { hash } from "../editorial/bounds";
@@ -26,6 +26,7 @@ import { localPlan } from "./local";
 
 export type Permissions = Readonly<{
   write: boolean;
+  proposeOnly?: boolean;
   allowExternal: boolean;
   labels: boolean;
   transcripts: boolean;
@@ -101,7 +102,7 @@ export const inputs = {
 export type Method = keyof typeof inputs;
 export function availableMethods(p: Permissions) {
   return (Object.keys(inputs) as Method[]).filter((name) => {
-    if (name === "command") return p.write;
+    if (name === "command") return p.write || !!p.proposeOnly;
     if (name === "search" || name === "captions") return p.transcripts;
     return true;
   });
@@ -130,11 +131,15 @@ export function jsonSchema(schema: S.Constraint) {
   const doc = S.toJsonSchemaDocument(schema, strict);
   return { ...doc.schema, $defs: doc.definitions };
 }
+export const commandInput = (p: Permissions) =>
+  p.proposeOnly ? S.Struct({ command: ProposalCommand }) : inputs.command;
 export function instructions(p: Permissions) {
   return [
-    p.write
-      ? "Se permiten cambios locales."
-      : "Solo lectura. Para editar, inicia el proceso con --write.",
+    p.proposeOnly
+      ? "Solo propuestas. Usa propose o restoreVersion. La persona decide en el estudio."
+      : p.write
+        ? "Se permiten cambios locales."
+        : "Solo lectura. Para editar, inicia el proceso con --write.",
     p.write && p.allowExternal
       ? "Se permiten operaciones externas con consentimiento del proyecto. Pueden generar costes."
       : "Las operaciones que puedan consumir cuota de Gemini requieren --write y --allow-external.",
@@ -482,7 +487,7 @@ function director(
     if (action.op === "arrange" || action.op === "fix")
       requireGestures(permissions);
   }
-  const { candidate } = applyPlan(p, plan);
+  const { candidate, hasUnconfirmedRequests } = applyPlan(p, plan);
   if (!candidate)
     throw new Problem(
       "no_change",
@@ -512,6 +517,7 @@ function director(
       );
   }
   return {
+    hasUnconfirmedRequests: !!hasUnconfirmedRequests,
     operations: plan.actions.map(({ op }) => op),
     command: decode(Command, {
       action: "propose",
@@ -633,7 +639,9 @@ async function execute(
         instructions: instructions(permissions),
         methods: availableMethods(permissions),
         fps: 30,
-        commandSchema: jsonSchema(Command),
+        commandSchema: jsonSchema(
+          permissions.proposeOnly ? ProposalCommand : Command,
+        ),
       };
     case "projects":
       decode(empty, args);
@@ -665,6 +673,18 @@ async function execute(
       }
     }
     case "command":
+      if (permissions.proposeOnly) {
+        const order = S.decodeUnknownOption(
+          commandInput(permissions),
+          strict,
+        )(args);
+        if (order._tag === "None")
+          throw new Problem(
+            "proposal_only",
+            "Solo se admiten propuestas válidas con propose o restoreVersion.",
+          );
+        return { receipt: command(order.value.command) };
+      }
       if (!permissions.write)
         throw new Problem(
           "read_only",

@@ -17,6 +17,7 @@ import {
   instructions,
   invoke,
   jsonSchema,
+  commandInput,
   availableMethods,
   type Permissions,
 } from "./headless";
@@ -39,10 +40,15 @@ export async function startMcp(permissions: Permissions) {
   const tools: Tool[] = availableMethods(permissions).map((name) => ({
     name: "heirloom_" + name,
     description: descriptions[name],
-    inputSchema: { ...jsonSchema(inputs[name]), type: "object" },
+    inputSchema: {
+      ...jsonSchema(
+        name === "command" ? commandInput(permissions) : inputs[name],
+      ),
+      type: "object",
+    },
     annotations: {
       readOnlyHint: name !== "command",
-      destructiveHint: name === "command",
+      destructiveHint: name === "command" && !permissions.proposeOnly,
       idempotentHint: true,
       openWorldHint: name === "command" && permissions.allowExternal,
     },

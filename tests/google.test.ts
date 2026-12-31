@@ -14,6 +14,7 @@ import {
   googleStatus,
   photosSetting,
   geminiSetting,
+  agentSetting,
   oauthClient,
   parseGeminiKey,
   type Service,
@@ -53,6 +54,8 @@ beforeEach(() => {
     "GOOGLE_PHOTOS_CLIENT_ID",
     "GOOGLE_PHOTOS_CLIENT_SECRET",
     "GOOGLE_GENERATIVE_AI_API_KEY",
+    "HEIRLOOM_AGENT_GEMINI_API_KEY",
+    "HEIRLOOM_AGENT_OPENAI_API_KEY",
     "GEMINI_API_KEY",
     "VISION_MODEL",
     "TRANSCRIPTION_MODEL",
@@ -61,6 +64,41 @@ beforeEach(() => {
     vi.stubEnv(key, "");
 });
 afterEach(() => vi.unstubAllGlobals());
+test("el director separa las tres claves y respeta cancelación, borrado y entorno", async () => {
+  const agent = "synthetic_key_for_gemini_agent",
+    other = "sk-fictitious_for_tests_only";
+  await editGoogle("setGemini", redirect, vault, async () => sampleKey);
+  for (const [provider, action, remove, key, wrong] of [
+    ["gemini", "setAgentGoogle", "removeAgentGoogle", agent, other],
+    ["openai", "setAgentOpenAI", "removeAgentOpenAI", other, agent],
+  ] as const) {
+    expect(agentSetting(provider, vault).source).toBe("missing");
+    const result = await editGoogle(action, redirect, vault, async () => key);
+    expect(result).not.toContain(key);
+    await editGoogle(action, redirect, vault, async () => "");
+    await expect(
+      editGoogle(action, redirect, vault, async () => wrong),
+    ).rejects.toThrow(/clave/);
+    await editGoogle(remove, redirect, vault, async () => "");
+    expect(agentSetting(provider, vault)).toEqual({
+      source: "keychain",
+      value: key,
+    });
+    const name = "HEIRLOOM_AGENT_" + provider.toUpperCase() + "_API_KEY";
+    vi.stubEnv(name, key + "_env");
+    expect(agentSetting(provider, vault)).toEqual({
+      source: "environment",
+      value: key + "_env",
+    });
+    await expect(
+      editGoogle(remove, redirect, vault, async () => "ok"),
+    ).rejects.toThrow(/entorno/);
+    vi.stubEnv(name, "");
+    await editGoogle(remove, redirect, vault, async () => "ok");
+    expect(agentSetting(provider, vault).source).toBe("missing");
+    expect(geminiSetting(vault).value).toBe(sampleKey);
+  }
+});
 afterAll(() => {
   vi.unstubAllEnvs();
   rmSync(root, { recursive: true, force: true });

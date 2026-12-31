@@ -6,7 +6,7 @@ import { execFileSync } from "node:child_process";
 import assert from "node:assert/strict";
 
 if (
-  process.env.GOOGLE_GENERATIVE_AI_API_KEY !== "test-google-local" ||
+  process.env.GOOGLE_GENERATIVE_AI_API_KEY !== "test-google-local-analysis" ||
   process.env.GOOGLE_PHOTOS_CLIENT_ID !== "test-local" ||
   process.env.GOOGLE_PHOTOS_CLIENT_SECRET !== "test-only" ||
   !process.env.HS_TEST_ENV
@@ -78,10 +78,48 @@ globalThis.fetch = async (input, init) => {
     return network(input, init);
   if (url.hostname === "generativelanguage.googleapis.com") {
     assert.equal(
-      new Headers(init.headers).get("x-goog-api-key"),
-      "test-google-local",
+      new Headers(init?.headers ?? input.headers).get("x-goog-api-key"),
+      "test-google-local-analysis",
     );
-    const prompt = JSON.parse(init.body).contents[0].parts[0].text;
+    const request = JSON.parse(init?.body ?? (await input.text()));
+    const prompt = request.contents[0].parts[0].text;
+    if (url.pathname.endsWith(":streamGenerateContent")) {
+      const plan = JSON.parse(prompt);
+      assert.deepEqual(plan.context, []);
+      assert.deepEqual(Object.keys(plan).sort(), [
+        "context",
+        "durationFrames",
+        "focus",
+        "request",
+        "shots",
+        "total",
+      ]);
+      assert.equal(plan.request, "Dale calidez a la película");
+      assert.equal(plan.focus, 2);
+      const result = {
+        reply: "",
+        actions: [{ op: "color", shot: 2, text: "sun", amount: 0 }],
+      };
+      const packet = {
+        candidates: [
+          {
+            content: {
+              role: "model",
+              parts: [{ text: JSON.stringify(result) }],
+            },
+            finishReason: "STOP",
+          },
+        ],
+        usageMetadata: {
+          promptTokenCount: 12,
+          candidatesTokenCount: 8,
+          totalTokenCount: 20,
+        },
+      };
+      return new Response("data: " + JSON.stringify(packet) + "\n\n", {
+        headers: { "Content-Type": "text/event-stream" },
+      });
+    }
     return Response.json({
       candidates: [
         {

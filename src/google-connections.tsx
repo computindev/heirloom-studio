@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, FileJson, Images, KeyRound, Sparkles } from "lucide-react";
 import {
   configured,
@@ -8,6 +8,8 @@ import {
   type GoogleStatus,
 } from "./schemas/google";
 import { googleAction } from "./server/functions/api";
+import { chatSettings } from "./server/functions/assistant";
+import { agentModels } from "./agent/types";
 
 const sourceName: Record<GoogleSource, string> = {
   missing: "Sin configurar",
@@ -27,6 +29,11 @@ export function GoogleConnections({
   setPending: (action?: GoogleAction) => void;
 }) {
   const query = useQueryClient();
+  const keys = useQuery({
+    queryKey: ["agentKeys"],
+    queryFn: () => chatSettings(),
+    retry: false,
+  });
   const [result, setResult] = useState<{
     action: GoogleAction;
     ok: boolean;
@@ -41,7 +48,10 @@ export function GoogleConnections({
     setPending(action);
     try {
       const outcome = await googleAction({ data: action });
-      await query.invalidateQueries({ queryKey: ["library"] });
+      await Promise.all([
+        query.invalidateQueries({ queryKey: ["library"] }),
+        query.invalidateQueries({ queryKey: ["agentKeys"] }),
+      ]);
       setResult({ action, ...outcome });
     } catch {
       setResult({
@@ -53,7 +63,7 @@ export function GoogleConnections({
       setPending();
     }
   }
-  function feedback(name: "Photos" | "Gemini") {
+  function feedback(name: "Photos" | "Gemini" | "AgentGoogle" | "AgentOpenAI") {
     if (pending?.endsWith(name))
       return (
         <p role="status">
@@ -244,6 +254,92 @@ export function GoogleConnections({
             antes de autorizar el análisis.
           </p>
         </details>
+      </section>
+      <section aria-label="Claves del director">
+        <h3>
+          <KeyRound /> Director por chat
+        </h3>
+        <p>
+          Funciona en local sin clave. Para conversar con otro modelo puedes
+          guardar una clave propia por proveedor. Estas claves solo se usan en
+          el chat.
+        </p>
+        {keys.isPending && <p role="status">Comprobando las conexiones…</p>}
+        {keys.isError && (
+          <button type="button" onClick={() => void keys.refetch()}>
+            Volver a comprobar las claves
+          </button>
+        )}
+        {(["gemini", "openai"] as const).map((provider) => {
+          const source = keys.data?.[provider];
+          if (!source) return null;
+          const gem = provider === "gemini";
+          const label = gem ? "Gemini" : "OpenAI";
+          return (
+            <div
+              className="agentKey"
+              key={provider}
+              role="group"
+              aria-label={"Director con " + label}
+            >
+              <div className="row">
+                <strong>{label}</strong>
+                <span data-ready={configured(source)}>
+                  {source === "environment"
+                    ? "Clave del entorno"
+                    : sourceName[source]}
+                </span>
+              </div>
+              <small>{agentModels[provider]}</small>
+              {editable(source) && (
+                <div className="actions">
+                  <button
+                    type="button"
+                    disabled={!!pending}
+                    onClick={() =>
+                      act(gem ? "setAgentGoogle" : "setAgentOpenAI")
+                    }
+                  >
+                    {source === "keychain"
+                      ? "Cambiar clave de "
+                      : "Guardar clave de "}
+                    {label}
+                  </button>
+                  {source === "keychain" && (
+                    <button
+                      type="button"
+                      disabled={!!pending}
+                      className="remove"
+                      onClick={() =>
+                        act(gem ? "removeAgentGoogle" : "removeAgentOpenAI")
+                      }
+                    >
+                      Quitar
+                    </button>
+                  )}
+                </div>
+              )}
+              {source === "locked" && (
+                <small>Desbloquea el Llavero para acceder a esta clave.</small>
+              )}
+              {(!status.mac || source === "environment") && (
+                <p>
+                  Configura{" "}
+                  <code>HEIRLOOM_AGENT_{provider.toUpperCase()}_API_KEY</code>{" "}
+                  en <code>.env</code> y reinicia el estudio para aplicar
+                  cambios.
+                </p>
+              )}
+              {gem && configured(gemini) && (
+                <small>
+                  También puedes autorizar la clave de análisis de Gemini al
+                  abrir el chat.
+                </small>
+              )}
+              {feedback(gem ? "AgentGoogle" : "AgentOpenAI")}
+            </div>
+          );
+        })}
       </section>
       <footer>
         {photos === "locked" || gemini === "locked"

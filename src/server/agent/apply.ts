@@ -10,8 +10,9 @@ import {
   type Piece,
   type Sequence,
 } from "../../arrange";
-import { replaceAt, review, roll, slip } from "../../cutting";
-import { canUseOriginalAudio } from "../../dialogue";
+import { handles, replaceAt, review, roll, slip } from "../../cutting";
+import { canUseOriginalAudio, exchanges, reading } from "../../dialogue";
+import { scoreFor } from "../../scores";
 import { edgeRequest, localPlan, normalize } from "./local";
 import { edit } from "../editorial/bounds";
 import { suggestScene } from "../editorial/story";
@@ -236,6 +237,7 @@ export function applyPlan(
   const saved = clean(p.edl).flat();
   const changes: string[] = [];
   const notices: string[] = [];
+  let unconfirmed = false;
   const mixed = new Set<string>(),
     reserved = new Set<number>();
   // Validate consecutive mix directives as a unit. Muting the last music
@@ -270,7 +272,10 @@ export function applyPlan(
     const i = shot - 1;
     const cuts = acts.flat(),
       cut = cuts[i];
-    if (["scene", "move", "shorten", "slip", "roll"].includes(op) && !cut)
+    if (
+      ["scene", "move", "shorten", "slip", "roll", "hold"].includes(op) &&
+      !cut
+    )
       fail(
         "No encuentro la toma " +
           shot +
@@ -404,6 +409,7 @@ export function applyPlan(
           );
           const label = edge.first ? "inicio" : "cierre";
           if (!placed) {
+            unconfirmed = true;
             notices.push(
               "Sin confirmar · " +
                 edge.kind +
@@ -442,8 +448,10 @@ export function applyPlan(
           );
         acts = retainDraftMix(saved, cuts, idea.acts, mixed);
         changes.push(idea.name + " · " + idea.detail);
-        if (idea.missing.length)
+        if (idea.missing.length) {
+          unconfirmed = true;
           notices.push("Sin confirmar · " + idea.missing.join(", "));
+        }
         break;
       }
       case "move": {
@@ -479,6 +487,50 @@ export function applyPlan(
               ? "sonido original"
               : "sin sonido original") +
             (result.muteMusic ? " · sin música" : " · con música"),
+        );
+        break;
+      }
+      case "hold": {
+        if (amount < 0) fail("Indica cuánto tiempo añadir a la toma.");
+        const clip = catalog.clips.find((c) => c.clipId === cut.clipId)!;
+        const room = handles(cuts, i, clip.frames).after;
+        const scoreRoom =
+          (scoreFor(p.musicId) ? 18000 : (p.musicFrames ?? 0)) -
+          edl.durationFrames;
+        const natural =
+          reading(clip, cut)?.tail ??
+          (i === cuts.length - 1 ? 30 : cut.keepOriginalAudio ? 24 : 18);
+        // Preserve all other takes. A request for some space after an exchange
+        // must not introduce the next recorded sentence or half a gesture.
+        let limit = Math.min(room, scoreRoom);
+        for (const cue of exchanges(clip)) {
+          if (cue.inFrame >= cut.outFrame)
+            limit = Math.min(limit, cue.inFrame - cut.outFrame);
+        }
+        let frames = amount || Math.min(limit, natural);
+        const cues = [
+          ...(clip.moments ?? []),
+          ...(clip.laughter ?? []),
+          ...exchanges(clip),
+        ];
+        for (const cue of cues.sort((a, b) => b.inFrame - a.inFrame)) {
+          if (
+            cue.inFrame < cut.outFrame + frames &&
+            cue.outFrame > cut.outFrame + frames
+          )
+            frames = Math.min(frames, cue.inFrame - cut.outFrame);
+        }
+        if (frames <= 0 || frames > limit || (amount && frames !== amount))
+          fail(
+            "No hay margen suficiente después de la toma sin afectar a otra frase, gesto, pista o corte.",
+          );
+        acts = replaceAt(acts, i, { ...cut, outFrame: cut.outFrame + frames });
+        changes.push(
+          "Toma " +
+            shot +
+            " · " +
+            frames +
+            " fotogramas más al final, sin acortar otras tomas",
         );
         break;
       }
@@ -536,8 +588,10 @@ export function applyPlan(
     edl = proposedEdit(p, { acts });
   }
   finishMix();
+  const warning = unconfirmed ? { hasUnconfirmedRequests: true } : {};
   if (!changes.length || original === snapshot(acts, finish))
     return {
+      ...warning,
       answer:
         notices.join("\n") ||
         plan.reply ||
@@ -551,8 +605,11 @@ export function applyPlan(
     finish: S.decodeUnknownSync(Finish, { onExcessProperty: "error" })(finish),
   };
   return {
+    ...warning,
     answer: [
-      "Preparé una prueba local. Tu versión guardada sigue intacta.",
+      previous
+        ? "Actualicé la prueba con tus cambios."
+        : "Preparé una prueba local. Tu versión guardada sigue intacta.",
       ...notices,
     ].join("\n"),
     changes,

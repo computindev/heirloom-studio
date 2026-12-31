@@ -13,6 +13,7 @@ export const operations = [
   "scene",
   "move",
   "shorten",
+  "hold",
   "slip",
   "roll",
   "arrange",
@@ -58,6 +59,7 @@ export type AssistantReply = {
   answer: string;
   changes: string[];
   candidate?: Candidate;
+  hasUnconfirmedRequests?: boolean;
   tokens?: number;
   error?: boolean;
 };

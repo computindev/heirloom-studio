@@ -56,6 +56,10 @@ export async function askStudio(
       catch: () => failure("Proyecto no disponible."),
     });
     if (!p) return failure(changed);
+    if (p.proposal)
+      return failure(
+        "Acepta o descarta la propuesta pendiente antes de pedir otro cambio.",
+      );
     if (!p.edl || !p.catalog || pending(p))
       return {
         answer: pending(p)
@@ -99,7 +103,12 @@ export async function askStudio(
     });
     if (req.signal.aborted)
       return { ...failure("Consulta cancelada."), tokens };
-    if (!latest || pending(latest) || latest.run.id !== p.run.id)
+    if (
+      !latest ||
+      latest.proposal ||
+      pending(latest) ||
+      latest.run.id !== p.run.id
+    )
       return { ...failure(changed), tokens };
     const result = yield* Effect.try({
       try: () => applyPlan(p, plan, turn.previous),

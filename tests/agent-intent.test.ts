@@ -117,6 +117,7 @@ test("informa lo que falta sin inventar el cierre ni perder cambios seguros", ()
   const p = project({}, { moments: [], description: "abrazo familiar" });
   const result = propose(p, es);
   expect(result.answer).toMatch(/Sin confirmar · abrazo/);
+  expect(result.hasUnconfirmedRequests).toBe(true);
   expect(result.candidate?.acts.flat()).toEqual([
     { ...shot("talk", true), muteMusic: true },
     shot("middle"),
@@ -452,4 +453,40 @@ test("los planes estructurados reciben los mismos límites y no confunden un man
   expect(() => ask("toma 2 sin música")).toThrow();
   expect(() => ask("con audio y otra toma")).toThrow();
   expect(() => ask("con audio\x00")).toThrow();
+});
+
+test("dar aire conserva las otras tomas y termina antes de otra voz o de un gesto parcial", () => {
+  const p = project();
+  const longer = propose(p, "Deja respirar la última toma");
+  expect(longer.candidate!.acts.flat()).toEqual([
+    shot("talk"),
+    shot("middle"),
+    shot("end", false, 10, 100),
+  ]);
+  expect(propose(p, "Let the last shot breathe")).toEqual(longer);
+  expect(
+    propose(p, "Alarga la toma 2 en 0,5 segundos").candidate!.acts.flat()[1]
+      .outFrame,
+  ).toBe(85);
+  const another = project({ voice: [{ inFrame: 80, outFrame: 105 }] });
+  expect(
+    propose(another, "Dale aire a la toma 1").candidate!.acts[0][0].outFrame,
+  ).toBe(80);
+  const late = project({
+    moments: [{ kind: "sonrisa", inFrame: 78, outFrame: 101 }],
+  });
+  expect(
+    propose(late, "Deja respirar esta escena").candidate!.acts[0][0].outFrame,
+  ).toBe(78);
+  expect(() => propose(late, "Extend shot 1 by 0.6 seconds")).toThrow(/margen/);
+  const fixed = { ...p, musicFrames: 180 };
+  expect(() => propose(fixed, "Deja respirar la última toma")).toThrow(
+    /margen/,
+  );
+  const generated = { ...fixed, musicId: "walzer-tender" };
+  expect(
+    propose(generated, "Alarga la última toma 10 fotogramas").candidate!
+      .acts[2][0].outFrame,
+  ).toBe(80);
+  expect(p.edl!.durationFrames).toBe(180);
 });

@@ -555,7 +555,8 @@ export function command(raw: unknown) {
     const review =
       a.action === "restoreVersion" ||
       a.action === "propose" ||
-      (a.action === "discard" && (p.proposalSource === "history" || p.proposalSource === "agent"));
+      (a.action === "discard" &&
+        (p.proposalSource === "history" || p.proposalSource === "agent"));
     save(p, !review);
     if (review) views(p);
     const receipt = { projectId: p.id, revision: p.revision, runId: p.run.id };

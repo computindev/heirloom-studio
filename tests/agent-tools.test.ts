@@ -705,3 +705,68 @@ test("reintentar firstDirection solo es local si ya se guardó el montaje", asyn
     await send({ ...retry, runId: q.run.id, commandId: "retry2" }),
   ).toMatchObject(rejected("external_disabled"));
 });
+
+test("el permiso de propuesta permite una entrega sin derechos de aceptación, descarte, render ni sustitución", async () => {
+  const { p, env, projectId, db } = await workspace();
+  db.update(p, "succeeded");
+  const { client, call, send } = await connect(env, "--propose-only");
+  const caps = await call("capabilities");
+  expect(client.getInstructions()).toMatch(/Solo propuestas/);
+  expect(caps.permissions).toMatchObject({
+    write: false,
+    proposeOnly: true,
+    allowExternal: false,
+  });
+  const tool = (await client.listTools()).tools.find(
+    (t) => t.name === "heirloom_command",
+  )!;
+  for (const schema of [caps.commandSchema, tool.inputSchema]) {
+    expect(JSON.stringify(schema)).toContain('"restoreVersion"');
+    expect(JSON.stringify(schema)).toContain('"propose"');
+    expect(JSON.stringify(schema)).not.toMatch(
+      /"(accept|render|discard|cancel|direct|scene|save)"/,
+    );
+  }
+  const base = { projectId, expectedRevision: p.revision };
+  const preview = await call("director", {
+    ...base,
+    expectedCatalogHash: p.edl!.catalogHash,
+    message: "Acorta la toma 1 en 3 fotogramas",
+  });
+  expect(preview.ok).toBe(true);
+  const first = await send(preview.command);
+  expect(first.ok).toBe(true);
+  expect(await send(preview.command)).toEqual(first);
+  const pending = db.get(projectId);
+  expect(pending.proposalSource).toBe("agent");
+  expect(pending.run).toEqual(p.run);
+  expect(pending.edl).toEqual(p.edl);
+  const order = {
+    ...base,
+    commandId: "denied",
+    proposalId: pending.proposalId,
+  };
+  for (const action of ["accept", "discard"]) {
+    expect(await send({ ...order, action })).toMatchObject(
+      rejected("proposal_only"),
+    );
+  }
+  expect(
+    await send({ ...base, commandId: "render", action: "render" }),
+  ).toMatchObject(rejected("proposal_only"));
+  expect(
+    await send({
+      ...base,
+      commandId: "restore",
+      action: "restoreVersion",
+      revision: 1,
+    }),
+  ).toMatchObject(rejected("pending_proposal"));
+  expect(db.get(projectId)).toEqual(pending);
+  expect(cli(env, ["capabilities", "--propose-only", "--write"])).toMatchObject(
+    rejected("invalid_permissions"),
+  );
+  expect(
+    cli(env, ["capabilities", "--propose-only", "--allow-external"]),
+  ).toMatchObject(rejected("invalid_permissions"));
+}, 30000);

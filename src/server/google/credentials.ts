@@ -59,7 +59,8 @@ export function parseGeminiKey(input: string) {
   if (
     !/^[a-zA-Z0-9_.-]{20,512}$/.test(key) ||
     key.endsWith(".apps.googleusercontent.com") ||
-    key.startsWith("GOCSPX-")
+    key.startsWith("GOCSPX-") ||
+    key.startsWith("sk-")
   )
     throw new SetupError(
       "Pega solo la clave de Gemini API creada en Google AI Studio.",

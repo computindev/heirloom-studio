@@ -174,6 +174,12 @@ function actionFor(
   );
   if (destination && target)
     return a("move", "", position(destination[1], count));
+  if (
+    /^(?:deja respirar(?: a)?(?: (?:la|esta) (?:escena|toma))?|dale (?:aire|tiempo)(?: a)?(?: (?:la|esta) (?:escena|toma))?|let(?: (?:it|this shot|the scene))? breathe|hold (?:this|the) shot)$/.test(
+      text,
+    )
+  )
+    return a("hold");
   const trim = text.match(
     /^(acorta|recorta|shorten|trim|desplaza|slip|roll|alarga|extend) (?:by |en )?([+-]?(?:\d+(?:[.,]\d+)?|[.,]\d+))\s*(s(?:egundos?|econds?|ecs?)?|f(?:rames?|otogramas?)?)$/,
   );
@@ -192,9 +198,11 @@ function actionFor(
     return a(
       /desplaza|slip/.test(trim[1])
         ? "slip"
-        : /roll|alarga|extend/.test(trim[1])
-          ? "roll"
-          : "shorten",
+        : /alarga|extend/.test(trim[1])
+          ? "hold"
+          : /roll/.test(trim[1])
+            ? "roll"
+            : "shorten",
       "",
       frames,
     );

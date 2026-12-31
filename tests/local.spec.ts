@@ -692,3 +692,220 @@ test("la autorización mantiene el álbum al actualizar y otra pista recalcula l
   await expect(page.getByLabel("BPM opcional")).toHaveValue("");
   await expect(page.getByLabel("Duración en segundos")).toHaveValue("6");
 });
+
+test("el director prepara en local y con Gemini, y el estudio recibe la propuesta CLI sin recargar", async ({
+  page,
+}) => {
+  test.setTimeout(260000);
+  type Tools = {
+    snapshot: {
+      execute: () => Promise<
+        Array<{
+          component: string;
+          ref: string;
+          value: string;
+          actions: string[];
+        }>
+      >;
+    };
+    act: { execute: (o: unknown) => Promise<{ ok: boolean }> };
+  };
+  type AgentWindow = Window & { studioTools: Tools };
+  // Exercise the real UI-SDK bridge even on a browser without native WebMCP.
+  await page.addInitScript(() => {
+    const tools: Record<string, unknown> = {};
+    Object.defineProperty(window, "studioTools", { value: tools });
+    Object.defineProperty(document, "modelContext", {
+      value: {
+        async registerTool(
+          tool: { name: string },
+          { signal }: { signal: AbortSignal },
+        ) {
+          tools[tool.name] = tool;
+          signal.addEventListener("abort", () => {
+            delete tools[tool.name];
+          });
+        },
+      },
+      configurable: true,
+    });
+  });
+  await page.goto("/");
+  await page.getByText("Nuevo proyecto").click();
+  await page.getByLabel("Nombre del proyecto").fill("Estación de prueba");
+  await page.getByLabel("Carpeta de vídeos").selectOption({ label: "Prueba" });
+  await page.getByLabel("Duración en segundos").fill("6");
+  await page.getByText("Crear montaje").click();
+  await expect(
+    page.getByRole("heading", { name: "Listo", exact: true }),
+  ).toBeVisible({ timeout: 110000 });
+  const projectId = new URL(page.url()).pathname.split("/")[2];
+  const { join } = await import("node:path");
+  const { readFileSync } = await import("node:fs");
+  const { execFileSync } = await import("node:child_process");
+  const env = JSON.parse(process.env.HS_TEST_ENV!);
+  const state = () =>
+    JSON.parse(
+      readFileSync(
+        join(env.WORKSPACE_ROOT, projectId, "manifest.json"),
+        "utf8",
+      ),
+    );
+  const before = state();
+  const snapshot = () =>
+    page.evaluate(() =>
+      (window as unknown as AgentWindow).studioTools.snapshot.execute(),
+    );
+  await page.waitForFunction(
+    () => !!(window as unknown as AgentWindow).studioTools?.snapshot,
+  );
+  const targets = await snapshot();
+  expect(targets.map((t) => t.component)).toEqual(["heirloom-director"]);
+  const [{ ref, actions }] = targets;
+  expect(actions).toEqual(["open", "selectShot", "prepareLocal"]);
+  expect(JSON.stringify(targets)).not.toContain(projectId);
+  const act = async (action: string, ...args: unknown[]) =>
+    page.evaluate(
+      (step) =>
+        (window as unknown as AgentWindow).studioTools.act.execute({
+          steps: [step],
+        }),
+      { ref, action, args },
+    );
+  expect((await act("open")).ok).toBe(true);
+  const d = page.getByRole("dialog", { name: "Estación de prueba" });
+  const selector = d.getByRole("combobox", { name: "Director", exact: true });
+  const message = d.getByLabel("Mensaje para el director");
+  const send = d.getByLabel("Enviar al director");
+  await expect(d).toBeVisible();
+  expect((await act("selectShot", 2)).ok).toBe(true);
+  await expect(
+    d.getByRole("combobox", { name: "Toma seleccionada" }),
+  ).toHaveValue("2");
+  expect((await act("prepareLocal", "Título: Primavera")).ok).toBe(true);
+  await expect(
+    d.getByText("Título · Primavera", { exact: true }),
+  ).toBeVisible();
+  expect(JSON.stringify(await snapshot())).not.toMatch(
+    /Estación|Primavera|Prueba|\.mp4/,
+  );
+  expect((await act("accept")).ok).toBe(false);
+  expect((await act("press", "Pasar a revisión")).ok).toBe(false);
+  await message.fill("Crédito: Nosotros");
+  expect((await act("prepareLocal", "Título: Otro")).ok).toBe(false);
+  await message.press("Enter");
+  await expect(d.getByText("Crédito · Nosotros")).toBeVisible();
+  await d.getByRole("button", { name: "Deshacer cambio" }).click();
+  await expect(d.getByText("Crédito · Nosotros")).toHaveCount(0);
+  await expect(
+    d.getByText("Título · Primavera", { exact: true }),
+  ).toBeVisible();
+  await selector.selectOption("gemini");
+  const useKey = d.getByLabel(/Usar la clave de análisis/);
+  await useKey.check();
+  await message.fill("Dale calidez a la película");
+  await expect(send).toBeDisabled();
+  await d.getByLabel(/Autorizo el envío/).check();
+  await send.click();
+  await expect(d.getByText("Gemini · 20 tokens")).toBeVisible();
+  await expect(d.getByText("Color cálido", { exact: true })).toBeVisible();
+  expect((await act("prepareLocal", "Título: Otro")).ok).toBe(false);
+  await selector.selectOption("openai");
+  await expect(
+    d.getByText(/Configura la clave en Mis proyectos/),
+  ).toBeVisible();
+  await selector.selectOption("gemini");
+  await expect(useKey).not.toBeChecked();
+  await useKey.check();
+  await expect(d.getByLabel(/Autorizo el envío/)).not.toBeChecked();
+  await selector.selectOption("local");
+  await d.getByText(/Comparar cortes y sonido/).click();
+  const compare = d.getByRole("region", { name: "Comparación de montaje" });
+  await expect(compare.locator(".monitor")).toHaveAttribute("data-tone", "sun");
+  await expect(compare.locator(".monitor strong")).toHaveText("Primavera");
+  const activeShot = d.getByRole("combobox", { name: "Toma seleccionada" });
+  await expect(activeShot).toHaveValue("1");
+  await activeShot.selectOption("2");
+  await expect(compare.getByText(/Toma 2 de 3/)).toBeVisible();
+  await compare.getByLabel("Fotograma anterior").click();
+  await expect(activeShot).toHaveValue("1");
+  await compare.getByRole("button", { name: "Versión guardada" }).click();
+  await expect(compare.locator(".monitor")).toHaveAttribute(
+    "data-tone",
+    "natural",
+  );
+  await compare.getByRole("button", { name: "Propuesta", exact: true }).click();
+  await page.setViewportSize({ width: 375, height: 735 });
+  await expect(compare.getByLabel("Prueba de montaje")).toBeInViewport({
+    ratio: 0.9,
+  });
+  expect(await d.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+  await page.setViewportSize({ width: 1250, height: 820 });
+  expect(state()).toEqual(before);
+  await d.getByRole("button", { name: "Pasar a revisión" }).click();
+  const pending = page.getByRole("heading", { name: "Propuesta pendiente" });
+  await expect(pending).toBeVisible();
+  const draft = state();
+  expect(draft.proposalFinish).toMatchObject({
+    title: "Primavera",
+    color: "sun",
+    credit: "",
+  });
+  expect(draft.edl).toEqual(before.edl);
+  expect(draft.run).toEqual(before.run);
+  expect(draft.output).toEqual(before.output);
+  expect(JSON.stringify(draft)).not.toContain("Dale calidez");
+  await page.getByRole("button", { name: "Descartar", exact: true }).click();
+  await expect(pending).toHaveCount(0);
+  const cli = (method: string, data: unknown) =>
+    JSON.parse(
+      execFileSync(
+        process.execPath,
+        [
+          "--import",
+          "tsx",
+          "scripts/agent.ts",
+          method,
+          "--propose-only",
+          "--labels",
+        ],
+        {
+          env: {
+            ...process.env,
+            ...env,
+            DOTENV_CONFIG_PATH: join(env.WORKSPACE_ROOT, "empty.env"),
+          },
+          input: JSON.stringify(data),
+          encoding: "utf8",
+        },
+      ),
+    );
+  const { command } = cli("director", {
+    projectId,
+    expectedRevision: 1,
+    expectedCatalogHash: before.edl.catalogHash,
+    message: "Título: Partido en casa; color cálido",
+  });
+  expect(command.action).toBe("propose");
+  expect(cli("command", command)).toMatchObject({
+    ok: true,
+    receipt: { revision: 1 },
+  });
+  // The CLI changed only the proposal. Detect this without reload or focus.
+  await expect(pending).toBeVisible({ timeout: 16000 });
+  await page.getByRole("button", { name: "Aceptar y exportar" }).click();
+  await expect(page.getByText("Versión 2", { exact: true })).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "Listo", exact: true }),
+  ).toBeVisible({ timeout: 100000 });
+  const after = state();
+  expect(after.finish).toMatchObject({
+    title: "Partido en casa",
+    color: "sun",
+  });
+  expect(after.proposal).toBeUndefined();
+  expect(after.output.receipt.final.passed).toBe(true);
+  expect(after.output.revision).toBe(2);
+  expect(after.output.id).not.toBe(before.output.id);
+  expect(after.usage).toEqual(before.usage);
+});

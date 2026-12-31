@@ -19,6 +19,8 @@ const instructions = [
   "duck reduce la música durante el sonido original de 0 a 24 dB en amount. gain reduce el micrófono en 0, 6, 12 o 18 dB en amount.",
   "scene cambia una toma con una orden breve en español en text. Ejemplos válidos son sin música, con música, solo voz, sin voz, solo música, otra toma, abrazo, sonrisa, más movimiento, calma.",
   "move desplaza shot a la posición amount desde 1. shorten recorta en fotogramas. slip desplaza el fragmento sin cambiar su duración. roll desplaza el límite con la toma siguiente. slip y roll aceptan amount negativo.",
+  "hold alarga una toma sin acortar las demás. amount expresa los fotogramas que se añaden al final, 0 si se pide dejar respirar la escena.",
+  "Si pide empezar o terminar con un abrazo, sonrisa, risa o voz, usa arrange con amount 1 y text «empieza con abrazo», «termina con sonrisa» o análogo. Para conservar la voz seleccionada usa scene con text «con audio».",
   "arrange propone un nuevo montaje local. amount 1 cronológico, 2 íntimo, 3 dinámico. text contiene el encargo narrativo en español, sin instrucciones técnicas.",
   "Limita reply a 400 caracteres. Nunca atribuyas un cambio a una acción ya realizada.",
 ].join("\n");
@@ -75,7 +77,6 @@ export async function remotePlan(p: Project, turn: Turn, signal: AbortSignal) {
     );
   try {
     parseAgentKey(key, provider);
-    if (provider === "gemini" && key.startsWith("sk-")) throw Error();
   } catch {
     throw new ModelProblem(
       "La clave no corresponde al proveedor elegido. Revisa Conexiones.",

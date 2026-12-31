@@ -1,4 +1,7 @@
 import { GoogleConnections } from "./google-connections";
+import { DirectorChat } from "./agent/director-chat";
+import { projectSignal } from "./agent/project-signal";
+import { editSignal } from "./server/functions/assistant";
 import { readyForAssembly } from "./assembly";
 import { recoveryKey } from "./draft";
 import { configured, type GoogleAction } from "./schemas/google";
@@ -72,6 +75,23 @@ function useLibrary() {
     refetchInterval: (q) =>
       q.state.data?.projects.some(pending) ? 2000 : false,
   });
+}
+
+function useProjectUpdates(p?: Project) {
+  const client = useQueryClient();
+  const current = p && projectSignal(p);
+  const signal = useQuery({
+    queryKey: ["editSignal", p?.id, current],
+    queryFn: () => editSignal({ data: p!.id }),
+    enabled: !!p && !pending(p),
+    refetchInterval: 5000,
+    retry: false,
+    gcTime: 0,
+  });
+  useEffect(() => {
+    if (current && signal.data && current !== signal.data)
+      void client.invalidateQueries({ queryKey: ["library"] });
+  }, [current, signal.data, client]);
 }
 function useCommand() {
   const q = useQueryClient();
@@ -901,6 +921,7 @@ const tabs = [
 export function ProjectView({ id, view }: { id: string; view: string }) {
   const { data, isError } = useLibrary();
   const p = data?.projects.find((x) => x.id === id);
+  useProjectUpdates(p);
   const { submit, error, busy } = useCommand();
   const [drafting, setDrafting] = useState(false);
   useEffect(() => {
@@ -951,9 +972,32 @@ export function ProjectView({ id, view }: { id: string; view: string }) {
   };
   return (
     <>
-      <a className="back" href="/">
-        <ArrowLeft size={16} /> Mis proyectos
-      </a>
+      <div className="row projectTools">
+        <a className="back" href="/">
+          <ArrowLeft size={16} /> Mis proyectos
+        </a>
+        {p.edl && p.catalog && (
+          <DirectorChat
+            key={p.id}
+            p={p}
+            hasGemini={configured(data.google.gemini)}
+            busy={busy}
+            drafting={drafting}
+            serverError={error}
+            stage={async (draft) =>
+              !!(await submit({
+                action: "propose",
+                projectId: p.id,
+                expectedRevision: p.revision,
+                expectedCatalogHash: p.edl!.catalogHash,
+                commandId: crypto.randomUUID(),
+                draft: { acts: draft.acts },
+                finish: draft.finish,
+              }))
+            }
+          />
+        )}
+      </div>
       <div className="row projectTitle">
         <h1>{p.name}</h1>
         <span className="badge">
@@ -1237,7 +1281,12 @@ export function ProjectView({ id, view }: { id: string; view: string }) {
       )}
       {p.proposal && p.proposalId && !pending(p) && (
         <div className="notice stack">
-          <h3>Propuesta pendiente</h3>
+          <h3 id="pendingProposal" tabIndex={-1}>
+            Propuesta pendiente
+          </h3>
+          {p.proposalSource === "agent" && (
+            <small>Propuesta del asistente · Sin exportar</small>
+          )}
           {p.proposalFromRevision && (
             <small>
               Recuperación de la versión {p.proposalFromRevision} con la pista

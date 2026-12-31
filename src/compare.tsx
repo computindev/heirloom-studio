@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { clean, lengthOf, type Sequence } from "./arrange";
 import type { Project } from "./schemas/commands";
 import { Preview } from "./workbench";
@@ -29,12 +29,14 @@ export function CompareEdits({
   p,
   acts,
   finish,
+  cursor,
 }: {
   p: Project;
   acts: Sequence;
   finish?: Look;
+  cursor?: { shot: number; focus: (shot: number) => void };
 }) {
-  const current = clean(p.edl!);
+  const current = useMemo(() => clean(p.edl!), [p.edl]);
   const before = current.flat(),
     after = acts.flat();
   const changed = (before.length > after.length ? before : after).flatMap(
@@ -52,23 +54,41 @@ export function CompareEdits({
         : [];
     },
   );
+  const creditOnly =
+    (finish?.credit ?? "") !== (p.finish?.credit ?? "") &&
+    (finish?.title ?? "") === (p.finish?.title ?? "");
+  const first = changed[0] ?? (creditOnly ? after.length - 1 : 0);
   const [open, setOpen] = useState(false);
-  const [useNew, select] = useState((changed[0] ?? 0) < after.length);
-  const [at, jump] = useState(changed[0] ?? 0);
+  const [useNew, select] = useState(first < after.length);
+  const [position, setPosition] = useState(first);
+  const at =
+    cursor && (useNew || position < after.length) ? cursor.shot - 1 : position;
+  function jump(index: number) {
+    setPosition(index);
+    cursor?.focus(Math.min(index + 1, after.length));
+  }
   const changeCount = changed.length;
   const sequence = useNew ? acts : current;
   const cuts = useNew ? after : before;
   const look = (useNew ? finish : p.finish) ?? base;
+  const draft = useMemo(
+    () => ({ acts: sequence, finish: look }),
+    [sequence, look],
+  );
   const selected = Math.min(at, cuts.length - 1);
   const seconds = (cuts.reduce((n, c) => n + lengthOf(c), 0) / 30).toFixed(1);
   const next = changed.find((i) => i > at) ?? changed[0];
   return (
     <details
       className="compareEdits"
-      onToggle={(e) => setOpen(e.currentTarget.open)}
+      onToggle={(e) => {
+        const showing = e.currentTarget.open;
+        if (showing) jump(position);
+        setOpen(showing);
+      }}
     >
       <summary>
-        Comparar cortes y sonido ·{" "}
+        {open && cursor ? "Cerrar comparación" : "Comparar cortes y sonido"} ·{" "}
         {changeCount
           ? changeCount +
             (changeCount === 1 ? " toma distinta" : " tomas distintas")
@@ -114,7 +134,7 @@ export function CompareEdits({
           <Preview
             key={String(useNew)}
             p={p}
-            draft={{ acts: sequence, finish: look }}
+            draft={draft}
             at={selected}
             jump={jump}
           />

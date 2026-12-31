@@ -2,7 +2,7 @@ import { parseArgs } from "node:util";
 import type { Permissions } from "../src/server/agent/headless";
 
 const usage =
-  "pnpm --silent agent <mcp|capabilities|projects|sources|project|catalog|search|captions|director|wait|command> [--write] [--allow-external] [--labels] [--transcripts] [JSON]";
+  "pnpm --silent agent <mcp|capabilities|projects|sources|project|catalog|search|captions|director|wait|command> [--propose-only|--write] [--allow-external] [--labels] [--transcripts] [JSON]";
 function fail(code: string, message: string) {
   process.stdout.write(
     JSON.stringify({ ok: false, error: { code, message } }) + "\n",
@@ -13,6 +13,7 @@ async function main() {
   const { positionals, values } = parseArgs({
     options: {
       write: { type: "boolean" },
+      "propose-only": { type: "boolean" },
       "allow-external": { type: "boolean" },
       labels: { type: "boolean" },
       transcripts: { type: "boolean" },
@@ -23,6 +24,7 @@ async function main() {
   const [method = "capabilities", arg] = positionals;
   const permissions: Permissions = Object.freeze({
     write: !!values.write,
+    proposeOnly: !!values["propose-only"],
     allowExternal: !!values["allow-external"],
     labels: !!values.labels,
     transcripts: !!values.transcripts,
@@ -36,6 +38,8 @@ async function main() {
     );
     return;
   }
+  if (permissions.write && permissions.proposeOnly)
+    return fail("invalid_permissions", "Elige --propose-only o --write.");
   if (permissions.allowExternal && !permissions.write)
     return fail("invalid_permissions", "--allow-external requiere --write.");
   if (positionals.length > 2 || (method === "mcp" && arg !== undefined))
