@@ -6,6 +6,7 @@ export type BackupChoice = {
   outputId: string;
   originals: boolean;
   transcripts: boolean;
+  notesRevision?: number;
 };
 export const backupFilm = createServerFn({ method: "POST" })
   .validator((v: BackupChoice) => {
@@ -16,7 +17,9 @@ export const backupFilm = createServerFn({ method: "POST" })
       !Number.isSafeInteger(v.revision) ||
       v.revision < 1 ||
       typeof v.originals !== "boolean" ||
-      typeof v.transcripts !== "boolean"
+      typeof v.transcripts !== "boolean" ||
+      (v.notesRevision !== undefined &&
+        (!Number.isSafeInteger(v.notesRevision) || v.notesRevision < 1))
     )
       throw Error("Revisa la versión que quieres guardar.");
     return {
@@ -25,6 +28,7 @@ export const backupFilm = createServerFn({ method: "POST" })
       outputId: v.outputId,
       originals: v.originals,
       transcripts: v.transcripts,
+      notesRevision: v.notesRevision,
     };
   })
   .handler(async ({ data }) => {
@@ -33,6 +37,22 @@ export const backupFilm = createServerFn({ method: "POST" })
     local(getRequest());
     const { saveBackup } = await import("./backup.server");
     return saveBackup(data);
+  });
+
+export const inspectBackupNotes = createServerFn({ method: "POST" })
+  .validator((id: string) => {
+    if (typeof id !== "string" || id.length > 100)
+      throw Error("Elige una película.");
+    return id;
+  })
+  .handler(async ({ data }) => {
+    const { getRequest, setResponseHeader } =
+      await import("@tanstack/react-start/server");
+    const { local } = await import("./local.server");
+    local(getRequest());
+    setResponseHeader("Cache-Control", "private, no-store");
+    const { availableNotes } = await import("./backup.server");
+    return availableNotes(data);
   });
 
 export const checkBackup = createServerFn({ method: "POST" })
@@ -65,9 +85,11 @@ export const inspectBackup = createServerFn({ method: "POST" })
     return v;
   })
   .handler(async ({ data }) => {
-    const { getRequest } = await import("@tanstack/react-start/server");
+    const { getRequest, setResponseHeader } =
+      await import("@tanstack/react-start/server");
     const { local } = await import("./local.server");
     local(getRequest());
+    setResponseHeader("Cache-Control", "private, no-store");
     const { backupSummary } = await import("./backup.server");
     return backupSummary(data);
   });

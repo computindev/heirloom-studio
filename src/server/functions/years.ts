@@ -1,0 +1,37 @@
+import { createServerFn } from "@tanstack/react-start";
+import type { YearUpdate } from "../editorial/years";
+
+export const projectYears = createServerFn({ method: "POST" })
+  .validator((input: string) => input)
+  .handler(async ({ data }) => {
+    const api = await import("./years.server");
+    return api.privateResponse(() => api.getYearNotes(data));
+  });
+
+export const changeYears = createServerFn({ method: "POST" })
+  .validator((input: YearUpdate) => input)
+  .handler(async ({ data }) => {
+    const api = await import("./years.server");
+    return api.privateResponse(() => api.editYears(data));
+  });
+
+export const homeYears = createServerFn({ method: "POST" }).handler(
+  async () => {
+    const api = await import("./years.server");
+    return api.privateResponse(api.featuredYearIdea);
+  },
+);
+
+export const reviewYearDates = createServerFn({ method: "POST" })
+  .validator((input: string) => input)
+  .handler(async ({ data }) => {
+    const api = await import("./years.server");
+    return api.privateYearDates(data);
+  });
+
+export const approveYearFilm = createServerFn({ method: "POST" })
+  .validator((input: import("../editorial/years").FilmApproval) => input)
+  .handler(async ({ data }) => {
+    const api = await import("./years.server");
+    return api.privateResponse(() => api.approvePhotoFilm(data));
+  });

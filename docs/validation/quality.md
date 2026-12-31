@@ -29,6 +29,18 @@ Evidence codes are **M** for a measured or executable check and **A** for agent 
 | Recovery · regain a working edit after losing the original installation | 3 | 8 | M · high. New project ID and clean library, old directory disconnected, rejected corrupt copies, later export from recovery. | Test actual power loss during copying and a different platform. |
 | Long-term durability · read and migrate older exports | — | — | M · pending. Same-build round trips are short-term evidence. | Maintain a minimal versioned fixture and test subsequent readers. |
 
+## Update · [A decade of photographs](decade.md)
+
+The same definitions apply. Carry forward all other ratings and unknowns. None of these observations measures family preference.
+
+| Dimension | Previous | Now | Evidence, method and confidence | Gap and next check |
+| --- | ---: | ---: | --- | --- |
+| Discovery relevance | 5 | 7 | M+A · medium. An event recurred over five years with explicit evidence, no clock data, an excluded range and a short explained suggestion. | Labeling requires work. Test ambiguous names and repeats in separate collections. |
+| Photo integration | 7 | 7 | M+A · medium. Two paced comparisons and three archival cuts. Every planned source change was visible. | The standalone film gives no time reference. Test optional owner captions. |
+| Visual quality | 7 | 6 | A · medium. The independent inspection spotted overlapping faces and a small pale credit. Direct cuts removed the overlap. | Improve the credit at 390 pixels and at TV distance. |
+| Privacy | 7 | 8 | M · high within the local library. Independent note opt-in and fresh preferences after restoration. Agent text access exposed no year notes. | Media itself and backup text can be sensitive. Test paired devices separately. |
+| Creative control | 8 | 8 | M+A · medium. Compare without committing, then retain all earlier exports. Proposed Walzer audio matched the input to mastering. | Observe whether people understand score playback versus final mix. |
+
 ## What to ask a family
 
 With consent, let the family choose a scene and a viewer. Have them try the controls without prompts. Ask what felt missing, what they would take out, whether the voice sounded right and what should stay private. Invite them to keep a copy. Record voluntary replay or a request for another chapter only if they choose to tell us. No background analytics or automatic messages.

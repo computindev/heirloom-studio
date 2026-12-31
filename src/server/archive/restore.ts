@@ -5,7 +5,7 @@ import { lstat, mkdir, realpath, stat, writeFile } from "node:fs/promises";
 import { dirname, join, resolve, sep } from "node:path";
 import {
   payload,
-  readManifest,
+  parseManifest,
   recovered,
   requireArchive,
   sourceFolder,
@@ -45,7 +45,7 @@ async function inventory(directory: string) {
     sums.get("project.json") === textHash(json),
     "Cambió la huella de project.json.",
   );
-  const m = readManifest(JSON.parse(json));
+  const m = parseManifest(json);
   const documents = ["RECUPERAR.txt"];
   for (const r of m.revisions) {
     if (m.captionRevisions.includes(r.edl.revision))
@@ -100,7 +100,11 @@ export async function verifyProject(
       "Un archivo está vacío o su huella cambió.",
     );
   }
-  return { revisions: m.revisions.length, files: sums.size };
+  return {
+    revisions: m.revisions.length,
+    files: sums.size,
+    notes: m.notes?.length ?? 0,
+  };
 }
 // Only the dedicated restore CLI calls this function, in a fresh Node process.
 // Set both paths before loading the application's database for the first time.
@@ -178,7 +182,7 @@ async function register(
         sha256: r.final.sha256,
       });
   }
-  db.registerRecovery(versions);
+  db.registerRecovery(versions, m.notes);
   return last.id;
 }
 
@@ -268,7 +272,11 @@ export async function restoreProject(directory: string, destination: string) {
       inputs,
     );
     await install(m, work, inputs, sums);
-    return { revisions: m.revisions.length, files: sums.size };
+    return {
+      revisions: m.revisions.length,
+      files: sums.size,
+      notes: m.notes?.length ?? 0,
+    };
   });
 }
 

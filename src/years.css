@@ -1,0 +1,353 @@
+.years {
+  margin: 0 3px 18px;
+  border-bottom: 1px solid var(--line);
+  padding-bottom: 12px;
+}
+.years > summary {
+  width: fit-content;
+  padding: 8px 0;
+  font-size: 16px;
+}
+.years > summary svg {
+  display: inline;
+  margin-inline-start: 6px;
+  color: #526652;
+}
+.years,
+.yearReturn {
+  font-size: 14px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.years small,
+.yearReturn small {
+  display: block;
+  color: #595e54;
+  font-weight: 450;
+  font-size: 13px;
+}
+.yearReturn,
+.yearBook,
+.yearNote,
+.yearFields,
+.yearEvidence,
+.yearIntro,
+.yearConnection,
+.yearDate {
+  display: grid;
+  gap: 18px;
+  min-width: 0;
+}
+.yearBook {
+  grid-template-columns: minmax(0, 1fr);
+  padding: 8px 0 14px;
+}
+.yearHeading {
+  display: flex;
+  gap: 14px;
+  justify-content: space-between;
+  align-items: baseline;
+  flex-wrap: wrap;
+}
+.yearHeading p {
+  max-width: 65ch;
+  margin-top: 5px;
+}
+.yearReturn {
+  border-radius: 18px;
+  grid-template-columns: minmax(210px, 1fr) minmax(240px, 1.6fr) auto;
+  background: #eeeee7;
+  padding: 18px;
+  margin-top: 20px;
+  align-items: center;
+}
+.yearPair {
+  display: flex;
+  gap: 4px;
+  border-radius: 10px;
+  overflow: hidden;
+}
+.yearPair figure {
+  position: relative;
+  flex: 1;
+}
+.yearPair img {
+  aspect-ratio: 1.35;
+  width: 100%;
+  object-fit: cover;
+}
+.yearPair figcaption {
+  position: absolute;
+  bottom: 7px;
+  left: 7px;
+  border-radius: 4px;
+  background: #1a1918bc;
+  color: white;
+  font-size: 12px;
+  padding: 2px 6px;
+}
+.yearReturn h2,
+.yearIntro h2 {
+  font-family: "Instrument Serif", serif;
+  font-weight: 400;
+  letter-spacing: -0.02em;
+  font-size: clamp(30px, 3vw, 44px);
+  line-height: 1.04;
+}
+.yearReturn h2 {
+  margin: 4px 0 8px;
+}
+.yearConnection {
+  grid-template-columns: minmax(0, 1.4fr) minmax(300px, 1fr);
+  align-items: center;
+  gap: 10px clamp(18px, 3vw, 48px);
+}
+.yearIntro {
+  grid-column: 2;
+  gap: 8px;
+  align-self: end;
+}
+.yearWatch {
+  grid-area: 1 / 1 / 3 / 2;
+  position: relative;
+}
+.yearWatch time {
+  position: absolute;
+  top: 14px;
+  right: 14px;
+  padding: 4px 11px;
+  border-radius: 6px;
+  background: #151514b8;
+  color: white;
+  font-size: 18px;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.05em;
+  pointer-events: none;
+}
+.yearConnection .rush {
+  margin-bottom: 7px;
+}
+.yearEvidence {
+  align-self: start;
+  gap: 9px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.yearEvidence ol {
+  max-height: 345px;
+  overflow-y: auto;
+  padding: 3px;
+}
+.yearEvidence li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+.yearEvidence li button:first-child {
+  padding: 8px;
+  min-width: 0;
+  flex: 1;
+  text-align: left;
+  justify-content: start;
+}
+.yearEvidence [aria-pressed="true"] {
+  background: #f1f5ed;
+  color: #274c38;
+  box-shadow: inset 0 0 0 1px #47715a;
+  border-color: #47715a;
+}
+.yearEvidence img {
+  flex: none;
+  width: 22%;
+  aspect-ratio: 1.25;
+  object-fit: cover;
+  border-radius: 7px;
+}
+.yearReturn button:last-of-type,
+.yearEvidence li button:last-child,
+.yearEvidence > button {
+  padding-inline: 6px;
+  background: transparent;
+  border: none;
+  color: #92381f;
+  justify-self: start;
+}
+.yearImport {
+  position: relative;
+  overflow: hidden;
+}
+.yearImport input {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+.yearImport:focus-within,
+.years :focus-visible {
+  outline: 2px solid #994023;
+  outline-offset: 2px;
+}
+.yearNote {
+  margin-top: 12px;
+  background: #eeeee7;
+  padding: 18px;
+  border-radius: 14px;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr);
+  gap: clamp(18px, 4vw, 60px);
+}
+.yearSource img {
+  border-radius: 10px;
+  margin-bottom: 14px;
+  width: 100%;
+  max-height: 280px;
+  object-fit: contain;
+  background: #171717;
+}
+.yearSource details,
+.yearPrivacy p,
+.yearPrivacy button {
+  margin-top: 10px;
+}
+.years code {
+  display: block;
+  padding: 8px;
+  background: white;
+  user-select: all;
+  font-size: 12px;
+}
+.yearFields {
+  gap: 12px;
+}
+.years .yearDraftCount {
+  display: inline;
+}
+.yearConflict {
+  display: grid;
+  justify-items: start;
+  gap: 8px;
+  padding: 10px;
+  border-left: 3px solid #994023;
+}
+.yearFields textarea {
+  background: white;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  font-weight: 400;
+  padding: 10px 12px;
+  width: 100%;
+  min-width: 0;
+}
+.yearDate {
+  grid-template-columns: minmax(0, 1.3fr) repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+@media (max-width: 900px) {
+  .yearReturn,
+  .yearNote,
+  .yearConnection {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .yearWatch,
+  .yearIntro {
+    grid-area: auto;
+  }
+  .yearPair {
+    max-width: 420px;
+  }
+  .yearSource img {
+    max-height: 190px;
+  }
+}
+@media (max-width: 540px) {
+  .yearReturn,
+  .yearNote {
+    padding: 12px;
+    gap: 12px;
+  }
+  .yearBook > .actions > * {
+    flex: 1 0 auto;
+    padding-inline: 9px;
+  }
+}
+.yearScan {
+  display: grid;
+  justify-items: start;
+  gap: 7px;
+}
+.yearReview {
+  background: #eeeee7;
+  padding: 16px;
+  border-radius: 14px;
+  gap: 12px;
+}
+.yearReviewHead,
+.yearCandidates .yearCandidate {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.yearReviewHead {
+  width: 100%;
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+.yearReview form {
+  display: grid;
+  gap: 12px;
+  max-width: 64ch;
+}
+.yearReview form > button {
+  justify-self: start;
+}
+.yearCandidates {
+  max-height: 330px;
+  overflow-y: auto;
+  padding: 3px;
+}
+.yearCoincidence {
+  background: #f9faf7;
+  border-left: 3px solid #627b68;
+  padding: 8px;
+  margin-bottom: 8px;
+}
+.yearCandidates .yearCandidate {
+  padding: 6px;
+  cursor: pointer;
+  font-weight: 500;
+}
+.yearCandidate input {
+  width: 18px;
+  height: 18px;
+}
+.yearCandidate img {
+  width: 84px;
+  height: 58px;
+  object-fit: cover;
+  border-radius: 6px;
+}
+
+.yearFilm {
+  grid-column: 1 / -1;
+  min-width: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  padding: 16px;
+  border-radius: 12px;
+  background: #eeeee7;
+}
+.yearPace {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  min-height: 44px;
+  cursor: pointer;
+}
+.yearPace input {
+  flex: 0 0 auto;
+  width: 1.2rem;
+  height: 1.2rem;
+}
+.yearFilm small {
+  max-width: 80ch;
+}

@@ -1,3 +1,4 @@
+import { editableFrames } from "./photo-time";
 import { useMemo, useState } from "react";
 import {
   ChevronLeft,
@@ -93,7 +94,8 @@ export function Trim({ p, acts, at, apply }: { at: number } & Editor) {
   const chosenPhoto = photos.find(
     ({ c: x }) => x.clipId === c.cutawayPhotoId,
   )?.c;
-  const h = handles(cuts, at, clip.frames);
+  const capacity = editableFrames(clip);
+  const h = handles(cuts, at, capacity);
   const voices = (clip.voice?.length ? clip.voice : clip.transcript) ?? [];
   const levels = p.evidence?.[c.clipId]?.levels;
   const bars = useMemo(() => {
@@ -108,7 +110,7 @@ export function Trim({ p, acts, at, apply }: { at: number } & Editor) {
     }
     return bins;
   }, [levels]);
-  const limits = rollLimits(cuts, at, clip.frames);
+  const limits = rollLimits(cuts, at, capacity);
   return (
     <div className="precision">
       {bars.length > 0 && (
@@ -254,14 +256,14 @@ export function Trim({ p, acts, at, apply }: { at: number } & Editor) {
           name="Desplazar fragmento"
           min={-h.before}
           max={h.after}
-          onChange={(d) => apply(slip(acts, at, d, clip.frames), at)}
+          onChange={(d) => apply(slip(acts, at, d, capacity), at)}
         />
       )}
       {at < cuts.length - 1 && (
         <Steps
           name="Mover corte siguiente"
           {...limits}
-          onChange={(d) => apply(roll(acts, at, d, clip.frames), at)}
+          onChange={(d) => apply(roll(acts, at, d, capacity), at)}
         />
       )}
       <small>

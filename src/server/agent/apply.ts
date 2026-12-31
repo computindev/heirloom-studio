@@ -1,3 +1,4 @@
+import { editableFrames } from "../../photo-time";
 import type { Project } from "../../schemas/commands";
 import { Finish } from "../../schemas/commands";
 import {
@@ -655,7 +656,7 @@ export function applyPlan(
       case "hold": {
         if (amount < 0) fail("Indica cuánto tiempo añadir a la toma.");
         const clip = catalog.clips.find((c) => c.clipId === cut.clipId)!;
-        const room = handles(cuts, i, clip.frames).after;
+        const room = handles(cuts, i, editableFrames(clip)).after;
         const scoreRoom =
           (scoreFor(p.musicId) ? 18000 : (p.musicFrames ?? 0)) -
           edl.durationFrames;
@@ -722,7 +723,7 @@ export function applyPlan(
           acts,
           i,
           amount,
-          source.frames,
+          editableFrames(source),
         );
         if (next === acts || (op === "slip" && source.photo))
           fail(

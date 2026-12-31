@@ -13,7 +13,7 @@ import { Preview } from "./workbench";
 type Look = NonNullable<Project["finish"]>;
 const base: Look = { color: "natural", dissolve: false, title: "", credit: "" };
 
-function finishDescription(look: Look) {
+function finishDescription(look: Look, onlyPhotos = false) {
   const reduction = (db: number) => (db ? "−" + db : "0") + " dB";
   return [
     { natural: "Color natural", sun: "Color cálido", silver: "Blanco y negro" }[
@@ -26,8 +26,8 @@ function finishDescription(look: Look) {
         : "Corte directo",
     look.title && "Título «" + look.title + "»",
     look.credit && "Crédito «" + look.credit + "»",
-    "Música con voces " + reduction(look.duckDb ?? 14),
-    "Sonido original " + reduction(look.sourceReduction ?? 0),
+    !onlyPhotos && "Música con voces " + reduction(look.duckDb ?? 14),
+    !onlyPhotos && "Sonido original " + reduction(look.sourceReduction ?? 0),
     look.softenAmbience && "Ambiente suave al exportar",
     look.quietEnding && "Cierre tranquilo",
   ]
@@ -40,14 +40,19 @@ export function CompareEdits({
   finish,
   cursor,
   onReview,
+  savedPreview,
 }: {
   p: Project;
   acts: Sequence;
+  savedPreview?: Sequence;
   finish?: Look;
   onReview?: (side: ReviewSide) => void;
   cursor?: { shot: number; request: number; focus: (shot: number) => void };
 }) {
-  const current = useMemo(() => clean(p.edl!), [p.edl]);
+  const current = useMemo(
+    () => savedPreview ?? clean(p.edl!),
+    [p.edl, savedPreview],
+  );
   const photos = useMemo(
     () =>
       new Map(
@@ -130,6 +135,9 @@ export function CompareEdits({
   );
   const selected = Math.min(position, cuts.length - 1);
   const seconds = (timeline.frames / 30).toFixed(1);
+  const onlyPhotos =
+    !!savedPreview &&
+    cuts.every((c) => photos.has(c.clipId) && !c.keepOriginalAudio);
 
   return (
     <details
@@ -181,11 +189,14 @@ export function CompareEdits({
             )}
           </div>
           <small>
-            Toma {selected + 1} de {cuts.length} ·{" "}
-            {cuts[selected].keepOriginalAudio
-              ? "Audio original"
-              : "Sin audio original"}{" "}
-            · {cuts[selected].muteMusic ? "Sin música" : "Con música"}
+            {onlyPhotos ? "Foto" : "Toma"} {selected + 1} de {cuts.length} ·{" "}
+            {onlyPhotos
+              ? ""
+              : cuts[selected].keepOriginalAudio
+                ? "Audio original"
+                : "Sin audio original"}{" "}
+            {!onlyPhotos && " · "}
+            {cuts[selected].muteMusic ? "Sin música" : "Con música"}
             {cuts[selected].cutawayPhotoId && " · Foto sobre la grabación"}
             {side === "saved" &&
               cursor &&
@@ -204,7 +215,8 @@ export function CompareEdits({
             onPosition={useNew ? undefined : follow}
           />
           <small>
-            {seconds} s · {cuts.length} tomas · {finishDescription(look)}
+            {seconds} s · {cuts.length} {onlyPhotos ? "fotos" : "tomas"} ·{" "}
+            {finishDescription(look, onlyPhotos)}
           </small>
           <small>
             Prueba con copias ligeras. Las transiciones y el acabado final se

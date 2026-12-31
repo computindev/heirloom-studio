@@ -886,3 +886,213 @@ test("originals needed only by a different edit don't count toward the current a
     }),
   ).toEqual(["today.mp4"]);
 });
+
+test("private notes require separate consent, matching project and bytes, and restore offline with no Home permission", async () => {
+  vi.resetModules();
+  const drive = join(tmp, "notebooks");
+  mkdirSync(drive);
+  vi.stubEnv("HEIRLOOM_BACKUP_ROOT", drive);
+  const api = await import("../src/server/functions/backup.server");
+  const db = await import("../src/server/jobs/db");
+  const { readRow, readStore, writeStore } =
+    await import("../src/server/editorial/year-store");
+  const { emptyNotes } = await import("../src/server/editorial/years");
+  const notebook = join(work, "private-years.sqlite");
+  const old = db.get(id);
+  const other = db.projects().find((p) => p.name === "UNRELATED-PROJECT")!;
+  expect(await api.availableNotes(id)).toEqual({ count: 0, revision: 0 });
+  const empty = join(tmp, "no-notes");
+  expect((await exportProject(id, empty, { ...opts, notes: true })).notes).toBe(
+    0,
+  );
+  expect(read(empty)).toEqual(read(bundle));
+  expect(existsSync(notebook)).toBe(false);
+  // Fictional labels and evidence. One source used to be in this notebook
+  // but was removed before any preserved publication.
+  const entries = old.catalog!.clips.map((c, i) => ({
+    sourceHash: c.sourceHash,
+    year: 1996 + i,
+    month: 7,
+    day: 1,
+    event: "Feria ficticia",
+    evidence: "PRIVATE-NOTE-" + i,
+    ...(i ? { exclude: true, approximate: true } : {}),
+  }));
+  const foreign = {
+    ...entries[0],
+    sourceHash: hash("foreign"),
+    evidence: "OTHER-SOURCE",
+  };
+  const localState = {
+    ...emptyNotes,
+    entries: [...entries, foreign],
+    home: true,
+    dismissed: [hash("dismissed")],
+    opened: [hash("opened")],
+  };
+  writeStore(work, (sql) => {
+    const insert = sql.prepare(
+      "INSERT INTO memories(project,revision,data) VALUES (?,8,?)",
+    );
+    insert.run(id, JSON.stringify(localState));
+    insert.run(
+      other.id,
+      JSON.stringify({
+        ...emptyNotes,
+        entries: [{ ...entries[0], evidence: "OTHER-PROJECT" }],
+      }),
+    );
+  });
+  const choice = {
+    projectId: id,
+    outputId: old.output!.id,
+    revision: old.revision,
+    transcripts: true,
+    originals: true,
+  };
+  const count = await api.availableNotes(id);
+  expect(count).toEqual({ count: 2, revision: 8 });
+  const stale = await api.saveBackup({ ...choice, notesRevision: 7 });
+  expect(stale).toMatchObject({
+    error: expect.stringContaining("notas cambiaron"),
+  });
+  expect(readdirSync(drive)).toEqual([]);
+  const ordinary = await api.saveBackup(choice);
+  if (!("folder" in ordinary)) throw Error(ordinary.error);
+  expect(read(join(drive, ordinary.folder))).toEqual(read(bundle));
+  expect(await api.backupSummary(ordinary.folder)).toMatchObject({ notes: 0 });
+  const withNotes = join(drive, "opt-in");
+  const saved = cli("export", id, withNotes, "--include-notes");
+  expect(saved.status, saved.stderr).toBe(0);
+  expect(saved.stdout + saved.stderr).not.toMatch(/PRIVATE-NOTE|OTHER-/);
+  const m = read(withNotes);
+  expect(m).toMatchObject({
+    version: 1,
+    notes: entries,
+    includeTranscripts: false,
+    originals: null,
+  });
+  expect(m.notes).toEqual(entries);
+  const json = readFileSync(join(withNotes, "project.json"), "utf8");
+  expect(json).not.toMatch(
+    /OTHER-|dismissed|opened|"home"|PRIVATE-PROVIDER|Una línea de prueba/,
+  );
+  expect(readFileSync(join(withNotes, "RECUPERAR.txt"), "utf8")).toContain(
+    "notas privadas sin cifrar (2)",
+  );
+  const report = cli("verify", withNotes);
+  expect(report.status, report.stderr).toBe(0);
+  expect(report.stdout).toContain("Notas privadas sin cifrar: 2");
+  expect(report.stdout).not.toContain("PRIVATE-NOTE");
+  const dest = join(tmp, "offline-notes");
+  renameSync(join(tmp, "source"), join(tmp, "detached-notes-source"));
+  try {
+    const result = cli("restore", withNotes, dest);
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stdout).not.toContain("PRIVATE-NOTE");
+    const work = join(dest, "workspace");
+    expect(statSync(join(work, "private-years.sqlite")).mode & 0o777).toBe(
+      0o600,
+    );
+    expect(readStore(work, (sql) => readRow(id, sql))).toEqual({
+      revision: 1,
+      state: { ...emptyNotes, entries },
+    });
+    expect(readFileSync(join(work, id, "manifest.json"), "utf8")).not.toContain(
+      "PRIVATE-NOTE",
+    );
+    const next = join(tmp, "offline-next");
+    await exportProject(id, next, {
+      work,
+      inputs: join(dest, "imports"),
+      originals: false,
+      transcripts: false,
+      notes: true,
+    });
+    expect(read(next).notes).toEqual(entries);
+  } finally {
+    renameSync(join(tmp, "detached-notes-source"), join(tmp, "source"));
+  }
+  const explicit = await api.saveBackup({
+    ...choice,
+    notesRevision: count!.revision,
+  });
+  if (!("folder" in explicit)) throw Error(explicit.error);
+  const summary = await api.backupSummary(explicit.folder);
+  expect(summary.notes).toBe(2);
+  expect(JSON.stringify(summary)).not.toContain("PRIVATE-NOTE");
+  // Fail *after* the notebook insert, then check both rollback and a clean retry.
+  const before = db.projects();
+  const jobs = new DatabaseSync(join(work, "jobs.sqlite"));
+  try {
+    jobs.exec(
+      "CREATE TRIGGER fail_registration BEFORE INSERT ON projects BEGIN SELECT RAISE(ABORT,'synthetic failure'); END;",
+    );
+    expect(
+      await api.recoverBackup(explicit.folder, summary.digest),
+    ).toHaveProperty("error");
+    expect(db.projects()).toEqual(before);
+    expect(
+      readStore(work, (sql) =>
+        sql!.prepare("SELECT project FROM memories").all(),
+      ),
+    ).toHaveLength(2);
+  } finally {
+    jobs.exec("DROP TRIGGER IF EXISTS fail_registration");
+    jobs.close();
+  }
+  const copy = await api.recoverBackup(explicit.folder, summary.digest);
+  if (!copy.projectId) throw Error(copy.error);
+  const years = await import("../src/server/functions/years.server");
+  expect(years.getYearNotes(copy.projectId)).toMatchObject({
+    entries,
+    home: false,
+    discarded: 0,
+    revision: 1,
+    ideas: [],
+  });
+  expect(readStore(work, (sql) => readRow(id, sql)).state).toEqual(localState);
+  expect(db.get(id)).toEqual(old);
+  expect(JSON.stringify(db.get(copy.projectId))).not.toContain("PRIVATE-NOTE");
+  expect(db.get(copy.projectId).consent).toBe(false);
+});
+
+test("invalid notebook fields, foreign sources and duplicate notes invalidate even a rechecksummed v1 index", async () => {
+  const dir = join(tmp, "bad-notes");
+  cpSync(bundle, dir, { recursive: true });
+  const m = read(dir);
+  const note = {
+    sourceHash: m.revisions[0].catalog.clips[0].sourceHash,
+    year: 2001,
+    event: "PRIVATE-DATA",
+    evidence: "PRIVATE-DATA",
+  };
+  const path = join(dir, "project.json");
+  const index = join(dir, "SHA256SUMS");
+  const sums = readFileSync(index, "utf8");
+  for (const notes of [
+    [],
+    [note, note],
+    [{ ...note, home: true }],
+    [{ ...note, month: 2, day: 29 }],
+    [{ ...note, sourceHash: hash("foreign") }],
+    [{ ...note, exclude: "yes" }],
+  ]) {
+    writeFileSync(path, JSON.stringify({ ...m, notes }));
+    writeFileSync(
+      index,
+      sums.replace(
+        /^[a-f0-9]{64}  project\.json$/m,
+        (await sha256(path)) + "  project.json",
+      ),
+    );
+    await expect(verifyProject(dir)).rejects.toThrow(
+      /^(?!.*PRIVATE-DATA).*(índice|nota)/,
+    );
+  }
+  const dest = join(tmp, "never-created");
+  const result = cli("restore", dir, dest);
+  expect(result.status).toBe(1);
+  expect(result.stdout + result.stderr).not.toContain("PRIVATE-DATA");
+  expect(existsSync(dest)).toBe(false);
+});

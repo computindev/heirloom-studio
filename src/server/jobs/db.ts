@@ -1,3 +1,6 @@
+import { choosingFirstFilm } from "../../year-film";
+import { withRecoveryNotes } from "../editorial/year-store";
+import type { YearNote } from "../editorial/years";
 import { matchesMovie } from "../render/identity";
 import { selectionFiles } from "./selection";
 import { scores, scoreFor } from "../../scores";
@@ -200,12 +203,26 @@ export function get(id: string): Project {
 
 // Revision rows can also be checkpoints of cancelled jobs. A previous valid
 // output on such a row may still belong to a different edit.
-function previousEdit(p: Project, revision: number, data: unknown) {
-  if (!p.catalog || !p.edl || revision < 1 || revision >= p.revision) return;
+function previousEdit(
+  p: Project,
+  revision: number,
+  data: unknown,
+  current = false,
+) {
+  if (
+    !p.catalog ||
+    !p.edl ||
+    revision < 1 ||
+    (current ? revision !== p.revision : revision >= p.revision)
+  )
+    return;
   try {
     const saved = JSON.parse(String(data)) as Project;
     const { output, edl } = saved;
     if (
+      (current &&
+        hash([output, edl, saved.finish, saved.grid]) !==
+          hash([p.output, p.edl, p.finish, p.grid])) ||
       saved.id !== p.id ||
       saved.revision !== revision ||
       edl?.revision !== revision ||
@@ -367,7 +384,10 @@ function save(p: Project, checkpoint = false) {
 }
 // This is an insert-only import boundary. Existing projects, cached access
 // grants, command IDs and active work remain untouched.
-export function registerRecovery(versions: Project[]) {
+export function registerRecovery(
+  versions: Project[],
+  notes?: readonly YearNote[],
+) {
   const last = versions.at(-1);
   if (
     !last ||
@@ -376,23 +396,26 @@ export function registerRecovery(versions: Project[]) {
     )
   )
     throw Error("La copia no contiene ediciones completas.");
-  tx(() => {
-    const revis = db.prepare(
-      "INSERT INTO revisions(project,rev,data) VALUES(?,?,?)",
-    );
-    const runs = db.prepare("INSERT INTO runs(id,data) VALUES(?,?)");
-    for (const p of versions) {
-      rememberFilm(p.id, p.output);
-      revis.run(p.id, p.revision, JSON.stringify(p));
-      runs.run(p.run.id, JSON.stringify(p.run));
-    }
-    for (const o of last.archive?.films ?? []) rememberFilm(last.id, o);
-    db.prepare("INSERT INTO projects(id,data) VALUES(?,?)").run(
-      last.id,
-      JSON.stringify(last),
-    );
-    views(last);
-  });
+  withRecoveryNotes(root, db, last.id, notes, (insertNotes) =>
+    tx(() => {
+      insertNotes();
+      const revis = db.prepare(
+        "INSERT INTO revisions(project,rev,data) VALUES(?,?,?)",
+      );
+      const runs = db.prepare("INSERT INTO runs(id,data) VALUES(?,?)");
+      for (const p of versions) {
+        rememberFilm(p.id, p.output);
+        revis.run(p.id, p.revision, JSON.stringify(p));
+        runs.run(p.run.id, JSON.stringify(p.run));
+      }
+      for (const o of last.archive?.films ?? []) rememberFilm(last.id, o);
+      db.prepare("INSERT INTO projects(id,data) VALUES(?,?)").run(
+        last.id,
+        JSON.stringify(last),
+      );
+      views(last);
+    }),
+  );
 }
 export function flushNewWorkspace() {
   db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
@@ -425,6 +448,34 @@ function queued(): Run {
   };
 }
 export function command(raw: unknown) {
+  return executeCommand(raw);
+}
+
+// An owner can approve a local comparison without publishing a pending edit
+// or its private context. A normal save can supersede work. A reviewed save
+// must leave concurrent proposals, jobs and the prior verified edit intact.
+export function saveReviewedEdit(
+  p: Project,
+  recheck: () => void,
+  draft: Extract<Command, { action: "save" }>["draft"],
+  finish: NonNullable<Project["finish"]>,
+) {
+  return executeCommand(
+    {
+      action: "save",
+      projectId: p.id,
+      expectedRevision: p.revision,
+      commandId: randomUUID(),
+      draft,
+      finish,
+    },
+    { p, recheck },
+  );
+}
+function executeCommand(
+  raw: unknown,
+  reviewed?: { p: Project; recheck: () => void },
+) {
   const a = S.decodeUnknownSync(Command, { onExcessProperty: "error" })(raw);
   return tx(() => {
     const seen = db
@@ -491,6 +542,21 @@ export function command(raw: unknown) {
         throw Error(limitedUseNotice);
     } else {
       p = get(a.projectId);
+      if (reviewed) {
+        const row = db
+          .prepare("SELECT data FROM revisions WHERE project=? AND rev=?")
+          .get(p.id, p.revision);
+        reviewed.recheck();
+        if (
+          a.action !== "save" ||
+          p.run.status !== "succeeded" ||
+          p.proposal ||
+          hash(reviewed.p) !== hash(p) ||
+          (!choosingFirstFilm(p) &&
+            (!row || !previousEdit(p, p.revision, row.data, true)))
+        )
+          throw Error("Revisa la película guardada antes de exportar.");
+      }
       if (p.revision !== a.expectedRevision)
         throw Error("La edición cambió. Recarga el proyecto.");
       if (
@@ -511,19 +577,23 @@ export function command(raw: unknown) {
       if (a.action === "cancel") transition(p.run, "cancelled");
       else {
         if (a.action === "edit" || a.action === "save") {
-          if (!p.catalog || !p.edl) throw Error("Falta el catálogo.");
+          if (!p.catalog) throw Error("Falta el catálogo.");
+          const first = !!reviewed && choosingFirstFilm(p);
+          if (!p.edl && !first) throw Error("Falta el catálogo.");
           if (a.action === "save" && a.finish) p.finish = a.finish;
+          const revision = first ? p.revision : p.revision + 1;
           p.edl =
             a.action === "edit"
-              ? edit(p.edl, p.catalog, a)
-              : compile(a.draft, p.catalog, p.revision + 1);
+              ? edit(p.edl!, p.catalog, a)
+              : compile(a.draft, p.catalog, revision);
           if (
             p.edl.durationFrames >
             (scoreFor(p.musicId) ? 18000 : (p.musicFrames ?? 0))
           )
             throw Error("La selección supera la duración de la pista.");
           p.edl = { ...p.edl, beatsHash: hash(p.grid ?? []) };
-          p.revision++;
+          p.revision = revision;
+          if (first) p.stories = undefined;
           p.qa = undefined;
           p.changes = undefined;
           p.proposal = undefined;
