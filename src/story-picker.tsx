@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { Clapperboard, Volume2, Check } from "lucide-react";
 import { clean } from "./arrange";
 import { exchanges } from "./dialogue";
@@ -17,6 +17,7 @@ export function StoryPicker({
 }) {
   const [selected, select] = useState(0);
   const [at, jump] = useState(0);
+  const audition = useRef<((shot: number) => void) | null>(null);
   const ideas = p.stories!;
   const story = ideas[selected];
   const lookup = useMemo(
@@ -84,7 +85,19 @@ export function StoryPicker({
                       (c) => c.clipId !== ideas[0].edl.acts[0][0].clipId,
                     )
                   : shots[0];
-          const img = lookup.get((hero ?? shots[0]).clipId)!;
+          const shot = hero ?? shots[0];
+          const img = lookup.get(shot.clipId)!;
+          const thumbnail =
+            s.kind === "voice" && lookup.size === 1
+              ? img.keyframeIds.find((_, i) => {
+                  const frame = p.evidence?.[img.clipId]?.sampleFrames?.[i];
+                  return (
+                    frame != null &&
+                    frame >= shot.inFrame &&
+                    frame < shot.outFrame
+                  );
+                })
+              : img.keyframeIds[1];
           return (
             <button
               key={s.id}
@@ -97,10 +110,9 @@ export function StoryPicker({
                 }
               }}
             >
-              <img
-                alt=""
-                src={"/api/media/" + p.id + "/" + img.keyframeIds[1]}
-              />
+              {thumbnail && (
+                <img alt="" src={"/api/media/" + p.id + "/" + thumbnail} />
+              )}
               <span>{s.title}</span>
               {i === selected && <Check size={17} />}
             </button>
@@ -108,7 +120,14 @@ export function StoryPicker({
         })}
       </div>
       <div className="storyScreen">
-        <Preview key={story.id} p={p} draft={draft} at={at} jump={jump} />
+        <Preview
+          key={story.id}
+          p={p}
+          draft={draft}
+          at={at}
+          jump={jump}
+          auditionRef={audition}
+        />
         <div className="storyNote" aria-live="polite">
           <h3>{story.title}</h3>
           <p>{story.detail}</p>
@@ -132,7 +151,14 @@ export function StoryPicker({
             </small>
           )}
           {spoken !== -1 && (
-            <button type="button" onClick={() => jump(spoken)}>
+            <button
+              type="button"
+              onClick={() => {
+                if (story.kind === "voice" && lookup.size === 1)
+                  audition.current?.(spoken);
+                else jump(spoken);
+              }}
+            >
               <Volume2 size={18} /> Ir a la voz
             </button>
           )}

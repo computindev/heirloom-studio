@@ -7,7 +7,15 @@ import { clippedSpeech } from "./phrasing";
 import { replaceAt } from "./cutting";
 import { attenuation, endingGain, bedVolume, musicPauses } from "./mix";
 import { Suggestions, Trim, timecode } from "./trim";
-import { useState, useEffect, useEffectEvent, useMemo, useRef } from "react";
+import {
+  useState,
+  useEffect,
+  useEffectEvent,
+  useImperativeHandle,
+  useMemo,
+  useRef,
+  type Ref,
+} from "react";
 import {
   Music2,
   Play,
@@ -56,6 +64,7 @@ export function Preview({
   draft,
   at,
   jump,
+  auditionRef,
   initialOffset = 0,
   onPosition,
   memory,
@@ -64,6 +73,7 @@ export function Preview({
   draft: Pick<Revision, "acts" | "finish">;
   at: number;
   jump: (to: number) => void;
+  auditionRef?: Ref<(shot: number) => void>;
   initialOffset?: number;
   onPosition?: (frame: number) => void;
   memory?: { current: PreviewCursor };
@@ -223,8 +233,8 @@ export function Preview({
       a?.pause();
     };
   }, [at, draft, playing, loop, audition.ready, audition.url]);
-  function locate(n: number) {
-    play(false);
+  function locate(n: number, resume = false) {
+    play(resume);
     let i = 0;
     while (i < cuts.length - 1 && n >= lengthOf(cuts[i]))
       n -= lengthOf(cuts[i++]);
@@ -234,6 +244,14 @@ export function Preview({
     else if (video.current!.readyState)
       video.current!.currentTime = proxyTime(n);
   }
+  useImperativeHandle(auditionRef, () => (shot) => {
+    document.dispatchEvent(new Event("heirloom:pause"));
+    if (audition.failed) audition.retry();
+    locate(
+      cuts.slice(0, shot).reduce((n, c) => n + lengthOf(c), 0),
+      true,
+    );
+  });
   return (
     <div className="rush">
       <div className="monitor" data-format={p.format} data-tone={finish.color}>

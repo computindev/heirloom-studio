@@ -156,3 +156,154 @@ test.each(["¡Feliz cumpleaños!", "¿Dónde dejamos las cajas?"])(
     });
   },
 );
+
+const hiddenClip = {
+  ...source("grabación", false, 36000),
+  voice: [
+    { inFrame: 31894, outFrame: 31915 },
+    { inFrame: 31916, outFrame: 31997 },
+  ],
+};
+function singleRecording(
+  clip: Catalog["clips"][number] = hiddenClip,
+  targetFrames = 240,
+) {
+  return S.decodeUnknownSync(Catalog)({
+    version: 1,
+    projectId: "grabación-larga",
+    fps: 30,
+    targetFrames,
+    clips: [clip],
+  });
+}
+
+test("en una grabación de veinte minutos se pueden oír los dos turnos y su pausa antes de elegir la película", () => {
+  const catalog = singleRecording();
+  const choice = discoverStories(
+    catalog,
+    { ...grid, method: "manual", beats: [62, 196] },
+    1,
+    true,
+  );
+  expect(choice.map((s) => s.title)).toEqual([
+    "Tal como llegó",
+    "Escuchar la voz",
+  ]);
+  expect(choice[0].edl.acts[0][0].inFrame).toBe(0);
+  const focus = choice[1];
+  expect(focus.detail).toContain("17:43");
+  expect(focus.detail).toContain("3,4 s");
+  expect(validate(focus.edl, catalog).durationFrames).toBe(240);
+  expect(
+    focus.edl.acts.map((act) =>
+      act.map((c) => [
+        c.inFrame,
+        c.outFrame,
+        c.keepOriginalAudio,
+        !!c.muteMusic,
+      ]),
+    ),
+  ).toEqual([
+    [[31826, 31886, true, false]],
+    [[31886, 32024, true, true]],
+    [[32024, 32066, true, true]],
+  ]);
+});
+
+test.each([
+  [15, 51, 240, 0, false],
+  [35949, 35985, 240, 35760, true],
+  [120, 156, 66, 105, true],
+  [2000, 2900, 1200, 1850, false],
+])(
+  "conserva la frase %i–%i en un montaje de %i fotogramas",
+  (start, end, total, first, quietClose) => {
+    const c = singleRecording(
+      {
+        ...hiddenClip,
+        voice: [{ inFrame: start, outFrame: end }],
+        transcript: [
+          {
+            inFrame: start,
+            outFrame: end,
+            text: "Palabras que solo recordamos aquí",
+          },
+        ],
+      },
+      total,
+    );
+    const [, story] = discoverStories(c, grid, 1, true);
+    const [open, middle, close] = story.edl.acts.flat();
+    expect(story.detail).not.toContain("recordamos");
+    expect(open.inFrame).toBe(first);
+    expect(open.outFrame).toBe(middle.inFrame);
+    expect(middle.outFrame).toBe(close.inFrame);
+    expect(middle.inFrame).toBeLessThanOrEqual(start);
+    expect(middle.outFrame).toBeGreaterThanOrEqual(end);
+    expect(close.outFrame).toBe(first + total);
+    expect(!!close.muteMusic).toBe(quietClose);
+    expect(validate(story.edl, c).durationFrames).toBe(total);
+  },
+);
+
+test("omite la propuesta cuando faltan señales, márgenes, privacidad o acuerdo entre las pistas", () => {
+  const cue = { inFrame: 31894, outFrame: 31997 };
+  const variants: Partial<Catalog["clips"][number]>[] = [
+    { photo: true, hasAudio: false },
+    { hasAudio: false },
+    { voice: null },
+    { voice: [] },
+    { voice: [{ inFrame: 14, outFrame: 51 }] },
+    { voice: [{ inFrame: 35845, outFrame: 35986 }] },
+    { voice: [{ inFrame: 500, outFrame: 535 }] },
+    { voice: [{ inFrame: 1000, outFrame: 1901 }] },
+    { voice: [cue, { inFrame: 33000, outFrame: 33060 }] },
+    { voice: [cue, { inFrame: 475, outFrame: 456 }] },
+    { transcript: [{ inFrame: 35900, outFrame: 36001, text: "Otra voz" }] },
+    { reservedVoice: [cue] },
+    { transcript: [{ ...cue, text: "Keep this private" }] },
+    { transcript: [{ ...cue, text: "Hasta luego", intent: "delicate" }] },
+    { transcript: [{ ...cue, text: "Te quiero mucho", intent: "routine" }] },
+    {
+      transcript: [
+        { inFrame: 31894, outFrame: 31915, text: "¿Dónde dejamos las cajas?" },
+        { inFrame: 31916, outFrame: 31997, text: "¡Feliz cumpleaños!" },
+      ],
+    },
+    {
+      transcript: [
+        { inFrame: 31894, outFrame: 31915, text: "Por favor, no" },
+        { inFrame: 31916, outFrame: 31997, text: "me grabes" },
+      ],
+    },
+  ];
+  for (const patch of variants) {
+    const choices = discoverStories(
+      singleRecording({ ...hiddenClip, ...patch }),
+      grid,
+      1,
+      true,
+    );
+    expect(
+      choices.map((s) => s.kind),
+      JSON.stringify(patch),
+    ).toEqual(["sequence"]);
+  }
+  for (const c of [
+    singleRecording(hiddenClip, 132),
+    singleRecording(
+      { ...hiddenClip, frames: 240, voice: [{ inFrame: 60, outFrame: 120 }] },
+      240,
+    ),
+    singleRecording(
+      { ...hiddenClip, voice: [{ inFrame: 1000, outFrame: 1901 }] },
+      1200,
+    ),
+  ])
+    expect(discoverStories(c, grid, 1, true).map((s) => s.kind)).toEqual([
+      "sequence",
+    ]);
+  expect(
+    discoverStories(singleRecording(), grid, 1, false).map((s) => s.kind),
+  ).toEqual(["sequence"]);
+});

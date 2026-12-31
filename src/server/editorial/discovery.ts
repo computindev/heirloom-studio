@@ -1,4 +1,9 @@
-import { canUseOriginalAudio, exchanges, reading } from "../../dialogue";
+import {
+  canUseOriginalAudio,
+  exchanges,
+  interpretSpanish,
+  reading,
+} from "../../dialogue";
 import { phrase } from "../../phrasing";
 import { similar, type Sequence } from "../../arrange";
 import type { StoryOption } from "../../schemas/commands";
@@ -84,6 +89,86 @@ function anchorFor(cat: Catalog) {
   return options.sort((a, b) => b.weight - a.weight)[0];
 }
 
+// A timestamp is evidence for an audition, not for a speaker's identity.
+function singleRecordingVoice(cat: Catalog) {
+  const clip = cat.clips[0];
+  if (
+    clip.photo ||
+    !clip.hasAudio ||
+    clip.frames <= cat.targetFrames ||
+    clip.reservedVoice?.length
+  )
+    return;
+  const lines = clip.transcript ?? [];
+  // exchanges() ignores unusable intervals. Losing one could leave an
+  // apparently unambiguous cue and open the microphone on the wrong take.
+  if (
+    [...(clip.voice ?? []), ...lines].some(
+      (e) => e.inFrame >= e.outFrame || e.outFrame > clip.frames,
+    )
+  )
+    return;
+  const cues = exchanges(clip);
+  if (cues.length !== 1) return;
+  const cue = cues[0];
+  const duration = cue.outFrame - cue.inFrame;
+  if (
+    duration < 36 ||
+    duration > 900 ||
+    cat.targetFrames < duration + 30 ||
+    cue.inFrame < 15 ||
+    clip.frames - cue.outFrame < 15 ||
+    !canUseOriginalAudio(clip, cue)
+  )
+    return;
+
+  // Older transcripts may have no intent annotations. Check the words for
+  // privacy as well as the labels, including a request split across lines.
+  const tones = new Set([
+    interpretSpanish(lines.map((line) => line.text).join(" ")),
+    ...lines.flatMap((line) => [
+      interpretSpanish(line.text),
+      line.intent ?? "unknown",
+    ]),
+  ]);
+  tones.delete("unknown");
+  if (tones.has("delicate") || tones.size > 1) return;
+
+  const start = Math.max(
+    0,
+    Math.min(
+      clip.frames - cat.targetFrames,
+      cue.inFrame - Math.floor((cat.targetFrames - duration) / 2),
+    ),
+  );
+  const end = start + cat.targetFrames;
+  const quietStart = Math.max(start + 15, cue.inFrame - 8);
+  const quietEnd = Math.min(end - 15, cue.outFrame + 27);
+  const shot = (inFrame: number, outFrame: number, muteMusic = false) => ({
+    clipId: clip.clipId,
+    inFrame,
+    outFrame,
+    keepOriginalAudio: true,
+    ...(muteMusic ? { muteMusic: true } : {}),
+  });
+  const seconds = Math.floor(cue.inFrame / cat.fps);
+  const timestamp =
+    Math.floor(seconds / 60) + ":" + String(seconds % 60).padStart(2, "0");
+  const length = (duration / cat.fps).toLocaleString("es", {
+    maximumFractionDigits: 1,
+  });
+  return {
+    detail: `En el minuto ${timestamp} de la grabación original se detectó voz durante unos ${length} s. Escucha ese tramo sin música, con el sonido ambiente antes y después.`,
+    draft: {
+      acts: [
+        [shot(start, quietStart)],
+        [shot(quietStart, quietEnd, true)],
+        [shot(quietEnd, end, end - quietEnd < 45)],
+      ],
+    },
+  };
+}
+
 export function discoverStories(
   cat: Catalog,
   grid: typeof BeatGrid.Type,
@@ -92,6 +177,17 @@ export function discoverStories(
 ) {
   const choices: StoryOption[] = [];
   const byId = new Map(cat.clips.map((c) => [c.clipId, c]));
+  function offer(
+    kind: StoryOption["kind"],
+    title: string,
+    detail: string,
+    prepared: Edl,
+  ) {
+    const edl = snapToBeat(prepared, grid, cat).edl;
+    const id = hash([edl.catalogHash, edl.beatsHash, edl.acts]);
+    if (!choices.some((s) => s.id === id))
+      choices.push({ id, kind, title, detail, edl });
+  }
   function add(
     kind: StoryOption["kind"],
     title: string,
@@ -131,10 +227,7 @@ export function discoverStories(
       ) as unknown as Edl["acts"];
       prepared = validate({ ...protectedEdit, acts }, cat);
     }
-    const edl = snapToBeat(prepared, grid, cat).edl;
-    const id = hash([edl.catalogHash, edl.beatsHash, edl.acts]);
-    if (!choices.some((s) => s.id === id))
-      choices.push({ id, kind, title, detail, edl });
+    offer(kind, title, detail, prepared);
   }
   const first = storyDraft(cat, "classic", listen);
   add(
@@ -143,6 +236,18 @@ export function discoverStories(
     "Sigue el orden de los archivos del álbum. Una forma de recorrer la selección sin suponer cuándo ocurrió cada momento.",
     first,
   );
+  if (listen && cat.clips.length === 1) {
+    const voice = singleRecordingVoice(cat);
+    // The three cuts already form one intact, centred recording. Generic
+    // phrasing would treat them as a single run and change its mix.
+    if (voice)
+      offer(
+        "voice",
+        "Escuchar la voz",
+        voice.detail,
+        fit(voice.draft, cat, revision),
+      );
+  }
   if (cat.clips.length < 3 || cat.targetFrames < 90) return choices;
   const photographs = cat.clips.filter((c) => c.photo);
   const movies = cat.clips.filter((c) => !c.photo);
