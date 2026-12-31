@@ -403,3 +403,157 @@ test("la crónica recorre todo el álbum aunque el montaje sea corto", () => {
   ]);
   expect(edl.durationFrames).toBe(360);
 });
+
+import { albumLength } from "../src/album";
+import { review, roll, slip, handles } from "../src/cutting";
+import { edgeFades } from "../src/server/render/ffmpeg";
+import { attenuation } from "../src/mix";
+test("una selección mixta propone tiempo conservador y admite códecs sin metadatos", () => {
+  expect(albumLength(3, [])).toBe(9);
+  expect(albumLength(2, [4, 4])).toBe(13.6);
+  expect(albumLength(0, [1, null, 1.7])).toBe(3);
+  expect(albumLength(200, [10])).toBe(60);
+});
+test("el ajuste fino respeta cada tramo vecino, la duración y los límites del original", () => {
+  const acts = clean(e);
+  expect(handles(acts.flat(), 0, 120)).toEqual({ before: 0, after: 0 });
+  expect(slip(acts, 0, 1, 120)).toBe(acts);
+  expect(roll(acts, 0, 1, 120)).toBe(acts);
+  const moved = slip(acts, 1, 10, 120);
+  const adjusted = roll(moved, 0, -5, 120);
+  expect(adjusted[0][0].outFrame).toBe(55);
+  expect(adjusted[1][0].inFrame).toBe(5);
+  expect(compile({ acts: adjusted }, cat, 2).durationFrames).toBe(180);
+  expect(roll(moved, 0, -11, 120)).toBe(moved);
+  expect(slip(acts, 1, 0.5, 120)).toBe(acts);
+  expect(acts).toEqual(clean(e));
+});
+test("la revisión propone completar una risa truncada y no mueve frases enteras al pulso", () => {
+  const catalog = S.decodeUnknownSync(Catalog)({
+    ...cat,
+    clips: [
+      clips[0],
+      { ...clips[1], laughter: [{ inFrame: 50, outFrame: 72 }] },
+    ],
+  });
+  const acts = clean(e);
+  const project = { catalog, mode: "automatic" } as Project;
+  const [tip] = review(project, acts);
+  expect(tip.title).toMatch(/Completar/);
+  expect(tip.acts[1][0].outFrame).toBeGreaterThanOrEqual(72);
+  expect(tip.acts[1][0].keepOriginalAudio).toBe(true);
+  expect(compile({ acts: tip.acts }, catalog, 2).durationFrames).toBe(180);
+  expect(review({ ...project, mode: "fixture" }, acts)).toHaveLength(0);
+  const protectedTake = slip(acts, 1, 12, 120);
+  protectedTake[1][0] = { ...protectedTake[1][0], keepOriginalAudio: false };
+  const tips = review(
+    {
+      ...project,
+      grid: {
+        musicHash: "t",
+        beats: [118],
+        onsets: [],
+        confidence: 1,
+        method: "manual",
+      },
+    },
+    protectedTake,
+  );
+  expect(tips.map((x) => x.title)).toEqual(["Recuperar el sonido original"]);
+});
+test("evita una repetición con una fuente sin usar sin borrar el sonido ni cambiar el resto", () => {
+  const catalog = S.decodeUnknownSync(Catalog)({
+    ...cat,
+    clips: [
+      ...clips.map((c) => ({ ...c, signature: "abc" })),
+      { ...clips[0], clipId: "C", signature: "def" },
+    ],
+  });
+  const acts = clean(e);
+  const tips = review({ catalog } as Project, acts);
+  expect(tips).toHaveLength(1);
+  expect(tips[0].at).toBe(2);
+  expect(tips[0].acts[2][0].clipId).toBe("C");
+  expect(compile({ acts: tips[0].acts }, catalog, 2).durationFrames).toBe(180);
+});
+test("un corte continuo no atenúa la voz en la unión", () => {
+  const one = e.acts[1][0];
+  const both = [one, { ...one, inFrame: 60, outFrame: 120 }];
+  expect(edgeFades(both, 0)).toContain("t=in");
+  expect(edgeFades(both, 0)).not.toContain("t=out");
+  expect(edgeFades(both, 1)).not.toContain("t=in");
+  expect(edgeFades(both, 1)).toContain("t=out");
+  expect(attenuation(0)).toBe(1);
+  expect(attenuation(20)).toBeCloseTo(0.1);
+});
+
+import { recover } from "../src/draft";
+test("un borrador corrupto, solapado o de otra revisión no se ofrece para recuperar", () => {
+  const p = { revision: 1, catalog: cat, edl: e } as Project;
+  const base = {
+    revision: 1,
+    catalogHash: e.catalogHash,
+    acts: clean(e),
+    finish: { title: "Luz", credit: "", color: "natural", dissolve: false },
+  };
+  expect(recover(p, JSON.stringify(base))?.finish.title).toBe("Luz");
+  expect(recover(p, "{")).toBeUndefined();
+  expect(recover({ ...p, revision: 2 }, JSON.stringify(base))).toBeUndefined();
+  expect(
+    recover(p, JSON.stringify({ ...base, catalogHash: "otro" })),
+  ).toBeUndefined();
+  base.acts[2][0] = base.acts[0][0];
+  expect(recover(p, JSON.stringify(base))).toBeUndefined();
+});
+
+import { envelope } from "../src/server/media/envelope";
+test("la envolvente ignora silencio y picos aislados sin atribuir voz al ambiente", () => {
+  const pcm = Buffer.alloc(12000);
+  expect(envelope(pcm)).toBe("0000000000");
+  pcm.writeInt16LE(32000, 12);
+  const acts = clean(e);
+  acts[1][0] = { ...acts[1][0], keepOriginalAudio: false };
+  const p = {
+    catalog: cat,
+    evidence: { B: { levels: envelope(pcm) } },
+  } as unknown as Project;
+  expect(review(p, acts)).toHaveLength(0);
+  for (let i = 0; i < pcm.length; i += 2) pcm.writeInt16LE(2700, i);
+  p.evidence!.B.levels = envelope(pcm);
+  const tips = review(p, acts);
+  expect(tips.map((t) => t.title)).toEqual(["Escuchar el ambiente"]);
+  expect(tips[0].acts[1][0].keepOriginalAudio).toBe(true);
+  expect(acts[1][0].keepOriginalAudio).toBe(false);
+});
+
+import { mixPasses } from "../src/server/render/ffmpeg";
+test("el control de AAC mide picos tras comprimir sin relajar el umbral", () => {
+  expect(mixPasses(-14.47, -0.88)).toBe(false);
+  expect(mixPasses(-15, -1)).toBe(true);
+  expect(mixPasses(-12.99, -2)).toBe(false);
+  expect(mixPasses(-14, -Infinity)).toBe(false);
+});
+test("una crónica corta conserva principio y despedida sin precipitar treinta vídeos", () => {
+  const catalog = S.decodeUnknownSync(Catalog)({
+    ...cat,
+    targetFrames: 360,
+    clips: Array.from({ length: 31 }, (_, i) => ({
+      ...clips[0],
+      clipId: String(i),
+    })),
+  });
+  const result = compile(storyDraft(catalog, "classic"), catalog, 1);
+  expect(result.acts.flat().map((x) => x.clipId)).toEqual([
+    "0",
+    "10",
+    "20",
+    "30",
+  ]);
+  expect(result.durationFrames).toBe(360);
+  const mixed = S.decodeUnknownSync(Catalog)({
+    ...catalog,
+    clips: catalog.clips.map((c, i) => ({ ...c, photo: i === 2 })),
+  });
+  const roll = compile(storyDraft(mixed, "classic"), mixed, 1);
+  expect(roll.acts.flat().map((x) => x.clipId)).toEqual(["0", "2", "10", "30"]);
+});

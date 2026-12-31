@@ -1,0 +1,286 @@
+import { lengthOf, similar, type Piece, type Sequence } from "./arrange";
+import type { Project } from "./schemas/commands";
+import type { Catalog } from "./schemas/contracts";
+type Clip = Catalog["clips"][number];
+type Span = Pick<Piece, "inFrame" | "outFrame">;
+const inside = (e: Span, c: Span) =>
+  e.inFrame >= c.inFrame && e.outFrame <= c.outFrame;
+const intersects = (e: Span, c: Span) =>
+  e.inFrame < c.outFrame && c.inFrame < e.outFrame;
+const sound = (c: Clip) => [
+  ...(c.laughter ?? []),
+  ...(c.transcript ?? []),
+  ...(c.voice ?? []),
+];
+const cues = (c: Clip) => [...sound(c), ...(c.moments ?? [])];
+const changesCue = (clip: Clip, cut: Piece, after: Piece) =>
+  cues(clip).some(
+    (e) =>
+      (inside(e, cut) && !inside(e, after)) ||
+      (intersects(e, after) && !inside(e, after)),
+  );
+export const replaceAt = (acts: Sequence, i: number, ...pieces: Piece[]) => {
+  let index = 0;
+  return acts.map((act) => act.map((c) => pieces[index++ - i] ?? c));
+};
+
+// Limit edits to the unused handles between neighbouring regions of the
+// same source, even when those regions belong to another act.
+export function handles(cuts: Piece[], i: number, frames: number) {
+  const cut = cuts[i];
+  let first = 0,
+    last = frames;
+  for (const other of cuts) {
+    if (other.clipId !== cut.clipId) continue;
+    if (other.outFrame <= cut.inFrame) first = Math.max(first, other.outFrame);
+    if (other.inFrame >= cut.outFrame) last = Math.min(last, other.inFrame);
+  }
+  return { before: cut.inFrame - first, after: last - cut.outFrame };
+}
+
+export function rollLimits(cuts: Piece[], i: number, frames: number) {
+  const a = cuts[i],
+    b = cuts[i + 1];
+  if (!b) return { min: 0, max: 0 };
+  const continuous = a.clipId === b.clipId && a.outFrame === b.inFrame;
+  return {
+    min: -Math.min(
+      lengthOf(a) - 15,
+      continuous ? Infinity : handles(cuts, i + 1, 0).before,
+    ),
+    max: Math.min(
+      lengthOf(b) - 15,
+      continuous ? Infinity : handles(cuts, i, frames).after,
+    ),
+  };
+}
+export function roll(acts: Sequence, i: number, delta: number, frames: number) {
+  const cuts = acts.flat(),
+    a = cuts[i],
+    b = cuts[i + 1];
+  const { min, max } = rollLimits(cuts, i, frames);
+  if (!Number.isInteger(delta) || !delta || delta < min || delta > max)
+    return acts;
+  return replaceAt(
+    acts,
+    i,
+    { ...a, outFrame: a.outFrame + delta },
+    { ...b, inFrame: b.inFrame + delta },
+  );
+}
+export function slip(acts: Sequence, i: number, delta: number, frames: number) {
+  const cuts = acts.flat(),
+    c = cuts[i];
+  const h = handles(cuts, i, frames);
+  if (
+    !Number.isInteger(delta) ||
+    !delta ||
+    delta < -h.before ||
+    delta > h.after
+  )
+    return acts;
+  return replaceAt(acts, i, {
+    ...c,
+    inFrame: c.inFrame + delta,
+    outFrame: c.outFrame + delta,
+  });
+}
+
+export type Suggestion = {
+  title: string;
+  detail: string;
+  at: number;
+  acts: Sequence;
+  key: string;
+};
+export function review(p: Project, acts: Sequence) {
+  const cuts = acts.flat(),
+    catalog = p.catalog!.clips;
+  const byId = new Map(catalog.map((c) => [c.clipId, c]));
+  const used = new Set(cuts.map((c) => c.clipId));
+  const recommendations: Suggestion[] = [];
+  const add = (title: string, detail: string, at: number, next: Sequence) => {
+    if (next === acts || recommendations.some((r) => r.title === title)) return;
+    recommendations.push({
+      title,
+      detail,
+      at,
+      acts: next,
+      key: title + "-" + at,
+    });
+  };
+  const unused = catalog
+    .filter((c) => !used.has(c.clipId))
+    .sort(
+      (a, b) =>
+        Number(!!cues(b).length) - Number(!!cues(a).length) ||
+        (b.visualQuality ?? 0.5) - (a.visualQuality ?? 0.5),
+    );
+  // Keep existing performances intact. Never turn on a mic from a motion
+  // value, an emotion score, a filename or a simulated annotation.
+  for (const [i, c] of cuts.entries()) {
+    const clip = byId.get(c.clipId)!;
+    const mic = clip.hasAudio && p.mode !== "fixture";
+    const length = lengthOf(c);
+    const audio = sound(clip);
+    const events = [...(mic ? audio : []), ...(clip.moments ?? [])];
+    for (const e of events) {
+      const hear = mic && audio.includes(e);
+      if (inside(e, c)) {
+        if (hear && !c.keepOriginalAudio)
+          add(
+            "Recuperar el sonido original",
+            "Hay voz o risas en esta toma. Escucha el fragmento con la música más baja.",
+            i,
+            replaceAt(acts, i, { ...c, keepOriginalAudio: true }),
+          );
+        continue;
+      }
+      if (!intersects(e, c) || e.outFrame - e.inFrame > length) continue;
+      const margin = handles(cuts, i, clip.frames);
+      const delta = Math.max(
+        -margin.before,
+        Math.min(
+          margin.after,
+          Math.round((e.inFrame + e.outFrame - length) / 2) - c.inFrame,
+        ),
+      );
+      const shifted = {
+        ...c,
+        inFrame: c.inFrame + delta,
+        outFrame: c.outFrame + delta,
+      };
+      if (!inside(e, shifted) || changesCue(clip, c, shifted)) continue;
+      add(
+        hear ? "Completar la frase o la risa" : "Dejar el gesto entero",
+        "Desplaza el fragmento " +
+          Math.abs(delta) +
+          " fotogramas sin mover el corte." +
+          (hear && !c.keepOriginalAudio ? " Activa también su sonido." : ""),
+        i,
+        replaceAt(acts, i, {
+          ...shifted,
+          keepOriginalAudio: c.keepOriginalAudio || hear,
+        }),
+      );
+    }
+    if (
+      i === 0 ||
+      c.keepOriginalAudio ||
+      cues(clip).some((e) => intersects(e, c))
+    )
+      continue;
+    const before = byId.get(cuts[i - 1].clipId)!;
+    if (!similar(before, clip)) continue;
+    const candidate = unused.find(
+      (x) =>
+        x.frames >= length &&
+        !similar(x, before) &&
+        (!cuts[i + 1] || !similar(x, byId.get(cuts[i + 1].clipId)!)),
+    );
+    if (!candidate) continue;
+    const focus = candidate.moments?.find(
+      (e) => e.outFrame - e.inFrame <= length,
+    );
+    const center = focus
+      ? (focus.inFrame + focus.outFrame) / 2
+      : (candidate.focusFrame ?? candidate.frames / 2);
+    const start = Math.max(
+      0,
+      Math.min(candidate.frames - length, Math.round(center - length / 2)),
+    );
+    add(
+      "Variar dos planos parecidos",
+      "Prueba otra toma del álbum sin cambiar la duración ni la música.",
+      i,
+      replaceAt(acts, i, {
+        clipId: candidate.clipId,
+        inFrame: start,
+        outFrame: start + length,
+        keepOriginalAudio: false,
+      }),
+    );
+  }
+  let position = 0;
+  for (let i = 0; i < cuts.length - 1; i++) {
+    const a = cuts[i],
+      b = cuts[i + 1],
+      left = byId.get(a.clipId)!,
+      right = byId.get(b.clipId)!;
+    position += lengthOf(a);
+    if (a.clipId === b.clipId || a.keepOriginalAudio || b.keepOriginalAudio)
+      continue;
+    const proposal = (delta: number) => {
+      const changed = roll(acts, i, delta, left.frames);
+      if (changed === acts) return;
+      const after = changed.flat();
+      if (!changesCue(left, a, after[i]) && !changesCue(right, b, after[i + 1]))
+        return changed;
+    };
+    if (i === cuts.length - 2 && lengthOf(b) < 60 && lengthOf(a) > 60) {
+      const extra = Math.min(
+        18,
+        70 - lengthOf(b),
+        lengthOf(a) - 50,
+        handles(cuts, i + 1, right.frames).before,
+      );
+      const next = extra >= 9 && proposal(-extra);
+      if (next)
+        add(
+          "Dar aire al final",
+          "El último plano gana " +
+            (extra / 30).toFixed(1) +
+            " s para sostener la despedida.",
+          i,
+          next,
+        );
+    }
+    const beat = p.grid?.beats
+      .filter((x) => Math.abs(x - position) <= 5)
+      .sort((x, y) => Math.abs(x - position) - Math.abs(y - position))[0];
+    if (beat === undefined || beat === position) continue;
+    const delta = beat - position;
+    const next = proposal(delta);
+    if (next)
+      add(
+        "Ajustar al pulso",
+        "Mueve el cambio de plano " +
+          Math.abs(delta) +
+          " fotograma" +
+          (Math.abs(delta) === 1 ? "" : "s") +
+          (delta > 0 ? " más tarde." : " antes."),
+        i,
+        next,
+      );
+  }
+  if (
+    !cuts.some((c) => c.keepOriginalAudio) &&
+    p.mode !== "fixture" &&
+    !recommendations.length
+  ) {
+    const candidates = cuts.flatMap((c, i) => {
+      const clip = byId.get(c.clipId)!;
+      const levels = p.evidence?.[c.clipId]?.levels;
+      if (!clip.hasAudio || !levels || lengthOf(c) < 30 || sound(clip).length)
+        return [];
+      const values = Array.from(
+        levels.slice(Math.ceil(c.inFrame / 3), Math.floor(c.outFrame / 3)),
+        (x) => parseInt(x, 16),
+      );
+      // Ignore very quiet beds, sustained full-scale noise and isolated clicks.
+      const clear = values.filter((x) => x >= 5 && x <= 13).length;
+      if (clear < 6 || values.filter((x) => x > 13).length > values.length / 4)
+        return [];
+      return [{ c, i, clear }];
+    });
+    const best = candidates.sort((a, b) => b.clear - a.clear)[0];
+    if (best)
+      add(
+        "Escuchar el ambiente",
+        "Hay sonido en esta grabación. Prueba la toma con su audio original antes de decidir.",
+        best.i,
+        replaceAt(acts, best.i, { ...best.c, keepOriginalAudio: true }),
+      );
+  }
+  return recommendations;
+}

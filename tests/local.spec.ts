@@ -212,6 +212,10 @@ test("importación local, formato vertical, propuesta por escena y comparación"
   expect(response.status(), await response.text()).toBe(200);
   await expect(page.getByText(/Importación lista/)).toBeVisible();
   await expect(page.getByLabel(/Incluir fotos/)).toBeChecked();
+  await expect(page.getByLabel("Duración en segundos")).toHaveValue("10");
+  const custom = await page.getByLabel("Pista musical").inputValue();
+  await page.getByRole("button", { name: "Festivo", exact: true }).click();
+  await expect(page.getByLabel("Pista musical")).toHaveValue(custom);
   await page.getByLabel("Formato de salida").selectOption("portrait");
   await page.getByLabel("Estilo de montaje").selectOption("lively");
   await page.getByLabel("Duración en segundos").fill("6");
@@ -340,6 +344,11 @@ test("solo fotos · escuchar Walzer y exportar con título y encadenados", async
     ]);
   await expect(page.getByText(/Importación lista/)).toBeVisible();
   await expect(page.getByLabel("Duración en segundos")).toHaveValue("9");
+  await page.getByLabel("Pista musical").selectOption("walzer-play");
+  await page.getByRole("button", { name: "Íntimo", exact: true }).click();
+  await expect(page.getByLabel("Estilo de montaje")).toHaveValue("intimate");
+  await expect(page.getByLabel("Transición entre actos")).toHaveValue("cross");
+  await expect(page.getByLabel("Pista musical")).toHaveValue("walzer-tender");
   await page
     .getByRole("combobox", { name: "Pista musical" })
     .selectOption("walzer-tender");
@@ -353,6 +362,7 @@ test("solo fotos · escuchar Walzer y exportar con título y encadenados", async
     await v.play();
     v.pause();
   });
+  await page.getByLabel("Estilo de montaje").selectOption("classic");
   await page.getByLabel("Duración en segundos").fill("6");
   await page.getByLabel("Transición entre actos").selectOption("cross");
   await page.getByLabel(/Abrir con un título/).check();
@@ -369,4 +379,51 @@ test("solo fotos · escuchar Walzer y exportar con título y encadenados", async
   await expect(page.getByLabel("Título", { exact: true })).toHaveValue(
     "La cosecha",
   );
+});
+
+test("ajuste a un fotograma, bucle, mezcla y recuperación en la misma pestaña", async ({
+  page,
+}) => {
+  test.setTimeout(210000);
+  await page.goto("/");
+  await page.getByText("Nuevo proyecto").click();
+  await page.getByLabel("Nombre del proyecto").fill("Las voces del álbum");
+  await page.getByLabel("Carpeta de vídeos").selectOption({ label: "Prueba" });
+  await page.getByLabel("Pista musical").selectOption("walzer-tender");
+  await page.getByLabel("Duración en segundos").fill("6");
+  await page.getByRole("button", { name: "Crear montaje" }).click();
+  await expect(page.getByText("Reproducir", { exact: true })).toBeVisible({
+    timeout: 90000,
+  });
+  await page.getByText("Montaje", { exact: true }).click();
+  await page.getByLabel("Fotograma siguiente", { exact: true }).click();
+  await expect(page.locator(".tc")).toHaveText("00:00:01");
+  await page.getByLabel("Fotograma anterior", { exact: true }).click();
+  await expect(page.locator(".tc")).toHaveText("00:00:00");
+  const strip = page.locator(".filmstrip a");
+  await strip.nth(1).click();
+  await page.getByLabel("Repetir toma").click();
+  await expect(page.getByLabel("Repetir toma")).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  await page.getByText("Ajuste fino y sonido de la toma").click();
+  await expect(
+    page.getByLabel("Nivel del audio original y tramo elegido"),
+  ).toBeVisible();
+  await page.getByLabel("Desplazar fragmento +5 f", { exact: true }).click();
+  await expect(page.locator(".sourceReadout")).toContainText("00:00:05");
+  await page.getByLabel("Mezcla de la película").selectOption("20");
+  await expect(page.getByText(/Borrador en esta pestaña/)).toBeVisible();
+  await page.reload();
+  await page.getByText("Recuperar borrador", { exact: true }).click();
+  await strip.nth(1).click();
+  await page.getByText("Ajuste fino y sonido de la toma").click();
+  await expect(page.locator(".sourceReadout")).toContainText("00:00:05");
+  await expect(page.getByLabel("Mezcla de la película")).toHaveValue("20");
+  await page.getByRole("button", { name: "Guardar y exportar" }).click();
+  await expect(page.getByText("Versión 2", { exact: true })).toBeVisible();
+  await page.getByText("Vista previa", { exact: true }).click();
+  await expect(page.getByText(/180 frames/)).toBeVisible({ timeout: 70000 });
+  await expect(page.getByText("Ver en TV", { exact: true })).toBeVisible();
 });
