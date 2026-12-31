@@ -382,13 +382,35 @@ test("withdraw and revoke remain available during a delayed publication", async 
   page: tv,
 }) => {
   const owner = await screening(tv, "Sala A");
+  await owner.setViewportSize({ width: 375, height: 740 });
   let delay = gate();
+  const screen = (await dashboard(owner)).screens.find(
+    (s) => s.name === "Sala A",
+  )!;
+  let encoding = false;
   await owner.route("**/manage", async (route) => {
-    if (route.request().postDataJSON().action === "publish") await delay.wait;
+    const action = route.request().postDataJSON().action;
+    if (action === "list" && encoding) {
+      const response = await route.fetch();
+      return route.fulfill({
+        response,
+        json: {
+          ...(await response.json()),
+          preparing: {
+            screen: screen.id,
+            quality: "light",
+            done: 112,
+            frames: 450,
+          },
+        },
+      });
+    }
+    if (action === "publish") await delay.wait;
     await route.continue();
   });
   const publish = async (label: string) => {
     await owner.getByLabel("Exportación de Studio").selectOption({ label });
+    await owner.getByLabel("Copia para la TV").selectOption("light");
     const started = owner.waitForRequest(
       (req) =>
         req.url().endsWith("/manage") &&
@@ -401,7 +423,17 @@ test("withdraw and revoke remain available during a delayed publication", async 
     await expect(button(owner, "Desvincular pantalla")).toBeEnabled();
   };
   await publish("Paseo al río · v3 · 0:15");
+  encoding = true;
+  const progress = owner.getByRole("progressbar", {
+    name: "Copia ligera para Sala A",
+  });
+  await expect(progress).toHaveAttribute("value", "112", { timeout: 8000 });
+  await expect(progress).toHaveAttribute("max", "450");
+  await expect(progress).toBeInViewport();
+  await expect(owner.getByText(/24 %/)).toBeVisible();
+  await expect(button(owner, "Desvincular pantalla")).toBeEnabled();
   await button(owner, "Retirar").click();
+  encoding = false;
   await expect(tv.getByText(/Todo listo/)).toBeVisible();
   delay.release();
   await expect(tv.getByRole("heading", { name: "Paseo al río" })).toBeVisible();
@@ -829,6 +861,7 @@ test("explain a failed caption fetch and retry without interrupting the film", a
   page: tv,
 }) => {
   const owner = await screening(tv, "Subtítulos");
+  await expect(tv.locator(".title")).toContainText("Subtítulos en español");
   await tv.route("**/captions.vtt", (route) => route.abort(), { times: 1 });
   await select(tv);
   await expect.poll(async () => (await state(tv)).frames).toBeGreaterThan(0);
@@ -843,6 +876,9 @@ test("explain a failed caption fetch and retry without interrupting the film", a
   });
   await tv.keyboard.press("ArrowUp");
   await expect(tv.locator(".subtitles")).toHaveText("Volvemos al atardecer.");
+  await expect(
+    tv.getByRole("button", { name: /Ocultar subtítulos en español/i }),
+  ).toHaveAttribute("aria-pressed", "true");
   await expect(tv.getByRole("alert")).toHaveCount(0);
   expect((await state(tv)).paused).toBe(true);
   await button(owner, "Desvincular pantalla").click();

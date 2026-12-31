@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
   QueryClient,
@@ -6,7 +6,7 @@ import {
   useMutation,
   useQuery,
   useIsFetching,
-  useIsMutating,
+  useMutationState,
   useQueryClient,
 } from "@tanstack/react-query";
 import {
@@ -138,7 +138,7 @@ function Pair({ data, send }: { data: Dashboard; send: Send }) {
   );
 }
 
-function Cover({ c }: { c: Candidate }) {
+function Cover({ c, busy }: { c: Candidate; busy: boolean }) {
   const [visible, open] = useState(false);
   const [chapters, includeChapters] = useState(false);
   const {
@@ -159,7 +159,7 @@ function Cover({ c }: { c: Candidate }) {
         },
         { signal },
       ),
-    enabled: visible,
+    enabled: visible && !busy,
     gcTime: 0,
     staleTime: Infinity,
     retry: false,
@@ -222,12 +222,14 @@ function Cover({ c }: { c: Candidate }) {
 }
 
 function Share({
+  busy,
   screen,
   candidates,
   initial,
 }: {
   screen: Device;
   candidates: Candidate[];
+  busy: boolean;
   initial?: Candidate;
 }) {
   const [chosen, choose] = useState(() => (initial ? key(initial) : ""));
@@ -235,9 +237,8 @@ function Share({
   const publication = useMutation({
     mutationKey: ["publish"],
     mutationFn: (input: Publish) => post(manage, input),
-    onSuccess: () => client.invalidateQueries({ queryKey: ["house"] }),
+    onSettled: () => client.invalidateQueries({ queryKey: ["house"] }),
   });
-  const publishing = useIsMutating({ mutationKey: ["publish"] }) > 0;
   const pending = useIsFetching({ queryKey: ["cover"] });
   const c = candidates.find((c) => key(c) === chosen);
   if (!candidates.length)
@@ -252,7 +253,7 @@ function Share({
       onSubmit={(event) => {
         event.preventDefault();
         const fields = new FormData(event.currentTarget);
-        if (!c || pending || publishing) return;
+        if (!c || pending || busy) return;
         const text = (key: string) => String(fields.get(key)).trim();
         publication.mutate({
           action: "publish",
@@ -281,15 +282,8 @@ function Share({
           espacio en disco.
         </p>
       )}
-      {publishing && (
-        <p role="status">
-          {publication.variables?.quality === "light"
-            ? "Creando y verificando la copia ligera…"
-            : "Verificando la copia y preparando la portada…"}
-        </p>
-      )}
       <fieldset
-        disabled={publishing}
+        disabled={busy}
         onChange={() => {
           if (publication.isError) publication.reset();
         }}
@@ -325,7 +319,7 @@ function Share({
                   maxLength={64}
                 />
               </label>
-              <Cover c={c} />
+              <Cover c={c} busy={busy} />
               {c.captionSha256 && (
                 <label className="check">
                   <input type="checkbox" name="cc" /> Incluir los subtítulos de
@@ -350,10 +344,11 @@ function Share({
                 </select>
               </label>
             )}
-            <p>
-              Se guardará una copia local de esta versión. Los cambios futuros
-              requieren tu aprobación. El permiso termina como máximo cuando se
-              desvincule la pantalla.
+            <p className="consent">
+              <strong>{screen.name} verá esta versión.</strong> Los cambios
+              futuros requieren tu aprobación. La copia local dejará de estar
+              disponible al vencer el permiso o al desvincular la TV. No podrás
+              retirar copias que guarden fuera de Heirloom.
             </p>
             <button className="primary" disabled={!!pending}>
               <Tv />
@@ -367,11 +362,13 @@ function Share({
 }
 
 function Profile({
+  busy,
   screen,
   data,
   send,
 }: {
   screen: Device;
+  busy: boolean;
   data: Dashboard;
   send: Send;
 }) {
@@ -414,6 +411,7 @@ function Profile({
       )}
       <hr />
       <Share
+        busy={busy}
         screen={screen}
         candidates={remaining}
         initial={fromStudio(data.candidates)}
@@ -442,12 +440,65 @@ function Profile({
   );
 }
 
+function Preparation({
+  data,
+  request,
+}: {
+  data: Dashboard;
+  request: Publish | undefined;
+}) {
+  const panel = useRef<HTMLDivElement>(null);
+  // Bring feedback into view after the long share form. A poll in another
+  // tab, or switching the selected screen, must never move the owner.
+  useEffect(() => {
+    if (request) panel.current?.scrollIntoView({ block: "nearest" });
+  }, [request]);
+  const job = data.preparing ?? request;
+  const destination = data.screens.find((s) => s.id === job?.screen);
+  if (!destination || !job) return null;
+  const light = job.quality === "light";
+  const encoding = data.preparing;
+  const showProgress =
+    light && encoding && encoding.frames > 0 && encoding.done < encoding.frames;
+  const verifying =
+    encoding && encoding.frames > 0 && encoding.done === encoding.frames;
+  return (
+    <div className="preparation" ref={panel}>
+      <strong role="status">
+        {light && !verifying
+          ? "Preparando copia ligera"
+          : "Verificando película y portada"}{" "}
+        para {destination.name}…
+      </strong>
+      {showProgress && (
+        <div>
+          <progress
+            aria-label={"Copia ligera para " + destination.name}
+            max={encoding.frames}
+            value={encoding.done}
+          />
+          <span>{Math.floor((100 * encoding.done) / encoding.frames)} %</span>
+        </div>
+      )}
+      <small>
+        La TV la recibirá al terminar. Mantén abierta la pestaña donde pulsaste
+        Compartir.
+      </small>
+    </div>
+  );
+}
+
 function Manager() {
   const [selected, select] = useState<string>();
+  const request = useMutationState({
+    filters: { mutationKey: ["publish"], status: "pending" },
+    select: (m) => m.state.variables as Publish,
+  })[0];
   const { data, isError, refetch } = useQuery({
     queryKey: ["house"],
     queryFn: () => post<Dashboard>(manage, { action: "list" }),
-    refetchInterval: 3500,
+    refetchInterval: (query) =>
+      request || query.state.data?.preparing ? 1500 : 3500,
     retry: false,
   });
   const mutation = useMutation({
@@ -526,6 +577,7 @@ function Manager() {
               </a>
             </nav>
             <article>
+              <Preparation data={data} request={request} />
               {mutation.isError && (
                 <p role="alert">
                   {failedPair
@@ -543,6 +595,7 @@ function Manager() {
                 {screen ? (
                   <Profile
                     key={screen.id}
+                    busy={!!(data.preparing || request)}
                     screen={screen}
                     data={data}
                     send={mutation.mutate}

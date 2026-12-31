@@ -207,6 +207,31 @@ button:disabled {
   background: #fcf1e8;
   border-radius: 0.65rem;
 }
+.preparation,
+.consent {
+  background: #f3f2eb;
+  border-radius: 0.7rem;
+  padding: 1rem;
+  margin: 1rem 0;
+  color: #37372f;
+  overflow-wrap: anywhere;
+}
+.preparation [role="status"] {
+  padding: 0;
+  background: transparent;
+}
+.preparation div {
+  margin-top: 0.6rem;
+  display: flex;
+  gap: 0.6rem;
+  align-items: center;
+  font-variant-numeric: tabular-nums;
+}
+.preparation progress {
+  flex: 1;
+  min-width: 0;
+  accent-color: #38604a;
+}
 @media (max-width: 700px) {
   .layout,
   .two {

@@ -280,6 +280,7 @@ export async function prepare(
   input: Publish,
   expires: number,
   signal: AbortSignal,
+  notify?: (frame: number, frames: number) => void,
 ): Promise<Publication> {
   const { project, revision, artifactId, sha256, title, subtitles, cover } =
     input;
@@ -306,7 +307,13 @@ export async function prepare(
     chmodSync(pinned, 0o400);
     if ((await fingerprint(pinned, signal)) !== sha256) throw Error();
     if (light) {
-      await lightCopy(pinned, video, frames, signal);
+      await lightCopy(
+        pinned,
+        video,
+        frames,
+        signal,
+        notify && ((frame) => notify(frame, frames)),
+      );
       unlinkSync(pinned);
       chmodSync(video, 0o400);
     }

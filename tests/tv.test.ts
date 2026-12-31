@@ -185,7 +185,12 @@ test.each([
       ],
       signal,
     );
-    await lightCopy(source, dest, 30, signal);
+    const updates: number[] = [];
+    await lightCopy(source, dest, 30, signal, (frame) => updates.push(frame));
+    expect(updates.at(-1)).toBe(30);
+    expect(updates.every((frame, i) => frame > (updates[i - 1] ?? 0))).toBe(
+      true,
+    );
     const { video } = await probe(dest, signal);
     expect(video).toMatchObject({
       width: expectedWidth,

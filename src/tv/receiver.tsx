@@ -14,7 +14,7 @@ import {
 } from "lucide-react";
 import { QRCodeSVG } from "qrcode.react";
 import type { Film, Session } from "./contract";
-import { Brand, clock } from "./client";
+import { Brand, clock, subtitles } from "./client";
 import { Player } from "./player";
 import { progress, remote, useRemote, useSession } from "./remote";
 import "./receiver.css";
@@ -91,7 +91,8 @@ function Pair({ data }: { data: Extract<Session, { state: "pair" }> }) {
             <i>en familia</i>
           </h1>
           <p>
-            En Studio, abre <b>Gestionar pantallas</b> e introduce este código.
+            Quien tiene la película debe introducir este código en{" "}
+            <b>Studio → Gestionar pantallas</b>.
           </p>
           <strong className="code">
             {data.code.slice(0, 3)} {data.code.slice(3)}
@@ -138,7 +139,10 @@ function Request({ nonce }: { nonce: string }) {
       ) : (
         <>
           <h1>{code ? "Solicitud enviada" : "Enlazando…"}</h1>
-          <p>Confirma el código en Gestionar pantallas en Studio.</p>
+          <p>
+            Pide a quien tiene la película que confirme el código en Studio →
+            Gestionar pantallas.
+          </p>
           <strong className="code">{code}</strong>
         </>
       )}
@@ -320,7 +324,10 @@ function Cinema({
         <Night />
         <Brand />
         <h1>{data.name}</h1>
-        <p>Todo listo. Comparte una película desde Studio para verla aquí.</p>
+        <p>
+          Todo listo. Pide a quien tiene la película que la comparta con esta TV
+          desde Studio.
+        </p>
         <div data-row>
           <button data-start onClick={() => set("forget")}>
             <LogOut />
@@ -364,7 +371,13 @@ function Cinema({
         <h1 className={film.title.length > 28 ? "long" : ""}>{film.title}</h1>
         <p>
           {runtime(film)} <span>·</span> Versión {film.revision}{" "}
-          {film.subtitles && <Captions aria-label="Con subtítulos" />}
+          {film.subtitles && (
+            <>
+              {" "}
+              <span>·</span> <Captions aria-hidden />{" "}
+              {subtitles(film.captionLanguage)}
+            </>
+          )}
         </p>
         <div data-row>
           <button data-start onClick={() => play(position)}>
@@ -517,8 +530,9 @@ function Receiver() {
           <>
             <h1>Sin conexión</h1>
             <p>
-              Comprueba la red y el equipo de casa. Volveremos a conectar
-              automáticamente.
+              Comprueba la conexión de la TV. Pide a quien compartió la película
+              que mantenga su equipo encendido con Heirloom TV abierto.
+              Volveremos a conectar automáticamente.
             </p>
             <button autoFocus onClick={retry}>
               Reintentar

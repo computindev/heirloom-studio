@@ -70,13 +70,15 @@ export async function start() {
     receiver = await bundle("receiver");
   const house = new House(join(root, ".television")),
     streams = new Streams(house);
-  let publishing: { controller: AbortController; screen?: string } | undefined;
+  let publishing:
+    | { controller: AbortController; preparing?: Dashboard["preparing"] }
+    | undefined;
 
   function interrupt() {
     streams.interrupt();
-    if (!publishing?.screen) return;
+    if (!publishing?.preparing) return;
     try {
-      house.screen(publishing.screen);
+      house.screen(publishing.preparing.screen);
     } catch {
       publishing.controller.abort();
     }
@@ -90,6 +92,7 @@ export async function start() {
           address,
           ...house.dashboard(),
           candidates: candidates(),
+          ...(publishing?.preparing ? { preparing: publishing.preparing } : {}),
         };
         return json(res, data);
       }
@@ -107,10 +110,7 @@ export async function start() {
       case "publish": {
         if (publishing) throw Error();
         const controller = new AbortController();
-        publishing = {
-          controller,
-          screen: input.action === "publish" ? input.screen : undefined,
-        };
+        publishing = { controller };
         res.once("close", () => controller.abort());
         try {
           if (input.action === "preview")
@@ -122,11 +122,22 @@ export async function start() {
             house.canPublish(input.screen, input).expires,
             Date.now() + input.days * day,
           );
+          // Progress is ephemeral and visible only in the local manager.
+          const job = (publishing.preparing = {
+            screen: input.screen,
+            quality: input.quality ?? "original",
+            done: 0,
+            frames: 0,
+          });
           const grant = await prepare(
             house.root,
             input,
             expires,
             controller.signal,
+            (done, frames) => {
+              job.done = done;
+              job.frames = frames;
+            },
           );
           house.publish(input.screen, grant);
         } finally {

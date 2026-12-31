@@ -9,6 +9,11 @@ export function Brand() {
     </div>
   );
 }
+export function subtitles(language?: "es" | "en") {
+  if (language === "es") return "Subtítulos en español";
+  if (language === "en") return "Subtítulos en inglés";
+  return "Subtítulos";
+}
 export function clock(seconds: number) {
   const n = Math.max(0, Math.floor(seconds));
   return Math.floor(n / 60) + ":" + String(n % 60).padStart(2, "0");

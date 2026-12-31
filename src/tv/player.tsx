@@ -8,7 +8,7 @@ import {
   Rewind,
 } from "lucide-react";
 import { flushSync } from "react-dom";
-import { clock } from "./client";
+import { clock, subtitles } from "./client";
 import { captionLabel } from "../caption-language";
 import type { Film } from "./contract";
 import { ok, progress } from "./remote";
@@ -284,12 +284,23 @@ export function Player({
                 10 s <FastForward />
               </button>
               {film.subtitles && (
-                <button onClick={captions} aria-pressed={cc && !captionError}>
-                  <Captions /> ↑{" "}
+                <button
+                  onClick={captions}
+                  aria-pressed={cc && !captionError}
+                  aria-label={
+                    captionError
+                      ? "Reintentar subtítulos"
+                      : cc
+                        ? "Ocultar " +
+                          subtitles(film.captionLanguage).toLowerCase()
+                        : subtitles(film.captionLanguage)
+                  }
+                >
+                  <Captions aria-hidden /> ↑{" "}
                   {captionError
                     ? "Reintentar subtítulos"
                     : cc
-                      ? "Ocultar"
+                      ? "Ocultar subtítulos"
                       : "Subtítulos"}
                 </button>
               )}

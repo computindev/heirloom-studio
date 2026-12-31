@@ -104,6 +104,12 @@ export type Dashboard = {
   requests: string[];
   screens: Omit<Screen, "digest">[];
   candidates: Candidate[];
+  preparing?: {
+    screen: string;
+    quality: "original" | "light";
+    done: number;
+    frames: number;
+  };
 };
 export type Session =
   | {

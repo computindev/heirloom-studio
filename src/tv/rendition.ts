@@ -1,4 +1,4 @@
-import { ff, probe, type Track } from "../server/media/process";
+import { ff, frameProgress, probe, type Track } from "../server/media/process";
 
 const frame = 1 / 30;
 const near = (a: number, b: number) => Math.abs(a - b) <= frame + 0.000001;
@@ -45,6 +45,7 @@ export async function lightCopy(
   dest: string,
   frames: number,
   signal: AbortSignal,
+  notify?: (frame: number) => void,
 ) {
   const original = await probe(source, signal);
   const { video, audio } = original;
@@ -97,6 +98,7 @@ export async function lightCopy(
       dest,
     ],
     signal,
+    notify && frameProgress(frames, notify),
   );
 
   const delivery = await probe(dest, signal);
