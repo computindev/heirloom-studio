@@ -364,6 +364,13 @@ test("recover the chosen editions offline, append a film and make another indepe
   const { exportStory } = await import("../src/server/chapters/backup");
   const stale = join(temp, "stale");
   const roots = { work: db.root, inputs: db.imports };
+  const changed = /La historia cambió.*antes de guardar/;
+  await expect(
+    exportStory(projectId, stale, roots, undefined, {
+      expectedVersion: restored.version,
+    }),
+  ).rejects.toThrow(changed);
+  expect(existsSync(stale)).toBe(false);
   const alias = join(temp, "imports-alias");
   symlinkSync(db.imports, alias, "dir");
   await expect(
@@ -385,7 +392,28 @@ test("recover the chosen editions offline, append a film and make another indepe
       }),
     ).rejects.toThrow(/historia cambió/);
     expect(existsSync(stale)).toBe(false);
+    // A new preview and dismissal can advance the version with identical chapters.
+    await expect(
+      exportStory(
+        projectId,
+        stale,
+        roots,
+        (stage, position) => {
+          if (stage === "Verificando" && position === 2)
+            update.run(
+              JSON.stringify({
+                format: 1,
+                story: { ...approved, version: approved.version + 2 },
+              }),
+              projectId,
+            );
+        },
+        { expectedVersion: approved.version },
+      ),
+    ).rejects.toThrow(changed);
+    expect(existsSync(stale)).toBe(false);
   } finally {
+    update.run(saved.data, projectId);
     writer.close();
   }
   const another = join(temp, "new-backup");
@@ -395,6 +423,19 @@ test("recover the chosen editions offline, append a film and make another indepe
     approved.chapters,
   );
   expect(JSON.parse(text(backup, "story.json")).chapters).toEqual(chapters);
+  const { duplicateStory, inspectStory } =
+    await import("../src/server/chapters/backup");
+  const recoveredAgain = await duplicateStory(
+    another,
+    (await inspectStory(another)).digest,
+  );
+  const copied = readStory(db.root, recoveredAgain.projectId);
+  expect(copied.chapters).toHaveLength(3);
+  const credits = ({ projectId: _, ...chapter }: Chapter) => chapter;
+  expect(copied.chapters.slice(0, 2).map(credits)).toEqual(
+    chapters.map(credits),
+  );
+  expect(copied.chapters.map(credits)).toEqual(approved.chapters.map(credits));
   if (process.env.HEIRLOOM_CHAPTER_PROOF) {
     const proof = process.env.HEIRLOOM_CHAPTER_PROOF;
     mkdirSync(proof, { mode: 0o700 });
@@ -592,6 +633,9 @@ test("recovery guide keeps both library roots selected for the next shell export
   const recovered = join(temp, "recovered library");
   const another = join(temp, "recovered copy");
   expect(guide).toContain("Ctrl+C");
+  expect(guide).toContain(
+    "Mis proyectos → Recuperar una copia → Copia guardada → Recuperar como historia nueva → Ver historia recuperada",
+  );
   const commands = [
     'export WORKSPACE_ROOT="/ruta/recuperacion-nueva/workspace"',
     'export IMPORT_ROOT="/ruta/recuperacion-nueva/imports"',
@@ -622,4 +666,205 @@ test("recovery guide keeps both library roots selected for the next shell export
     id,
   );
   expect(existsSync(source)).toBe(false);
+});
+
+async function activeLibrary(name: string) {
+  const active = join(temp, name);
+  cpSync(source + "-offline", active, { recursive: true });
+  const liveWork = join(active, "workspace");
+  const liveInputs = join(active, "imports");
+  renameSync(liveInputs + "-offline", liveInputs);
+  vi.stubEnv("WORKSPACE_ROOT", liveWork);
+  vi.stubEnv("IMPORT_ROOT", liveInputs);
+  vi.resetModules();
+  const db = await import("../src/server/jobs/db");
+  const api = await import("../src/server/chapters/backup");
+  return { db, api };
+}
+
+test("concurrent active-library recoveries keep originals, edit history, approved pins and credit independent", async () => {
+  const { db, api } = await activeLibrary("active");
+  const before = db.projects();
+  const originalStory = readStory(db.root, chapters[0].projectId);
+  const summary = await api.inspectStory(backup);
+  expect(summary).toEqual({
+    digest: await sha256(join(backup, "SHA256SUMS")),
+    count: chapters.length,
+    chapters: chapters.map(({ title, credit }) => ({ title, credit })),
+  });
+  const copies = await Promise.all([
+    api.duplicateStory(backup, summary.digest),
+    api.duplicateStory(backup, summary.digest),
+  ]);
+  expect(process.env.WORKSPACE_ROOT).toBe(db.root);
+  expect(process.env.IMPORT_ROOT).toBe(db.imports);
+  const recoveredIds: string[] = [];
+  for (const { projectId, count } of copies) {
+    expect(count).toBe(chapters.length);
+    const story = readStory(db.root, projectId);
+    expect(story.proposal).toBeUndefined();
+    expect(story.chapters[0].projectId).toBe(projectId);
+    expect(db.get(projectId).output?.id).toBe(current.output!.id);
+    expect(db.editVersions(projectId, 2).map((e) => e.revision)).toEqual([1]);
+    for (const [i, c] of story.chapters.entries()) {
+      recoveredIds.push(c.projectId);
+      expect(c).toEqual({ ...chapters[i], projectId: c.projectId });
+      expect(await sha256(await resolveChapter(db.root, projectId, i))).toBe(
+        c.sha256,
+      );
+      const local = db.get(c.projectId);
+      expect(local).toMatchObject({
+        consent: false,
+        limitedUse: false,
+        mode: "manual",
+      });
+      expect(local.proposal).toBeUndefined();
+    }
+  }
+  expect(new Set(recoveredIds).size).toBe(chapters.length * 2);
+  expect(db.projects().filter((p) => !recoveredIds.includes(p.id))).toEqual(
+    before,
+  );
+  expect(readStory(db.root, chapters[0].projectId)).toEqual(originalStory);
+  expect(text(db.root, "private-years.sqlite")).toBe("PRIVATE-notes");
+  const sql = new DatabaseSync(join(db.root, "jobs.sqlite"));
+  try {
+    expect(sql.prepare("SELECT name FROM grants").all()).toEqual([
+      { name: "PRIVATE-grant" },
+    ]);
+  } finally {
+    sql.close();
+  }
+});
+
+test("a damaged final chapter or a failed final SQL insert leaves the active library intact", async () => {
+  const { db, api } = await activeLibrary("rollback");
+  const sql = new DatabaseSync(join(db.root, "jobs.sqlite"));
+  function state() {
+    return {
+      rows: [
+        "projects",
+        "revisions",
+        "published_films",
+        "runs",
+        "chapter_stories",
+        "commands",
+        "grants",
+      ].map((table) =>
+        sql.prepare("SELECT * FROM " + table + " ORDER BY rowid").all(),
+      ),
+      folders: readdirSync(db.root).sort(),
+      imports: readdirSync(db.imports).sort(),
+    };
+  }
+  try {
+    const before = state();
+    const bad = join(temp, "PRIVATE-broken");
+    cpSync(backup, bad, { recursive: true });
+    const { digest } = await api.inspectStory(bad);
+    rmSync(join(bad, movie(chapters.at(-1)!)));
+    // The picker only reads indexes. Full verification and recovery read the files.
+    expect((await api.inspectStory(bad)).digest).toBe(digest);
+    await expect(api.duplicateStory(bad, digest)).rejects.toThrow(
+      /^(?!.*PRIVATE)(?!.*\/).+$/,
+    );
+    expect(state()).toEqual(before);
+
+    sql.exec(
+      "CREATE TRIGGER fail_story BEFORE INSERT ON chapter_stories BEGIN SELECT RAISE(ABORT, 'PRIVATE-injection'); END",
+    );
+    await expect(api.duplicateStory(backup, digest)).rejects.toThrow(
+      /^(?!.*PRIVATE)(?!.*\/).+$/,
+    );
+    expect(state()).toEqual(before);
+  } finally {
+    sql.close();
+  }
+});
+
+test("review pins the whole checksum tree and rejects ambiguous archives and incomplete writes", async () => {
+  const { api, db } = await activeLibrary("stale");
+  const before = db.projects();
+  const dir = join(temp, "changed-review");
+  cpSync(backup, dir, { recursive: true });
+  const old = await api.inspectStory(dir);
+  const nested = project(chapters[1]) + "/SHA256SUMS";
+  const reordered =
+    text(dir, nested).trimEnd().split("\n").reverse().join("\n") + "\n";
+  writeFileSync(join(dir, nested), reordered);
+  await expect(api.inspectStory(dir)).rejects.toThrow();
+  writeFileSync(
+    join(dir, "SHA256SUMS"),
+    text(backup, "SHA256SUMS").replace(
+      textHash(text(backup, nested)),
+      textHash(reordered),
+    ),
+  );
+  const latest = await api.inspectStory(dir);
+  expect(latest.digest).not.toBe(old.digest);
+  await expect(api.duplicateStory(dir, old.digest)).rejects.toThrow();
+  writeFileSync(join(dir, "project.json"), "{}");
+  await expect(api.inspectStory(dir)).rejects.toThrow();
+  await expect(api.duplicateStory(dir, latest.digest)).rejects.toThrow();
+  rmSync(join(dir, "project.json"));
+  writeFileSync(join(dir, project(chapters[0]), "EN-PROCESO.txt"), "PRIVATE");
+  await expect(api.inspectStory(dir)).rejects.toThrow();
+  expect(db.projects()).toEqual(before);
+});
+
+test("reject changes during recovery, keep concurrent files, and hide staged projects until publication", async () => {
+  const { api, db } = await activeLibrary("races");
+  const before = db.projects();
+  const originalSourceChoices = db.sources();
+  const dir = join(temp, "race-copy");
+  cpSync(backup, dir, { recursive: true });
+  const { digest } = await api.inspectStory(dir);
+  const originalFiles = readdirSync(db.root);
+  const originalInputs = readdirSync(db.imports);
+  const nestedIndex = project(chapters[0]) + "/SHA256SUMS";
+  const manifest = project(chapters[0]) + "/project.json";
+  for (const changed of ["staged film", "story.json", manifest, nestedIndex]) {
+    let ownerFile = "";
+    let workFile = "";
+    await expect(
+      api.duplicateStory(dir, digest, (_, position) => {
+        if (position !== 2) return;
+        expect(db.projects()).toEqual(before);
+        expect(db.sources()).toEqual(originalSourceChoices);
+        const fresh = readdirSync(db.root).find(
+          (name) => !originalFiles.includes(name),
+        )!;
+        const folder = readdirSync(db.imports).find(
+          (name) =>
+            name.startsWith("Fuentes recuperadas ") &&
+            !originalInputs.includes(name),
+        )!;
+        ownerFile = join(db.imports, folder, "owner-added");
+        workFile = join(db.root, fresh, "owner-added");
+        writeFileSync(ownerFile, "conservar");
+        writeFileSync(workFile, "conservar");
+        if (changed === "staged film") {
+          writeFileSync(
+            join(db.root, fresh, "artifacts", chapters[0].movieId),
+            "PRIVATE-damage",
+          );
+        } else {
+          writeFileSync(join(dir, changed), text(dir, changed) + "\n");
+        }
+      }),
+    ).rejects.toThrow();
+    expect(db.projects()).toEqual(before);
+    expect(readFileSync(ownerFile, "utf8")).toBe("conservar");
+    expect(readFileSync(workFile, "utf8")).toBe("conservar");
+    // Only the owner additions and their parent directories remain.
+    for (const file of [ownerFile, workFile]) {
+      const folder = join(file, "..");
+      expect(readdirSync(folder)).toEqual(["owner-added"]);
+      rmSync(folder, { recursive: true });
+    }
+    if (changed !== "staged film")
+      writeFileSync(join(dir, changed), text(backup, changed));
+    expect(readdirSync(db.root)).toEqual(originalFiles);
+    expect(readdirSync(db.imports)).toEqual(originalInputs);
+  }
 });

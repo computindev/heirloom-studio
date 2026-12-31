@@ -1,22 +1,24 @@
-// Local owner CLI only. A story adds order and attribution to ordinary
+// Owner recovery only. A story adds order and attribution to ordinary
 // private project backups. It is never a grant or a package for sharing.
-import { mkdir, realpath } from "node:fs/promises";
+import { lstat, mkdir, realpath } from "node:fs/promises";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { Schema as S } from "effect";
 import { Chapter } from "../../chapters";
 import { exportProject } from "../archive/export";
 import {
-  boundedText,
   newDirectory,
   outside,
   readIndex,
   seal,
   sha256,
-  textHash,
 } from "../archive/files";
-import { filmPath } from "../archive/format";
-import { nestedProject, recoveryLibrary } from "../archive/restore";
+import { ArchiveError, filmPath } from "../archive/format";
+import {
+  nestedProject,
+  recoveryLibrary,
+  type PreparedRecovery,
+} from "../archive/restore";
 import { published } from "./films";
 import {
   ChapterError,
@@ -67,6 +69,10 @@ function documents(chapters: Chapters) {
     "Esta copia omite originales, notas privadas, transcripciones, subtítulos, propuestas y permisos de acceso.",
     "Guarda la carpeta completa en otro disco privado. No la envíes para compartir una película.",
     "",
+    "Para recuperar la historia en tu biblioteca actual, coloca la carpeta completa en la ubicación de copias de Heirloom.",
+    "Mis proyectos → Recuperar una copia → Copia guardada → Recuperar como historia nueva → Ver historia recuperada.",
+    "Se crean proyectos independientes para cada capítulo. Cada película conserva su edición aprobada y su crédito.",
+    "",
     "Para revisar la copia y recuperar la historia completa en otra biblioteca, usa Heirloom instalado y sustituye las rutas.",
     'pnpm chapters verify "/ruta/copia"',
     'pnpm chapters restore "/ruta/copia" "/ruta/recuperacion-nueva"',
@@ -110,17 +116,13 @@ function approvedStory(chapters: Chapters) {
   return story;
 }
 
-async function openStory(path: string) {
+async function openStory(path: string, expectedDigest?: string) {
   const dir = await realpath(path);
-  const sums = await readIndex(dir);
-  async function document(name: string) {
-    const content = await boundedText(dir, name, 32 * 1024 * 1024);
-    ensure(
-      content && textHash(content) === sums.get(name),
-      "Cambió un documento de la historia.",
-    );
-    return content;
-  }
+  const { sums, digest, recheck, document } = await readIndex(
+    dir,
+    "story",
+    expectedDigest,
+  );
   const json = await document("story.json");
   let chapters: Chapters;
   try {
@@ -139,7 +141,7 @@ async function openStory(path: string) {
     (await document("HISTORIA.m3u")) === playlist(chapters),
     "La lista de reproducción no corresponde a los capítulos.",
   );
-  return { dir, chapters, sums };
+  return { dir, chapters, sums, digest, recheck };
 }
 
 // Read one project at a time. The revision alone cannot identify an
@@ -177,11 +179,69 @@ async function* projects(
   }
 }
 
-export async function verifyStory(path: string, progress?: Progress) {
-  const story = await openStory(path);
-  for await (const { copy } of projects(story, "Verificando", progress))
-    await copy.verify();
-  return story.chapters.length;
+// Filesystem, schema and database exceptions can contain private paths or
+// rejected metadata. Only explicitly authored archive diagnostics reach callers.
+async function ownerRecovery<T>(action: () => Promise<T>) {
+  try {
+    return await action();
+  } catch (e) {
+    if (e instanceof ChapterError || e instanceof ArchiveError) throw e;
+    if ((e as NodeJS.ErrnoException)?.code === "ENOSPC")
+      throw new ChapterError(
+        "No hay espacio suficiente para recuperar la historia.",
+      );
+    throw new ChapterError(
+      "No se pudo comprobar la historia completa. Revisa la copia y el disco.",
+    );
+  }
+}
+
+async function selectedStory(path: string, expectedDigest?: string) {
+  ensure(
+    (await lstat(path)).isDirectory(),
+    "Elige una carpeta de historia sin enlaces simbólicos.",
+  );
+  return openStory(path, expectedDigest);
+}
+
+export function inspectStory(path: string) {
+  return ownerRecovery(async () => {
+    const story = await selectedStory(path);
+    const checks = [story.recheck];
+    for (const chapter of story.chapters) {
+      const nested = await readIndex(
+        join(story.dir, project(chapter)),
+        "project",
+        story.sums.get(index(chapter))!,
+      );
+      checks.push(nested.recheck);
+    }
+    for (const check of checks) check();
+    return {
+      digest: story.digest,
+      count: story.chapters.length,
+      chapters: story.chapters.map(({ title, credit }) =>
+        credit === undefined ? { title } : { title, credit },
+      ),
+    };
+  });
+}
+
+export function verifyStory(
+  path: string,
+  progress?: Progress,
+  expectedDigest?: string,
+) {
+  return ownerRecovery(async () => {
+    const story = await openStory(path, expectedDigest);
+    const checks = [story.recheck];
+    for await (const { copy } of projects(story, "Verificando", progress)) {
+      await copy.verify();
+      checks.push(copy.recheck);
+    }
+    for (const check of checks) check();
+    return story.chapters.length;
+  });
 }
 
 export async function exportStory(
@@ -189,12 +249,17 @@ export async function exportStory(
   destination: string,
   roots: { work: string; inputs: string },
   progress?: Progress,
+  { expectedVersion }: { expectedVersion?: number } = {},
 ) {
   const work = await realpath(roots.work);
   const approved = () =>
     library(work, false, (db) => {
       db.exec("BEGIN");
-      const { chapters } = read(db, projectId).story;
+      const { chapters, version } = read(db, projectId).story;
+      ensure(
+        expectedVersion === undefined || version === expectedVersion,
+        "La historia cambió. Vuelve a revisarla antes de guardar la copia.",
+      );
       ensure(chapters.length >= 2, "Elige una historia aprobada.");
       for (const chapter of chapters) published(db, chapter);
       return chapters;
@@ -233,22 +298,61 @@ export async function restoreStory(
       join(dir, "workspace"),
       join(dir, "imports"),
     );
-    const chapters: Chapter[] = [];
+    const result = await installStory(db, story, progress);
+    db.flushNewWorkspace();
+    return result;
+  });
+}
+
+export function duplicateStory(
+  path: string,
+  expectedDigest: string,
+  progress?: Progress,
+) {
+  return ownerRecovery(async () => {
+    ensure(
+      /^[a-f0-9]{64}$/.test(expectedDigest),
+      "Vuelve a elegir la copia de la historia.",
+    );
+    const story = await selectedStory(path, expectedDigest);
+    return installStory(await import("../jobs/db"), story, progress);
+  });
+}
+
+async function installStory(
+  db: typeof import("../jobs/db"),
+  story: Awaited<ReturnType<typeof openStory>>,
+  progress?: Progress,
+) {
+  const prepared: PreparedRecovery[] = [];
+  const checks = [story.recheck];
+  const chapters: Chapter[] = [];
+  try {
     for await (const { chapter, copy } of projects(
       story,
       "Recuperando",
       progress,
     )) {
-      // duplicate checks every payload as it copies and assigns fresh local
-      // identities, including a separate music path for each project.
-      chapters.push({ ...chapter, projectId: await copy.duplicate() });
+      const staged = await copy.stage(db);
+      prepared.push(staged);
+      checks.push(copy.recheck, staged.recheck);
+      chapters.push({ ...chapter, projectId: staged.id });
     }
     const restored = approvedStory(chapters);
     library(db.root, true, (sql) => {
+      for (const check of checks) check();
+      for (const project of prepared) db.insertRecovery(sql, project.versions);
       for (const c of chapters) published(sql, c);
+      ensure(
+        !sql
+          .prepare("SELECT 1 FROM chapter_stories WHERE project=?")
+          .get(restored.projectId),
+      );
       save(sql, restored);
     });
-    db.flushNewWorkspace();
     return { projectId: restored.projectId, count: chapters.length };
-  });
+  } catch (e) {
+    for (const project of prepared.reverse()) await project.discard();
+    throw e;
+  }
 }
