@@ -151,6 +151,11 @@ function singleRecordingVoice(cat: Catalog) {
     keepOriginalAudio: true,
     ...(muteMusic ? { muteMusic: true } : {}),
   });
+  // A couple of isolated piano notes read like a false start. Give a
+  // musical phrase room on either side, or stay with the microphone.
+  const minimumPhrase = 3 * cat.fps;
+  const quietOpen = quietStart - start < minimumPhrase;
+  const quietClose = end - quietEnd < minimumPhrase;
   const seconds = Math.floor(cue.inFrame / cat.fps);
   const timestamp =
     Math.floor(seconds / 60) + ":" + String(seconds % 60).padStart(2, "0");
@@ -158,12 +163,12 @@ function singleRecordingVoice(cat: Catalog) {
     maximumFractionDigits: 1,
   });
   return {
-    detail: `En el minuto ${timestamp} de la grabación original se detectó voz durante unos ${length} s. Escucha ese tramo sin música, con el sonido ambiente antes y después.`,
+    detail: `En el minuto ${timestamp} de la grabación original se detectó voz durante unos ${length} s. ${quietOpen && quietClose ? "Escucha solo el sonido original durante todo el montaje." : "Escucha ese tramo sin música, con el sonido ambiente antes y después."}`,
     draft: {
       acts: [
-        [shot(start, quietStart)],
+        [shot(start, quietStart, quietOpen)],
         [shot(quietStart, quietEnd, true)],
-        [shot(quietEnd, end, end - quietEnd < 45)],
+        [shot(quietEnd, end, quietClose)],
       ],
     },
   };

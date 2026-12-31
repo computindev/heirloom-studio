@@ -54,6 +54,8 @@ test("la voz se puede escuchar y volver a escuchar antes de crear una película"
   const panel = page.getByRole("region", { name: "Historias del álbum" });
   await panel.getByRole("button", { name: "Escuchar la voz" }).click();
   await expect(panel).toContainText(/0:0[89].*grabación original/);
+  await expect(panel).toContainText("1 archivo distinto");
+  await expect(panel).toContainText("1 tramo continuo de vídeo");
   const replay = panel.getByRole("button", { name: "Ir a la voz" });
   const video = panel.getByLabel("Prueba de montaje");
   const sourceTime = () =>

@@ -193,6 +193,7 @@ test("en una grabación de veinte minutos se pueden oír los dos turnos y su pau
   const focus = choice[1];
   expect(focus.detail).toContain("17:43");
   expect(focus.detail).toContain("3,4 s");
+  expect(focus.detail).toContain("solo el sonido original");
   expect(validate(focus.edl, catalog).durationFrames).toBe(240);
   expect(
     focus.edl.acts.map((act) =>
@@ -204,7 +205,7 @@ test("en una grabación de veinte minutos se pueden oír los dos turnos y su pau
       ]),
     ),
   ).toEqual([
-    [[31826, 31886, true, false]],
+    [[31826, 31886, true, true]],
     [[31886, 32024, true, true]],
     [[32024, 32066, true, true]],
   ]);
@@ -245,6 +246,30 @@ test.each([
     expect(validate(story.edl, c).durationFrames).toBe(total);
   },
 );
+
+test("solo ofrece música si hay tres segundos para oírla al abrir o al volver", () => {
+  for (const [lead, tail] of [
+    [89, 70],
+    [90, 71],
+    [108, 89],
+    [109, 90],
+  ]) {
+    // The cue gets eight frames before and 27 after, irrespective of the beat grid.
+    const total = 2 * (lead + 8) + 60;
+    const cat = singleRecording(
+      { ...hiddenClip, voice: [{ inFrame: 1500, outFrame: 1560 }] },
+      total,
+    );
+    const [, s] = discoverStories(cat, grid, 1, true);
+    const [open, middle, close] = s.edl.acts.flat();
+    expect(open.outFrame - open.inFrame).toBe(lead);
+    expect(close.outFrame - close.inFrame).toBe(tail);
+    expect(!!open.muteMusic).toBe(lead < 90);
+    expect(!!close.muteMusic).toBe(tail < 90);
+    expect(middle.muteMusic).toBe(true);
+    expect(s.edl.acts.flat().every((c) => c.keepOriginalAudio)).toBe(true);
+  }
+});
 
 test("omite la propuesta cuando faltan señales, márgenes, privacidad o acuerdo entre las pistas", () => {
   const cue = { inFrame: 31894, outFrame: 31997 };

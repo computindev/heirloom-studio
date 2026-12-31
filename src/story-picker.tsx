@@ -44,6 +44,14 @@ export function StoryPicker({
       (v) => v.inFrame < c.outFrame && v.outFrame > c.inFrame,
     );
   const spoken = story.kind === "voice" ? 1 : cuts.findIndex(recorded);
+  const continuous =
+    story.kind === "voice" &&
+    lookup.size === 1 &&
+    cuts.every(
+      (x, i) =>
+        !i ||
+        (x.clipId === cuts[i - 1].clipId && x.inFrame === cuts[i - 1].outFrame),
+    );
   const duration = story.edl.durationFrames / 30;
   return (
     <section className="storyPicker" aria-label="Historias del álbum">
@@ -54,8 +62,11 @@ export function StoryPicker({
             : "Tu historia, antes de exportar"}
         </h2>
         <p>
-          {p.catalog!.clips.length} archivos distintos ·{" "}
-          {duration.toLocaleString("es", { maximumFractionDigits: 1 })} s ·
+          {p.catalog!.clips.length}{" "}
+          {p.catalog!.clips.length === 1
+            ? "archivo distinto"
+            : "archivos distintos"}{" "}
+          · {duration.toLocaleString("es", { maximumFractionDigits: 1 })} s ·
           Prueba local
         </p>
         {p.catalog!.clips.filter((c) => c.photo).length >= 2 && (
@@ -132,13 +143,19 @@ export function StoryPicker({
           <h3>{story.title}</h3>
           <p>{story.detail}</p>
           <small>
-            {imageCount} {imageCount === 1 ? "foto" : "fotos"} ·{" "}
-            {cuts.length - imageCount}{" "}
-            {cuts.length - imageCount === 1
-              ? "plano de vídeo"
-              : "planos de vídeo"}
+            {continuous ? (
+              "1 tramo continuo de vídeo"
+            ) : (
+              <>
+                {imageCount} {imageCount === 1 ? "foto" : "fotos"} ·{" "}
+                {cuts.length - imageCount}{" "}
+                {cuts.length - imageCount === 1
+                  ? "plano de vídeo"
+                  : "planos de vídeo"}
+              </>
+            )}
           </small>
-          {cuts[1] && (
+          {cuts[1] && !continuous && (
             <small>
               Segunda toma ·{" "}
               {recorded(cuts[1])
