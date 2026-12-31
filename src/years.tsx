@@ -197,9 +197,17 @@ function FilmProposal({
   busy: boolean;
 }) {
   const client = useQueryClient();
+  const [slow, setSlow] = useState(false);
+  const longVersion = useMemo(
+    () => photoFilm(p, idea.sources, true),
+    [p, idea],
+  );
+  const standard = useMemo(() => photoFilm(p, idea.sources), [p, idea]);
+  const extended = slow && !!longVersion.acts;
   const identity = [
     revision,
     idea.id,
+    extended,
     p.revision,
     p.run.id,
     p.edl?.catalogHash,
@@ -214,7 +222,7 @@ function FilmProposal({
   const [saving, save] = useState(false);
   const [error, warn] = useState("");
   const [approved, confirm] = useState<number>();
-  const film = useMemo(() => photoFilm(p, idea.sources), [p, idea]);
+  const film = extended ? longVersion : standard;
   const preview = "/projects/" + p.id + "/preview";
   const draftWarning =
     "Hay un borrador pendiente o no se pudo comprobar. Revísalo en Montaje antes de crear otra versión.";
@@ -245,6 +253,7 @@ function FilmProposal({
           catalogHash: (p.edl ?? p.stories![0].edl).catalogHash,
           musicHash: p.grid!.musicHash,
           frames: film.frames,
+          slow: extended,
           clips: idea.sources.map(
             (hash) =>
               p.catalog!.clips.find((c) => c.sourceHash === hash)!.clipId,
@@ -273,11 +282,22 @@ function FilmProposal({
         directos. Sin audio de cámara, fechas impresas, títulos ni créditos. Las
         notas siguen privadas.
       </small>
-      {idea.sources.length === 2 && (
-        <small>
-          La segunda foto continúa hasta el final sin cambiar de imagen entre el
-          segundo y el tercer acto.
-        </small>
+      {longVersion.acts && (
+        <label className="yearPace">
+          <input
+            type="checkbox"
+            checked={extended}
+            disabled={busy || saving}
+            onChange={(event) => {
+              document.dispatchEvent(new Event("heirloom:pause"));
+              setSlow(event.currentTarget.checked);
+              review(undefined);
+              jump(0);
+              warn("");
+            }}
+          />
+          Dar más tiempo a cada foto · 6 s
+        </label>
       )}
       {scoreFor(p.musicId) && film.frames !== p.musicFrames && (
         <small>
@@ -302,7 +322,7 @@ function FilmProposal({
           {reviewing && (
             <Preview
               p={p}
-              draft={{ acts: film.acts, finish: film.finish }}
+              draft={{ acts: film.preview, finish: film.finish }}
               at={at}
               jump={jump}
             />
@@ -312,7 +332,7 @@ function FilmProposal({
         <CompareEdits
           key={identity}
           p={p}
-          acts={film.acts}
+          acts={film.preview}
           finish={film.finish}
           onReview={(side) => review({ id: identity, side })}
         />

@@ -135,6 +135,26 @@ test("a private pair becomes a reversible approved edit with one visible transit
     [blue.clipId, 0, 54],
     [blue.clipId, 54, 108],
   ]);
+  expect(photoFilm(p, idea.sources, true).acts).toBeUndefined();
+  const room = { ...p, musicFrames: 360 };
+  const slow = photoFilm(room, idea.sources, true);
+  expect(slow.frames).toBe(360);
+  expect(compile({ acts: slow.acts! }, p.catalog!, 2).durationFrames).toBe(360);
+  for (const other of [
+    { ...red, photo: false },
+    { ...red, hasAudio: true },
+    { ...red, proxyId: red.clipId + "-5.mp4" },
+    { ...red, frames: 119 },
+  ]) {
+    const catalog = { ...p.catalog!, clips: [blue, other] } as typeof p.catalog;
+    expect(
+      photoFilm({ ...room, catalog }, idea.sources, true).acts,
+    ).toBeUndefined();
+    expect(() => compile({ acts: slow.acts! }, catalog!, 2)).toThrow();
+  }
+  const tooLong = structuredClone(slow.acts!);
+  tooLong[0][0] = { ...tooLong[0][0], outFrame: 181 };
+  expect(() => compile({ acts: tooLong }, p.catalog!, 2)).toThrow();
   // A larger notebook can have approximate dates and excluded sources.
   // Only the five documented, eligible photos should reach the draft.
   const additional = [1941, 1929, 1935, 1938, 1945].map((year) => ({
@@ -201,6 +221,7 @@ test("a private pair becomes a reversible approved edit with one visible transit
     { runId: "replaced" },
     { notesRevision: 0 },
     { frames: 215 },
+    { slow: true },
     { clips: [blue.clipId, red.clipId] },
     { title: "PRIVATE-FESTIVAL" },
   ]) {

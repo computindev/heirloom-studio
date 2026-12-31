@@ -1,3 +1,4 @@
+import { editableFrames, longPhotoFrames } from "./photo-time";
 import { scoreFor } from "./scores";
 import type { Project } from "./schemas/commands";
 import type { Sequence } from "./arrange";
@@ -21,7 +22,11 @@ export function choosingFirstFilm(p: Project) {
 
 // The public edit contains only ordered source intervals and a neutral finish.
 // Rebuild this on approval from the current notebook, never from browser cuts.
-export function photoFilm(p: Project, sources: readonly string[]) {
+export function photoFilm(
+  p: Project,
+  sources: readonly string[],
+  slow = false,
+) {
   const clips = sources.map((source) =>
     p.catalog?.clips.find((c) => c.sourceHash === source),
   );
@@ -61,12 +66,17 @@ export function photoFilm(p: Project, sources: readonly string[]) {
     3 *
     Math.floor(
       Math.min(
-        108,
+        slow ? longPhotoFrames : 108,
         (scoreFor(p.musicId) ? 18000 : Math.min(p.musicFrames, 18000)) /
           clips.length,
-        ...clips.map((c) => c!.frames),
+        ...clips.map((c) => editableFrames(c!)),
       ) / 3,
     );
+  if (slow && frames !== longPhotoFrames)
+    return {
+      error:
+        "Esta selección o la pista actual no permiten seis segundos por foto.",
+    };
   if (frames < 30)
     return {
       error:
@@ -95,6 +105,8 @@ export function photoFilm(p: Project, sources: readonly string[]) {
   }
   return {
     acts,
+    // Present each photo once. The two-photo split is only needed for the stored edit.
+    preview: [shots],
     frames: frames * shots.length,
     finish: {
       color: "natural" as const,

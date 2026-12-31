@@ -155,9 +155,28 @@ test("una tradición puede ser la primera película sin exportar otro montaje", 
   await page.getByRole("link", { name: "Resumen" }).click();
   await discover.click();
   await panel.getByText("Probar con música").click();
+  await panel.getByLabel("Dar más tiempo a cada foto").check();
+  await expect(approve).toHaveCount(0);
+  await expect(panel).toContainText("2 fotos · 12,0 s");
+  await panel.getByText("Probar con música").click();
+  const bar = panel.getByLabel("Posición del montaje");
+  await expect(bar).toHaveAttribute("max", "359");
+  await expect(panel).toContainText("1/2");
+  await bar.fill("150");
+  await expect(bar).toHaveValue("150");
+  const proxy = panel.getByLabel("Prueba de montaje");
+  await expect
+    .poll(() => proxy.evaluate((v: HTMLVideoElement) => v.currentTime))
+    .toBeCloseTo(10 / 3, 1);
+  await panel.getByLabel("Reproducir montaje").click();
+  await expect(panel).toContainText("2/2");
+  await panel.getByLabel("Pausar montaje").click();
+  await bar.fill("358");
+  await panel.getByLabel("Fotograma siguiente").click();
+  await expect(bar).toHaveValue("359");
   await approve.click();
   await page.getByRole("link", { name: "Ver la exportación" }).click();
-  await expect(page.getByText(/216 frames/)).toBeVisible({ timeout: 90000 });
+  await expect(page.getByText(/360 frames/)).toBeVisible({ timeout: 90000 });
   await expect(page.getByText(/Versión 1/).first()).toBeVisible();
   await expect(page.getByText("Una fuente privada")).toHaveCount(0);
   await expect(page.getByLabel("Comparar con otra exportación")).toHaveCount(0);

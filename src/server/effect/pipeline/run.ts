@@ -510,11 +510,23 @@ export async function processJob(p: Project, stop = new AbortController()) {
       (c) => used.has(c.clipId) || inserts.has(c.clipId),
     );
     const photos = selected.filter((c) => c.photo);
+    const extended = new Set(
+      photos
+        .filter((c) =>
+          edl.acts.some((a) =>
+            a.some((cut) => cut.clipId === c.clipId && cut.outFrame > c.frames),
+          ),
+        )
+        .map((c) => c.clipId),
+    );
     if (photos.length) {
       stage("Preparando fotos", 44);
       yield* Effect.forEach(
         photos,
-        (c) => Effect.promise((s) => preparePhoto(p, tmp, c.clipId, s)),
+        (c) =>
+          Effect.promise((s) =>
+            preparePhoto(p, tmp, c.clipId, s, extended.has(c.clipId)),
+          ),
         { concurrency: limits.media },
       );
     }
@@ -527,7 +539,7 @@ export async function processJob(p: Project, stop = new AbortController()) {
       height: formats[p.format ?? "wide"].height,
       sources: selected.map((x) => ({
         clipId: x.clipId,
-        sourceId: x.clipId + ".mov",
+        sourceId: x.clipId + (extended.has(x.clipId) ? "-hold.mov" : ".mov"),
         ...(inserts.has(x.clipId) ? { photoFrames: x.frames } : {}),
       })),
     });

@@ -101,6 +101,11 @@ export function Preview({
     ? p.catalog!.clips.find((c) => c.clipId === cut.cutawayPhotoId && c.photo)
     : undefined;
   const windowOnScreen = photo && cutawayWindow(cut, photo.frames);
+  // A photo has no source clock. Map its longer hold to the existing
+  // four-second silent proxy while keeping the soundtrack in movie time.
+  const rate =
+    clip.photo && cut.outFrame > clip.frames ? clip.frames / cut.outFrame : 1;
+  const proxyTime = (offset: number) => ((cut.inFrame + offset) * rate) / 30;
   const start = cuts.slice(0, at).reduce((n, c) => n + lengthOf(c), 0);
   const total = cuts.reduce((n, x) => n + lengthOf(x), 0);
   // For a longer Walzer draft, audition the existing score from its
@@ -158,7 +163,8 @@ export function Preview({
     function load() {
       if (target.current.key !== key) return;
       const offset = target.current.frame;
-      v.currentTime = (cut.inFrame + offset) / 30;
+      v.playbackRate = rate;
+      v.currentTime = proxyTime(offset);
     }
     if (v.readyState) load();
     else v.addEventListener("loadedmetadata", load);
@@ -175,12 +181,15 @@ export function Preview({
       stale = false;
     const next = () => {
       if (stale) return;
-      const delta = Math.max(0, Math.round(v.currentTime * 30) - cut.inFrame);
+      const delta = Math.max(
+        0,
+        Math.round((v.currentTime * 30) / rate) - cut.inFrame,
+      );
       if (delta >= size || v.ended) {
         v.pause();
         a?.pause();
         if (loop) {
-          v.currentTime = cut.inFrame / 30;
+          v.currentTime = proxyTime(0);
           seek(0);
           if (a) a.currentTime = scoreTime(start);
           v.play()
@@ -194,7 +203,7 @@ export function Preview({
         else {
           play(false);
           jump(0);
-          v.currentTime = cut.inFrame / 30;
+          v.currentTime = proxyTime(0);
           seek(0);
         }
         return;
@@ -237,7 +246,7 @@ export function Preview({
     seek(n);
     if (i !== at) jump(i);
     else if (video.current!.readyState)
-      video.current!.currentTime = (cut.inFrame + n) / 30;
+      video.current!.currentTime = proxyTime(n);
   }
   return (
     <div className="rush">

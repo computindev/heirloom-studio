@@ -1,3 +1,4 @@
+import { editableFrames } from "./photo-time";
 import { cutawayWindow } from "./cutaway";
 import { scoreFor } from "./scores";
 import { Schema as S } from "effect";
@@ -58,7 +59,7 @@ export function recover(p: Project, raw: string, reviewOlder = false) {
       if (
         !source ||
         lengthOf(c) < 15 ||
-        c.outFrame > source.frames ||
+        c.outFrame > editableFrames(source) ||
         (c.keepOriginalAudio && !source.hasAudio)
       )
         return;

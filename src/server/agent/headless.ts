@@ -1,3 +1,4 @@
+import { editableFrames } from "../../photo-time";
 import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import { isDeepStrictEqual } from "node:util";
@@ -361,6 +362,9 @@ function catalog(query: typeof inputs.catalog.Type, permissions: Permissions) {
     alias: "c" + (first + i + 1),
     clipId: c.clipId,
     frames: c.frames,
+    ...(editableFrames(c) > c.frames
+      ? { editableFrames: editableFrames(c) }
+      : {}),
     photo: !!c.photo,
     hasAudio: c.hasAudio,
     focusFrame: c.focusFrame,

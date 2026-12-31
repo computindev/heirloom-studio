@@ -221,7 +221,7 @@ export async function approvePhotoFilm(input: unknown) {
       (i) => i.id === a.ideaId,
     );
     if (!idea) throw stale;
-    const film = photoFilm(p, idea.sources);
+    const film = photoFilm(p, idea.sources, a.slow);
     if (!film.acts) throw new NoteError(film.error);
     const ids = idea.sources.map(
       (hash) => p.catalog!.clips.find((c) => c.sourceHash === hash)!.clipId,

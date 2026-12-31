@@ -100,6 +100,7 @@ export const FilmApproval = S.Struct({
   catalogHash: digest,
   musicHash: text(100),
   frames: S.Natural,
+  slow: S.optionalKey(S.Boolean),
   clips: S.Array(text(100)).check(S.isBetweenLength(2, mixedAlbumLimit)),
 });
 export type FilmApproval = typeof FilmApproval.Type;

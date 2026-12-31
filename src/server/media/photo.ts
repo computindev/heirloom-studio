@@ -2,6 +2,7 @@ import { copyFileSync, existsSync, readFileSync, renameSync } from "node:fs";
 import { join } from "node:path";
 import type { Project } from "../../schemas/commands";
 import { artifact, atomic } from "../jobs/db";
+import { longPhotoFrames } from "../../photo-time";
 import { ff, probe } from "./process";
 import { normalize } from "./normalize";
 import { shotFeatures, representativeFrames } from "./visual";
@@ -103,9 +104,12 @@ export async function preparePhoto(
   tmp: string,
   clipId: string,
   signal: AbortSignal,
+  extended = false,
 ) {
-  const file = artifact(p, clipId + ".mov");
-  const record = artifact(p, clipId + "-photo-encoder.json");
+  const frames = extended ? longPhotoFrames : 120;
+  const key = clipId + (extended ? "-hold" : "");
+  const file = artifact(p, key + ".mov");
+  const record = artifact(p, key + "-photo-encoder.json");
   const evidence = p.evidence?.[clipId];
   if (existsSync(file)) {
     if (evidence?.encoder === "ffv1" && existsSync(record)) {
@@ -118,23 +122,23 @@ export async function preparePhoto(
   const master = artifact(p, clipId + "-still.mkv");
   if (!existsSync(master))
     throw Error("Falta la copia de la foto. Vuelve a importar el álbum.");
-  const dest = join(tmp, clipId + ".mov");
+  const dest = join(tmp, key + ".mov");
   const encoder = await normalize(
     [
       "-xerror",
       "-i",
       master,
       "-vf",
-      "setpts=PTS-STARTPTS,tpad=stop_mode=clone:stop=119,setpts=N/(30*TB)",
+      `setpts=PTS-STARTPTS,tpad=stop_mode=clone:stop=${frames - 1},setpts=N/(30*TB)`,
       "-r",
       "30",
     ],
-    ["-frames:v", "120", dest],
+    ["-frames:v", String(frames), dest],
     false,
     signal,
   );
   const result = await probe(dest, signal);
-  if (Number(result.video?.nb_frames) !== 120 || result.fps !== 30)
+  if (Number(result.video?.nb_frames) !== frames || result.fps !== 30)
     throw Error("No se pudo preparar la fotografía seleccionada.");
   atomic(record, encoder);
   renameSync(dest, file);

@@ -1,3 +1,4 @@
+import { editableFrames } from "../../photo-time";
 import { Schema as S } from "effect";
 import { Edl, Draft, type Catalog } from "../../schemas/contracts";
 import type { Command } from "../../schemas/commands";
@@ -30,7 +31,7 @@ export function validate(e: Edl, c: Catalog) {
     if (
       cut.inFrame < 0 ||
       cut.outFrame - cut.inFrame < 15 ||
-      cut.outFrame > clip.frames
+      cut.outFrame > editableFrames(clip)
     )
       fail("El corte debe durar al menos 0,5 s y caber en el clip.");
     if (cut.cutawayPhotoId !== undefined) {
