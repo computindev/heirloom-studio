@@ -81,3 +81,9 @@ La prueba mixta con `pnpm qa:zapallar --synthetic --album` en Linux incorporó 1
 El ensayo gráfico compara las seis fuentes de paisaje de demostración durante doce segundos. La revisión por muestras motivó un crédito con mayor contraste y una selección cronológica que incluye el final del álbum. No se atribuye una puntuación emocional a una demostración técnica. La [rúbrica](aceptacion-familiar.md) separa esos criterios del ensayo automático.
 
 El trabajo macOS compila Swift, verifica la firma ad hoc de la app, crea y monta el DMG y prueba el runtime extraído. Sigue siendo necesaria una sesión de escritorio real para validar Fotos, los permisos del sistema y la reproducción con el material original.
+
+## Preparación selectiva de fotos
+
+El ensayo inicial de doce vídeos de laboratorio en Linux tras aislar los encuadres tardó 71,0 s con Bloodshot y 3,4 s al repetir. El ensayo mixto es una carga distinta. Guardamos por cada foto un fotograma normalizado sin pérdidas en FFV1, una previsualización de 4 segundos a 1 fps y las muestras de catálogo. Solo se prepara un MOV de 120 fotogramas a 30 fps para las fotos que entran en el montaje. La copia FFV1 puede ocupar más espacio que el H.264 de una foto estática. El objetivo es reducir la espera.
+
+En una prueba intermedia bajo carga, el primer montaje del álbum sintético pasó de 337,2 s a 142,5 s. El catálogo y la preparación de las fotos elegidas consumieron 75,3 s y 5,6 s respectivamente. El resultado es orientativo. `pnpm qa:zapallar --synthetic --album` verifica además la disponibilidad de previsualizaciones y la existencia de MOV para las fotos utilizadas. La prueba de integración elimina una copia temporal de una fotografía inicialmente descartada y la añade a la siguiente versión para comprobar que el proyecto conserva los datos necesarios.
