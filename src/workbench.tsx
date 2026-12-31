@@ -1,3 +1,5 @@
+import { creditFade, creditLayout, creditStart } from "./credit";
+import { formats } from "./schemas/formats";
 import { DialoguePanel } from "./dialogue-panel";
 import { recover, recoveryKey } from "./draft";
 import { useAudition } from "./music/audition";
@@ -129,13 +131,17 @@ export function Preview({
       finish.quietEnding ? endingGain(total, start + delta) : 1,
     ) *
     bedVolume(pauses, start + delta);
-  const bookend = (i: number) => Math.max(50, lengthOf(cuts.at(i)!) - 5);
   const activeTitle =
-    pos < Math.min(86, Math.floor(total * 0.42), bookend(0))
+    pos <
+    Math.min(86, Math.floor(total * 0.42), Math.max(50, lengthOf(cuts[0]) - 5))
       ? finish.title
-      : pos >= total - Math.min(105, Math.floor(total * 0.42), bookend(-1))
-        ? finish.credit
-        : "";
+      : "";
+  const { width, height } = formats[p.format ?? "wide"];
+  const credit = useMemo(
+    () => creditLayout(finish.credit, width, height),
+    [finish.credit, width, height],
+  );
+  const onset = creditStart(total, lengthOf(cuts.at(-1)!));
   useEffect(() => {
     video.current!.volume = attenuation(finish.sourceReduction ?? 0);
   }, [finish.sourceReduction]);
@@ -256,6 +262,23 @@ export function Preview({
           />
         )}
         {activeTitle && <strong>{activeTitle}</strong>}
+        {credit && pos > onset && (
+          <div
+            className="filmCredit"
+            style={{
+              fontSize: `${(100 * credit.size) / width}cqw`,
+              padding: `${(100 * credit.padding) / width}cqw`,
+              bottom: `${(100 * credit.bottom) / height}%`,
+              opacity: Math.min(
+                1,
+                (pos - onset) / creditFade,
+                (total - pos) / creditFade,
+              ),
+            }}
+          >
+            {credit.text}
+          </div>
+        )}
         <span>
           {loop ? "En bucle" : "Prueba local"} · {at + 1}/{cuts.length}
         </span>
