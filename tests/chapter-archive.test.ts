@@ -784,6 +784,83 @@ test("concurrent active-library recoveries keep originals, edit history, approve
   }
 });
 
+test("retry after the recovery process exits removes only its abandoned staged copies", async () => {
+  const { db, api } = await activeLibrary("interruption");
+  const before = db.projects();
+  const work = readdirSync(db.root);
+  const inputs = readdirSync(db.imports);
+  const { digest } = await api.inspectStory(backup);
+  const interrupt = () => {
+    const child = spawnSync(
+      process.execPath,
+      [
+        "--import",
+        "tsx",
+        "--input-type=module",
+        "-e",
+        `import { duplicateStory } from "./src/server/chapters/backup.ts";
+       await duplicateStory(process.argv[1],process.argv[2],(_,n)=>{
+         if(n===2) process.exit(73);
+       });`,
+        backup,
+        digest,
+      ],
+      {
+        env: {
+          ...process.env,
+          WORKSPACE_ROOT: db.root,
+          IMPORT_ROOT: db.imports,
+        },
+        encoding: "utf8",
+        timeout: 30000,
+      },
+    );
+    expect(child.status, child.stderr).toBe(73);
+  };
+  interrupt();
+  const abandoned = readdirSync(db.root).find((n) => !work.includes(n))!;
+  const abandonedInputs = readdirSync(db.imports).filter(
+    (n) => !inputs.includes(n),
+  );
+  expect(abandonedInputs).toHaveLength(2);
+  expect(db.projects()).toEqual(before);
+  interrupt();
+  const saved = readdirSync(db.root).find(
+    (n) => n !== abandoned && !work.includes(n),
+  )!;
+  // Another attempt may already have cleaned the earlier copy. Create owner
+  // entries in the most recent one to exercise ownership after a restart.
+  expect(saved).toBeDefined();
+  writeFileSync(join(db.root, saved, "added.txt"), "mine");
+  const kept = join(db.root, saved, "catalog.json");
+  rmSync(kept);
+  writeFileSync(kept, "my replacement");
+  const media = join(db.imports, "Fuentes recuperadas " + saved, "my file");
+  writeFileSync(media, "do not remove");
+  const recovered = await api.duplicateStory(backup, digest);
+  expect(recovered.count).toBe(2);
+  expect(db.projects()).toHaveLength(before.length + 2);
+  expect(existsSync(join(db.root, abandoned))).toBe(false);
+  for (const n of abandonedInputs)
+    expect(existsSync(join(db.imports, n))).toBe(false);
+  expect(text(db.root, saved + "/added.txt")).toBe("mine");
+  expect(readFileSync(kept, "utf8")).toBe("my replacement");
+  expect(readFileSync(media, "utf8")).toBe("do not remove");
+  expect(readdirSync(join(db.root, saved)).sort()).toEqual([
+    "added.txt",
+    "catalog.json",
+  ]);
+  expect(
+    readdirSync(db.imports).filter((n) => n.startsWith(saved)),
+  ).toHaveLength(0);
+  const approved = readStory(db.root, recovered.projectId);
+  for (const [i, c] of approved.chapters.entries()) {
+    expect(
+      await sha256(await resolveChapter(db.root, recovered.projectId, i)),
+    ).toBe(c.sha256);
+  }
+});
+
 test("a damaged final chapter or a failed final SQL insert leaves the active library intact", async () => {
   const { db, api } = await activeLibrary("rollback");
   const sql = new DatabaseSync(join(db.root, "jobs.sqlite"));

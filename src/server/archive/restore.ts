@@ -1,6 +1,11 @@
 import { randomUUID } from "node:crypto";
 import { lstatSync, type BigIntStats } from "node:fs";
 import { hash } from "../editorial/bounds";
+import {
+  reclaimRecoveries,
+  rememberRecovery,
+  forgetRecovery,
+} from "./recovery-journal";
 import type { Project } from "../../schemas/commands";
 import {
   lstat,
@@ -291,6 +296,7 @@ export async function duplicateProject(directory: string, digest: string) {
     "La copia cambió. Vuelve a elegirla.",
   );
   const db = await import("../jobs/db");
+  reclaimRecoveries(db);
   const prepared = await stageCopy(db, record);
   try {
     record.recheck();
@@ -328,6 +334,7 @@ async function ownedEntries(stage: string, destination: string) {
   }
   await collect(stage, destination);
   return {
+    owned,
     recheck() {
       for (const { path, file } of owned) {
         const now = lstatSync(path, { bigint: true });
@@ -363,6 +370,7 @@ async function stageCopy(db: Library, record: Inventory) {
   const owned: Awaited<ReturnType<typeof ownedEntries>>[] = [];
   const discard = async () => {
     for (const entry of owned) await entry.discard();
+    forgetRecovery(db, id);
   };
   try {
     await newDirectory(files, async (stage) => {
@@ -382,6 +390,11 @@ async function stageCopy(db: Library, record: Inventory) {
       writeViews(db, versions, stage);
       owned.push(await ownedEntries(stage, files));
     });
+    rememberRecovery(
+      db,
+      id,
+      owned.flatMap((x) => x.owned),
+    );
     return {
       id,
       versions,

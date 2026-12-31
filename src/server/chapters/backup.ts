@@ -6,6 +6,7 @@ import { isDeepStrictEqual } from "node:util";
 import { Schema as S } from "effect";
 import { Chapter } from "../../chapters";
 import { exportProject } from "../archive/export";
+import { reclaimRecoveries } from "../archive/recovery-journal";
 import {
   newDirectory,
   outside,
@@ -315,7 +316,9 @@ export function duplicateStory(
       "Vuelve a elegir la copia de la historia.",
     );
     const story = await selectedStory(path, expectedDigest);
-    return installStory(await import("../jobs/db"), story, progress);
+    const db = await import("../jobs/db");
+    reclaimRecoveries(db);
+    return installStory(db, story, progress);
   });
 }
 

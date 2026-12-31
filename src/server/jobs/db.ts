@@ -48,6 +48,7 @@ CREATE TABLE IF NOT EXISTS published_films(
   project TEXT,rev INTEGER,movie TEXT,data TEXT,
   PRIMARY KEY(project,rev,movie)
 );
+CREATE TABLE IF NOT EXISTS recovery_stages(project TEXT PRIMARY KEY,pid INTEGER,data TEXT);
 CREATE TABLE IF NOT EXISTS runs(id TEXT PRIMARY KEY,data TEXT);`);
 export function inside(base: string, path: string) {
   const real = realpathSync(path);
@@ -411,6 +412,7 @@ export function insertRecovery(sql: DatabaseSync, versions: Project[]) {
   sql
     .prepare("INSERT INTO projects(id,data) VALUES(?,?)")
     .run(last.id, JSON.stringify(last));
+  sql.prepare("DELETE FROM recovery_stages WHERE project=?").run(last.id);
 }
 
 export function registerRecovery(
