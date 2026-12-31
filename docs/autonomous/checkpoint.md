@@ -2,9 +2,9 @@
 
 Read the [job ledger](execution-ledger.md) for states, the [product inventory](../product/current-state.md) for boundaries and the [quality review](../validation/quality.md) for evidence and confidence. Keep this page short enough to resume after a lost session. Confirm the active branch and remote checks before starting another run.
 
-## Daily briefing · 22:54 UTC
+## Daily briefing · 23:06 UTC
 
-- Main is d21e746 after PRs 23–29. Post-merge CI for PR 28 passed. User trials with real keys, a Mac and TV hardware are still separate. [Local transcription review](../validation/listen-without-words.md) landed on PR 29.
+- Main is 63cd1cf after PRs 23–30. Post-merge CI for PR 29 passed. User trials with real keys, a Mac and TV hardware are still separate. [Local transcription review](../validation/listen-without-words.md) landed on PR 29.
 - An environment replacement required a fresh licensed-media rehearsal. It produced a new series of cuts from a documented 230-item selection with 53 distinct source files. Keep earlier and later results separate. The former host's downloads are historical and should not be used to verify new files.
 
 - A person and a local agent can propose an edit, compare it, undo a decision, approve one version and recover the film with its older exports. Main includes the local director, first-film trial, owner backups and resolution of an interrupted full-screen request through PR 20. No deployment or account setup was performed.
@@ -20,8 +20,8 @@ Read the [job ledger](execution-ledger.md) for states, the [product inventory](.
 ## Resume in order of dependency
 
 1. Read `git status -sb`, `git worktree list`, the open PRs, reviewed SHAs and job state. Avoid pushing a branch owned by an active writer. Keep one owner per worktree and one worker per library. Do not rerun completed transcodes to reconstruct progress. A green result on a previous head is insufficient.
-2. H20 · [protected take and recovered edit](../validation/protected-shot.md) in review. H24 found a laugh and moved it to the end of the recovered film. Listen for the transition out of music and check it against the preferred cut.
-3. H23 · recheck main for PR 29. A new comparison, editable project and licensed source package replace the earlier host's artifacts. The source kit rebuilt both folders and matched 241 hashes. Check updated TV evidence and caption language after recovery.
+2. H20 merged. H24 and H25 moved an audible reaction to the close, then [lowered a returning chord](../validation/laughter.md) by 8.27 dB. The eighth MP4 retained a protected interview in a library restored from a portable copy. Check the main CI run and the updated head.
+3. H26 · private finder. Validate actual playback windows against withheld intervals before integration. The licensed source kit rebuilt two folders and matched 241 hashes. A caption language discrepancy after recovery is still open.
 4. H15 · local/chapters. Attach a separate credited film, exercise approval and rejection, then verify the earlier cut and restore the sequence independently. Treat family contributions and viewing grants as separate decisions.
 5. H09 · compare optional service assumptions with provider sources and local costs. A public repository still needs an owner-authorized license choice. Do not purchase services, deploy, collect private data or contact people as part of this exercise.
 
