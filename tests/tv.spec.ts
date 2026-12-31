@@ -513,3 +513,139 @@ test("retry a failed final checkpoint after Back, ignoring a delayed pre-seek po
   await expect.poll(async () => (await state(tv)).paused).toBe(false);
   expect(Math.abs((await state(tv)).time - before)).toBeLessThan(1);
 });
+
+test("share one restored cut, opt into its saved captions and withdraw it independently of other renders", async ({
+  page: tv,
+}) => {
+  const owner = await tv.context().newPage();
+  const restored = (await dashboard(owner)).candidates.filter((c) =>
+    c.title.startsWith("Río de verano"),
+  );
+  expect(restored).toHaveLength(5);
+  const first = restored.find((c) => c.revision === 1)!;
+  const second = restored.find((c) => c.revision === 2 && !c.playbackOnly)!;
+  const alternate = restored.find((c) => c.playbackOnly)!;
+  const without = restored.find((c) => c.revision === 3)!;
+  const damaged = restored.find((c) => c.revision === 4)!;
+  expect(first.artifactId).toBe(second.artifactId);
+  expect(first.captionSha256).not.toBe(second.captionSha256);
+  expect(without.captionSha256).toBeUndefined();
+  expect(damaged.captionSha256).toBeDefined();
+  expect(alternate.captionSha256).toBeUndefined();
+  expect(alternate.artifactId).not.toBe(second.artifactId);
+  expect(alternate.sha256).toBe(second.sha256);
+
+  const revisionLink = manager + "/#" + first.project + "/2";
+  await owner.goto(revisionLink);
+  await expect(
+    owner.getByText(/No se encontró la versión solicitada/),
+  ).toBeVisible();
+  await owner.goto(revisionLink + "/" + second.artifactId);
+  await owner.reload();
+  await expect(owner.getByText(/Desde Studio/)).toContainText("Versión 2");
+  await tv.goto(receiver);
+  const code = (await tv.locator(".code").innerText()).replaceAll(" ", "");
+  await button(owner, "Vincular TV").click();
+  await owner.getByLabel("Código de la TV").fill(code);
+  await owner.getByLabel("Nombre de la pantalla").fill("Galería");
+  await button(owner, "Autorizar pantalla").click();
+  await expect(tv.getByText(/Todo listo/)).toBeVisible();
+  const screen = async () =>
+    (await dashboard(owner)).screens.find((s) => s.name === "Galería")!;
+  const screenId = (await screen()).id;
+  const share = button(owner, "Compartir con Galería");
+  const cc = owner.getByLabel(/Incluir los subtítulos/);
+  await expect(cc).not.toBeChecked();
+  await cc.check();
+  await share.click();
+  await expect(button(tv, "Ver juntos")).toBeFocused();
+  const [grant] = (await screen()).grants;
+  expect(grant.artifactId).toBe(second.artifactId);
+  expect(grant.captionSha256).toBe(second.captionSha256);
+  const session = await tv.request.post(receiver + "/watch/remote", {
+    headers: { Origin: receiver },
+    data: { action: "session" },
+  });
+  expect(await session.json()).toEqual({
+    state: "ready",
+    name: "Galería",
+    guest: false,
+    films: [grant.film],
+  });
+  const watch = (id: string, file: string) =>
+    tv.request.get(receiver + "/watch/" + id + "/" + file);
+  const caption = await watch(grant.film.id, "es.vtt");
+  expect(await caption.text()).toContain("Recuerdo 2.");
+  expect(await caption.text()).not.toContain("Volvemos al atardecer.");
+  expect((await watch(grant.film.id, "es.srt")).status()).toBe(404);
+  const select = async (revision: number) => {
+    await owner
+      .getByLabel("Exportación de Studio")
+      .selectOption({ label: first.title + " · v" + revision + " · 0:15" });
+  };
+  await select(4);
+  await cc.check();
+  await share.click();
+  await expect(owner.getByRole("alert")).toBeVisible();
+  await select(3);
+  await expect(cc).toHaveCount(0);
+  await select(1);
+  await expect(cc).not.toBeChecked();
+  const stale = await owner.request.post(manager + "/manage", {
+    headers: { Origin: manager },
+    data: {
+      action: "publish",
+      project: first.project,
+      revision: first.revision,
+      artifactId: first.artifactId,
+      sha256: first.sha256,
+      title: first.title,
+      screen: screenId,
+      days: 1,
+      chapters: ["A", "B", "C"],
+      cover: 0,
+      subtitles: true,
+      captionSha256: second.captionSha256,
+    },
+  });
+  expect(stale.status()).toBe(404);
+  expect((await screen()).grants).toHaveLength(1);
+  await share.click();
+  await expect(owner.locator(".grant")).toHaveCount(2);
+  const earlier = (await screen()).grants[0];
+  expect(earlier.revision).toBe(1);
+  expect((await watch(earlier.film.id, "es.vtt")).status()).toBe(404);
+  await owner.getByLabel("Exportación de Studio").selectOption({
+    label:
+      alternate.title + " · v2 · 0:15 · " + alternate.artifactId.slice(0, 8),
+  });
+  await expect(cc).toHaveCount(0);
+  await owner.getByText("Vista previa de la portada").click();
+  await expect(owner.getByAltText("Portada")).toBeVisible();
+  await share.click();
+  await expect(owner.locator(".grant")).toHaveCount(3);
+  await capture(owner, "09-restored-grants");
+  const other = (await screen()).grants[0];
+  expect(other.film.chapters).toEqual([]);
+  expect((await watch(other.film.id, "es.vtt")).status()).toBe(404);
+  await owner
+    .locator(".grant")
+    .filter({ hasText: "Con subtítulos" })
+    .getByRole("button")
+    .click();
+  await expect(owner.locator(".grant")).toHaveCount(2);
+  for (const file of ["film.mp4", "es.vtt", "0.jpg"])
+    expect((await watch(grant.film.id, file)).status()).toBe(404);
+  expect((await watch(earlier.film.id, "film.mp4")).status()).toBe(200);
+  await expect(
+    tv.getByRole("heading", { name: alternate.title }),
+  ).toBeVisible();
+  await expect(tv.getByText("Volver a un momento")).toHaveCount(0);
+  await capture(tv, "10-alternate");
+  await tv.keyboard.press("Enter");
+  await expect.poll(async () => (await state(tv)).frames).toBeGreaterThan(0);
+  await button(owner, "Desvincular pantalla").click();
+  await button(owner, "Confirmar desvinculación").click();
+  await expect(tv.locator(".code")).toBeVisible();
+  expect((await watch(other.film.id, "film.mp4")).status()).toBe(404);
+});

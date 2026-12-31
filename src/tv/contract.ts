@@ -6,7 +6,9 @@ export const uuid = S.String.check(
 const digest = S.String.check(S.isPattern(/^[a-f0-9]{64}$/));
 const code = S.String.check(S.isPattern(/^\d{6}$/));
 const label = S.NonEmptyString.check(S.isMaxLength(100));
+const artifactId = S.String.check(S.isPattern(/^[a-f0-9]{64}\.mp4$/));
 const selection = {
+  artifactId,
   project: uuid,
   revision: S.Natural,
   sha256: digest,
@@ -18,14 +20,20 @@ const film = S.Struct({
   title: label,
   revision: S.Natural,
   frames: S.Natural,
-  chapters: S.Tuple([chapter, chapter, chapter]),
+  chapters: S.Union([S.Tuple([]), S.Tuple([chapter, chapter, chapter])]),
   cover: S.Literals([0, 1, 2]),
   subtitles: S.Boolean,
   expires: S.Natural,
   position: S.Natural,
   order: S.optional(S.Natural),
 });
-const publication = S.Struct({ ...selection, film });
+const publication = S.Struct({
+  ...selection,
+  // Grants issued before artifact-specific selection still own their copied bytes.
+  artifactId: S.optionalKey(artifactId),
+  captionSha256: S.optionalKey(digest),
+  film,
+});
 const screen = S.Struct({
   id: uuid,
   digest,
@@ -55,7 +63,8 @@ export const ownerAction = S.Union([
     screen: uuid,
     ...selection,
     title: label,
-    chapters: S.Tuple([label, label, label]),
+    captionSha256: S.optionalKey(digest),
+    chapters: S.Union([S.Tuple([]), S.Tuple([label, label, label])]),
     cover: film.fields.cover,
     subtitles: S.Boolean,
     days: S.Literals([1, 7, 30]),
@@ -82,8 +91,8 @@ export type Publication = typeof publication.Type;
 
 export type Candidate = Pick<
   Publish,
-  "project" | "revision" | "sha256" | "title" | "subtitles"
-> & { frames: number };
+  "project" | "artifactId" | "revision" | "sha256" | "title" | "captionSha256"
+> & { frames: number; playbackOnly: boolean };
 export type Dashboard = {
   address: string;
   requests: string[];

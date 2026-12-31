@@ -10,6 +10,7 @@ import {
   type Screen,
   type Session,
 } from "./contract";
+import { sameExport } from "./selection";
 
 export const day = 86400000;
 const minute = 60000;
@@ -218,18 +219,13 @@ export class House {
 
   canPublish(
     id: string,
-    selection: Pick<Publication, "sha256" | "project" | "revision">,
+    selection: Pick<
+      Publication,
+      "sha256" | "project" | "revision" | "artifactId"
+    >,
   ) {
     const screen = this.screen(id);
-    if (
-      screen.grants.some(
-        (g) =>
-          g.sha256 === selection.sha256 &&
-          g.project === selection.project &&
-          g.revision === selection.revision,
-      )
-    )
-      throw Error();
+    if (screen.grants.some((g) => sameExport(g, selection))) throw Error();
     return screen;
   }
 

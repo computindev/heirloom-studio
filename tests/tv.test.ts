@@ -6,6 +6,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   rmSync,
   truncateSync,
   writeFileSync,
@@ -284,5 +285,114 @@ test("a stalled final write is retried even if the frame never changes again", a
     expect(attempts).toBe(2);
   } finally {
     vi.useRealTimers();
+  }
+});
+
+test("only exact, verified ledger associations survive comparison menu eviction", async () => {
+  const tmp = mkdtempSync(join(tmpdir(), "heirloom-tv-ledger-"));
+  vi.stubEnv("WORKSPACE_ROOT", join(tmp, "workspace"));
+  vi.stubEnv("IMPORT_ROOT", join(tmp, "imports"));
+  vi.resetModules();
+  try {
+    const { DatabaseSync } = await import("node:sqlite");
+    const { root, artifact } = await import("../src/server/jobs/db");
+    const { captionProject } = await import("./caption-project");
+    const { hash } = await import("../src/server/editorial/bounds");
+    const project = captionProject();
+    project.id = randomUUID();
+    const sql = new DatabaseSync(join(root, "jobs.sqlite"));
+    try {
+      sql.exec(
+        "CREATE TABLE IF NOT EXISTS published_films(project TEXT,rev INTEGER,movie TEXT,data TEXT,PRIMARY KEY(project,rev,movie))",
+      );
+      const output = project.output!;
+      output.revision = 1;
+      output.id = hash("unlisted") + ".mp4";
+      output.receipt!.mixId = hash("older edit");
+      output.receipt!.final = {
+        ...output.receipt!.final,
+        sha256: hash("approved"),
+      };
+      project.output = undefined;
+      sql
+        .prepare("INSERT INTO projects VALUES (?,?)")
+        .run(project.id, JSON.stringify(project));
+      mkdirSync(artifact(project, ""), { recursive: true });
+      // A missing checkpoint permits only viewing the verified film. A local
+      // proxy, an unrelated project, and mismatched associations stay hidden.
+      const insert = sql.prepare(
+        "INSERT INTO published_films VALUES (?,?,?,?)",
+      );
+      for (const rev of [1, 2])
+        insert.run(
+          project.id,
+          rev,
+          output.id,
+          JSON.stringify({ ...output, revision: rev }),
+        );
+      insert.run(project.id, 3, output.id, JSON.stringify(output));
+      const unrelated = hash("other") + ".mp4";
+      insert.run(
+        randomUUID(),
+        1,
+        unrelated,
+        JSON.stringify({ ...output, id: unrelated }),
+      );
+      insert.run(project.id, 1, unrelated, JSON.stringify(output));
+      const failed = hash("failed") + ".mp4";
+      insert.run(
+        project.id,
+        1,
+        failed,
+        JSON.stringify({
+          ...output,
+          id: failed,
+          receipt: {
+            ...output.receipt,
+            final: { ...output.receipt!.final, passed: false },
+          },
+        }),
+      );
+      for (const id of [unrelated, output.id, failed])
+        writeFileSync(artifact(project, id), "changed");
+      const { candidates, prepare } = await import("../src/tv/library");
+      const list = candidates();
+      expect(
+        list.map((c) => [
+          c.artifactId,
+          c.revision,
+          c.playbackOnly,
+          c.captionSha256,
+        ]),
+      ).toEqual([
+        [output.id, 2, true, undefined],
+        [output.id, 1, true, undefined],
+      ]);
+      const grantRoot = join(tmp, "screen");
+      mkdirSync(grantRoot);
+      await expect(
+        prepare(
+          grantRoot,
+          {
+            ...list[0],
+            action: "publish",
+            screen: randomUUID(),
+            chapters: [],
+            cover: 0,
+            subtitles: false,
+            days: 1,
+          },
+          Date.now() + day,
+          new AbortController().signal,
+        ),
+      ).rejects.toThrow();
+      expect(readdirSync(grantRoot)).toEqual([]);
+    } finally {
+      sql.close();
+    }
+  } finally {
+    vi.unstubAllEnvs();
+    vi.resetModules();
+    rmSync(tmp, { recursive: true, force: true });
   }
 });

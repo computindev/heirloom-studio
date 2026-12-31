@@ -12,91 +12,163 @@ import { copyFile, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { captionFile, captionsFor } from "../captions";
 import type { Project } from "../schemas/commands";
-import { verifiedFilm } from "../server/functions/tv.server";
-import { get, projects, root, mediaFile } from "../server/jobs/db";
+import { portableOutput } from "../server/archive/format";
+import { textHash } from "../server/archive/files";
+import {
+  artifact,
+  get,
+  inside,
+  projects,
+  root,
+  mediaFile,
+} from "../server/jobs/db";
 import { hash } from "../server/editorial/bounds";
 import { fingerprint } from "../server/media/ingest";
 import { ff } from "../server/media/process";
 import type { Candidate, Publication, Publish } from "./contract";
 
-function acts(p: Project) {
-  return p.edl?.acts.map((act) =>
-    act.reduce((sum, cut) => sum + cut.outFrame - cut.inFrame, 0),
-  );
-}
-
-function candidate(p: Project): Candidate | undefined {
-  const { edl, output } = p,
-    final = output?.receipt?.final,
-    lengths = acts(p);
-  if (
-    !edl ||
-    !output ||
-    !final?.passed ||
-    !final.hasAudio ||
-    !final.decoded ||
-    final.codec !== "h264" ||
-    final.fps !== 30 ||
-    edl.fps !== 30 ||
-    !/^[a-f\d]{64}$/.test(final.sha256) ||
-    !/^[a-f\d]{64}\.mp4$/.test(output.id) ||
-    output.revision !== p.revision ||
-    edl.revision !== p.revision ||
-    output.frames !== final.frames ||
-    Math.abs(edl.durationFrames - final.frames) > 1 ||
-    lengths?.length !== 3 ||
-    lengths.some((n) => !Number.isSafeInteger(n) || n < 1) ||
-    lengths.reduce((a, b) => a + b, 0) !== edl.durationFrames
-  )
-    return;
-  return {
-    project: p.id,
-    title: p.finish?.title.trim() || p.name,
-    revision: p.revision,
-    frames: final.frames,
-    sha256: final.sha256,
-    subtitles: captionsFor(p).length > 0,
-  };
-}
-
-// A live project can still point at v1 while v2 is rendering. Never infer
-// v1 captions, title or chapter timing from v2's in-progress edit.
+type Output = NonNullable<Project["output"]>;
+type Retained = { output: Output; origin: "studio" | "ledger" | "archive" };
+type Selection = Pick<
+  Publish,
+  "project" | "revision" | "artifactId" | "sha256" | "captionSha256"
+> & {
+  subtitles?: boolean;
+};
+const key = (o: Pick<Output, "revision" | "id">) =>
+  "r" + o.revision + "-" + o.id;
 const snapshots = new DatabaseSync(join(root, "jobs.sqlite"), {
   readOnly: true,
 });
 const previous = snapshots.prepare(
   "SELECT data FROM revisions WHERE project=? AND rev=?",
 );
-function checkpoint(live: Project, output: NonNullable<Project["output"]>) {
-  if (live.revision === output.revision && live.output?.id === output.id)
-    return live;
-  if (live.revision <= output.revision || !output.receipt?.final.passed) return;
-  const row = previous.get(live.id, output.revision);
-  if (!row) return;
-  const saved: Project = JSON.parse(String(row.data));
-  if (
-    saved.id === live.id &&
-    saved.revision === output.revision &&
-    saved.output?.id === output.id &&
-    saved.output.receipt?.final.sha256 === output.receipt.final.sha256 &&
-    saved.edl &&
-    saved.grid &&
-    saved.output.receipt.mixId === hash([saved.grid.musicHash, saved.edl.acts])
-  )
-    return saved;
-}
+const publications =
+  snapshots
+    .prepare(
+      "SELECT 1 FROM sqlite_master WHERE type='table' AND name='published_films'",
+    )
+    .get() &&
+  snapshots.prepare(
+    "SELECT rev,movie,data FROM published_films WHERE project=? ORDER BY rev DESC",
+  );
 
 function retained(live: Project) {
-  return [live.output, ...(live.history ?? [])].filter((o) => !!o);
+  const films = new Map<string, Retained>();
+  for (const output of [live.output, ...(live.history ?? [])]) {
+    if (output) films.set(key(output), { output, origin: "studio" });
+  }
+  // A publication can outlive the short comparison menu. Never enumerate
+  // project artifacts: proxies and drafts are not verified exports.
+  for (const row of publications?.iterate(live.id) ?? []) {
+    try {
+      const output: Output = JSON.parse(String(row.data));
+      if (output.id === row.movie && output.revision === row.rev)
+        films.set(key(output), { output, origin: "ledger" });
+    } catch {
+      /* A damaged row cannot remove the other exports. */
+    }
+  }
+  for (const output of live.archive?.films ?? [])
+    films.set(key(output), { output, origin: "archive" });
+  return films;
 }
+
+// Never infer an older film's title, captions or timeline from a newer draft,
+// nor from a different render of its revision.
+function checkpoint(live: Project, output: Output) {
+  let p = live;
+  if (live.revision !== output.revision) {
+    const row = previous.get(live.id, output.revision);
+    if (!row) return;
+    p = JSON.parse(String(row.data));
+  }
+  const { edl, grid } = p;
+  if (
+    p.id !== live.id ||
+    p.revision !== output.revision ||
+    p.output?.id !== output.id ||
+    p.output.revision !== output.revision ||
+    p.output.receipt?.final.sha256 !== output.receipt?.final.sha256 ||
+    !edl ||
+    !grid ||
+    !output.receipt ||
+    output.receipt.mixId !== hash([grid.musicHash, edl.acts]) ||
+    edl.revision !== output.revision ||
+    edl.fps !== 30 ||
+    Math.abs(edl.durationFrames - output.frames) > 1
+  )
+    return;
+  const lengths = edl.acts.map((act) =>
+    act.reduce((sum, cut) => sum + cut.outFrame - cut.inFrame, 0),
+  );
+  if (
+    lengths.length !== 3 ||
+    lengths.some((n) => !Number.isSafeInteger(n) || n < 1) ||
+    lengths.reduce((a, b) => a + b, 0) !== edl.durationFrames
+  )
+    return;
+  return { p, lengths };
+}
+
+function resolveFilm(live: Project, { output, origin }: Retained) {
+  const { revision, id: artifactId, frames, receipt } = portableOutput(output);
+  if (revision > live.revision) return;
+  const edit = checkpoint(live, output);
+  if (!edit && origin === "studio") return;
+  // A retained publication is already scoped by this project's read-only
+  // ledger. Use Studio's usual path/realpath checks even after menu eviction.
+  const source =
+    origin === "ledger"
+      ? inside(root, artifact(live, artifactId))
+      : mediaFile(live, artifactId);
+  if (!source) return;
+  let captionName: string | undefined,
+    vtt: string | undefined,
+    captionSha256: string | undefined;
+  if (origin === "archive") {
+    const stem = key(output);
+    if (live.archive?.captionFilms.includes(stem)) {
+      captionName = stem.replace(/\.mp4$/, ".vtt");
+      const pinned = live.archive.captionHashes?.[captionName];
+      if (pinned && /^[a-f0-9]{64}$/.test(pinned)) captionSha256 = pinned;
+    }
+    // A recovered transcript is not permission to regenerate omitted captions.
+  } else if (edit) {
+    const cues = captionsFor(edit.p);
+    if (cues.length) {
+      vtt = captionFile(cues, "vtt");
+      captionSha256 = textHash(vtt);
+    }
+  }
+  const candidate: Candidate = {
+    project: live.id,
+    title: edit
+      ? edit.p.finish?.title.trim() || edit.p.name
+      : live.name + " · Alternativa",
+    revision,
+    artifactId,
+    frames,
+    sha256: receipt.final.sha256,
+    playbackOnly: !edit,
+    ...(captionSha256 ? { captionSha256 } : {}),
+  };
+  return {
+    candidate,
+    source,
+    lengths: edit?.lengths ?? [frames],
+    captionName,
+    vtt,
+  };
+}
+
 export function candidates() {
   const list: Candidate[] = [];
   for (const live of projects())
-    for (const output of retained(live)) {
+    for (const entry of retained(live).values()) {
       try {
-        const saved = checkpoint(live, output);
-        const c = saved && candidate(saved);
-        if (c && mediaFile(live, output.id)) list.push(c);
+        const film = resolveFilm(live, entry);
+        if (film) list.push(film.candidate);
       } catch {
         /* Skip an incomplete historical entry without blocking other films. */
       }
@@ -104,38 +176,38 @@ export function candidates() {
   return list;
 }
 
-type Selection = Pick<Publish, "project" | "revision" | "sha256"> & {
-  subtitles?: boolean;
-};
 function current(input: Selection) {
   const live = get(input.project);
-  const entry = retained(live).find(
-    (o) =>
-      o.revision === input.revision && o.receipt?.final.sha256 === input.sha256,
+  const entry = retained(live).get(
+    key({ revision: input.revision, id: input.artifactId }),
   );
-  const p = entry && checkpoint(live, entry),
-    c = p && candidate(p);
+  const film = entry && resolveFilm(live, entry);
   if (
-    !p ||
-    !c ||
-    c.revision !== input.revision ||
-    c.sha256 !== input.sha256 ||
-    (input.subtitles && !c.subtitles)
+    !film ||
+    film.candidate.project !== input.project ||
+    film.candidate.sha256 !== input.sha256 ||
+    (input.subtitles &&
+      (!input.captionSha256 ||
+        input.captionSha256 !== film.candidate.captionSha256)) ||
+    (!input.subtitles && input.captionSha256)
   )
     throw Error("La edición cambió.");
-  return { p, live };
+  return { ...film, live };
 }
 
 async function thumbnails(
-  p: Project,
+  film: ReturnType<typeof current>,
   video: string,
   dir: string,
   signal: AbortSignal,
   cover?: number,
 ) {
-  const frames = p.output!.frames,
-    lengths = acts(p)!;
-  const starts = [0, lengths[0], lengths[0] + lengths[1]] as const;
+  const {
+    candidate: { frames },
+    lengths,
+  } = film;
+  const starts =
+    lengths.length === 1 ? [0] : [0, lengths[0], lengths[0] + lengths[1]];
   for (const [i, start] of starts.entries()) {
     if (start >= frames) throw Error();
     const frame = Math.min(frames - 1, start + Math.floor(lengths[i] / 2));
@@ -176,14 +248,14 @@ export async function preview(
   input: Selection,
   signal: AbortSignal,
 ) {
-  const { p, live } = current(input);
-  const source = mediaFile(live, p.output!.id);
+  const film = current(input);
+  const { source } = film;
   if (!source || (await fingerprint(source, signal)) !== input.sha256)
     throw Error();
   const dir = join(root, randomUUID());
   mkdirSync(dir, { mode: 0o700 });
   try {
-    const starts = await thumbnails(p, source, dir, signal);
+    const starts = await thumbnails(film, source, dir, signal);
     return await Promise.all(
       starts.map(
         async (_, i) =>
@@ -204,18 +276,19 @@ export async function prepare(
   expires: number,
   signal: AbortSignal,
 ): Promise<Publication> {
-  const { project, revision, sha256, title, subtitles, cover } = input;
-  const { p, live } = current(input);
-  const source =
-    p === live
-      ? await verifiedFilm({
-          projectId: project,
-          revision,
-          artifactId: p.output!.id,
-          seconds: 0,
-        })
-      : mediaFile(live, p.output!.id);
-  if (!source) throw Error();
+  const { project, revision, artifactId, sha256, title, subtitles, cover } =
+    input;
+  const film = current(input);
+  const {
+    source,
+    candidate: { frames, playbackOnly },
+  } = film;
+  if (
+    playbackOnly
+      ? input.chapters.length !== 0 || cover !== 0
+      : input.chapters.length !== 3
+  )
+    throw Error("Comprueba los capítulos de la película.");
   const id = randomUUID(),
     dir = join(root, id),
     video = join(dir, "film.mp4");
@@ -229,22 +302,36 @@ export async function prepare(
     );
     chmodSync(video, 0o400);
     if ((await fingerprint(video, signal)) !== sha256) throw Error();
-    const frames = p.output!.frames;
-    const starts = await thumbnails(p, video, dir, signal, cover);
+    const starts = await thumbnails(film, video, dir, signal, cover);
     const moment = (i: number) => ({
       start: starts[i],
-      title: input.chapters[i],
+      title: input.chapters[i]!,
     });
-    const chapters = [moment(0), moment(1), moment(2)] as const;
-    if (subtitles)
-      writeFileSync(join(dir, "es.vtt"), captionFile(captionsFor(p), "vtt"), {
-        mode: 0o400,
-      });
-    current(input);
+    const chapters = playbackOnly
+      ? ([] as const)
+      : ([moment(0), moment(1), moment(2)] as const);
+    if (subtitles) {
+      const dest = join(dir, "es.vtt");
+      if (film.captionName) {
+        const path = mediaFile(film.live, film.captionName);
+        if (!path) throw Error();
+        await copyFile(path, dest, constants.COPYFILE_EXCL);
+        chmodSync(dest, 0o400);
+      } else if (film.vtt) {
+        writeFileSync(dest, film.vtt, { mode: 0o400, flag: "wx" });
+      } else throw Error();
+      if ((await fingerprint(dest, signal)) !== input.captionSha256)
+        throw Error();
+    }
+    signal.throwIfAborted();
+    const checked = current(input);
+    if (checked.lengths.join() !== film.lengths.join()) throw Error();
     return {
       project,
+      artifactId,
       sha256,
       revision,
+      ...(input.captionSha256 ? { captionSha256: input.captionSha256 } : {}),
       film: {
         id,
         title,

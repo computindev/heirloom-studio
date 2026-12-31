@@ -343,18 +343,20 @@ function Cinema({
           )}
         </div>
       </section>
-      <section className="moments">
-        <h2>Volver a un momento</h2>
-        <div data-row>
-          {film.chapters.map((chapter, i) => (
-            <button key={film.id + i} onClick={() => play(chapter.start)}>
-              <img src={"/watch/" + film.id + "/" + i + ".jpg"} alt="" />
-              <span>{chapter.title}</span>
-              <small>{clock(chapter.start / 30)}</small>
-            </button>
-          ))}
-        </div>
-      </section>
+      {film.chapters.length > 0 && (
+        <section className="moments">
+          <h2>Volver a un momento</h2>
+          <div data-row>
+            {film.chapters.map((chapter, i) => (
+              <button key={film.id + i} onClick={() => play(chapter.start)}>
+                <img src={"/watch/" + film.id + "/" + i + ".jpg"} alt="" />
+                <span>{chapter.title}</span>
+                <small>{clock(chapter.start / 30)}</small>
+              </button>
+            ))}
+          </div>
+        </section>
+      )}
     </main>
   );
 }

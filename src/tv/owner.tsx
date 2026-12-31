@@ -18,6 +18,7 @@ import {
   Tv,
 } from "lucide-react";
 import type { Candidate, Dashboard, OwnerAction, Publish } from "./contract";
+import { sameExport } from "./selection";
 import { Brand, clock, post } from "./client";
 import "./owner.css";
 
@@ -35,10 +36,25 @@ const localDate = (t: number) =>
     hour: "2-digit",
     minute: "2-digit",
   });
-const [project, revision] = location.hash.slice(1).split("/");
-const fromStudio = (c: Candidate) =>
-  c.project === project &&
-  (revision === undefined || String(c.revision) === revision);
+const [project, revision, artifactId] = location.hash.slice(1).split("/");
+function fromStudio(candidates: Candidate[]) {
+  const matches = candidates.filter(
+    (c) =>
+      c.project === project &&
+      String(c.revision) === revision &&
+      (artifactId === undefined || c.artifactId === artifactId),
+  );
+  return matches.length === 1 ? matches[0] : undefined;
+}
+const key = (item: Candidate) =>
+  [
+    item.project,
+    item.revision,
+    item.artifactId,
+    item.sha256,
+    item.captionSha256,
+    item.playbackOnly,
+  ].join("-");
 
 function Pair({ data, send }: { data: Dashboard; send: Send }) {
   const [code, setCode] = useState("");
@@ -128,13 +144,14 @@ function Cover({ c }: { c: Candidate }) {
     isFetching,
     isError,
   } = useQuery({
-    queryKey: ["cover", c.project, c.revision, c.sha256],
+    queryKey: ["cover", key(c)],
     queryFn: ({ signal }) =>
       post<string[]>(
         "/manage",
         {
           action: "preview",
           project: c.project,
+          artifactId: c.artifactId,
           revision: c.revision,
           sha256: c.sha256,
         },
@@ -147,11 +164,20 @@ function Cover({ c }: { c: Candidate }) {
   });
   return (
     <details onToggle={(e) => open(e.currentTarget.open)}>
-      <summary>Portada y capítulos</summary>
-      <p>
-        Elegimos un fotograma del centro de cada acto. Marca el que será la
-        portada.
-      </p>
+      <summary>
+        {c.playbackOnly ? "Vista previa de la portada" : "Portada y capítulos"}
+      </summary>
+      {c.playbackOnly ? (
+        <p>
+          Este archivo no tiene un montaje asociado. Se usará el fotograma
+          central como portada.
+        </p>
+      ) : (
+        <p>
+          Elegimos un fotograma del centro de cada acto. Marca el que será la
+          portada.
+        </p>
+      )}
       {isFetching && <p role="status">Comprobando los fotogramas…</p>}
       {isError && (
         <p role="alert">
@@ -159,25 +185,27 @@ function Cover({ c }: { c: Candidate }) {
           de nuevo.
         </p>
       )}
-      {["El comienzo", "Segundo acto", "El final"].map((title, i) => (
-        <div key={i} className="chapter">
-          {images && <img alt="" src={images[i]} />}
-          <input
-            type="radio"
-            name="cover"
-            aria-label={"Portada " + (i + 1)}
-            value={i}
-            defaultChecked={i === 1}
-          />
-          <input
-            name={"part" + i}
-            aria-label={"Capítulo " + (i + 1)}
-            maxLength={32}
-            defaultValue={title}
-            required
-          />
-        </div>
-      ))}
+      {c.playbackOnly
+        ? images && <img alt="Portada" width="100%" src={images[0]} />
+        : ["El comienzo", "Segundo acto", "El final"].map((title, i) => (
+            <div key={i} className="chapter">
+              {images && <img alt="" src={images[i]} />}
+              <input
+                type="radio"
+                name="cover"
+                aria-label={"Portada " + (i + 1)}
+                value={i}
+                defaultChecked={i === 1}
+              />
+              <input
+                name={"part" + i}
+                aria-label={"Capítulo " + (i + 1)}
+                maxLength={32}
+                defaultValue={title}
+                required
+              />
+            </div>
+          ))}
     </details>
   );
 }
@@ -185,16 +213,13 @@ function Cover({ c }: { c: Candidate }) {
 function Share({
   screen,
   candidates,
+  initial,
 }: {
   screen: Device;
   candidates: Candidate[];
+  initial?: Candidate;
 }) {
-  const key = (item: Candidate) =>
-    item.project + "-" + item.revision + "-" + item.sha256;
-  const [chosen, choose] = useState(() => {
-    const initial = candidates.find(fromStudio);
-    return initial ? key(initial) : "";
-  });
+  const [chosen, choose] = useState(() => (initial ? key(initial) : ""));
   const client = useQueryClient();
   const publication = useMutation({
     mutationKey: ["publish"],
@@ -222,12 +247,18 @@ function Share({
           action: "publish",
           screen: screen.id,
           project: c.project,
+          artifactId: c.artifactId,
           revision: c.revision,
           sha256: c.sha256,
           title: text("title"),
-          chapters: [text("part0"), text("part1"), text("part2")],
+          chapters: c.playbackOnly
+            ? []
+            : [text("part0"), text("part1"), text("part2")],
           cover: Number(fields.get("cover")) as Publish["cover"],
           subtitles: fields.has("cc"),
+          ...(fields.has("cc") && c.captionSha256
+            ? { captionSha256: c.captionSha256 }
+            : {}),
           days: Number(fields.get("days") ?? 1) as Publish["days"],
         });
       }}
@@ -261,6 +292,7 @@ function Share({
             {candidates.map((o) => (
               <option value={key(o)} key={key(o)}>
                 {o.title} · v{o.revision} · {clock(o.frames / 30)}
+                {o.playbackOnly && " · " + o.artifactId.slice(0, 8)}
               </option>
             ))}
           </select>
@@ -278,7 +310,7 @@ function Share({
                 />
               </label>
               <Cover c={c} />
-              {c.subtitles && (
+              {c.captionSha256 && (
                 <label className="check">
                   <input type="checkbox" name="cc" /> Incluir los subtítulos de
                   Studio
@@ -321,13 +353,7 @@ function Profile({
   send: Send;
 }) {
   const remaining = data.candidates.filter(
-    (c) =>
-      !screen.grants.some(
-        (g) =>
-          g.project === c.project &&
-          g.revision === c.revision &&
-          g.sha256 === c.sha256,
-      ),
+    (c) => !screen.grants.some((g) => sameExport(g, c)),
   );
   const [confirm, setConfirm] = useState(false);
   return (
@@ -340,13 +366,16 @@ function Profile({
       {screen.grants.length === 0 ? (
         <p>Aún no has compartido ninguna película.</p>
       ) : (
-        screen.grants.map(({ film: f }) => (
+        screen.grants.map(({ film: f, artifactId }) => (
           <div className="grant" key={f.id}>
             <Film />
             <div>
               <strong>{f.title}</strong>
               <small>
-                Versión {f.revision} · Hasta el {localDate(f.expires)}
+                Versión {f.revision}
+                {artifactId && " · " + artifactId.slice(0, 8)}
+                {f.subtitles && " · Con subtítulos"} · Hasta el{" "}
+                {localDate(f.expires)}
               </small>
             </div>
             <button
@@ -360,7 +389,11 @@ function Profile({
         ))
       )}
       <hr />
-      <Share screen={screen} candidates={remaining} />
+      <Share
+        screen={screen}
+        candidates={remaining}
+        initial={fromStudio(data.candidates)}
+      />
       <hr />
       <p>
         Al retirar el permiso se eliminan la copia para esta pantalla y su
@@ -408,7 +441,7 @@ function Manager() {
     select(id);
   }
   const failedPair = mutation.variables?.action === "approve";
-  const requested = data?.candidates.find(fromStudio);
+  const requested = data && fromStudio(data.candidates);
   return (
     <>
       <header>

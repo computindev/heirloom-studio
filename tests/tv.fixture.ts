@@ -111,6 +111,8 @@ async function publish(name: string, source: string, historical = false) {
   }
   sql.prepare("INSERT INTO projects VALUES (?,?)").run(p.id, JSON.stringify(p));
   if (name === "Solo en Studio") {
+    const { restoreScreening } = await import("./tv-archive");
+    await restoreScreening(dir, p, path);
     p.id = randomUUID();
     p.name = "Copia modificada";
     p.catalog = { ...p.catalog!, projectId: p.id };

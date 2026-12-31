@@ -20,15 +20,7 @@ export function Screening({
     video = useRef<HTMLVideoElement>(null);
   const [status, say] = useState(""),
     [busy, wait] = useState(false);
-  const [manager, setManager] = useState<string | null>();
-  async function checkManager() {
-    setManager(undefined);
-    try {
-      setManager(await tvManager());
-    } catch {
-      setManager(null);
-    }
-  }
+  const [showManager, setShowManager] = useState(false);
   const ready = output.receipt?.final.passed && output.revision === p.revision;
   useEffect(() => {
     const v = video.current!;
@@ -124,7 +116,7 @@ export function Screening({
             video.current?.pause();
             say("");
             dialog.current?.showModal();
-            void checkManager();
+            setShowManager(true);
           }}
         >
           <Tv />
@@ -135,7 +127,12 @@ export function Screening({
           Exporta la versión actual y verifica el MP4 para verlo en TV.
         </small>
       )}
-      <dialog ref={dialog} aria-label="Ver en TV" className="tvSheet">
+      <dialog
+        ref={dialog}
+        onClose={() => setShowManager(false)}
+        aria-label="Ver en TV"
+        className="tvSheet"
+      >
         <div className="tvHeading">
           <span>HEIRLOOM TV</span>
           <button
@@ -168,40 +165,70 @@ export function Screening({
           el Centro de control del Mac. La duplicación muestra todo el
           escritorio. Cierra otras ventanas y mantén el equipo despierto.
         </small>
-        {ready && (
-          <section className="tvManager" aria-label="Gestionar pantallas">
-            {manager ? (
-              <>
-                <a
-                  target="_blank"
-                  rel="noreferrer"
-                  href={manager + "/#" + p.id + "/" + output.revision}
-                >
-                  <Tv /> Gestionar pantallas
-                </a>
-                <small>
-                  Vincula una TV y elige si quieres compartir esta versión.
-                  Abrir el enlace no concede acceso.
-                </small>
-              </>
-            ) : manager === null ? (
-              <>
-                <strong>Gestionar pantallas</strong>
-                <small>
-                  Heirloom TV no responde. Para vincular una TV, ejecuta{" "}
-                  <code>pnpm tv</code> en la carpeta de Studio con el mismo
-                  espacio de trabajo y puerto <code>TV_OWNER_PORT</code>. Mantén
-                  esa terminal abierta.
-                </small>
-                <button onClick={checkManager}>Volver a comprobar</button>
-              </>
-            ) : (
-              <small>Buscando Heirloom TV en este equipo…</small>
-            )}
-          </section>
-        )}
+        {ready && showManager && <TVManager projectId={p.id} output={output} />}
         <p role="status">{status}</p>
       </dialog>
     </>
+  );
+}
+
+export function TVManager({
+  projectId,
+  output,
+}: {
+  projectId: string;
+  output: NonNullable<Project["output"]>;
+}) {
+  const [manager, setManager] = useState<string | null>();
+  async function checkManager() {
+    setManager(undefined);
+    try {
+      setManager(await tvManager());
+    } catch {
+      setManager(null);
+    }
+  }
+  useEffect(() => {
+    void checkManager();
+  }, []);
+  return (
+    <section className="tvManager" aria-label="Gestionar pantallas">
+      {manager ? (
+        <>
+          <a
+            target="_blank"
+            rel="noreferrer"
+            href={
+              manager +
+              "/#" +
+              projectId +
+              "/" +
+              output.revision +
+              "/" +
+              output.id
+            }
+          >
+            <Tv /> Gestionar pantallas
+          </a>
+          <small>
+            Vincula una TV y elige si quieres compartir esta versión. Abrir el
+            enlace no concede acceso.
+          </small>
+        </>
+      ) : manager === null ? (
+        <>
+          <strong>Gestionar pantallas</strong>
+          <small>
+            Heirloom TV no responde. Para vincular una TV, ejecuta{" "}
+            <code>pnpm tv</code> en la carpeta de Studio con el mismo espacio de
+            trabajo y puerto <code>TV_OWNER_PORT</code>. Mantén esa terminal
+            abierta.
+          </small>
+          <button onClick={checkManager}>Volver a comprobar</button>
+        </>
+      ) : (
+        <small>Buscando Heirloom TV en este equipo…</small>
+      )}
+    </section>
   );
 }

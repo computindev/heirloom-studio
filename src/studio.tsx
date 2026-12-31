@@ -10,7 +10,7 @@ import { scoreFor } from "./scores";
 import { ProjectYears, ReturnIdea } from "./years";
 import { StoryPicker } from "./story-picker";
 import { Portable, RecoverCopy } from "./portable";
-import { Screening } from "./screening";
+import { Screening, TVManager } from "./screening";
 import { Workbench } from "./workbench";
 import { VersionHistory } from "./version-history";
 import { CompareEdits } from "./compare";
@@ -1742,7 +1742,7 @@ function History({ p }: { p: Project }) {
             .map((x) => (
               <option key={label(x)} value={label(x)}>
                 Versión {x.revision} · {x.receipt?.effective ?? "anterior"} ·{" "}
-                {(x.frames / 30).toFixed(2)} s
+                {(x.frames / 30).toFixed(2)} s · {x.id.slice(0, 8)}
               </option>
             ))}
         </select>
@@ -1779,6 +1779,9 @@ function History({ p }: { p: Project }) {
           >
             Descargar versión {old.revision}
           </a>
+          {old.receipt?.final.passed && (
+            <TVManager projectId={p.id} output={old} />
+          )}
         </>
       )}
     </div>
