@@ -3,6 +3,7 @@ import { Edl, Draft, type Catalog } from "../../schemas/contracts";
 import type { Command } from "../../schemas/commands";
 import { EdlValidationError } from "../effect/services";
 import { createHash } from "node:crypto";
+import { canUseOriginalAudio } from "../../dialogue";
 export const hash = (data: unknown) =>
   createHash("sha256").update(JSON.stringify(data)).digest("hex");
 function fail(reason: string): never {
@@ -83,24 +84,19 @@ export function edit(
   const acts = e.acts.map((act) =>
     act.map((x) => {
       if (x.cutId !== input.cutId) return x;
-      const patch =
-        a.op === "audio"
-          ? {
-              keepOriginalAudio: a.keep,
-              ...(!a.keep ? { muteMusic: false } : {}),
-            }
-          : a.op === "shorten"
-            ? { outFrame: x.outFrame - a.frames }
-            : {
-                clipId: a.clipId,
-                muteMusic: false,
-                inFrame: a.start,
-                outFrame: a.start + x.outFrame - x.inFrame,
-                keepOriginalAudio:
-                  x.keepOriginalAudio &&
-                  !!c.clips.find((b) => b.clipId === a.clipId)?.hasAudio,
-              };
-      return { ...x, ...patch, locked: true };
+      const next = { ...x, locked: true };
+      if (a.op === "audio") next.keepOriginalAudio = a.keep;
+      else if (a.op === "shorten") next.outFrame -= a.frames;
+      else {
+        next.clipId = a.clipId;
+        next.inFrame = a.start;
+        next.outFrame = a.start + x.outFrame - x.inFrame;
+        next.keepOriginalAudio &&= canUseOriginalAudio(
+          c.clips.find((b) => b.clipId === a.clipId),
+          next,
+        );
+      }
+      return next;
     }),
   );
   return validate(
@@ -115,19 +111,6 @@ export function edit(
 }
 // Seed a manual, fully editable assembly. Split long selections until there are three acts.
 export function assemble(c: Catalog) {
-  if (
-    c.clips.length === 2 &&
-    c.targetFrames === 180 &&
-    c.clips.every((x) => x.frames >= 120)
-  ) {
-    const cut = (i: number, start: number) => ({
-      clipId: c.clips[i].clipId,
-      inFrame: start,
-      outFrame: start + 60,
-      keepOriginalAudio: i === 1 && c.clips[i].hasAudio,
-    });
-    return { acts: [[cut(0, 0)], [cut(1, 0)], [cut(0, 60)]] };
-  }
   const n = Math.min(c.clips.length, Math.floor(c.targetFrames / 15));
   const remaining = c.clips.slice(0, n).map((x) => x.frames);
   if (remaining.reduce((a, b) => a + b, 0) < c.targetFrames)

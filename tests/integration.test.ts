@@ -52,12 +52,19 @@ test("FFmpeg, recuperación de reserva, cancelación, QA y publicación", async 
   expect(statSync(dest).ino).toBe(statSync(mediaFile(p, p.output!.id)!).ino);
   command({ ...base, action: "render", commandId: "rerun" });
   const old = claim()!;
+  const recorded = p
+    .edl!.acts.flat()
+    .find((cut) =>
+      p.catalog!.clips.some(
+        (clip) => clip.clipId === cut.clipId && clip.hasAudio,
+      ),
+    )!;
   const edit = {
     ...base,
     commandId: "cut",
     action: "edit",
-    cutId: "1-0",
-    change: { op: "audio", keep: false },
+    cutId: recorded.cutId,
+    change: { op: "audio", keep: !recorded.keepOriginalAudio },
   };
   command(edit);
   expect(() => command({ ...edit, commandId: "stale" })).toThrow();

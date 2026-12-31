@@ -23,12 +23,7 @@ export function finishFilters(
   const groups: (typeof plan.edl.acts)[number][number][][] = [];
   for (const act of plan.edl.acts) {
     const prior = groups.at(-1)?.at(-1);
-    if (
-      prior?.clipId === act[0].clipId &&
-      prior.outFrame === act[0].inFrame &&
-      prior.keepOriginalAudio &&
-      act[0].keepOriginalAudio
-    )
+    if (prior?.clipId === act[0].clipId && prior.outFrame === act[0].inFrame)
       groups.at(-1)!.push(...act);
     else groups.push([...act]);
   }

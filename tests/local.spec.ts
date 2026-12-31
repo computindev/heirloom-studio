@@ -424,7 +424,7 @@ test("ajuste a un fotograma, bucle, mezcla y recuperación en la misma pestaña"
   await page.getByLabel("Fotograma anterior", { exact: true }).click();
   await expect(page.locator(".tc")).toHaveText("00:00:00");
   const strip = page.locator(".filmstrip a");
-  await strip.nth(1).click();
+  await strip.last().click();
   await page.getByLabel("Repetir toma").click();
   await expect(page.getByLabel("Repetir toma")).toHaveAttribute(
     "aria-pressed",
@@ -436,7 +436,7 @@ test("ajuste a un fotograma, bucle, mezcla y recuperación en la misma pestaña"
   ).toBeVisible();
   await page.getByLabel("Desplazar fragmento +5 f", { exact: true }).click();
   await expect(page.locator(".sourceReadout")).toContainText("00:00:05");
-  const score = page.getByLabel("Música en toma 2", { exact: true });
+  const score = page.getByLabel("Música en toma 3", { exact: true });
   await score.click();
   await expect(score).toHaveAttribute("aria-pressed", "false");
   await expect(page.locator(".rush audio")).toHaveJSProperty("muted", true);
@@ -444,7 +444,7 @@ test("ajuste a un fotograma, bucle, mezcla y recuperación en la misma pestaña"
   await expect(page.getByText(/Borrador en esta pestaña/)).toBeVisible();
   await page.reload();
   await page.getByText("Recuperar borrador", { exact: true }).click();
-  await strip.nth(1).click();
+  await strip.last().click();
   await page.getByText("Ajuste fino y sonido de la toma").click();
   await expect(page.locator(".sourceReadout")).toContainText("00:00:05");
   await expect(page.getByLabel("Mezcla de la película")).toHaveValue("20");

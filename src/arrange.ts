@@ -1,4 +1,9 @@
-import { candidate } from "./dialogue";
+import {
+  candidate,
+  completeAudioAt,
+  exchanges,
+  canUseOriginalAudio,
+} from "./dialogue";
 import { phrase } from "./phrasing";
 import { paceWeights, shotLength } from "./pacing";
 import type { Catalog, Edl } from "./schemas/contracts";
@@ -29,10 +34,40 @@ export const recipes = [
 ];
 const plain = (s: string) =>
   s.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
-const eventList = (c: Clip) => [
+// Separate mix instructions from the subject before searching for events.
+// In particular, “sin voz” must never be interpreted as a request for speech.
+export function audioRequest(raw: string) {
+  const text = plain(raw).trim();
+  const noMic =
+    /\b(?:sin|quita|apaga|retira|silencia) (?:(?:el|la|las) )?(?:audio|sonido|voz|voces|dialogos?|conversacion(?:es)?)\b/;
+  const micOnly =
+    /\bsolo (?:las? )?(?:voces|voz|audio original|sonido original)\b/;
+  const musicOnly = /\bsolo (?:la )?musica\b/.test(text);
+  const mute = noMic.test(text) || musicOnly || text === "silencia";
+  const sound =
+    micOnly.test(text) ||
+    /manten.*audio|con audio|con sonido|conserva.*audio|sonido ambiente/.test(
+      text,
+    );
+  const pause =
+    micOnly.test(text) ||
+    /(?:sin|quita|retira|apaga|silencia) (?:la )?musica/.test(text);
+  const resume =
+    musicOnly ||
+    /con (?:la )?musica|(?:vuelve|devuelve|recupera|activa|pon).*musica/.test(
+      text,
+    );
+  return {
+    subject: text.replace(noMic, "").replace(micOnly, ""),
+    mute,
+    sound,
+    muteMusic: pause ? true : resume ? false : undefined,
+  };
+}
+export const eventList = (c: Clip) => [
   ...(c.moments ?? []),
   ...(c.laughter ?? []).map((x) => ({ ...x, kind: "risa" })),
-  ...[...(c.voice ?? []), ...(c.transcript ?? [])].map((x) => ({
+  ...exchanges(c).map((x) => ({
     ...x,
     kind: "voz",
   })),
@@ -130,14 +165,56 @@ export function ideas(p: Project, text = ""): Idea[] {
   const cat = p.catalog!,
     total = p.edl!.durationFrames,
     all = cat.clips;
-  const roles = brief(text),
+  const { subject, mute: onlyMusic, sound, muteMusic } = audioRequest(text);
+  const roles = brief(subject),
     request = plain(text);
+  const byId = new Map(all.map((c) => [c.clipId, c]));
+  const originalSound = sound || /audio original/.test(request);
   const shape = (acts: Sequence) => {
-    if (/sin audio|solo musica/.test(request))
+    if (onlyMusic)
       return acts.map((a) =>
         a.map((c) => ({ ...c, keepOriginalAudio: false, muteMusic: false })),
       );
-    return p.protectVoices ? phrase(acts, cat) : acts;
+    const framed = p.protectVoices ? phrase(acts, cat) : acts;
+    if (
+      muteMusic === undefined ||
+      (muteMusic && !framed.flat().some((c) => c.keepOriginalAudio))
+    )
+      return framed;
+    return framed.map((act) => act.map((c) => ({ ...c, muteMusic })));
+  };
+  // A phrasing pass can move a shot, complete a conversation or silence it.
+  // Confirm the requested moments against the final edit, including its mix.
+  const missingFrom = (acts: Sequence) => {
+    const missing = roles.flatMap((words, i) =>
+      words.filter(
+        (word) =>
+          !acts[i].some((cut) => {
+            const source = byId.get(cut.clipId)!;
+            if (!["risa", "sonrisa", "abrazo", "voz"].includes(word))
+              return matches(source, word);
+            return eventList(source).some(
+              (e) =>
+                e.kind === word &&
+                (word === "voz" || word === "risa"
+                  ? completeAudioAt(acts[i], cut.clipId, e) >= 0
+                  : cut.inFrame <= e.inFrame && e.outFrame <= cut.outFrame),
+            );
+          }),
+      ),
+    );
+    if (muteMusic && acts.flat().some((c) => !c.muteMusic))
+      missing.push("sin música");
+    if (
+      text.trim() &&
+      muteMusic === undefined &&
+      !roles.flat().length &&
+      !onlyMusic &&
+      !originalSound &&
+      !/tranquil|lent|calma|rapido|dinamic/.test(request)
+    )
+      missing.push("instrucción no reconocida");
+    return missing;
   };
   const pool = [...all].sort(
     (a, b) =>
@@ -173,10 +250,8 @@ export function ideas(p: Project, text = ""): Idea[] {
         .map((cut) => ({
           ...cut,
           keepOriginalAudio:
-            !/sin audio|solo musica/.test(request) &&
-            (cut.keepOriginalAudio ||
-              (/audio original|sonido ambiente/.test(request) &&
-                !!all.find((c) => c.clipId === cut.clipId)?.hasAudio)),
+            cut.keepOriginalAudio ||
+            (originalSound && canUseOriginalAudio(byId.get(cut.clipId), cut)),
         }));
       const ordered =
         style === 1
@@ -184,28 +259,13 @@ export function ideas(p: Project, text = ""): Idea[] {
           : style === 2
             ? [...flat.slice(1), flat[0]]
             : flat;
-      const acts = p.edl!.acts.map((a) => ordered.splice(0, a.length));
+      const acts = shape(p.edl!.acts.map((a) => ordered.splice(0, a.length)));
       return [
         {
           name,
           detail: "Pocas fuentes. Reordena los tramos existentes.",
-          acts: shape(acts),
-          missing: roles.flatMap((words, i) =>
-            words.filter(
-              (word) =>
-                !acts[i].some((cut) => {
-                  const source = all.find((x) => x.clipId === cut.clipId)!;
-                  return ["sonrisa", "risa", "voz", "abrazo"].includes(word)
-                    ? eventList(source).some(
-                        (e) =>
-                          e.kind === word &&
-                          e.inFrame >= cut.inFrame &&
-                          e.outFrame <= cut.outFrame,
-                      )
-                    : matches(source, word);
-                }),
-            ),
-          ),
+          acts,
+          missing: missingFrom(acts),
         },
       ];
     }
@@ -283,7 +343,6 @@ export function ideas(p: Project, text = ""): Idea[] {
     }
     let left = total;
     const acts: Sequence = [[], [], []];
-    const heard = new Set<string>();
     const weights = paceWeights(selected, style);
     for (const [i, c] of selected.entries()) {
       const act = position(i, n);
@@ -332,22 +391,13 @@ export function ideas(p: Project, text = ""): Idea[] {
       const visible = events.filter(
         (x) => x.inFrame >= start && x.outFrame <= start + length,
       );
-      for (const w of roles[act])
-        if (
-          ["risa", "sonrisa", "abrazo", "voz"].includes(w)
-            ? visible.some((e) => e.kind === w)
-            : matches(c, w)
-        )
-          heard.add(act + w);
       const sound = visible.some((e) => e.kind === "voz" || e.kind === "risa");
+      const window = { inFrame: start, outFrame: start + length };
       acts[act].push({
         clipId: c.clipId,
-        inFrame: start,
-        outFrame: start + length,
+        ...window,
         keepOriginalAudio:
-          c.hasAudio &&
-          !/sin audio|solo musica/.test(request) &&
-          (sound || /audio original|sonido ambiente/.test(request)),
+          (sound || originalSound) && canUseOriginalAudio(c, window),
       });
       left -= length;
     }
@@ -355,17 +405,6 @@ export function ideas(p: Project, text = ""): Idea[] {
     const key = JSON.stringify(framed);
     if (variants.has(key)) return [];
     variants.add(key);
-    const missing = roles.flatMap((words, i) =>
-      words.filter((w) => !heard.has(i + w)),
-    );
-    if (
-      text.trim() &&
-      !roles.flat().length &&
-      !/tranquil|lent|calma|rapido|dinamic|audio original|sonido ambiente|sin audio|solo musica/.test(
-        request,
-      )
-    )
-      missing.push("instrucción no reconocida");
-    return [{ name, detail, acts: framed, missing }];
+    return [{ name, detail, acts: framed, missing: missingFrom(framed) }];
   });
 }
