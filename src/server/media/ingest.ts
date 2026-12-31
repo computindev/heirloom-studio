@@ -62,24 +62,40 @@ export function MediaProbeLive(p: Project, dir: string, tmp: string) {
     // Invalidate older full-range proxies without changing IDs used by saved edits.
     const index = artifact(p, clipId + "-5.json");
     if (existsSync(index)) {
-      const cached = S.decodeUnknownSync(Asset)(
-        JSON.parse(readFileSync(index, "utf8")),
-      );
-      if (
-        cached.sampleFrames &&
-        [
-          cached.proxyId,
-          ...cached.keyframeIds,
-          cached.photo && cached.proxyId.endsWith("-6.mp4")
-            ? clipId + "-still.mkv"
-            : clipId + ".mov",
-          ...(cached.wavId ? [cached.wavId] : []),
-        ].every((id) => existsSync(artifact(p, id)))
-      )
-        return cached;
+      const text = readFileSync(index, "utf8");
+      try {
+        const cached = S.decodeUnknownSync(Asset)(JSON.parse(text));
+        if (
+          cached.clipId === clipId &&
+          cached.sourceHash === sourceHash &&
+          cached.frames >= 45 &&
+          cached.keyframeIds.length >= 3 &&
+          cached.keyframeIds.length <= 5 &&
+          cached.sampleFrames?.length === cached.keyframeIds.length &&
+          cached.sampleFrames.every((n) => n < cached.frames) &&
+          [
+            cached.proxyId,
+            ...cached.keyframeIds,
+            cached.photo && cached.proxyId.endsWith("-6.mp4")
+              ? clipId + "-still.mkv"
+              : clipId + ".mov",
+            ...(cached.wavId ? [cached.wavId] : []),
+          ].every((id) => existsSync(artifact(p, id)))
+        )
+          return cached;
+      } catch (error) {
+        // An unreadable index can be rebuilt from the original. Never hide
+        // a disk error or exclude a valid source because of a bad JSON cache.
+        if (!(error instanceof SyntaxError) && !S.isSchemaError(error))
+          throw error;
+      }
     }
-    const { video, audio, seconds, hasAudioStream } = await probe(path, signal);
     const photo = /\.(jpe?g|png|webp)$/i.test(name);
+    const { video, audio, seconds, hasAudioStream } = await probe(
+      path,
+      signal,
+      photo,
+    );
     if (!video || (!photo && (!Number.isFinite(seconds) || seconds < 1.5)))
       throw Error("Corto o ilegible");
     const tone = colorFilter(video);

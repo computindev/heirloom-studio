@@ -127,8 +127,26 @@ export async function localVoices(
   signal: AbortSignal,
 ) {
   const cache = artifact(p, clip.clipId + "-silero6-v1.json");
-  if (existsSync(cache))
-    return JSON.parse(readFileSync(cache, "utf8")) as Clip["voice"];
+  if (existsSync(cache)) {
+    const text = readFileSync(cache, "utf8");
+    try {
+      const cached = JSON.parse(text);
+      if (
+        Array.isArray(cached) &&
+        cached.every(
+          (span, i) =>
+            Number.isSafeInteger(span?.inFrame) &&
+            Number.isSafeInteger(span?.outFrame) &&
+            span.inFrame >= (i ? cached[i - 1].outFrame : 0) &&
+            span.outFrame > span.inFrame &&
+            span.outFrame <= clip.frames,
+        )
+      )
+        return cached as Clip["voice"];
+    } catch (error) {
+      if (!(error instanceof SyntaxError)) throw error;
+    }
+  }
   const voice = await analyzeSpeech(
     artifact(p, clip.clipId + ".wav"),
     clip.frames,

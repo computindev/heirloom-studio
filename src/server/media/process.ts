@@ -101,7 +101,7 @@ export const ff = (args: string[], signal?: AbortSignal) =>
     ],
     signal,
   );
-export async function probe(file: string, signal?: AbortSignal) {
+export async function probe(file: string, signal?: AbortSignal, photo = false) {
   const { out } = await execute(
     process.env.FFPROBE_PATH || "ffprobe",
     [
@@ -113,17 +113,30 @@ export async function probe(file: string, signal?: AbortSignal) {
       "json",
       "-show_format",
       "-show_streams",
+      ...(photo
+        ? [
+            "-read_intervals",
+            "%+#1",
+            "-show_entries",
+            "frame_side_data=rotation",
+          ]
+        : []),
       file,
     ],
     signal,
   );
   const data = JSON.parse(out) as {
     streams: Track[];
+    frames?: Pick<Track, "side_data_list">[];
     format: { duration: string };
   };
   const video = data.streams.find(
     (s) => s.codec_type === "video" && !s.disposition?.attached_pic,
   );
+  // JPEG EXIF orientation lives on the decoded frame. FFmpeg applies it
+  // before scaling, so framing needs the same rotation as the decoder.
+  if (video && photo && !video.side_data_list?.some((x) => x.rotation != null))
+    video.side_data_list = data.frames?.[0]?.side_data_list;
   const audio = chooseAudio(data.streams);
   const [num, den] = video?.avg_frame_rate.split("/").map(Number) ?? [0, 1];
   return {

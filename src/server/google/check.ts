@@ -2,6 +2,7 @@ import { Schema as S } from "effect";
 import { geminiModels, geminiSetting, SetupError } from "./credentials";
 import {
   Audio,
+  audioIssue,
   Vision,
   directorContract,
   finishIssue,
@@ -70,14 +71,28 @@ export async function checkGemini(signal: AbortSignal) {
     ]);
     if (!vision.description.trim())
       throw new SetupError("La descripción llegó vacía.");
+    if (vision.moments?.length)
+      throw new SetupError(
+        "El modelo indicó gestos en una imagen de color uniforme.",
+      );
     stage = "Audio";
-    await probe(models.audio, Audio, [
+    const audio = await probe(models.audio, Audio, [
       {
         type: "text",
-        text: "Detecta voz y risas en este segundo de audio a 30 fps. Si hay silencio devuelve listas vacías.",
+        text: "Detecta voz y risas en este segundo de audio a 30 fps. Si hay silencio devuelve tres listas vacías en transcript, voice y laughter.",
       },
       { type: "file", mediaType: "audio/wav", data: silence() },
     ]);
+    const issue = audioIssue(audio, 30);
+    if (issue) throw new SetupError(issue);
+    if (
+      [audio.transcript, audio.voice, audio.laughter].some(
+        (list) => list?.length !== 0,
+      )
+    )
+      throw new SetupError(
+        "El modelo no confirmó el silencio del audio de prueba.",
+      );
     stage = "Montaje";
     const plan = directorContract(["demo"]);
     const draft = plan.draft(

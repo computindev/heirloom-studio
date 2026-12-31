@@ -442,6 +442,16 @@ export function claim(id?: string) {
     return p;
   });
 }
+function currentAttempt(p: Project, saved: Project) {
+  return (
+    saved.run.id === p.run.id &&
+    saved.run.attempt === p.run.attempt &&
+    saved.run.status === "running" &&
+    saved.revision === p.revision &&
+    (saved.run.lease ?? 0) >= Date.now()
+  );
+}
+
 export function update(
   p: Project,
   terminal?: "failed" | "succeeded",
@@ -449,16 +459,34 @@ export function update(
 ) {
   return tx(() => {
     const old = get(p.id);
-    if (
-      old.run.attempt !== p.run.attempt ||
-      old.run.status !== "running" ||
-      old.revision !== p.revision ||
-      old.run.lease! < Date.now()
-    )
-      return false;
+    if (!currentAttempt(p, old)) return false;
+    // A paid answer from an earlier attempt can arrive after this claim.
+    if (p.mode === "automatic" && old.usage) p.usage = old.usage;
     p.run.lease = Date.now() + 15000;
     if (terminal) transition(p.run, terminal);
     save(p, checkpoint || !!terminal);
     return true;
+  });
+}
+
+// Worker claims have an attempt ID. Standalone provider calls have no lease.
+export function canSendAi(p: Project) {
+  return p.run.attempt === undefined
+    ? p.run.status === "running"
+    : currentAttempt(p, get(p.id));
+}
+
+export function recordAiUsage(
+  p: Project,
+  entry: NonNullable<Project["usage"]>[number],
+) {
+  (p.usage ??= []).push(entry);
+  if (!p.run.attempt) return;
+  // Append to the latest state. A late receipt must never restore cancelled
+  // work or replace an edit. Keep the final manifest in sync if already idle.
+  tx(() => {
+    const saved = get(p.id);
+    (saved.usage ??= []).push(entry);
+    save(saved, !pending(saved));
   });
 }

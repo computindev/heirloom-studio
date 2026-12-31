@@ -176,6 +176,7 @@ export type Project = {
     model: string;
     input: number;
     output: number;
+    total?: number;
     cost: number | null;
   }[];
   timings?: Record<string, number>;
