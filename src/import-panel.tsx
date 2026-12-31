@@ -1,4 +1,5 @@
 import { useState, useRef } from "react";
+import { GooglePhotos } from "./google-photos";
 import { UploadCloud } from "lucide-react";
 import { useQueryClient } from "@tanstack/react-query";
 export function ImportPanel({
@@ -18,8 +19,11 @@ export function ImportPanel({
     [message, show] = useState("");
   const request = useRef<XMLHttpRequest | null>(null);
   const q = useQueryClient();
+  const [cloud, setCloud] = useState(false),
+    [copying, setCopying] = useState(false);
+
   async function add(files: FileList | null) {
-    if (!files?.length || request.current) return;
+    if (cloud || !files?.length || request.current) return;
     setError("");
     const media = Array.from(files),
       audio = media.filter((f) => /\.(mp3|wav)$/i.test(f.name));
@@ -41,6 +45,7 @@ export function ImportPanel({
     }
     const form = new FormData();
     media.forEach((f) => form.append("media", f));
+    setCopying(true);
     onBusy(true);
     show("Copiando…");
     try {
@@ -72,6 +77,7 @@ export function ImportPanel({
       );
     } finally {
       request.current = null;
+      setCopying(false);
       onBusy(false);
       if (picker.current) picker.current.value = "";
     }
@@ -90,6 +96,7 @@ export function ImportPanel({
       <button
         type="button"
         className="drop"
+        disabled={cloud || copying}
         data-active={active}
         onClick={() => picker.current?.click()}
         onDragOver={(e) => {
@@ -110,6 +117,26 @@ export function ImportPanel({
         </span>
       </button>
       {error && <p role="alert">{error}</p>}
+      <GooglePhotos
+        disabled={copying}
+        onBusy={(value) => {
+          setCloud(value);
+          onBusy(value);
+          if (value) {
+            setError("");
+            show("");
+          }
+        }}
+        onReady={async (folder, photos, count) => {
+          await q.invalidateQueries({ queryKey: ["library"] });
+          onImported(folder, null, photos);
+          show(
+            "Google Fotos · " +
+              count +
+              (count === 1 ? " archivo" : " archivos"),
+          );
+        }}
+      />
     </div>
   );
 }

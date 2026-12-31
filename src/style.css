@@ -1086,3 +1086,29 @@ dialog:has(.drop) .drop {
   height: 18px;
   vertical-align: middle;
 }
+
+.googlePhotos {
+  margin-top: 8px;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.googlePhotos > button {
+  width: 100%;
+  justify-content: center;
+}
+.googlePhotos > div {
+  display: flex;
+  gap: 16px;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+.googlePhotos a {
+  color: var(--accent);
+  font-weight: 600;
+  text-decoration: underline;
+}
+.googlePhotos p {
+  margin: 8px 0;
+  line-height: 1.45;
+}
