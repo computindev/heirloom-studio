@@ -41,6 +41,19 @@ The same definitions apply. Carry forward all other ratings and unknowns. None o
 | Privacy | 7 | 8 | M · high within the local library. Independent note opt-in and fresh preferences after restoration. Agent text access exposed no year notes. | Media itself and backup text can be sensitive. Test paired devices separately. |
 | Creative control | 8 | 8 | M+A · medium. Compare without committing, then retain all earlier exports. Proposed Walzer audio matched the input to mastering. | Observe whether people understand score playback versus final mix. |
 
+## Update · [Two screens](living-room.md)
+
+Retain other ratings and unknowns, including untested emotional relevance and long-term durability. The browser-specific rating does not apply to a physical television. The [ten product priorities](../product/opportunities.md) include a three-metre test.
+
+| Dimension | Before | Browser trial | Method, evidence and confidence | Remaining uncertainty |
+| --- | --- | --- | --- | --- |
+| Television usability | — | 6 | M+A · medium in Chromium. QR request, manual approval, first play, captions, chapter selection, pause, return, replay and revocation. | The owner still needs to configure the household network. Test a real remote, sleeping host, family and screen. |
+| Performance | 6 | 5 | M · high on this host. 66.8% smaller copy, but two long playback runs lost 8–10% of display frames. Cold activation reached 22 s. | Isolate display load from transfer. Measure real startup after installation. |
+| Reliability | 7 | 7 | M · medium. Recovery within one frame after an outage, retry on a stalled stream and correct grant withdrawal. | Test interrupted host power and true network loss. |
+| Accessibility | 6 | 7 | M+A · medium in the receiver. D-pad, Tab, focus recovery, labelled subtitles above controls and retry on failure. | Check long cues with large text, physical reading distance and a screen reader. |
+| Privacy | 8 | 8 | M · high within trial boundaries. Empty on pairing, separate consent per version, cross-screen denial and no historical renewal. | Stored copies outside Heirloom cannot be revoked. Verify setup and expiry comprehension with owners. |
+| Audio preservation | 8 | 8 | M+A · high for file delivery. Identical encoded and decoded sound, aligned interview, intentional pauses and quiet ending. | Speakers, latency and household preferences remain open. |
+
 ## What to ask a family
 
 With consent, let the family choose a scene and a viewer. Have them try the controls without prompts. Ask what felt missing, what they would take out, whether the voice sounded right and what should stay private. Invite them to keep a copy. Record voluntary replay or a request for another chapter only if they choose to tell us. No background analytics or automatic messages.
