@@ -21,7 +21,8 @@
     "mac:install": "node scripts/mac-install.mjs",
     "mac:dmg": "node scripts/mac-install.mjs --dmg",
     "agent": "tsx scripts/agent.ts",
-    "archive": "tsx scripts/archive.ts"
+    "archive": "tsx scripts/archive.ts",
+    "chapters": "tsx scripts/chapters.ts"
   },
   "dependencies": {
     "@ai-sdk/google": "^3.0.156",
