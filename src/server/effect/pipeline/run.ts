@@ -192,6 +192,7 @@ export async function processJob(p: Project, stop = new AbortController()) {
               transfer: a.transfer,
               vertical: a.vertical,
               audioStream: a.audioStream,
+              levels:a.levels,
               sampleFrames: a.sampleFrames ?? [],
               audioOffsetSamples: a.audioOffsetSamples ?? 0,
               provider: "local",

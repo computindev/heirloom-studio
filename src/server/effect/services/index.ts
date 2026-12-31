@@ -34,6 +34,7 @@ export const Asset = S.Struct({
   encoder: S.optional(S.String),
   transfer: S.optional(S.String),
   audioStream: S.optional(S.Natural),
+  levels: S.optional(S.String),
   frames: S.Natural,
   proxyId: S.NonEmptyString,
   wavId: S.NullOr(S.NonEmptyString),
