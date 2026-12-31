@@ -1257,6 +1257,13 @@ test("sin voz silencia solo el micrófono y solo música reactiva la pista", () 
     scene("C", 0, 45),
   ];
   const edl = compile({ acts }, album, 1);
+  const project = { catalog: album, edl, protectVoices: true } as Project;
+  const silent = ideas(project, "sin voz y sin música");
+  expect(silent.length).toBeGreaterThan(0);
+  for (const variant of silent)
+    expect(
+      variant.acts.flat().every((c) => c.muteMusic && !c.keepOriginalAudio),
+    ).toBe(true);
   for (const instruction of ["sin voz", "silencia las voces", "solo música"]) {
     const changed = suggestScene(edl, album, "1-0", instruction);
     expect(changed.acts[1][0]).toMatchObject({
@@ -1271,6 +1278,10 @@ test("sin voz silencia solo el micrófono y solo música reactiva la pista", () 
     expect(variants.length).toBeGreaterThan(0);
     for (const option of variants) {
       expect(option.acts.flat().every((x) => !x.keepOriginalAudio)).toBe(true);
+      for (const c of option.acts
+        .flat()
+        .filter((c) => c.clipId === "B" && c.inFrame < 90))
+        expect(c.muteMusic).toBe(instruction !== "solo música");
       expect(option.missing).toEqual([]);
     }
   }

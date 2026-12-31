@@ -165,16 +165,32 @@ export function ideas(p: Project, text = ""): Idea[] {
   const cat = p.catalog!,
     total = p.edl!.durationFrames,
     all = cat.clips;
-  const { subject, mute: onlyMusic, sound, muteMusic } = audioRequest(text);
+  const { subject, mute, sound, muteMusic } = audioRequest(text);
   const roles = brief(subject),
     request = plain(text);
   const byId = new Map(all.map((c) => [c.clipId, c]));
   const originalSound = sound || /audio original/.test(request);
   const shape = (acts: Sequence) => {
-    if (onlyMusic)
-      return acts.map((a) =>
-        a.map((c) => ({ ...c, keepOriginalAudio: false, muteMusic: false })),
+    if (mute) {
+      const pauses = p.edl!.acts.flat().filter((c) => c.muteMusic);
+      return acts.map((act) =>
+        act.map((c) => ({
+          ...c,
+          keepOriginalAudio: false,
+          // "Sin voz" keeps deliberate rests. Only "solo música" or
+          // "con música" explicitly puts the score back under every shot.
+          muteMusic:
+            muteMusic ??
+            c.muteMusic ??
+            pauses.some(
+              (x) =>
+                x.clipId === c.clipId &&
+                x.inFrame < c.outFrame &&
+                x.outFrame > c.inFrame,
+            ),
+        })),
       );
+    }
     const framed = p.protectVoices ? phrase(acts, cat) : acts;
     if (
       muteMusic === undefined ||
@@ -209,7 +225,7 @@ export function ideas(p: Project, text = ""): Idea[] {
       text.trim() &&
       muteMusic === undefined &&
       !roles.flat().length &&
-      !onlyMusic &&
+      !mute &&
       !originalSound &&
       !/tranquil|lent|calma|rapido|dinamic/.test(request)
     )
