@@ -58,6 +58,20 @@ También puedes usar `pnpm --silent agent mcp`. Para dejar una propuesta en el e
 
 El recurso `heirloom://projects` admite `resources/read` y `resources/subscribe`. Mientras haya suscripción se comprueba el estado cada segundo. Cuando recibas `notifications/resources/updated`, vuelve a leer el recurso. Para seguir un solo proyecto, usa `wait` con el último `stateToken`. Devuelve `changed: false` al agotar la espera, de hasta 30 segundos. Interrumpir la espera conserva el trabajo en curso.
 
+## Probar una historia antes de exportar
+
+En una orden `create` usa `mode: "manual"`, `photos: true`, `discover: true`, `protectVoices: true` y `targetFrames: 5400` para tres minutos. Con Whisper instalado puedes añadir `interpretDialogue: true` y `speechLanguage: "es"` o `"en"`. Consulta la biblioteca antes de elegir `folderId` y `musicId`.
+
+Una ejecución terminada con `stories` espera tu elección. En `project` revisa los actos de cada alternativa. Copia el identificador de la historia elegida, el de la ejecución y la revisión actual. Por ejemplo, envía este objeto por la entrada estándar de `pnpm --silent agent command --write`.
+
+```json
+{"action":"chooseStory","projectId":"ID","expectedRevision":1,"commandId":"seleccion-01","storyId":"HISTORIA","runId":"EJECUCION"}
+```
+
+El comando requiere la ejecución que generó las historias. Una segunda elección con una ejecución antigua se rechaza. Si hay `frameProgress`, los campos `done` y `total` son fotogramas de la etapa actual. El valor puede reiniciarse al pasar de exportar a verificar. Antes de entregar el resultado confirma que `output.current` sea verdadero y que el estado sea `succeeded`.
+
+Una toma puede tener `cutawayPhotoId` cuando la foto aparece sobre la grabación. Conserva ese campo al proponer otros cambios. Para retirar la imagen puedes pedir «Quita la foto de la segunda escena». La voz sigue activa. La propuesta íntima también puede incluir `finish.softenAmbience`.
+
 ## Buscar y subtitular
 
 `search` devuelve coincidencias con tiempos relativos a cada clip original. Filtra con `text`, `media`, `usage`, `pending`, `order` o `moment`. Los momentos incluyen `voice`, `transcript`, `laughter`, `gestures`, `sonrisa` y `abrazo`. Usa `nextOffset` como `offset` y conserva `catalogHash` en la siguiente página. Las descripciones ocultas quedan fuera de la búsqueda.

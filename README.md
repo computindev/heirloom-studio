@@ -92,7 +92,7 @@ Elige estilo, formato y duración al crear el proyecto. **Íntimo** busca planos
 
 La línea de tiempo de **Montaje** lleva a cada corte. En **Editar corte**, pide «otra toma», «más movimiento», «más calma», «mantén el audio» o «sin audio». La interpretación es local y se limita a estas intenciones y a eventos catalogados. «Busca una risa», «una sonrisa», «un abrazo» o «una conversación» requieren evidencia. La selección se presenta como propuesta de la misma duración. Puedes descartarla. En automático, Gemini solo recibe muestras con consentimiento. Los eventos visuales se limitan a las imágenes muestreadas. La demostración usa datos simulados.
 
-**Vista previa** conserva enlaces a las cinco últimas exportaciones distintas del proyecto para comparar y descargar. Los detalles distinguen generación y reutilización. La estimación de tiempo es aproximada y depende del progreso por etapa. Un MP4 verificado se comprueba por huella y se vuelve a decodificar incluso en una repetición.
+**Vista previa** conserva enlaces a las cinco últimas exportaciones distintas del proyecto para comparar y descargar. Los detalles distinguen generación y reutilización. Cuando el motor informa fotogramas, el progreso de codificación y comprobación se muestra con los valores reales de cada etapa. Un MP4 verificado se comprueba por huella y se vuelve a decodificar incluso en una repetición.
 
 ### Lanzador para macOS
 
@@ -145,6 +145,14 @@ Si Gemini falla al elegir los cortes y ya existe un catálogo completo, abre **C
 En **Mis proyectos → Conexiones** puedes guardar en el Llavero del Mac el JSON del cliente OAuth y la clave de Google AI Studio. [Sigue la guía de configuración y prueba](docs/google-fotos.md). **Probar Gemini** comprueba imagen, audio y montaje con datos ficticios y puede consumir cuota. En **Nuevo proyecto** puedes importar desde Google Fotos y editar en local. El análisis externo requiere una autorización independiente. Para probar el HDR original usa los archivos de cámara.
 
 ## Crear una película con tus fotos y vídeos
+
+El álbum admite hasta 230 elementos con fotografías, o 30 vídeos si no incluye fotos. Puedes añadir además un archivo musical. Para probar tres minutos escribe **180** en **Duración en segundos**. Si eliges una pista propia, comprueba que alcance esa duración.
+
+En **Manual · sin conexión** marca **Quiero elegir la historia antes de exportar** y pulsa **Descubrir historias**. Podrás probar distintos montajes antes de gastar tiempo en la exportación. Para escuchar una conversación desde el principio activa **Cuidar las voces**. Si Studio encuentra un fragmento completo y suficiente material, **Una voz para empezar** lo sitúa en la segunda toma sin música. La detección puede equivocarse. Escucha también los sonidos de fondo. Con Whisper instalado, **Interpretar conversaciones** permite elegir español o inglés y conserva una transcripción local.
+
+Después de exportar, prueba a escribir «Hazla más íntima, incluye más fotos y conserva la voz original en la segunda escena». [Comparar el cambio y elegir otra foto](docs/director.md#una-foto-mientras-sigue-hablando). [Qué se comprobó con material de archivo](docs/validation/first-film.md).
+
+### Ajustes de la película
 
 1. En **Nuevo proyecto**, selecciona tus fotos JPEG, PNG o WebP y tus vídeos. Si solo arrastras fotografías, Studio ajusta la duración inicial cuando aún no la has editado. En una carpeta ya existente marca **Incluir fotos**.
 2. En **Pista musical**, elige tu WAV o MP3 o una emoción de Walzer. Puedes escuchar doce segundos antes de crear el proyecto. **Ternura** deja espacio entre las notas, **Alegría** destaca el movimiento y **Nostalgia** usa un registro más grave. Los temas son composiciones originales de síntesis local, sin llamadas externas. El número de compases y el pulso se adaptan a la duración y la pieza resuelve al final. El ajuste manual de BPM se reserva para las pistas propias.

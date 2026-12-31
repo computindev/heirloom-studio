@@ -12,6 +12,16 @@ Abre un proyecto que ya tenga un montaje. Guarda o descarta los cambios pendient
 
 La conversación y las pruebas del chat se mantienen en la pestaña mientras sigas en la misma página. Se pierden al recargar o cambiar de vista. Pasa a revisión antes de salir si quieres conservar la propuesta. Los tiempos se calculan a 30 fotogramas por segundo. El director comprueba el catálogo y la versión antes de aceptar una petición. Si cambió la edición, abre la versión al día y empieza otra conversación.
 
+## Una foto mientras sigue hablando
+
+En una película con grabaciones y fotos sin usar, escribe «Hazla más íntima, incluye más fotos y conserva la voz original en la segunda escena». También funciona “Make it more intimate, include more photographs and keep the original voice in the second scene.”
+
+El director propone hasta tres fotos distintas, guiándose por el orden del álbum. Revisa que correspondan al momento. Puede mostrar una foto durante la mitad central de una grabación de al menos dos segundos, hasta un máximo de cuatro. La grabación, el tiempo de la escena y los subtítulos continúan. Si la escena no tiene micrófono, el director te lo indica. No sustituye una voz por otra. Los gestos ya marcados quedan fuera de esta selección automática.
+
+La prueba íntima suaviza las transiciones entre actos y baja la pista musical al menos 18 dB durante las grabaciones. En la exportación también suaviza los sonidos ambientales fuertes donde no detectó voces ni risas. En **Montaje** puedes desactivar **Suavizar el ambiente al exportar**. Comprueba el resultado en el MP4.
+
+Para elegir tú la imagen, selecciona la toma en **Montaje → Ajuste fino y sonido de la toma**. Activa **Sonido original** y cambia **Foto sobre la voz**. Elige **Solo el vídeo** para volver a la imagen original o para silenciar el micrófono. **Deshacer** y **Rehacer** recuperan la toma que estabas editando.
+
 ## Frases para probar
 
 El modo local reconoce instrucciones concretas. Para combinar hasta ocho, separa los cambios con punto y coma. Entrecomilla un título si contiene esa puntuación.
