@@ -1,20 +1,19 @@
 import type { Project } from "../../schemas/commands";
 import type { Draft } from "../../schemas/contracts";
-import {
-  completeAudioAt,
-  exchanges,
-  interpretSpanish,
-  reading,
-} from "../../dialogue";
+import { completeAudioAt, exchanges, sensitiveAudio } from "../../dialogue";
 import type { Piece } from "../../arrange";
 import { scoreFor } from "../../scores";
-import { compile } from "../editorial/bounds";
+import { compile, withMoment } from "../editorial/bounds";
 
 // The local planner, BYOK providers, CLI and MCP all have the same boundaries.
 // A proposal is data only. It can never enqueue a render or change an original.
 export function proposedEdit(p: Project, draft: typeof Draft.Type) {
   if (!p.edl || !p.catalog) throw Error("Primero completa el montaje inicial.");
-  const edl = compile(draft, p.catalog, p.revision + 1);
+  const edl = withMoment(
+    compile(draft, p.catalog, p.revision + 1),
+    p.catalog,
+    p.edl.keptMoment,
+  );
   if (edl.durationFrames > (scoreFor(p.musicId) ? 18000 : (p.musicFrames ?? 0)))
     throw Error("La propuesta supera la duración de la pista.");
   const before = p.edl.acts.flat(),
@@ -43,17 +42,7 @@ export function proposedEdit(p: Project, draft: typeof Draft.Type) {
       const next = spans(after);
       if (!next.length) continue;
       const complete = completeAudioAt(after, clip.clipId, cue) >= 0;
-      const tone =
-        reading(clip, cue)?.tone ??
-        interpretSpanish(
-          clip.transcript
-            ?.filter(
-              (t) => t.inFrame < cue.outFrame && t.outFrame > cue.inFrame,
-            )
-            .map((t) => t.text)
-            .join(" ") ?? "",
-        );
-      if (complete && tone !== "delicate") continue;
+      if (complete && !sensitiveAudio(clip, cue)) continue;
       // Keep a deliberate manual decision on unrelated edits (e.g. a title).
       const prior = completeAudioAt(before, clip.clipId, cue) >= 0;
       if (

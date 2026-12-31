@@ -1,5 +1,6 @@
 import { expect, test } from "vitest";
 import type { Candidate } from "../src/agent/types";
+import { keepShot, momentConflict } from "../src/kept-moment";
 import type { Catalog } from "../src/schemas/contracts";
 import type { Project } from "../src/schemas/commands";
 import { compile } from "../src/server/editorial/bounds";
@@ -295,6 +296,40 @@ test("un error final deja intactas la película y la propuesta previa", () => {
   ])
     expect(() => propose(p, text, 1, draft), text).toThrow();
   expect({ p, draft }).toEqual(before);
+});
+
+test("global warmth in plain speech changes only the color and leaves specific or negative requests alone", () => {
+  const p = project();
+  p.finish = { ...p.finish!, color: "natural" };
+  const expected = propose(p, "Tono cálido");
+  expect(expected.candidate?.finish.color).toBe("sun");
+  for (const text of [
+    "Dale calidez a la película",
+    "Dale más calidez al montaje.",
+    "Hazla más cálida",
+    "Haz el vídeo más cálido",
+    "Make it warmer.",
+    "Make the film warmer",
+    "Warm up the colors",
+  ])
+    expect(propose(p, text), text).toEqual(expected);
+  for (const text of [
+    "No le des calidez a la película",
+    "Dale calidez a la toma 2",
+    "Dale más calidez a la voz",
+    "Haz que suene más cálida",
+    "Make shot 1 warmer",
+    "Keep the film warmer at the end",
+    "Don't warm up the colors",
+    "Make the music warmer",
+  ])
+    expect(localPlan(text, 1, 3).actions, text).toEqual([]);
+  expect(
+    propose(p, "Título: Dale calidez a la película").candidate?.finish.color,
+  ).toBe("natural");
+  expect(
+    propose(p, "Dale calidez a la película", 1, expected.candidate).candidate,
+  ).toBeUndefined();
 });
 
 test("una instrucción repetida no crea un borrador por diferencias de valores predeterminados", () => {
@@ -745,6 +780,35 @@ test("un cierre discreto afecta solo la música, es reversible y no cambia ningu
   expect(restored.candidate?.acts).toEqual(q.candidate?.acts);
 });
 
+test("un final de voces sin pista hace bajar el último pasaje musical antes de la pausa", () => {
+  const p = project({}, { hasAudio: true });
+  const end = { ...shot("talk", true), muteMusic: true };
+  const middle = { ...shot("middle", true), muteMusic: true };
+  p.edl = compile(
+    {
+      acts: [
+        [shot("end", false, 0, 120)],
+        [{ ...middle, outFrame: 30 }],
+        [end],
+      ],
+    },
+    p.catalog!,
+    7,
+  );
+  const result = propose(p, "Un final más tranquilo");
+  expect(result.candidate?.finish.quietEnding).toBe(true);
+  expect(result.candidate?.acts.flat().at(-1)).toMatchObject(end);
+  expect(result.changes.join(" ")).toMatch(/último tramo con música/i);
+  p.edl = compile(
+    { acts: [[{ ...shot("end"), muteMusic: true }], [middle], [end]] },
+    p.catalog!,
+    7,
+  );
+  const silent = propose(p, "Un final más tranquilo");
+  expect(silent.candidate).toBeUndefined();
+  expect(silent.answer).toMatch(/sin música/);
+});
+
 test("una decisión de dejar visible al hablante sobrevive a más fotos, incluso en el siguiente mensaje", () => {
   const p = project({}, { hasAudio: true, moments: [] }, [
     clip("first", { photo: true }),
@@ -791,4 +855,121 @@ test("un final sin partitura no promete una bajada de música que no se puede o�
   const quiet = propose(p, "Un final más tranquilo");
   expect(quiet.candidate).toBeUndefined();
   expect(quiet.answer).toMatch(/sin música/);
+});
+
+test.each([
+  [
+    "(laughs)",
+    "End with a laugh",
+    "Find a laugh",
+    "Keep the original laughter.",
+  ],
+  [
+    "[se ríe]",
+    "Termina con una risa",
+    "Busca una risa",
+    "Conserva la risa original.",
+  ],
+])(
+  "uses the full recorded reaction %s for selection and scoped audio",
+  (tag, end, find, keep) => {
+    const reaction = { inFrame: 30, outFrame: 51, text: tag };
+    const p = project({ transcript: [reaction] });
+    const before = structuredClone(p);
+    const kept = propose(p, keep).candidate!;
+    expect(kept.acts.flat()).toEqual([
+      shot("talk", true),
+      shot("middle"),
+      shot("end"),
+    ]);
+    expect(kept.finish).toEqual(p.finish);
+    expect(propose(p, keep, 1, kept)).toMatchObject({
+      answer: expect.stringMatching(/risa.*sonido original/i),
+      changes: [],
+    });
+    expect(propose(p, end).candidate?.acts.flat()).toEqual([
+      shot("middle"),
+      shot("end"),
+      shot("talk", true),
+    ]);
+    const unused = project({}, {}, [
+      clip("reaction", { hasAudio: true, transcript: [reaction] }),
+    ]);
+    expect(propose(unused, find, 2).candidate?.acts[1][0]).toMatchObject({
+      clipId: "reaction",
+      keepOriginalAudio: true,
+      inFrame: expect.any(Number),
+      outFrame: expect.any(Number),
+    });
+    expect(propose(p, find, 2, kept)).toMatchObject({
+      answer: expect.stringMatching(/risa.*toma 1/i),
+      changes: [],
+    });
+    expect(p).toEqual(before);
+  },
+);
+
+test("keeping laughter never enables a mic for missing, partial, withheld or delicate evidence", () => {
+  for (const voice of [
+    { transcript: [{ inFrame: 30, outFrame: 51, text: "We laugh about it." }] },
+    { transcript: [{ inFrame: 55, outFrame: 73, text: "(laughs)" }] },
+    {
+      transcript: [{ inFrame: 30, outFrame: 51, text: "(laughs)" }],
+      reservedVoice: [{ inFrame: 43, outFrame: 44 }],
+    },
+    {
+      transcript: [
+        { inFrame: 30, outFrame: 51, text: "(laughs) Please stop filming." },
+      ],
+    },
+  ]) {
+    const p = project(voice, {
+      hasAudio: true,
+      transcript: [{ inFrame: 29, outFrame: 53, text: "(laughs)" }],
+    });
+    const r = propose(p, "Keep the original laughter.", 1);
+    expect(r).toMatchObject({
+      changes: [],
+      hasUnconfirmedRequests: true,
+      answer: expect.stringMatching(/toma 1.*risa|risa.*toma 1/i),
+    });
+    expect(r.candidate).toBeUndefined();
+  }
+});
+
+test("a laugh can close the film without changing its protected recording and mix", () => {
+  const p = project({
+    transcript: [{ inFrame: 30, outFrame: 51, text: "[risas]" }],
+  });
+  for (const mic of [true, false]) {
+    p.edl = compile(
+      {
+        acts: [
+          [{ ...shot("talk", mic), muteMusic: true }],
+          [shot("middle")],
+          [shot("end")],
+        ],
+      },
+      p.catalog!,
+      7,
+    );
+    const mark = keepShot(p.edl.acts[0][0], p.catalog!);
+    p.edl = { ...p.edl, keptMoment: mark };
+    const result = propose(p, "End with a laugh");
+    if (mic) {
+      expect(result.candidate?.acts[2][0]).toEqual({
+        ...shot("talk", true),
+        muteMusic: true,
+      });
+      expect(proposedEdit(p, result.candidate!).keptMoment).toEqual(mark);
+    } else {
+      expect(result).toMatchObject({
+        changes: [],
+        hasUnconfirmedRequests: true,
+      });
+      expect(() => propose(p, "Keep the original laughter")).toThrow(
+        expect.objectContaining({ reason: momentConflict }),
+      );
+    }
+  }
 });

@@ -3,7 +3,8 @@ import { cutawayWindow } from "./cutaway";
 import { scoreFor } from "./scores";
 import { Schema as S } from "effect";
 import { Finish, type Project } from "./schemas/commands";
-import { Draft } from "./schemas/contracts";
+import { Draft, KeptMoment } from "./schemas/contracts";
+import { validMoment } from "./kept-moment";
 import { lengthOf, type Sequence } from "./arrange";
 
 // A tab-local recovery point contains only edit decisions and captions.
@@ -14,6 +15,7 @@ const Checkpoint = S.Struct({
   durationFrames: S.optional(S.Natural),
   catalogHash: S.String,
   acts: Draft.fields.acts,
+  keptMoment: S.optionalKey(S.NullOr(KeptMoment)),
   finish: Finish,
 });
 export function recover(p: Project, raw: string, reviewOlder = false) {
@@ -74,8 +76,16 @@ export function recover(p: Project, raw: string, reviewOlder = false) {
       )
         return;
     }
+    // An older draft may include a release or replacement the owner has
+    // since superseded. Reconcile its shots against today's protection.
+    const keptMoment =
+      value.revision === p.revision && value.keptMoment !== undefined
+        ? (value.keptMoment ?? undefined)
+        : p.edl.keptMoment;
+    if (keptMoment && !validMoment(keptMoment, p.catalog)) return;
     return {
       acts,
+      keptMoment,
       finish: value.finish,
       name: "Borrador recuperado",
       missing: [],

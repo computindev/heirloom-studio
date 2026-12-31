@@ -1,6 +1,7 @@
 import type { Piece } from "./arrange";
 import type { Catalog } from "./schemas/contracts";
 import type { Edl, RenderPlan } from "./schemas/contracts";
+import { laughterEvents } from "./dialogue";
 
 type Cut = Edl["acts"][number][number];
 
@@ -72,8 +73,14 @@ export function canIllustrate(c: Piece, source: Catalog["clips"][number]) {
     ![
       ...(source.moments ?? []),
       ...(source.laughter ?? []),
+      ...(source.reservedVoice ?? []),
+      ...laughterEvents(source),
+      // Covering a speaker is optional. Err on the side of keeping the source
+      // visible even when words about laughter are too weak to select it.
       ...(source.transcript ?? []).filter((line) =>
-        /\b(?:laugh(?:s|ing|ter)?|risas?|se rie|se ríe)\b/i.test(line.text),
+        /\b(?:laugh(?:s|ing|ter)?|risas?|se r[ií]en?|carcajadas?)\b/i.test(
+          line.text,
+        ),
       ),
     ].some((m) => m.inFrame < c.outFrame && m.outFrame > c.inFrame)
   );

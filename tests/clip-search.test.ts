@@ -199,3 +199,99 @@ test("reproduce solo el intervalo elegido y deja contexto para un gesto de una m
   });
   expect(previewRange(base, 0)).toEqual({ inFrame: 0, outFrame: 180 });
 });
+
+test("laughter search uses timed English and Spanish annotations without exposing the surrounding words", () => {
+  const clips: Catalog["clips"] = [
+    {
+      ...base,
+      laughter: [{ inFrame: 12, outFrame: 25 }],
+      transcript: [
+        { text: "Words (LAUGHS)", inFrame: 12, outFrame: 25 },
+        { text: "[ Se ríen ]", inFrame: 125, outFrame: 150 },
+      ],
+    },
+    {
+      ...short,
+      transcript: [
+        { text: "We laugh about that", inFrame: 2, outFrame: 12 },
+        { text: "[no laughter]", inFrame: 15, outFrame: 25 },
+        { text: "(risas]", inFrame: 28, outFrame: 35 },
+        { text: "sub[laughing]title", inFrame: 39, outFrame: 49 },
+        { text: "[laughs] Please stop filming", inFrame: 58, outFrame: 68 },
+        { text: "[risas]", inFrame: 70, outFrame: 95 },
+      ],
+    },
+    {
+      ...last,
+      transcript: [{ text: "[laughter]", inFrame: 12, outFrame: 25 }],
+      reservedVoice: [{ inFrame: 18, outFrame: 21 }],
+    },
+    {
+      ...photo,
+      transcript: [{ text: "[laughter]", inFrame: 12, outFrame: 25 }],
+    },
+  ];
+  expect(
+    searchClips({ catalog: { ...catalog, clips } }, { moment: "laughter" })
+      .hits,
+  ).toEqual([
+    {
+      clipId: "a",
+      kind: "laughter",
+      text: base.description,
+      inFrame: 12,
+      outFrame: 25,
+    },
+    {
+      clipId: "a",
+      kind: "laughter",
+      text: base.description,
+      inFrame: 125,
+      outFrame: 150,
+    },
+  ]);
+});
+
+test("la escucha sin transcripción cuenta sólo ventanas reproducibles de archivos sin palabras", () => {
+  const first = {
+    ...base,
+    transcript: null,
+    voice: [
+      { inFrame: 60, outFrame: 90 },
+      { inFrame: 30, outFrame: 45 },
+      { inFrame: 255, outFrame: 266 },
+    ],
+  };
+  const second = {
+    ...short,
+    transcript: [],
+    voice: [{ inFrame: 19, outFrame: 29 }],
+  };
+  const library: { catalog: Catalog } = {
+    catalog: {
+      ...catalog,
+      clips: [
+        first,
+        photo,
+        second,
+        last,
+        { ...base, clipId: "private" },
+        {
+          ...first,
+          clipId: "withheld",
+          reservedVoice: [{ inFrame: 30, outFrame: 45 }],
+        },
+      ],
+    },
+  };
+  const { rows, hits } = searchClips(library, { moment: "listen" });
+  expect(rows.map((c) => c.clipId)).toEqual(["a", "c"]);
+  expect(hits.map((h) => [h.kind, h.inFrame, h.outFrame])).toEqual([
+    ["listen", 30, 45],
+    ["listen", 60, 90],
+    ["listen", 19, 29],
+  ]);
+  expect(
+    searchClips(library, { moment: "listen", text: "donde" }).rows,
+  ).toEqual([]);
+});

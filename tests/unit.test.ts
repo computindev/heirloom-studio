@@ -1,9 +1,18 @@
-import { test, expect } from "vitest";
+import { test, expect, vi } from "vitest";
 import { Schema as S } from "effect";
 import { Catalog, Draft, Edl } from "../src/schemas/contracts";
 import { assemble, compile, edit } from "../src/server/editorial/bounds";
 import { ducking, gain } from "../src/server/render/ffmpeg";
-import { readdirSync, readFileSync } from "node:fs";
+import {
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { execFileSync } from "node:child_process";
 const clips = ["A", "B"].map((clipId) => ({
   clipId,
   sourceHash: clipId,
@@ -792,7 +801,7 @@ import {
   suggestedScore,
   audibleHighlights,
 } from "../src/dialogue";
-import { alignWords } from "../src/server/media/transcribe";
+import { alignWords, transcribe } from "../src/server/media/transcribe";
 test.each([
   ["Mamá, ¿te acuerdas de ese árbol? Lo plantamos cuando naciste.", "memory"],
   ["No lo logramos. Casi ganamos.", "unknown"],
@@ -1414,6 +1423,32 @@ test("el cierre discreto no vuelve a subir sobre la última foto, mantiene el si
   expect(endingGain(5400, 5282)).toBeCloseTo(low);
 });
 
+test("el cierre tranquilo llega antes de una grabación final sin música y no levanta los silencios", async () => {
+  const { endingRamp, endingGain } = await import("../src/mix");
+  const end = 5193;
+  const pauses = [
+    { start: 120, end: 362 },
+    { start: end, end: 5400 },
+  ];
+  expect(endingRamp(5400, pauses)).toEqual(endingRamp(end));
+  expect(endingRamp(5400, pauses.slice(0, 1))).toEqual(endingRamp(5400));
+  expect(endingGain(5400, 5123, pauses)).toBeCloseTo(10 ** (-18 / 20));
+  expect(endingGain(5400, 5200, pauses) * bedVolume(pauses, 5200)).toBe(0);
+  expect(Number.isFinite(endingGain(90, 20, [{ start: 0, end: 90 }]))).toBe(
+    true,
+  );
+  const cuts = [15, 30, 45].map((n, i) => ({
+    inFrame: 0,
+    outFrame: n,
+    muteMusic: i > 0,
+    clipId: String(i),
+    keepOriginalAudio: i > 0,
+  }));
+  expect(endingRamp(90, musicPauses(cuts))).toEqual(endingRamp(90));
+  const outro = musicPauses([{ ...cuts[0], outFrame: 120 }, cuts[1], cuts[2]]);
+  expect(endingRamp(195, outro)).toEqual(endingRamp(120));
+});
+
 test("una foto insertada no cambia el objetivo del director en tomas posteriores", async () => {
   const { indexTimeline, changedRanges, comparisonSide } =
     await import("../src/comparison");
@@ -1459,4 +1494,42 @@ test("una foto insertada no cambia el objetivo del director en tomas posteriores
   expect(
     changedRanges(a, indexTimeline(a.shots.slice(0, -1).map((x) => x.cut))),
   ).toEqual([1596]);
+});
+
+test("distingue el transcriptor ausente, un resultado vacío y un fallo de ejecución", async () => {
+  const tmp = mkdtempSync(join(tmpdir(), "heirloom-transcription-"));
+  const wav = join(tmp, "source.wav");
+  const binary = join(tmp, "whisper-test");
+  const model = join(tmp, "model");
+  const run = () =>
+    transcribe(wav, clips[1], tmp, new AbortController().signal);
+  try {
+    vi.stubEnv("WHISPER_PATH", binary);
+    vi.stubEnv("WHISPER_MODEL", model);
+    expect(await run()).toEqual({ issue: "unavailable" });
+    execFileSync("ffmpeg", [
+      "-loglevel",
+      "error",
+      "-f",
+      "lavfi",
+      "-i",
+      "anullsrc=d=0.5",
+      wav,
+    ]);
+    writeFileSync(model, "");
+    writeFileSync(
+      binary,
+      `#!${process.execPath}
+const fs = require("node:fs");
+fs.writeFileSync(process.argv[process.argv.indexOf("-of") + 1] + ".json", '{"transcription":[]}');
+`,
+      { mode: 0o700 },
+    );
+    expect(await run()).toEqual({ lines: [] });
+    writeFileSync(binary, "#!/bin/sh\nexit 1\n");
+    expect(await run()).toEqual({ issue: "failed" });
+  } finally {
+    vi.unstubAllEnvs();
+    rmSync(tmp, { recursive: true, force: true });
+  }
 });

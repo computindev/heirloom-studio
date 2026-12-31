@@ -3,6 +3,8 @@ import { scoreFor } from "./scores";
 import { clippedSpeech, phrase } from "./phrasing";
 import { lengthOf, similar, type Piece, type Sequence } from "./arrange";
 import { editableFrames } from "./photo-time";
+import { momentAt } from "./kept-moment";
+import type { KeptMoment } from "./schemas/contracts";
 import type { Project } from "./schemas/commands";
 import type { Catalog } from "./schemas/contracts";
 type Clip = Catalog["clips"][number];
@@ -97,7 +99,11 @@ export type Suggestion = {
   acts: Sequence;
   key: string;
 };
-export function review(p: Project, acts: Sequence) {
+export function review(
+  p: Project,
+  acts: Sequence,
+  mark: KeptMoment | null | undefined = p.edl?.keptMoment,
+) {
   const cuts = acts.flat(),
     catalog = p.catalog!.clips;
   const byId = new Map(catalog.map((c) => [c.clipId, c]));
@@ -105,6 +111,7 @@ export function review(p: Project, acts: Sequence) {
   const recommendations: Suggestion[] = [];
   const add = (title: string, detail: string, at: number, next: Sequence) => {
     if (next === acts || recommendations.some((r) => r.title === title)) return;
+    if (mark && momentAt(next.flat(), mark) < 0) return;
     recommendations.push({
       title,
       detail,

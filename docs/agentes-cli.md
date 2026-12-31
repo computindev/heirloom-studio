@@ -72,6 +72,14 @@ El comando requiere la ejecución que generó las historias. Una segunda elecci�
 
 Una toma puede tener `cutawayPhotoId` cuando la foto aparece sobre la grabación. Conserva ese campo al proponer otros cambios. Para retirar la imagen puedes pedir «Quita la foto de la segunda escena». La voz sigue activa. La propuesta íntima también puede incluir `finish.softenAmbience`.
 
+## Tomas protegidas
+
+Consulta `project.keptMoment` y `project.proposal.keptMoment` si existen. El campo `shot` indica la primera toma que contiene el momento, contando desde 1. Identifica el pasaje por `clipId` y el intervalo original `[inFrame, outFrame)`. La posición `[movieInFrame, movieOutFrame)` puede cambiar. Ambos relojes usan 30 fps. La respuesta incluye la mezcla y la foto elegida. El permiso para leer texto privado se concede por separado.
+
+Una selección de 60 a 150 con `keepOriginalAudio: true` y `muteMusic: true` exige los 90 fotogramas seguidos con micrófono y sin música. Si propones empezar en 61, recibirás `kept_moment`. Conserva el pasaje y recorta una toma vecina. Una revisión con `versions[].protectedConflict: true` se puede ver, pero recuperarla como propuesta alteraría la selección.
+
+Solo se puede cambiar la protección al [guardar en Studio](director.md#proteger-una-toma) o mediante `save` con `--write` y permiso del propietario. Incluye `"keepShot": 2` para proteger la segunda toma de `draft.acts`, contando desde el primer acto. Usa `"keepShot": null` para liberarla. En ambos casos pasa también `expectedCatalogHash`, la revisión y el identificador de la orden. Si omites `keepShot`, se conserva la elección actual. Estos campos van fuera de `draft`. El servidor calcula la huella del original y la mezcla. Una propuesta por sí sola conserva la protección y deja la exportación pendiente.
+
 ## Buscar y subtitular
 
 `search` devuelve coincidencias con tiempos relativos a cada clip original. Filtra con `text`, `media`, `usage`, `pending`, `order` o `moment`. Los momentos incluyen `voice`, `transcript`, `laughter`, `gestures`, `sonrisa` y `abrazo`. Usa `nextOffset` como `offset` y conserva `catalogHash` en la siguiente página. Las descripciones ocultas quedan fuera de la búsqueda.

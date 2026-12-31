@@ -21,7 +21,13 @@ import { hash } from "../src/server/editorial/bounds";
 import { exportProject } from "../src/server/archive/export";
 import { verifyProject } from "../src/server/archive/restore";
 import { enoughSpace, newDirectory, sha256 } from "../src/server/archive/files";
-import { filmPath, readManifest } from "../src/server/archive/format";
+import {
+  captureRevision,
+  filmPath,
+  readManifest,
+  recovered,
+} from "../src/server/archive/format";
+import { keepShot } from "../src/kept-moment";
 import { Catalog } from "../src/schemas/contracts";
 import { Schema } from "effect";
 import type { Project } from "../src/schemas/commands";
@@ -255,6 +261,40 @@ test("only selected project media and opted-in transcripts, captions and origina
       ? ["shasum", "-a", "256", "-c", "SHA256SUMS"]
       : ["sha256sum", "-c", "SHA256SUMS"];
   execFileSync(checksum[0], checksum.slice(1), { cwd: bundle, stdio: "pipe" });
+});
+
+test("redaction preserves protection without carrying the words or accepting a different source", () => {
+  const legacy = read(bundle);
+  const edl = approved.edl!;
+  const mark = keepShot(
+    edl.acts.flat().find((c) => c.keepOriginalAudio)!,
+    approved.catalog!,
+  );
+  expect(legacy.revisions[0].edl.keptMoment).toBeUndefined();
+  const revision = captureRevision(
+    { ...approved, edl: { ...edl, keptMoment: mark } },
+    new Set(),
+  );
+  expect(revision.edl.catalogHash).not.toBe(edl.catalogHash);
+  const copy = readManifest({
+    ...legacy,
+    includeTranscripts: false,
+    captionRevisions: [],
+    revisions: [revision],
+  });
+  expect(JSON.stringify(copy)).not.toContain(privateLine);
+  expect(recovered(copy, copy.revisions[0]).edl?.keptMoment).toEqual(mark);
+  for (const keptMoment of [
+    { ...mark, sourceHash: "a".repeat(64) },
+    { ...mark, inFrame: mark.inFrame + 1 },
+    { ...mark, quote: privateLine },
+  ])
+    expect(() =>
+      readManifest({
+        ...copy,
+        revisions: [{ ...revision, edl: { ...revision.edl, keptMoment } }],
+      }),
+    ).toThrow();
 });
 
 test("changed bytes, missing masters, incomplete indexes and insufficient space fail before installation", async () => {
