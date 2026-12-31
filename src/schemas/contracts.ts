@@ -73,8 +73,8 @@ export const RenderPlan = S.Struct({
   edl: Edl,
   musicId: Id,
   mixId: Id,
-  width: S.Literal(1920),
-  height: S.Literal(1080),
+  width: S.Literals([1920, 1080, 3840]),
+  height: S.Literals([1080, 1920, 2160]),
   sources: S.Array(S.Struct({ clipId: Id, sourceId: Id })),
 });
 export const QaReport = S.Struct({

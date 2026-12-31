@@ -66,6 +66,7 @@ export function mediaFile(p: Project, id: string) {
   if (!/^[a-f0-9-]+\.(mp4|jpg)$/.test(id)) return;
   const allowed = [
     p.output?.id,
+    ...(p.history ?? []).map((o) => o.id),
     ...(p.catalog?.clips.flatMap((x) => [x.proxyId, ...x.keyframeIds]) ?? []),
     ...(p.qa?.checks.map((x) => x.stillId) ?? []),
   ];
@@ -201,6 +202,7 @@ export function command(raw: unknown) {
           "Configura la clave de Gemini antes de iniciar el modo automático.",
         );
       p = {
+        format: a.format ?? "wide",
         style: a.style ?? "classic",
         photos: a.photos ?? false,
         engine:

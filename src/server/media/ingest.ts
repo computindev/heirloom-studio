@@ -1,3 +1,4 @@
+import { formats } from "../../schemas/formats";
 import { colorFilter, cpu, normalize, framing } from "./normalize";
 import {
   createReadStream,
@@ -50,8 +51,12 @@ export function WorkspaceStorageLive(p: Project) {
 export function MediaProbeLive(p: Project, dir: string, tmp: string) {
   async function ingest(name: string, signal: AbortSignal) {
     const path = inside(dir, join(dir, name));
+    const { width, height } = formats[p.format ?? "wide"];
     const sourceHash = await fingerprint(path, signal);
-    const clipId = hash([sourceHash, "norm-v1"]);
+    const clipId = hash([
+      sourceHash,
+      p.format && p.format !== "wide" ? p.format + "-v1" : "norm-v1",
+    ]);
     // Invalidate older full-range proxies without changing IDs used by saved edits.
     const index = artifact(p, clipId + "-5.json");
     if (existsSync(index)) {
@@ -116,10 +121,11 @@ export function MediaProbeLive(p: Project, dir: string, tmp: string) {
         "0:" + video.index,
         "-vf",
         framing(
-          1920,
-          1080,
+          width,
+          height,
           tone,
-          vertical && !!p.style && p.style !== "classic",
+          vertical !== height > width &&
+            (height > width || (!!p.style && p.style !== "classic")),
         ),
       ],
       [
@@ -193,7 +199,7 @@ export function MediaProbeLive(p: Project, dir: string, tmp: string) {
         "-vf",
         "select='" +
           positions.map((n) => "eq(n," + n + ")").join("+") +
-          "',scale=960:540",
+          (height > width ? "',scale=540:960" : "',scale=960:540"),
         "-fps_mode",
         "vfr",
         "-q:v",

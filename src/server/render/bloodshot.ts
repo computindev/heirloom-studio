@@ -36,7 +36,13 @@ export function projectJson(plan: RenderPlan, dir: string, p: Project) {
     at += duration;
     return c;
   });
-  return { version: 1, size: [1920, 1080], rate: "30", media, clips };
+  return {
+    version: 1,
+    size: [plan.width, plan.height],
+    rate: "30",
+    media,
+    clips,
+  };
 }
 export function BloodshotEngineLive(p: Project, tmp: string) {
   const bin = bloodshotBin();

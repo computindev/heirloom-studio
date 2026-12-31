@@ -4,7 +4,7 @@ Editor local para armar películas familiares en tres actos. El servidor TanStac
 
 ## Inicio
 
-Usa Node 24, pnpm 11, FFmpeg y FFprobe en el PATH. Probado en Linux con FFmpeg 7.1, libx264, AAC y loudnorm. Usa un volumen local con soporte de SQLite y enlaces duros. Para las pruebas de navegador usa Chrome o Chromium con soporte H.264 y AAC. Si el ejecutable no está en `/usr/bin/chromium`, indica su ruta en `PLAYWRIGHT_CHROME_PATH`, por ejemplo `PLAYWRIGHT_CHROME_PATH="$(command -v google-chrome)" pnpm test:e2e`.
+Usa Node 24, pnpm 11, FFmpeg y FFprobe en el PATH. Probado en Linux con FFmpeg 7.1, libx264, AAC y loudnorm. Usa un volumen local con soporte de SQLite y enlaces duros. Para las pruebas de navegador usa Chrome o Chromium con soporte H.264 y AAC. La prueba de importación HLG requiere zscale, tonemap y libx265 de 10 bits. Si el ejecutable no está en `/usr/bin/chromium`, indica su ruta en `PLAYWRIGHT_CHROME_PATH`, por ejemplo `PLAYWRIGHT_CHROME_PATH="$(command -v google-chrome)" pnpm test:e2e`.
 
 ```sh
 pnpm install --frozen-lockfile
@@ -17,7 +17,7 @@ Abre http://127.0.0.1:3000. El comando opcional de demostración crea cuatro pro
 
 Para trabajar con tus vídeos, coloca la música directamente en `imports/` y los clips en una subcarpeta, por ejemplo `imports/vacaciones/A.mov` y `imports/pista.wav`. Puedes cambiar las rutas en una copia de `.env.example` llamada `.env`. No expongas el servidor de desarrollo a Internet. Usa carpetas distintas para originales y trabajo. El procesamiento manual se realiza sin claves de IA.
 
-En **Nuevo proyecto** elige nombre, carpeta, pista y duración que quepa en los medios. Usa 6 s para la demo. La primera selección local reparte el metraje por orden de archivo. En **Clips** puedes reproducir los proxies. En **Montaje** usa las flechas para reordenar, selecciona un fotograma para verlo ampliado y prueba **Editar corte → Acortar** con 15 frames. **Vista previa** mostrará la siguiente versión de 5,5 s cuando termine la verificación. La pista original se puede alternar si está disponible. Las ventanas de la misma fuente no pueden solaparse.
+En **Nuevo proyecto** elige nombre, carpeta, pista y duración que quepa en los medios. Usa 6 s para la demo. El estilo Crónica reparte el metraje en orden de archivo. En **Clips** puedes reproducir los proxies. En **Montaje** usa las flechas para reordenar, selecciona un fotograma para verlo ampliado y prueba **Editar corte → Acortar** con 15 frames. **Vista previa** mostrará la siguiente versión de 5,5 s cuando termine la verificación. La pista original se puede alternar si está disponible. Las ventanas de la misma fuente no pueden solaparse.
 
 En `workspace/<id>/output/final.mp4` se encuentra la última exportación válida. La base `workspace/jobs.sqlite` registra órdenes y revisiones. Si el worker se interrumpe, al reiniciarlo con `pnpm worker` puede tardar hasta 15 s en recuperar la reserva. Evita ejecutar dos workers simultáneamente. Al cancelar se conserva la salida anterior. Reimportar reinicia la selección. Para archivar, detén ambos procesos y copia juntos el workspace y las fuentes. Para reiniciar en limpio usa una nueva raíz de trabajo. No borres artefactos sueltos referenciados por la base.
 
@@ -33,7 +33,7 @@ pnpm test:e2e
 pnpm build
 ```
 
-Consulta [el encargo](docs/spec.md) y [la procedencia de código y medios](docs/reuse.md). El formato de salida es 1920 × 1080 a 30 fps. Los clips HDR se excluyen con diagnóstico. La verificación de LUFS se realiza después de la codificación. Las señales de prueba no representan una valoración de calidad artística.
+Consulta [el encargo](docs/spec.md) y [la procedencia de código y medios](docs/reuse.md). El formato predeterminado es 1920 × 1080 a 30 fps. Al crear un proyecto también se puede elegir vertical 1080 × 1920 o UHD 3840 × 2160. HLG y PQ con primarias BT.2020 y matriz BT.2020 no constante se convierten a SDR BT.709 con zscale y tonemap. Las combinaciones desconocidas se excluyen con diagnóstico. La verificación de LUFS se realiza después de la codificación. Las señales de prueba no representan una valoración de calidad artística.
 
 ## Automatización
 
@@ -81,3 +81,34 @@ Consulta la [validación local](docs/verification.md) para ver la cobertura y la
 Los límites `AI_CONCURRENCY` y `MEDIA_CONCURRENCY` aceptan 1–4 y usan 2 por defecto. `AI_TIMEOUT_MS` limita cada intento, con 120000 ms por defecto. El worker procesa una exportación a la vez. Las pruebas de navegador necesitan FFmpeg con libx265 para crear la muestra de HEVC.
 
 `pnpm test:e2e` genera las fuentes de prueba y descarga la segunda revisión en `test-results/`. Para la comprobación **facturable y opcional** de Gemini configura la clave y los modelos en `.env` y ejecuta `HS_ALLOW_LIVE_GEMINI=true pnpm test:gemini`. Esta prueba envía solo datos derivados de clips sintéticos creados en una carpeta temporal y comprueba la edición sin llamadas nuevas. No accede a la biblioteca personal. La suite ordinaria funciona sin red y sin claves.
+
+## Fases 4 a 6 · Editar material del teléfono
+
+En **Nuevo proyecto**, arrastra vídeos o elige archivos. Se copian por streaming en una carpeta nueva de la biblioteca. Una pista WAV o MP3 incluida se guarda en la raíz y queda seleccionada. Se admiten hasta 30 vídeos o hasta 200 elementos al incluir fotos, con menos de 8 GB por archivo. Para evitar duplicar originales grandes, sigue disponible la selección de carpetas de `imports/`. Las fotos JPG, PNG y WebP aportan hasta cuatro segundos cada una. HEIC no se admite en esta versión.
+
+Elige estilo, formato y duración al crear el proyecto. **Íntimo** busca planos más largos y **Dinámico** favorece los cambios de imagen. Ambos reparten las tomas en tres actos y evitan firmas visuales repetidas mientras haya alternativas suficientes. El ajuste al pulso protege intervalos de voz y risas. Al mezclar orientaciones, los perfiles creativos y la salida vertical conservan el primer plano completo y extienden el fondo con desenfoque. No hay seguimiento facial. Se normaliza desde la fuente al tamaño del proyecto. Un archivo pequeño se amplía en 4K sin recuperar detalle ausente.
+
+La línea de tiempo de **Montaje** lleva a cada corte. En **Editar corte**, pide «otra toma», «más movimiento», «más calma», «mantén el audio» o «sin audio». La interpretación es local y se limita a estas intenciones y a eventos catalogados. «Busca una risa», «una sonrisa», «un abrazo» o «una conversación» requieren evidencia. La selección se presenta como propuesta de la misma duración. Puedes descartarla. En automático, Gemini solo recibe muestras con consentimiento. Los eventos visuales se limitan a las imágenes muestreadas. La demostración usa datos simulados.
+
+**Vista previa** conserva enlaces a las cinco últimas exportaciones distintas del proyecto para comparar y descargar. Los detalles distinguen generación y reutilización. La estimación de tiempo es aproximada y depende del progreso por etapa. Un MP4 verificado se comprueba por huella y se vuelve a decodificar incluso en una repetición.
+
+### Lanzador para macOS
+
+Tras instalar Node 24, pnpm, las dependencias y las herramientas de línea de comandos de Xcode, cierra el servidor anterior y ejecuta estos comandos desde el repositorio una vez.
+
+```sh
+pnpm install --frozen-lockfile
+pnpm mac:install
+open "$HOME/Applications/Heirloom Studio.app"
+```
+
+El lanzador compilado y firmado localmente inicia el servidor y el worker del repositorio instalado. Abre Brave o el navegador predeterminado. En la barra de menús usa **Heirloom → Salir y detener el estudio**. Vuelve a instalarlo si mueves la carpeta o cambias el binario de Node. Mantén el repositorio y sus dependencias instalados. La aplicación utiliza las variables de `.env`. No se empaquetan bibliotecas multimedia ni credenciales.
+
+### Aceptación local de Zapallar 2026
+
+Se requiere Bloodshot 0.1.1 y FFmpeg con zscale, tonemap, blurdetect y libx264. Si tu instalación de Homebrew no incluye estos filtros, instala `ffmpeg-full` y coloca su directorio bin antes en el PATH. Configura `BLOODSHOT_PATH` si la CLI no está en PATH. Para evaluar la aceleración de la ingesta en Mac, pon `HEIRLOOM_VIDEOTOOLBOX=true` en `.env`. Si el codificador hardware no está disponible, se reintenta con libx264. El contador de hardware indica cuántos clips usaron esa vía.
+
+- **Originales**. Con los 12 vídeos en `imports/Zapallar 2026/` y el WAV de prueba en la raíz, ejecuta `pnpm qa:zapallar`. Si el nombre de la pista es distinto, define `ZAPALLAR_TRACK` con su nombre de archivo. No uses la carpeta convertida a SDR.
+- **Réplica sin material personal**. Ejecuta `pnpm qa:zapallar --synthetic`. Esta variante necesita libx265 de 10 bits y genera patrones de vídeo de 320 × 180 y tonos.
+- Cada ejecución tiene su propia carpeta `workspace/qa-zapallar-*/`. No se cambian las cachés ni los proyectos existentes. Se compara una edición manual a 100 BPM en ambos motores y se comprueba la repetición de cada uno, sin usar Gemini. `resultados.json` registra métricas, formato, huellas y tiempos. La base y los vídeos permanecen en esa carpeta local. La primera medición incluye la preparación. Para comparar motores observa las etapas comunes y separa las repeticiones.
+- Criterios técnicos de la muestra de referencia aparte de la meta de rendimiento de 120 s incluyen 12 fuentes, 11 HDR, 7 verticales, 900 fotogramas, controles de audio y vídeo, cero consumo de IA, sin recuperación de motor e integridad de originales. Quedan a revisión humana la fidelidad del color, las voces y el ritmo. Para el criterio creativo cuenta los cambios manuales hasta aprobar el primer montaje. La meta es tres o menos.

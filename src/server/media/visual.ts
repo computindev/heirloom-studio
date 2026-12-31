@@ -1,3 +1,4 @@
+import { formats } from "../../schemas/formats";
 import { existsSync, readFileSync } from "node:fs";
 import type { Project } from "../../schemas/commands";
 import { artifact, atomic } from "../jobs/db";
@@ -10,7 +11,8 @@ export async function assess(p: Project, id: string, signal: AbortSignal) {
       reason: string;
     };
   const { video } = await probe(artifact(p, id), signal);
-  if (video?.width !== 1920 || video.height !== 1080)
+  const { width, height } = formats[p.format ?? "wide"];
+  if (video?.width !== width || video.height !== height)
     throw Error("Geometría de fotograma incompatible.");
   const log = await ff(
     ["-i", artifact(p, id), "-vf", "blurdetect", "-f", "null", "-"],

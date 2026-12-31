@@ -30,7 +30,7 @@ export function fixture() {
 }
 
 // Ten distinct inputs, including a rotated smartphone-style clip, HEVC and
-// non-uniform timestamps. The tagged HDR sample must be excluded explicitly.
+// non-uniform timestamps. Convert HLG and reject PQ without a known matrix.
 export function tenClips(env: ReturnType<typeof fixture>) {
   const src = join(env.IMPORT_ROOT, "Prueba");
   const dir = join(env.IMPORT_ROOT, "Viaje");
@@ -78,9 +78,29 @@ export function tenClips(env: ReturnType<typeof fixture>) {
     "-c:v",
     "libx264",
     "-x264-params",
-    "colorprim=bt2020:transfer=smpte2084:colormatrix=bt2020nc",
+    "transfer=smpte2084",
   );
-  for (let i = 0; i < 7; i++)
+  create(
+    "HLG",
+    "-i",
+    join(src, "B.mp4"),
+    "-an",
+    "-vf",
+    "zscale=primariesin=709:matrixin=709:transferin=709:primaries=2020:matrix=2020_ncl:transfer=arib-std-b67,format=yuv420p10le",
+    "-c:v",
+    "libx265",
+    "-x265-params",
+    "pools=none:frame-threads=1:log-level=error",
+    "-preset",
+    "ultrafast",
+    "-color_primaries",
+    "bt2020",
+    "-color_trc",
+    "arib-std-b67",
+    "-colorspace",
+    "bt2020nc",
+  );
+  for (let i = 1; i < 7; i++)
     create(
       "X" + i,
       "-f",

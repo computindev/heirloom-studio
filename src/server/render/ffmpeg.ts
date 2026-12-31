@@ -291,6 +291,7 @@ export async function verify(
   path: string,
   expected: number,
   signal?: AbortSignal,
+  target: { width: number; height: number } = { width: 1920, height: 1080 },
 ) {
   const { video, audio, fps } = await probe(path, signal);
   if (!video) throw Error("No se encontró imagen.");
@@ -312,8 +313,8 @@ export async function verify(
     Math.abs(Number(video.duration) - Number(audio.duration)) <= 1 / 30 &&
     Number.isFinite(peakDbtp) &&
     fps === 30 &&
-    width === 1920 &&
-    height === 1080 &&
+    width === target.width &&
+    height === target.height &&
     Math.abs(frames - expected) <= 1 &&
     Math.abs(Number(audio.duration) - expected / 30) < 0.034 &&
     Math.abs(lufs + 14) <= 1 &&

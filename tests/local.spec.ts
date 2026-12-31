@@ -94,6 +94,9 @@ test("diez vídeos, eventos, tres actos, corrección y descarga del MP4 nuevo", 
   const first = manifest();
   expect(first.output).toMatchObject({ revision: 1, frames: 300 });
   expect(first.qa.final.passed).toBe(true);
+  expect(Object.values(first.evidence)).toContainEqual(
+    expect.objectContaining({ transfer: "arib-std-b67" }),
+  );
   await expect(page.getByText(/10 clips ·/)).toBeVisible();
   await expect(page.getByText(/HDR sin conversión SDR/)).toBeVisible();
   await page.getByText("Clips", { exact: true }).click();
@@ -161,4 +164,72 @@ test("diez vídeos, eventos, tres actos, corrección y descarga del MP4 nuevo", 
     channels: 2,
     codec_name: "aac",
   });
+});
+
+test("importación local, formato vertical, propuesta por escena y comparación", async ({
+  page,
+}) => {
+  test.setTimeout(200000);
+  const { join } = await import("node:path");
+  const { IMPORT_ROOT } = JSON.parse(process.env.HS_TEST_ENV!);
+  await page.goto("/");
+  await page.getByText("Nuevo proyecto").click();
+  await page.getByLabel("Nombre del proyecto").fill("Recuerdos · Vertical");
+  const wait = page.waitForResponse((r) => r.url().endsWith("/api/import"), {
+    timeout: 20000,
+  });
+  await page
+    .getByLabel("Seleccionar archivos")
+    .setInputFiles([
+      join(IMPORT_ROOT, "Prueba", "A.mp4"),
+      join(IMPORT_ROOT, "Prueba", "B.mp4"),
+      "public/demo/1476514525535-07fb3b4ae5f1.jpg",
+      join(IMPORT_ROOT, "Test.wav"),
+    ]);
+  const response = await wait;
+  expect(response.status(), await response.text()).toBe(200);
+  await expect(page.getByText(/Importación lista/)).toBeVisible();
+  await expect(page.getByLabel(/Incluir fotos/)).toBeChecked();
+  await page.getByLabel("Formato de salida").selectOption("portrait");
+  await page.getByLabel("Estilo de montaje").selectOption("lively");
+  await page.getByLabel("Duración en segundos").fill("6");
+  if (process.env.QA_CAPTURES)
+    await page.screenshot({ path: process.env.QA_CAPTURES + "/import.png" });
+  await page.getByText("Crear montaje").click();
+  await expect(
+    page.getByRole("heading", { name: "Listo", exact: true }),
+  ).toBeVisible({ timeout: 110000 });
+  await page.getByText("Montaje", { exact: true }).click();
+  await expect(page.locator(".filmstrip a")).toHaveCount(3);
+  if (process.env.QA_CAPTURES)
+    await page.screenshot({
+      path: process.env.QA_CAPTURES + "/montaje.png",
+      fullPage: true,
+    });
+  await page.getByText("Editar corte").first().click();
+  await page
+    .getByLabel("Probar otra escena")
+    .fill("Otra toma con más movimiento");
+  await page.getByText("Proponer cambio").click();
+  await expect(page.getByText("Propuesta pendiente")).toBeVisible();
+  await page.getByText("Aceptar y exportar").click();
+  await expect(page.getByText("Versión 2", { exact: true })).toBeVisible();
+  await page.getByText("Vista previa", { exact: true }).click();
+  const history = page.getByLabel("Comparar con otra exportación");
+  await expect(history).toBeVisible({ timeout: 80000 });
+  await history.selectOption({ index: 1 });
+  await expect(page.locator("video")).toHaveCount(2);
+  await expect
+    .poll(() =>
+      page
+        .locator("video")
+        .first()
+        .evaluate((v) => (v as HTMLVideoElement).videoHeight),
+    )
+    .toBe(1920);
+  if (process.env.QA_CAPTURES)
+    await page.screenshot({
+      path: process.env.QA_CAPTURES + "/comparar.png",
+      fullPage: true,
+    });
 });

@@ -22,6 +22,7 @@ export const Command = S.Union([
     ),
     style: S.optional(S.Literals(["classic", "intimate", "lively"])),
     photos: S.optional(S.Boolean),
+    format: S.optional(S.Literals(["wide", "portrait", "uhd"])),
     name: Id,
     folderId: Id,
     musicId: Id,
@@ -101,6 +102,8 @@ export type Run = {
 export type Project = {
   style?: "classic" | "intimate" | "lively";
   photos?: boolean;
+  format?: import("./formats").Format;
+  history?: NonNullable<Project["output"]>[];
   indexErrors?: Record<string, string>;
   evidence?: Record<
     string,

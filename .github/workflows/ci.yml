@@ -40,3 +40,20 @@ jobs:
       - run: pnpm test:integration
       - run: pnpm test:e2e
       - run: pnpm build
+
+  mac-launcher:
+    runs-on: macos-15
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - name: Build and verify Finder launcher in an isolated home
+        run: |
+          export HOME="$RUNNER_TEMP/heirloom-home"
+          mkdir -p "$HOME"
+          node scripts/mac-install.mjs
+          codesign --verify --strict "$HOME/Applications/Heirloom Studio.app"

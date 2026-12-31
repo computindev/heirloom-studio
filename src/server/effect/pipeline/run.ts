@@ -1,3 +1,4 @@
+import { formats } from "../../../schemas/formats";
 import { publishRender } from "../../render/cache";
 import {
   mkdirSync,
@@ -285,8 +286,8 @@ export async function processJob(p: Project, stop = new AbortController()) {
       edl,
       musicId,
       mixId: hash([musicId, edl.acts]),
-      width: 1920,
-      height: 1080,
+      width: formats[p.format ?? "wide"].width,
+      height: formats[p.format ?? "wide"].height,
       sources: cat.clips.map((x) => ({
         clipId: x.clipId,
         sourceId: x.clipId + ".mov",
@@ -432,7 +433,7 @@ export async function processJob(p: Project, stop = new AbortController()) {
       return yield* (yield* WorkspaceStorage).localFile(id);
     }).pipe(Effect.provide(WorkspaceStorageLive(p)));
     const final = yield* Effect.promise((s) =>
-      verify(path, edl.durationFrames, s),
+      verify(path, edl.durationFrames, s, plan),
     );
     p.qa = S.decodeUnknownSync(QaReport)({ ...p.qa, final });
     if (!final.passed)
@@ -440,6 +441,13 @@ export async function processJob(p: Project, stop = new AbortController()) {
     if (!p.run.effective || !p.run.engineVersion)
       throw Error("Falta identificar el motor de exportación.");
     publishRender(p, id, final.sha256);
+    if (p.output && p.output.id !== id) {
+      const old = p.output;
+      p.history = [
+        old,
+        ...(p.history ?? []).filter((x) => x.id !== id && x.id !== old.id),
+      ].slice(0, 5);
+    }
     p.output = {
       id,
       frames: final.frames,
