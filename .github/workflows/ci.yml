@@ -74,7 +74,7 @@ jobs:
           test -s docs/portability.md
           node --import tsx scripts/tv.ts --help
           test -s docs/architecture/television.md
-          node --import tsx --input-type=module -e 'const {bundle} = await import("./src/tv/assets.ts"); await bundle("owner"); await bundle("receiver")'
+          TV_TEST_HOME="$RUNNER_TEMP" node --import tsx --input-type=module < "$GITHUB_WORKSPACE/scripts/mac-verify-tv.mjs"
           test ! -e imports && test ! -e workspace
           node mac/locations.mjs "$RUNNER_TEMP/clean"
           node node_modules/vite/bin/vite.js --version

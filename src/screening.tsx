@@ -2,7 +2,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Airplay, Maximize2, Tv, X } from "lucide-react";
 import { CaptionControls } from "./caption-controls";
 import { captionsFor } from "./captions";
-import { screenFilm, tvManager } from "./server/functions/api";
+import { activateTV, screenFilm, tvManager } from "./server/functions/api";
+import type { Manager } from "./tv/ports";
 import type { Project } from "./schemas/commands";
 
 export function Screening({
@@ -172,6 +173,16 @@ export function Screening({
   );
 }
 
+const tvInstructions = {
+  off: "Heirloom TV funcionará solo en este equipo hasta que salgas de Studio. Se mantienen los permisos que ya diste.",
+  ready:
+    "Vincula una pantalla y elige si quieres compartir esta versión. Abrir el gestor no cambia los permisos.",
+  blocked:
+    "No se pudo confirmar que Heirloom TV use esta biblioteca. Cierra la otra sesión de TV y vuelve a comprobar.",
+  failed:
+    "No se pudo activar Heirloom TV. Comprueba que Studio siga abierto y que no haya otra sesión de TV activa.",
+};
+
 export function TVManager({
   projectId,
   output,
@@ -179,55 +190,78 @@ export function TVManager({
   projectId: string;
   output: NonNullable<Project["output"]>;
 }) {
-  const [manager, setManager] = useState<string | null>();
-  async function checkManager() {
-    setManager(undefined);
+  const [manager, setManager] = useState<Manager>({ state: "off" });
+  const [pending, setPending] = useState<"checking" | "starting" | null>(
+    "checking",
+  );
+  const section = useRef<HTMLElement>(null);
+  const requested = useRef(false);
+  async function checkManager(activate = false) {
+    setPending(activate ? "starting" : "checking");
     try {
-      setManager(await tvManager());
+      setManager(await (activate ? activateTV() : tvManager()));
     } catch {
-      setManager(null);
+      setManager({ state: "failed" });
+    } finally {
+      setPending(null);
     }
   }
   useEffect(() => {
     void checkManager();
   }, []);
+  useEffect(() => {
+    if (pending || !requested.current) return;
+    requested.current = false;
+    section.current?.querySelector<HTMLElement>("a,button")?.focus();
+  }, [pending]);
   return (
-    <section className="tvManager" aria-label="Gestionar pantallas">
-      {manager ? (
-        <>
-          <a
-            target="_blank"
-            rel="noreferrer"
-            href={
-              manager +
-              "/#" +
-              projectId +
-              "/" +
-              output.revision +
-              "/" +
-              output.id
-            }
-          >
-            <Tv /> Gestionar pantallas
-          </a>
-          <small>
-            Vincula una TV y elige si quieres compartir esta versión. Abrir el
-            enlace no concede acceso.
-          </small>
-        </>
-      ) : manager === null ? (
-        <>
-          <strong>Gestionar pantallas</strong>
-          <small>
-            Heirloom TV no responde. Para vincular una TV, ejecuta{" "}
-            <code>pnpm tv</code> en la carpeta de Studio con el mismo espacio de
-            trabajo y puerto <code>TV_OWNER_PORT</code>. Mantén esa terminal
-            abierta.
-          </small>
-          <button onClick={checkManager}>Volver a comprobar</button>
-        </>
+    <section
+      ref={section}
+      className="tvManager"
+      aria-label="Gestionar pantallas"
+      aria-live="polite"
+    >
+      <strong>
+        {manager.state === "ready"
+          ? "Heirloom TV está activo"
+          : "Gestionar pantallas"}
+      </strong>
+      <small>{tvInstructions[manager.state]}</small>
+      {manager.state === "ready" ? (
+        <a
+          className="btn"
+          target="_blank"
+          rel="noreferrer"
+          href={
+            manager.address +
+            "#" +
+            projectId +
+            "/" +
+            output.revision +
+            "/" +
+            output.id
+          }
+        >
+          <Tv /> Gestionar pantallas
+        </a>
       ) : (
-        <small>Buscando Heirloom TV en este equipo…</small>
+        <button
+          type="button"
+          disabled={!!pending}
+          onClick={() => {
+            requested.current = true;
+            void checkManager(manager.state !== "blocked");
+          }}
+        >
+          <Tv />{" "}
+          {pending === "starting"
+            ? "Activando Heirloom TV…"
+            : pending === "checking"
+              ? "Buscando Heirloom TV…"
+              : manager.state === "blocked"
+                ? "Volver a comprobar"
+                : "Activar Heirloom TV"}
+        </button>
       )}
     </section>
   );

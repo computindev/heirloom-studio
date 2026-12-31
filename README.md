@@ -136,7 +136,7 @@ La primera apertura descomprime el estudio por versión en `~/Library/Applicatio
 
 ## En el salón
 
-Consulta la [propuesta de Heirloom TV](docs/roadmap-tv.md) y las pruebas de aceptación para la aplicación de televisión. En Vista previa elige **Ver en TV** para usar AirPlay desde la app de Mac o pantalla completa con HDMI.
+En **Vista previa → Ver en TV** puedes usar AirPlay desde la app de Mac o pantalla completa con HDMI. Para elegir qué películas puede ver cada pantalla, pulsa **Activar Heirloom TV** si está apagado y abre **Gestionar pantallas**. Funciona en este equipo mientras Studio esté abierto. [Cómo vincular una pantalla y retirar permisos](docs/architecture/television.md) · [Plan para las apps de TV](docs/roadmap-tv.md).
 
 ## Google Fotos y Gemini
 

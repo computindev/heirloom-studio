@@ -5,7 +5,7 @@ import { createHash } from "node:crypto";
 import { join } from "node:path";
 
 import type { Dashboard } from "../src/tv/contract";
-import { activeManager, ownerAddress, port } from "../src/tv/ports";
+import { ownerAddress, port } from "../src/tv/ports";
 
 const ownerPort = process.env.TV_TEST_OWNER_PORT ?? "3240";
 const receiverPort = port(process.env.TV_TEST_PORT, 3241);
@@ -371,7 +371,6 @@ test("an opt-in light copy is private to its screen and withdraws independently 
 test("withdraw and revoke remain available during a delayed publication", async ({
   page: tv,
 }) => {
-  expect(await activeManager(ownerPort)).toBe(manager);
   const owner = await screening(tv, "Sala A");
   let delay = gate();
   await owner.route("**/manage", async (route) => {

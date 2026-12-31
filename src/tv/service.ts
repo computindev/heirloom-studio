@@ -14,7 +14,7 @@ import { bundle } from "./assets";
 import { ownerAction, remoteAction, type Dashboard } from "./contract";
 import { day, House, secret } from "./house";
 import { candidates, prepare, preview } from "./library";
-import { ownerAddress, port } from "./ports";
+import { libraryProof, ownerAddress, port, studioPath } from "./ports";
 import { Streams } from "./stream";
 
 const decodeOwner = S.decodeUnknownSync(ownerAction, {
@@ -49,6 +49,10 @@ function json(res: ServerResponse, data: unknown) {
 }
 
 export async function start() {
+  const session = secret(),
+    path = studioPath(session),
+    proof = libraryProof(root, session);
+  let ready = false;
   const manager = ownerAddress(),
     ownerPort = Number(new URL(manager).port),
     receiverPort = port(process.env.TV_PORT, 3221);
@@ -200,13 +204,32 @@ export async function start() {
       res.setHeader("Referrer-Policy", "no-referrer");
       res.setHeader("X-Content-Type-Options", "nosniff");
       try {
-        if (req.headers.host !== authority || !req.url) throw Error();
+        if (!ready || req.headers.host !== authority || !req.url) throw Error();
         if (!local && lan && !privateAddress(req.socket.remoteAddress ?? ""))
           throw Error();
         if (req.url === "/favicon.ico") return res.writeHead(204).end();
         if (local && req.method === "HEAD" && req.url === "/")
-          return res.writeHead(204, { "X-Heirloom-TV": "owner" }).end();
-        const asset = assets.get(req.url);
+          return res
+            .writeHead(204, {
+              "X-Heirloom-TV": "owner",
+              "X-Heirloom-Session": session,
+              "X-Heirloom-Library": proof,
+            })
+            .end();
+        // A link or tab from Studio belongs to one verified service run.
+        // A different process taking these ports cannot inherit its controls.
+        if (
+          local &&
+          req.method === "GET" &&
+          req.url.startsWith("/studio/") &&
+          req.url !== path
+        )
+          return res
+            .writeHead(409, { "Content-Type": "text/plain; charset=utf-8" })
+            .end(
+              "Heirloom TV ha cambiado. Vuelve a abrir Gestionar pantallas desde Studio.",
+            );
+        const asset = assets.get(local && req.url === path ? "/" : req.url);
         if (req.method === "GET" && asset)
           return res
             .writeHead(200, { "Content-Type": asset.type })
@@ -217,7 +240,8 @@ export async function start() {
         )
           throw Error();
         if (req.headers.origin && req.headers.origin !== origin) throw Error();
-        if (local && req.url === "/manage") await manage(req, res);
+        if (local && (req.url === "/manage" || req.url === path + "manage"))
+          await manage(req, res);
         else if (!local && req.url.startsWith("/watch/")) await watch(req, res);
         else throw Error();
       } catch {
@@ -235,6 +259,7 @@ export async function start() {
     await once(admin, "listening");
     screen.listen(receiverPort, lan || "127.0.0.1");
     await once(screen, "listening");
+    ready = true;
   } catch (error) {
     admin.close();
     screen.close();

@@ -1162,13 +1162,15 @@ dialog.tvSheet {
   margin: 16px 0;
   line-height: 1.6;
 }
+.tvManager {
+  border-top: 1px solid var(--line);
+  padding-top: 16px;
+}
+.tvManager button {
+  width: 100%;
+}
 .tvManager a {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
   color: var(--accent);
-  font-weight: 600;
-  text-decoration: underline;
 }
 .tvManager small {
   margin: 6px 0 12px;

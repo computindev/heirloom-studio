@@ -36,6 +36,7 @@ const localDate = (t: number) =>
     hour: "2-digit",
     minute: "2-digit",
   });
+const manage = location.pathname + "manage";
 const [project, revision, artifactId] = location.hash.slice(1).split("/");
 function fromStudio(candidates: Candidate[]) {
   const matches = candidates.filter(
@@ -148,7 +149,7 @@ function Cover({ c }: { c: Candidate }) {
     queryKey: ["cover", key(c)],
     queryFn: ({ signal }) =>
       post<string[]>(
-        "/manage",
+        manage,
         {
           action: "preview",
           project: c.project,
@@ -233,7 +234,7 @@ function Share({
   const client = useQueryClient();
   const publication = useMutation({
     mutationKey: ["publish"],
-    mutationFn: (input: Publish) => post("/manage", input),
+    mutationFn: (input: Publish) => post(manage, input),
     onSuccess: () => client.invalidateQueries({ queryKey: ["house"] }),
   });
   const publishing = useIsMutating({ mutationKey: ["publish"] }) > 0;
@@ -445,12 +446,12 @@ function Manager() {
   const [selected, select] = useState<string>();
   const { data, isError, refetch } = useQuery({
     queryKey: ["house"],
-    queryFn: () => post<Dashboard>("/manage", { action: "list" }),
+    queryFn: () => post<Dashboard>(manage, { action: "list" }),
     refetchInterval: 3500,
     retry: false,
   });
   const mutation = useMutation({
-    mutationFn: (input: Access) => post<{ id?: string }>("/manage", input),
+    mutationFn: (input: Access) => post<{ id?: string }>(manage, input),
     onSuccess: async ({ id }, input) => {
       await refetch();
       if (id || input.action === "revoke") select(id);
@@ -493,7 +494,8 @@ function Manager() {
         )}
         {isError && (
           <p role="alert">
-            Conexión interrumpida. Estamos intentando reconectar.
+            Conexión interrumpida. Si has reiniciado Heirloom TV, vuelve a abrir
+            el gestor desde Studio.
           </p>
         )}
         {data && (

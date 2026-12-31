@@ -1,12 +1,14 @@
 import { test, expect, onTestFinished, vi } from "vitest";
 import { createServer, get, type ServerResponse } from "node:http";
 import { once } from "node:events";
+import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import {
   existsSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
+  readFileSync,
   rmSync,
   truncateSync,
   writeFileSync,
@@ -16,7 +18,7 @@ import { tmpdir } from "node:os";
 import { House, secret, day } from "../src/tv/house";
 import { range, Streams } from "../src/tv/stream";
 import { Progress } from "../src/tv/progress";
-import { ownerAddress } from "../src/tv/ports";
+import { activeManager, ownerAddress, port } from "../src/tv/ports";
 import type { Publication } from "../src/tv/contract";
 import { lightCopy } from "../src/tv/rendition";
 import { ff, probe } from "../src/server/media/process";
@@ -233,6 +235,48 @@ test("loopback links accept the configured manager port only", () => {
   expect(ownerAddress("42000")).toBe("http://127.0.0.1:42000");
   for (const value of ["", "1", "42000/", "69000", "4400.2"])
     expect(() => ownerAddress(value)).toThrow();
+});
+
+test("the packaged manager serves the selected library only while Studio runs", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "heirloom-tv-launch-"));
+  onTestFinished(() => rmSync(dir, { force: true, recursive: true }));
+  execFileSync(process.execPath, ["--import", "tsx", "--input-type=module"], {
+    env: { ...process.env, TV_TEST_HOME: dir },
+    input: readFileSync("scripts/mac-verify-tv.mjs"),
+    timeout: 60_000,
+  });
+  for (const value of [
+    port(process.env.TV_TEST_OWNER_PORT, 3240),
+    port(process.env.TV_TEST_PORT, 3241),
+  ])
+    await vi.waitFor(
+      async () => {
+        expect(await activeManager(dir, String(value))).toEqual({
+          state: "off",
+        });
+      },
+      { timeout: 5000 },
+    );
+});
+
+test("a marker without a matching workspace never yields a Studio link", async () => {
+  const calls: string[] = [];
+  const server = createServer((req, res) => {
+    calls.push(req.method + " " + req.url);
+    res.writeHead(204, { "X-Heirloom-TV": "owner" }).end();
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  onTestFinished(() => {
+    server.close();
+    server.closeAllConnections();
+  });
+  const address = server.address();
+  if (!address || typeof address === "string") throw Error();
+  expect(await activeManager(tmpdir(), String(address.port))).toEqual({
+    state: "blocked",
+  });
+  expect(calls).toEqual(["HEAD /"]);
 });
 
 test("a prepared copy respects withdrawals and device revocation at commit time", () => {

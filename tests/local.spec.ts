@@ -1,4 +1,9 @@
 import { test, expect } from "@playwright/test";
+import { createServer } from "node:http";
+import { once } from "node:events";
+import { randomBytes } from "node:crypto";
+import { tmpdir } from "node:os";
+import { libraryProof } from "../src/tv/ports";
 test("crear, revisar, acortar, cerrar y recuperar la revisión exportada", async ({
   page,
   context,
@@ -58,9 +63,51 @@ test("crear, revisar, acortar, cerrar y recuperar la revisión exportada", async
       next.locator("video").evaluate((v) => (v as HTMLVideoElement).duration),
     )
     .toBeCloseTo(5.5, 1);
-  await next.getByRole("button", { name: "Ver en TV" }).click();
   const options = next.getByRole("dialog", { name: "Ver en TV" });
-  await expect(options).toContainText("Versión 2");
+  const managerAddress =
+    await test.step("rechazar otra biblioteca y abrir esta exportación en TV", async () => {
+      const port = Number(process.env.STUDIO_TEST_TV_OWNER_PORT ?? "3260");
+      const session = randomBytes(32).toString("hex");
+      const other = createServer((_req, res) =>
+        res
+          .writeHead(204, {
+            "X-Heirloom-TV": "owner",
+            "X-Heirloom-Session": session,
+            "X-Heirloom-Library": libraryProof(tmpdir(), session),
+          })
+          .end(),
+      );
+      other.listen(port, "127.0.0.1");
+      await once(other, "listening");
+      try {
+        await next.getByRole("button", { name: "Ver en TV" }).click();
+        await expect(options).toContainText("Versión 2");
+        await expect(options).toContainText("No se pudo confirmar");
+        await expect(options.getByRole("link")).toHaveCount(0);
+      } finally {
+        other.close();
+        other.closeAllConnections();
+      }
+      await options.getByRole("button", { name: "Volver a comprobar" }).click();
+      await options
+        .getByRole("button", { name: "Activar Heirloom TV" })
+        .click();
+      const link = options.getByRole("link", { name: "Gestionar pantallas" });
+      await expect(link).toBeFocused();
+      const opened = context.waitForEvent("page");
+      await link.click();
+      const manager = await opened;
+      await expect(manager.getByText(/Desde Studio/)).toContainText(
+        "Recuerdos · Versión 2",
+      );
+      const [project, film] = href!.split("/").slice(-2);
+      expect(new URL(manager.url()).origin).toBe("http://127.0.0.1:" + port);
+      expect(new URL(manager.url()).hash).toBe("#" + project + "/2/" + film);
+      await expect(manager.getByLabel("Código de la TV")).toBeVisible();
+      const [address] = manager.url().split("#");
+      await manager.close();
+      return address;
+    });
   const present = options.getByRole("button", {
     name: "Reproducir a pantalla completa",
   });
@@ -191,6 +238,13 @@ test("crear, revisar, acortar, cerrar y recuperar la revisión exportada", async
           .evaluate((v) => (v as HTMLVideoElement).duration),
       )
       .toBeCloseTo(6, 1);
+    const previous = await other
+      .getByRole("link", { name: "Descargar versión 1" })
+      .getAttribute("href");
+    const [project, film] = previous!.split("/").slice(-2);
+    await expect(
+      other.getByRole("link", { name: "Gestionar pantallas" }),
+    ).toHaveAttribute("href", managerAddress + "#" + project + "/1/" + film);
     await other.close();
   });
   await next.reload();
