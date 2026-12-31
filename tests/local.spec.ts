@@ -214,6 +214,29 @@ test("diez vídeos, eventos, tres actos, corrección y descarga del MP4 nuevo", 
     channels: 2,
     codec_name: "aac",
   });
+  await page.getByText("Historial de edición").click();
+  await page.getByRole("button", { name: "Proponer versión 1" }).click();
+  await expect(page.getByText("Propuesta pendiente")).toBeVisible();
+  await page.getByText(/Comparar cortes y sonido/).click();
+  const compare = page.getByRole("region", { name: "Comparación de montaje" });
+  await expect(compare.getByLabel("Posición del montaje")).toHaveAttribute(
+    "max",
+    "299",
+  );
+  await compare.getByRole("button", { name: "Versión guardada" }).click();
+  await expect(compare.getByLabel("Posición del montaje")).toHaveAttribute(
+    "max",
+    "284",
+  );
+  await compare.getByRole("button", { name: "Propuesta", exact: true }).click();
+  await expect(compare.getByLabel("Posición del montaje")).toHaveAttribute(
+    "max",
+    "299",
+  );
+  await page.getByRole("button", { name: "Descartar", exact: true }).click();
+  await expect(page.getByText("Propuesta pendiente")).toHaveCount(0);
+  expect(manifest().output).toEqual(second.output);
+  expect(manifest().usage).toEqual(first.usage);
 });
 
 test("importación local, formato vertical, propuesta por escena y comparación", async ({

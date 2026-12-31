@@ -6,6 +6,9 @@ import { moods, type measureAlbum } from "./album";
 import { scoreFor } from "./scores";
 import { Screening } from "./screening";
 import { Workbench } from "./workbench";
+import { VersionHistory } from "./version-history";
+import { CompareEdits } from "./compare";
+import { clean } from "./arrange";
 import { ImportPanel } from "./import-panel";
 import { formats, type Format } from "./schemas/formats";
 import { useState, useRef, useEffect, type ReactNode } from "react";
@@ -1235,6 +1238,24 @@ export function ProjectView({ id, view }: { id: string; view: string }) {
       {p.proposal && p.proposalId && !pending(p) && (
         <div className="notice stack">
           <h3>Propuesta pendiente</h3>
+          {p.proposalFromRevision && (
+            <small>
+              Recuperación de la versión {p.proposalFromRevision} con la pista
+              actual
+            </small>
+          )}
+          {p.catalog && p.edl && (
+            <CompareEdits
+              key={p.proposalId}
+              p={p}
+              acts={clean(p.proposal)}
+              finish={
+                p.proposalSource === "history"
+                  ? p.proposalFinish
+                  : (p.proposalFinish ?? p.finish)
+              }
+            />
+          )}
           {p.proposal.acts.map((a, i) => (
             <p key={i}>
               Acto {i + 1} ·{" "}
@@ -1369,6 +1390,21 @@ export function ProjectView({ id, view }: { id: string; view: string }) {
       )}
       {view === "preview" && !p.output && (
         <p>El vídeo aparecerá aquí después de la verificación.</p>
+      )}
+      {view !== "catalog" && (
+        <VersionHistory
+          p={p}
+          disabled={busy || pending(p) || drafting}
+          propose={(revision) =>
+            submit({
+              action: "restoreVersion",
+              projectId: p.id,
+              expectedRevision: p.revision,
+              commandId: crypto.randomUUID(),
+              revision,
+            })
+          }
+        />
       )}
       {p.excluded.length > 0 && (
         <p>Archivos excluidos · {p.excluded.join(", ")}</p>

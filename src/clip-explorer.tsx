@@ -302,10 +302,14 @@ function Player({ clip, src, frame, outFrame }: Preview) {
         ref={player}
         controls
         playsInline
-        autoPlay
         src={src}
         onLoadedMetadata={(e) => {
-          e.currentTarget.currentTime = start;
+          const video = e.currentTarget;
+          video.currentTime = start;
+          // A metadata seek can suppress native autoplay in a newly opened
+          // dialog. The click chose this excerpt. Keep controls if playback
+          // still needs a second gesture on this device.
+          void video.play().catch(() => {});
         }}
         onEnded={() => setEnded(true)}
         onPlay={(e) => {
