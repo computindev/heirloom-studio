@@ -8,7 +8,7 @@ import { configured, type GoogleAction } from "./schemas/google";
 import { moods, type measureAlbum } from "./album";
 import { scoreFor } from "./scores";
 import { StoryPicker } from "./story-picker";
-import { Portable } from "./portable";
+import { Portable, RecoverCopy } from "./portable";
 import { Screening } from "./screening";
 import { Workbench } from "./workbench";
 import { VersionHistory } from "./version-history";
@@ -910,6 +910,7 @@ export function Home() {
           {!visible.length && <p>No hay coincidencias.</p>}
         </>
       )}
+      <RecoverCopy />
       {create && (
         <Create
           data={data}
@@ -1280,7 +1281,7 @@ export function ProjectView({ id, view }: { id: string; view: string }) {
             {!pending(p) && (
               <div className="actions">
                 <button
-                  disabled={busy || drafting}
+                  disabled={busy || drafting || p.archive?.originals === false}
                   onClick={() => {
                     if (
                       confirm(
@@ -1305,9 +1306,17 @@ export function ProjectView({ id, view }: { id: string; view: string }) {
       {view === "index" && !choosing && !pending(p) && (
         <section className="act stack">
           <h3>Procesamiento</h3>
+          {p.archive?.originals === false && (
+            <small>
+              Esta copia conserva el montaje sin los archivos importados. Puedes
+              editar y exportar con las copias de edición.
+            </small>
+          )}
           <div className="actions">
             <button
-              disabled={busy || drafting || !p.catalog}
+              disabled={
+                busy || drafting || !p.catalog || p.archive?.originals === false
+              }
               onClick={() => run("index")}
             >
               Actualizar catálogo
@@ -1703,10 +1712,7 @@ function History({ p }: { p: Project }) {
       .map((o) => [label(o), o] as const),
   );
   const old = films.get(id);
-  const captions =
-    old &&
-    p.archive?.captionRevisions.includes(old.revision) &&
-    p.archive.films.some((o) => label(o) === id);
+  const captions = old && p.archive?.captionFilms?.includes(id);
   const caption = (ext: string) => media(p, id.replace(/\.mp4$/, "." + ext));
   if (!films.size) return null;
   return (

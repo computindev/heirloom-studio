@@ -43,3 +43,38 @@
 .portable small {
   color: #52544c;
 }
+.portable progress {
+  width: 100%;
+  height: 8px;
+  accent-color: var(--accent);
+}
+.recover {
+  margin-top: 2.5rem;
+}
+.recover section {
+  max-width: 42rem;
+}
+.recover p {
+  font-size: 0.89rem;
+  overflow-wrap: anywhere;
+}
+.recover p code {
+  display: inline;
+  padding: 0.15em 0.3em;
+  background: #ecece7;
+}
+.recover .actions {
+  flex-wrap: wrap;
+  align-items: end;
+}
+.recover .actions label {
+  flex: 1 1 16rem;
+  min-width: 0;
+}
+.recover .receipt button,
+.recover .receipt .btn {
+  margin-top: 1rem;
+}
+.recover strong {
+  overflow-wrap: anywhere;
+}

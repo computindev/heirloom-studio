@@ -1,4 +1,6 @@
-import { DatabaseSync } from "node:sqlite";
+import { randomUUID } from "node:crypto";
+import { hash } from "../editorial/bounds";
+import type { Project } from "../../schemas/commands";
 import { lstat, mkdir, realpath, stat, writeFile } from "node:fs/promises";
 import { dirname, join, resolve, sep } from "node:path";
 import {
@@ -80,12 +82,17 @@ async function inventory(directory: string) {
     );
   return { m, files, sums, dir };
 }
-export async function verifyProject(directory: string) {
+export async function verifyProject(
+  directory: string,
+  progress?: (stage: string, completed: number, total: number) => void,
+) {
   const { m, files, sums, dir } = await inventory(directory);
+  let completed = sums.size - files.size - (m.originals?.length ?? 0);
   for (const path of [
     ...files.keys(),
     ...(m.originals ?? []).map((n) => "originals/" + n),
   ]) {
+    progress?.("Verificando la copia", completed++, sums.size);
     const source = await regular(dir, path);
     requireArchive(
       (await stat(source)).size > 0 &&
@@ -97,7 +104,12 @@ export async function verifyProject(directory: string) {
 }
 // Only the dedicated restore CLI calls this function, in a fresh Node process.
 // Set both paths before loading the application's database for the first time.
-async function install(m: Manifest, work: string, inputs: string) {
+async function install(
+  m: Manifest,
+  work: string,
+  inputs: string,
+  sums: Map<string, string>,
+) {
   process.env.WORKSPACE_ROOT = work;
   process.env.IMPORT_ROOT = inputs;
   const db = await import("../jobs/db");
@@ -105,53 +117,142 @@ async function install(m: Manifest, work: string, inputs: string) {
     db.root === work && db.imports === inputs,
     "La recuperación requiere un proceso nuevo.",
   );
-  const sql = new DatabaseSync(join(work, "jobs.sqlite"));
-  try {
-    sql.exec("BEGIN IMMEDIATE");
-    const revis = sql.prepare(
-      "INSERT INTO revisions(project,rev,data) VALUES(?,?,?)",
-    );
-    const runs = sql.prepare("INSERT INTO runs(id,data) VALUES(?,?)");
-    const versions = m.revisions.map((r) => recovered(m, r));
-    const last = versions.at(-1)!;
-    last.history = [...m.playbackHistory];
-    const films = new Map(
-      [...m.playbackHistory, ...m.revisions.map((r) => r.output)]
-        .map((o) => [o.revision + "-" + o.id, o]),
-    );
-    last.archive = {
-      films: [...films.values()].sort((a, b) => b.revision - a.revision),
-      originals: m.originals !== null,
-      captionRevisions: [...m.captionRevisions],
-    };
-
-    // Seed the optional render lookup only after validating the copy. The
-    // normal worker fingerprints and decodes a hit before a new publication.
-    for (const output of last.archive.films) {
-      const r = output.receipt;
-      if (r?.renderKey)
-        db.atomic(db.artifact(last, r.renderKey + ".export.json"), {
-          id: output.id,
-          backend: r.backend,
-          sha256: r.final.sha256,
-        });
-    }
-    for (const p of versions) {
-      revis.run(p.id, p.revision, JSON.stringify(p));
-      runs.run(p.run.id, JSON.stringify(p.run));
-    }
-    sql
-      .prepare("INSERT INTO projects(id,data) VALUES(?,?)")
-      .run(last.id, JSON.stringify(last));
-    sql.exec("COMMIT");
-    db.restore();
-    sql.exec("PRAGMA wal_checkpoint(TRUNCATE)");
-  } finally {
-    sql.close();
-  }
+  await register(db, m, sums);
+  db.flushNewWorkspace();
 }
+
+type Library = typeof import("../jobs/db");
+async function register(
+  db: Library,
+  m: Manifest,
+  sums: Map<string, string>,
+  fork?: { id: string; folder: string },
+) {
+  const versions = m.revisions.map((r) => {
+    const original = recovered(m, r);
+    if (!fork) return original;
+    const catalog = { ...r.catalog, projectId: fork.id };
+    const copy: Project = {
+      ...original,
+      catalog,
+      id: fork.id,
+      name: m.name + " · Recuperada",
+      folderId: hash(fork.folder),
+      updated: Date.now(),
+      edl: { ...r.edl, catalogHash: hash(catalog) },
+      run: { ...original.run, id: randomUUID() },
+      musicId: r.scoreId ?? hash(fork.id + "-" + r.grid.musicHash),
+    };
+    return copy;
+  });
+  const last = versions.at(-1)!;
+  last.history = [...m.playbackHistory];
+  const films = new Map(
+    [...m.playbackHistory, ...m.revisions.map((r) => r.output)].map((o) => [
+      o.revision + "-" + o.id,
+      o,
+    ]),
+  );
+  last.archive = {
+    films: [...films.values()].sort((a, b) => b.revision - a.revision),
+    originals: m.originals !== null,
+    originalHashes: m.originals?.map((name) => name.split(".")[0]),
+    captionHashes: Object.fromEntries(
+      [...sums]
+        .filter(([name]) => /^films\/.*\.(srt|vtt)$/.test(name))
+        .map(([name, sum]) => [name.slice(6), sum]),
+    ),
+    captionFilms: m.revisions
+      .filter((r) => m.captionRevisions.includes(r.edl.revision))
+      .map((r) => "r" + r.edl.revision + "-" + r.output.id),
+  };
+
+  // Seed the optional render lookup only after validating the copy. The
+  // normal worker fingerprints and decodes a hit before a new publication.
+  for (const output of last.archive.films) {
+    const r = output.receipt;
+    if (r?.renderKey)
+      db.atomic(db.artifact(last, r.renderKey + ".export.json"), {
+        id: output.id,
+        backend: r.backend,
+        sha256: r.final.sha256,
+      });
+  }
+  db.registerRecovery(versions);
+  return last.id;
+}
+
+type Inventory = Awaited<ReturnType<typeof inventory>>;
+async function copyPayload(
+  { m, dir, files, sums }: Inventory,
+  artifacts: string,
+  sources: string,
+  musicFolder?: string,
+) {
+  await mkdir(sources, { recursive: true, mode: 0o700 });
+  await mkdir(artifacts, { recursive: true, mode: 0o700 });
+  let bytes = 0,
+    sourceBytes = 0;
+  const tasks = [];
+  for (const [path, name] of [
+    ...[...files].map(([path, item]) => [path, join(artifacts, item.artifact)]),
+    ...m.revisions
+      .filter((r) => m.captionRevisions.includes(r.edl.revision))
+      .flatMap((r) =>
+        ["srt", "vtt"].map((ext) => [
+          filmPath(r.output).replace(/\.mp4$/, "." + ext),
+          join(
+            artifacts,
+            "r" +
+              r.edl.revision +
+              "-" +
+              r.output.id.replace(/\.mp4$/, "." + ext),
+          ),
+        ]),
+      ),
+    ...(m.originals ?? []).map((n) => ["originals/" + n, join(sources, n)]),
+  ]) {
+    const source = await regular(dir, path);
+    if (path.startsWith("originals/")) sourceBytes += (await stat(source)).size;
+    else bytes += (await stat(source)).size;
+    tasks.push({ source, dest: name, sum: sums.get(path)! });
+  }
+  const music = new Set(m.revisions.map((r) => r.grid.musicHash));
+  for (const id of music)
+    sourceBytes += (await stat(await regular(dir, "media/" + id))).size;
+  if ((await stat(sources)).dev === (await stat(artifacts)).dev)
+    await enoughSpace(artifacts, bytes + sourceBytes);
+  else {
+    await enoughSpace(artifacts, bytes);
+    await enoughSpace(sources, sourceBytes);
+  }
+  const seen = new Map<string, string>();
+  for (const task of tasks) {
+    if (seen.has(task.dest)) {
+      requireArchive(
+        seen.get(task.dest) === task.sum &&
+          (await sha256(task.source)) === task.sum,
+        "Dos archivos reclaman la misma referencia con contenido distinto.",
+      );
+    } else {
+      await copy(task.source, task.dest, task.sum);
+      seen.set(task.dest, task.sum);
+    }
+  }
+  if (musicFolder)
+    for (const id of music)
+      await copy(join(artifacts, id), join(musicFolder, id), id.split(".")[0]);
+  if (m.originals === null)
+    await writeFile(join(sources, ".heirloom-edits-only"), "", { flag: "wx" });
+  if (m.fromGooglePhotos !== false)
+    await writeFile(join(sources, ".heirloom-google-photos"), "", {
+      flag: "wx",
+    });
+}
+
 export async function restoreProject(directory: string, destination: string) {
-  const { m, files, sums, dir } = await inventory(directory);
+  const record = await inventory(directory);
+  const { m, sums, dir } = record;
   const parent = await realpath(dirname(resolve(destination)));
   requireArchive(
     parent !== dir && !parent.startsWith(dir + sep),
@@ -160,53 +261,73 @@ export async function restoreProject(directory: string, destination: string) {
   return newDirectory(destination, async (dest) => {
     const work = join(dest, "workspace");
     const inputs = join(dest, "imports");
-    const sources = join(inputs, sourceFolder);
-    const artifacts = join(work, m.id, "artifacts");
-    await mkdir(sources, { recursive: true, mode: 0o700 });
-    await mkdir(artifacts, { recursive: true, mode: 0o700 });
-    let bytes = 0;
-    const tasks = [];
-    for (const [path, name] of [
-      ...[...files].map(([path, item]) => [
-        path,
-        join(artifacts, item.artifact),
-      ]),
-      ...m.revisions.filter((r) => m.captionRevisions.includes(r.edl.revision)).flatMap((r) =>
-        ["srt", "vtt"].map((ext) => [
-          filmPath(r.output).replace(/\.mp4$/, "." + ext),
-          join(artifacts, "r" + r.edl.revision + "-" + r.output.id.replace(/\.mp4$/, "." + ext)),
-        ]),
-      ),
-      ...(m.originals ?? []).map((n) => ["originals/" + n, join(sources, n)]),
-    ]) {
-      const source = await regular(dir, path);
-      bytes += (await stat(source)).size;
-      tasks.push({ source, dest: name, sum: sums.get(path)! });
-    }
-    const music = new Set(m.revisions.map((r) => r.grid.musicHash));
-    for (const id of music)
-      bytes += (await stat(await regular(dir, "media/" + id))).size;
-    await enoughSpace(dest, bytes);
-    const seen = new Map<string, string>();
-    for (const task of tasks) {
-      if (seen.has(task.dest)) {
-        requireArchive(
-          seen.get(task.dest) === task.sum &&
-            (await sha256(task.source)) === task.sum,
-          "Dos archivos reclaman la misma referencia con contenido distinto.",
-        );
-      } else {
-        await copy(task.source, task.dest, task.sum);
-        seen.set(task.dest, task.sum);
-      }
-    }
-    for (const id of music)
-      await copy(join(artifacts, id), join(inputs, id), id.split(".")[0]);
-    if (m.fromGooglePhotos !== false)
-      await writeFile(join(sources, ".heirloom-google-photos"), "", {
-        flag: "wx",
-      });
-    await install(m, work, inputs);
+    await copyPayload(
+      record,
+      join(work, m.id, "artifacts"),
+      join(inputs, sourceFolder),
+      inputs,
+    );
+    await install(m, work, inputs, sums);
     return { revisions: m.revisions.length, files: sums.size };
   });
+}
+
+// The owner can reopen a known backup without ever replacing a live project.
+// Report success only after the full copy verifies and a single transaction
+// installs the project, all approved snapshots, and their local runs.
+export async function duplicateProject(directory: string, digest: string) {
+  const record = await inventory(directory);
+  const { m, sums } = record;
+  requireArchive(
+    sums.get("project.json") === digest,
+    "La copia cambió. Vuelve a elegirla.",
+  );
+  const db = await import("../jobs/db");
+  const id = randomUUID();
+  const folder = sourceFolder + " " + id;
+  const files = join(db.root, id);
+  // Staging uses a hidden directory on each of the two (possibly different)
+  // filesystems. No existing source, track or project can be overwritten.
+  const inputs = join(db.imports, folder);
+  const { rm, unlink } = await import("node:fs/promises");
+  let copied = false,
+    ready = false;
+  const created: string[] = [];
+  try {
+    await newDirectory(files, async (stage) => {
+      const artifacts = join(stage, "artifacts");
+      await newDirectory(inputs, async (source) => {
+        await copyPayload(record, artifacts, source);
+        const seen = new Set<string>();
+        for (const r of m.revisions) {
+          const name = r.grid.musicHash;
+          if (r.scoreId || seen.has(name)) continue;
+          seen.add(name);
+          const path = join(db.imports, id + "-" + name);
+          await copy(join(artifacts, name), path, name.split(".")[0]);
+          created.push(path);
+        }
+      });
+      copied = true;
+    });
+    ready = true;
+    return await register(db, m, sums, { id, folder });
+  } catch (e) {
+    // Only this request's files are eligible for cleanup. Preserve unknown
+    // files in the visible import folder if the owner added something.
+    for (const path of created) await unlink(path).catch(() => {});
+    if (copied) {
+      const { rmdir } = await import("node:fs/promises");
+      for (const name of [
+        ...(m.originals ?? []),
+        ".heirloom-google-photos",
+        ".heirloom-edits-only",
+      ])
+        await unlink(join(inputs, name)).catch(() => {});
+      await rmdir(inputs).catch(() => {});
+    }
+    if (ready)
+      await rm(files, { recursive: true, force: true }).catch(() => {});
+    throw e;
+  }
 }

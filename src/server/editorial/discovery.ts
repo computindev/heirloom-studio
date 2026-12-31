@@ -173,7 +173,10 @@ export function discoverStories(
           const c = byId.get(cut.clipId)!;
           // Never open an unscanned microphone. Local VAD is fallible, so
           // disclose original field sound before the owner chooses the film.
-          return c.hasAudio && c.voice?.length === 0 && !c.transcript?.length && !c.reservedVoice?.length
+          return c.hasAudio &&
+            c.voice?.length === 0 &&
+            !c.transcript?.length &&
+            !c.reservedVoice?.length
             ? { ...cut, keepOriginalAudio: true }
             : cut;
         }),

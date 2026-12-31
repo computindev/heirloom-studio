@@ -51,7 +51,8 @@ export async function findRender(
     throw error;
   }
   if (
-    !cached || typeof cached.id !== "string" ||
+    !cached ||
+    typeof cached.id !== "string" ||
     !matchesMovie(cached.id, key, cached.backend, cached.sha256)
   )
     return;
@@ -74,7 +75,9 @@ export async function keepMovie(p: Project, path: string, signal: AbortSignal) {
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
     if ((await fingerprint(dest, signal)) !== digest)
-      throw Error("El archivo guardado no coincide con la película. Revisa la copia de seguridad.");
+      throw Error(
+        "El archivo guardado no coincide con la película. Revisa la copia de seguridad.",
+      );
   }
   return id;
 }

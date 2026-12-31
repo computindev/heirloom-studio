@@ -1,6 +1,7 @@
-import { constants, createReadStream } from "node:fs";
+import { createReadStream } from "node:fs";
+import { pipeline } from "node:stream/promises";
 import {
-  copyFile,
+  open,
   lstat,
   mkdir,
   mkdtemp,
@@ -41,13 +42,20 @@ export async function copy(source: string, dest: string, expected?: string) {
     "Un archivo necesario está vacío.",
   );
   await mkdir(dirname(dest), { recursive: true, mode: 0o700 });
-  await copyFile(source, dest, constants.COPYFILE_EXCL);
-  const sum = await sha256(dest);
-  requireArchive(
-    !expected || expected === sum,
-    "La huella SHA-256 de un archivo necesario cambió.",
-  );
-  return sum;
+  const handle = await open(dest, "wx", 0o600);
+  try {
+    await pipeline(createReadStream(source), handle.createWriteStream());
+    const sum = await sha256(dest);
+    requireArchive(
+      !expected || expected === sum,
+      "La huella SHA-256 de un archivo necesario cambió.",
+    );
+    return sum;
+  } catch (e) {
+    await handle.close().catch(() => {});
+    await rm(dest, { force: true }).catch(() => {});
+    throw e;
+  }
 }
 export async function enoughSpace(root: string, bytes: number) {
   const stats = await statfs(root, { bigint: true });

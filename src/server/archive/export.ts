@@ -3,7 +3,7 @@ import { readdir, realpath, lstat, writeFile, mkdir } from "node:fs/promises";
 import { basename, dirname, extname, join, resolve, sep } from "node:path";
 import { captionsFor } from "../../captions";
 import { formats } from "../../schemas/formats";
-import { probe } from "../media/process";
+import { ff, probe } from "../media/process";
 import type { Project } from "../../schemas/commands";
 import { hash } from "../editorial/bounds";
 import {
@@ -20,6 +20,7 @@ import {
 } from "./format";
 import {
   copy,
+  boundedText,
   enoughSpace,
   newDirectory,
   regular,
@@ -95,7 +96,8 @@ export async function exportProject(
     inputs: string;
     transcripts: boolean;
     originals: boolean;
-    expected?: {revision:number; outputId:string};
+    expected?: { revision: number; outputId: string };
+    progress?: (stage: string, completed: number, total: number) => void;
   },
 ) {
   projectId(id);
@@ -103,9 +105,11 @@ export async function exportProject(
   const data = snapshots(await regular(work, "jobs.sqlite"), id);
   const current = data.at(-1)!;
   if (options.expected)
-    requireArchive(current.revision === options.expected.revision &&
-      current.output?.id === options.expected.outputId,
-      "La edición cambió. Revisa la película y vuelve a intentarlo.");
+    requireArchive(
+      current.revision === options.expected.revision &&
+        current.output?.id === options.expected.outputId,
+      "La edición cambió. Revisa la película y vuelve a intentarlo.",
+    );
   const selected = new Set<string>();
   if (options.transcripts)
     for (const p of data)
@@ -127,11 +131,13 @@ export async function exportProject(
       : [],
     originals: null,
     revisions: data.map((p) => captureRevision(p, selected)),
-    playbackHistory: [...new Map(
-      [...(current.history ?? []), ...(current.archive?.films ?? [])]
-      .filter((o) => o.id !== current.output?.id)
-      .map((o) => [o.id, portableOutput(o)]),
-    ).values()],
+    playbackHistory: [
+      ...new Map(
+        [...(current.history ?? []), ...(current.archive?.films ?? [])]
+          .filter((o) => o.id !== current.output?.id)
+          .map((o) => [o.id, portableOutput(o)]),
+      ).values(),
+    ],
   });
   const originals = options.originals
     ? await findOriginals(
@@ -173,15 +179,21 @@ export async function exportProject(
       bytes += (await lstat(source)).size;
     await enoughSpace(dir, bytes);
     const sums = new Map<string, string>();
-    for (const [name, entry] of files)
+    for (const [name, entry] of files) {
+      options.progress?.("Copiando archivos", sums.size, files.size);
       sums.set(name, await copy(entry.source, join(dir, name), entry.pinned));
+    }
     // Masters are named for the source and ingest profile, not for the master's
     // own bytes. Check their actual tracks before sealing this new archive.
+    const totalMasters = new Set(
+      m.revisions.flatMap((r) => r.catalog.clips.map(masterId)),
+    ).size;
     const inspected = new Set<string>();
     for (const r of m.revisions) {
       for (const c of r.catalog.clips) {
         const id = masterId(c);
         if (inspected.has(id)) continue;
+        options.progress?.("Comprobando tomas", inspected.size, totalMasters);
         inspected.add(id);
         const { video } = await probe(join(dir, "media", id));
         const { width, height } = formats[r.format];
@@ -193,6 +205,24 @@ export async function exportProject(
               : Number(video.nb_frames) === c.frames),
           "La copia de montaje no contiene los fotogramas necesarios.",
         );
+        // Container counts can survive a damaged frame. Decode each distinct
+        // editing master before labelling its newly computed digest usable.
+        const decode = [
+          "-v",
+          "error",
+          "-xerror",
+          "-err_detect",
+          "explode",
+          "-threads",
+          "2",
+          "-i",
+          join(dir, "media", id),
+        ];
+        if (c.hasAudio)
+          decode.push("-i", join(dir, "media", c.clipId + ".wav"));
+        decode.push("-map", "0:v:0");
+        if (c.hasAudio) decode.push("-map", "1:a:0");
+        await ff([...decode, "-f", "null", "-"]);
         if (c.hasAudio) {
           const track = await probe(join(dir, "media", c.clipId + ".wav"));
           requireArchive(
@@ -204,6 +234,24 @@ export async function exportProject(
       }
     }
     const documents = texts(m);
+    if (options.transcripts) {
+      // Preserve historical caption wording even if caption generation evolves.
+      for (const r of m.revisions) {
+        const stem = "r" + r.edl.revision + "-" + r.output.id;
+        if (!current.archive?.captionFilms?.includes(stem)) continue;
+        for (const ext of ["srt", "vtt"]) {
+          const name = stem.replace(/\.mp4$/, "." + ext);
+          const text = await boundedText(directory, name, 32 * 1024 * 1024);
+          const pinned = current.archive.captionHashes?.[name];
+          requireArchive(
+            text.length && (!pinned || textHash(text) === pinned),
+            "Cambió un subtítulo recuperado.",
+          );
+          if (documents.has("films/" + name))
+            documents.set("films/" + name, text);
+        }
+      }
+    }
     const json = JSON.stringify(m, null, 2) + "\n";
     requireArchive(
       Buffer.byteLength(json) <= 128 * 1024 * 1024,

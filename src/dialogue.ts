@@ -10,9 +10,11 @@ const overlap = (a: Span, b: Span) =>
 export function exchanges(clip: Clip) {
   if (!clip.hasAudio) return [];
   const groups: Span[] = [];
-  for (const e of [...(clip.voice ?? []), ...(clip.transcript ?? []), ...(clip.reservedVoice ?? [])].sort(
-    (a, b) => a.inFrame - b.inFrame,
-  )) {
+  for (const e of [
+    ...(clip.voice ?? []),
+    ...(clip.transcript ?? []),
+    ...(clip.reservedVoice ?? []),
+  ].sort((a, b) => a.inFrame - b.inFrame)) {
     if (e.inFrame >= e.outFrame || e.outFrame > clip.frames) continue;
     const prev = groups.at(-1);
     if (prev && e.inFrame - prev.outFrame <= 48)
@@ -152,7 +154,8 @@ export function reading(clip: Clip, window: Span) {
       ...directions.delicate,
       label: "Voz reservada",
       tone: "delicate" as const,
-      reason: "La copia omite el texto de esta voz. Escúchala antes de activarla.",
+      reason:
+        "La copia omite el texto de esta voz. Escúchala antes de activarla.",
       quote: "",
       inFrame: window.inFrame,
       outFrame: window.outFrame,

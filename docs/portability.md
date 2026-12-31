@@ -2,7 +2,31 @@
 
 ## Guardar y recuperar una película
 
-En Heirloom, termina de exportar la edición que quieras conservar. Copia el identificador que aparece después de `/projects/` en la dirección de la vista previa. Desde la carpeta de la aplicación instalada, ejecuta las órdenes con tus propias rutas.
+1. En **Vista previa → Guardar una copia privada** elige si deseas añadir los archivos importados y las transcripciones. Ambas opciones empiezan desmarcadas. Pulsa **Crear copia en este equipo** y espera a **Copia verificada**.
+2. Pulsa **Copiar ruta**. En Finder pulsa ⇧⌘G y pega la ruta. Lleva la carpeta completa a un segundo disco privado. Una copia en el mismo equipo no te protege si se pierde el equipo.
+3. Para volver a editar en este Mac o en otro, abre **Mis proyectos → Recuperar una copia**. Copia la carpeta completa del respaldo dentro de la ubicación que indica el estudio. Pulsa **Actualizar lista**, elige la copia y comprueba el nombre y el número de versión.
+4. Pulsa **Recuperar como proyecto nuevo** y luego **Ver película recuperada**. La copia se verifica de nuevo antes de añadir la película a tu biblioteca. Los cambios se guardan en un proyecto independiente. En **Comparar con otra exportación** puedes ver y descargar una película anterior y los subtítulos guardados. La recuperación inicia en modo local y no concede acceso a otras personas ni pantallas.
+
+La ubicación habitual es `~/Heirloom/Copias`. Para usar otra, define `HEIRLOOM_BACKUP_ROOT` en el archivo `.env` y reinicia el estudio. Usa una carpeta privada que ya exista, con ruta absoluta, fuera del código, la biblioteca y las importaciones. Si está en un disco externo, conéctalo antes de empezar. La aplicación no crea una carpeta alternativa si falta ese disco.
+
+Las copias contienen material privado sin cifrar. Pueden incluir voces que no se oyen en la película, tomas descartadas, títulos, créditos y metadatos. Quien reciba la carpeta podrá consultarlos. Para compartir solo el resultado, usa **Descargar MP4**. Las imágenes que Fotos convierte de HEIC a JPEG se guardan tal como llegaron al estudio. Conserva también los archivos de cámara.
+
+### Biblioteca independiente desde la Terminal
+
+Si prefieres una biblioteca independiente, abre Terminal en la carpeta del código de Heirloom. Copia el identificador que aparece después de `/projects/` en la dirección de la vista previa. Sustituye las rutas en los ejemplos.
+
+Al abrir el estudio desde Finder, la aplicación usa los datos de `~/Developer/heirloom-studio` si contiene el proyecto. En otro caso los busca en `~/Library/Application Support/Heirloom Studio/Biblioteca`. El código del DMG se extrae en `~/Library/Application Support/Heirloom Studio/versions/<versión>`. Con el DMG suele ser más sencillo guardar la copia desde la interfaz. Desde la carpeta del código, para usar la misma biblioteca que Finder en la Terminal, indica las rutas de esa biblioteca, incluidos los cambios de tu `.env`.
+
+```sh
+DATOS="$HOME/Developer/heirloom-studio"
+if [ ! -f "$DATOS/package.json" ]; then
+  DATOS="$HOME/Library/Application Support/Heirloom Studio/Biblioteca"
+fi
+RUTAS="$(node mac/locations.mjs "$DATOS")"
+WORKSPACE_ROOT="$(printf '%s' "$RUTAS" | node -p 'JSON.parse(require("node:fs").readFileSync(0,"utf8")).WORKSPACE_ROOT')"
+IMPORT_ROOT="$(printf '%s' "$RUTAS" | node -p 'JSON.parse(require("node:fs").readFileSync(0,"utf8")).IMPORT_ROOT')"
+export WORKSPACE_ROOT IMPORT_ROOT
+```
 
 ```sh
 pnpm archive export ID_DEL_PROYECTO "/ruta/disco/copia-familiar"
@@ -35,9 +59,13 @@ One local project is the unit of export. Version 1 is a directory of ordinary fi
 | `originals/`                  | Optional unchanged files from the project's import folders. A digest and media extension replace each original filename. Export requires every catalog source to match when including originals.                                                                                               |
 | `RECUPERAR.txt`, `SHA256SUMS` | Spanish recovery instructions and a standard sorted SHA-256 list covering the manifest, instructions and all payload files.                                                                                                                                                                    |
 
-Restore reserves a new destination and stages the recovery in a private sibling directory. It verifies each selected payload against the checksum list as it copies, then populates a fresh application database and rebuilds its normal project views. Once complete it publishes the directory with a single rename. It never accepts a manifest path as a destination. An existing directory, a missing dependency, a modified film or music file, a short master, or insufficient disk space prevents a successful export or restore. Manifest and checksum indexes are limited to 128 MiB and 32 MiB. The worker’s project filesystem requires hard-link support. All archive payloads are independent files.
+In Studio, restore assigns a fresh project ID and a separate import folder, recalculates each catalog reference, verifies the payload and uses an insert-only transaction for projects, runs and revisions. The owner never supplies a filesystem path through the browser. Only immediate folders of the configured private directory are offered. No cloud consent or viewing permission travels with a recovery. Old revisions continue to be downloadable even when the current history uses a different limit. Historical subtitle files use both revision and output identity. A recovery without originals explicitly retains its editing masters and refuses reimport.
 
-The restored project opens in manual mode with FFmpeg. Provider consent, account information, credentials, command receipts, failed attempts, pending proposals, transient QA stills, caches and unrelated projects are outside the format. Historical provenance about Google Photos survives. Uncertain provenance remains unknown in the manifest and gets the conservative import-folder marker on recovery. Filename-derived clip labels become neutral source labels. Credit text, authored titles, descriptions and approved output bytes retain their personal content. A copied original retains embedded metadata such as EXIF. The archive is plaintext.
+The CLI reserves a new destination and stages the recovery in a private sibling directory. It verifies each selected payload against the checksum list as it copies, then populates a fresh application database and rebuilds its normal project views. Once complete it publishes the directory with a single rename. It never accepts a manifest path as a destination. An existing directory, a missing dependency, a modified film or music file, a short master, or insufficient disk space prevents a successful export or restore. Manifest and checksum indexes are limited to 128 MiB and 32 MiB. The worker’s project filesystem requires hard-link support. All archive payloads are independent files.
+
+The worker binds new movie identities to the measured output digest in addition to the render plan and backend. Legacy IDs continue to load. An encoder producing different bytes for the same plan cannot replace old cuts. Rebuilt cache entries must still pass the ordinary fingerprint and decode checks.
+
+The restored project opens in manual mode with FFmpeg. Provider consent, account information, credentials, command receipts, failed attempts, pending proposals, transient QA stills, caches and unrelated projects are outside the format. Historical provenance about Google Photos survives. Uncertain provenance remains unknown in the manifest and gets the conservative import-folder marker on recovery. When transcripts are omitted, the archive uses neutral labels, removes transcript wording and preserves only speech intervals to prevent automatic unmuting. Filename-derived and path-like labels are also removed when the owner selects transcripts. Credit text, authored titles, descriptions and approved output bytes retain their personal content. A copied original retains embedded metadata such as EXIF. The archive is plaintext.
 
 Local re-editing uses the normalized masters even if all originals have been disconnected. Re-indexing or re-importing needs original media. Imported music is restored by content hash. A built-in score keeps its selection ID and pinned recording, so the existing worker can regenerate it for a new duration. The application's history picker still applies its ordinary catalog and duration compatibility checks. Every archived revision's assembly and independent film remain in the folder.
 

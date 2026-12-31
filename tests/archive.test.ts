@@ -234,15 +234,15 @@ test("only selected project media and opted-in transcripts, captions and origina
     readdirSync(join(compact, "films")).every((n) => n.endsWith(".mp4")),
   ).toBe(true);
   const latest = read(compact).revisions.at(-1)!;
-  const mic = latest.catalog.clips.find(c=>c.hasAudio)!;
-  const cut = latest.edl.acts.flat().find(c=>c.clipId===mic.clipId)!;
+  const mic = latest.catalog.clips.find((c) => c.hasAudio)!;
+  const cut = latest.edl.acts.flat().find((c) => c.clipId === mic.clipId)!;
   expect(mic.transcript).toBeNull();
   expect(mic.reservedVoice?.length).toBe(1);
   expect(reading(mic, cut)?.tone).toBe("delicate");
   expect(canUseOriginalAudio(mic, cut)).toBe(false);
   const { ambientEdge } = await import("../src/server/render/ffmpeg");
-  expect(ambientEdge(cut,mic)).toBe(false);
-  expect(ambientEdge(cut,{...mic,reservedVoice:[]})).toBe(true);
+  expect(ambientEdge(cut, mic)).toBe(false);
+  expect(ambientEdge(cut, { ...mic, reservedVoice: [] })).toBe(true);
   const protectedPath = join(tmp, "occupied");
   mkdirSync(protectedPath);
   writeFileSync(join(protectedPath, "keep"), "untouched");
@@ -311,6 +311,29 @@ test("changed bytes, missing masters, incomplete indexes and insufficient space 
   } finally {
     renameSync(badMaster + ".saved", badMaster);
   }
+  const valid = readFileSync(badMaster);
+  const corrupt = Buffer.from(valid);
+  // Preserve the MP4/MOV header, index and duration. Break the compressed stream.
+  const start = valid.indexOf(Buffer.from("mdat")) + 4;
+  const end = valid.indexOf(Buffer.from("moov"), start);
+  expect(start).toBeGreaterThan(3);
+  corrupt.fill(
+    0,
+    start + 16,
+    end > start ? end - 4 : Math.floor((valid.length + start) / 2),
+  );
+  writeFileSync(badMaster, corrupt);
+  try {
+    const { probe } = await import("../src/server/media/process");
+    expect(Number((await probe(badMaster)).video?.nb_frames)).toBe(
+      approved.catalog!.clips.find((c) => !c.photo)!.frames,
+    );
+    const dest = join(tmp, "corrupt-master");
+    await expect(exportProject(id, dest, opts)).rejects.toThrow();
+    expect(existsSync(dest)).toBe(false);
+  } finally {
+    writeFileSync(badMaster, valid);
+  }
   const busy = join(tmp, "destination-in-use");
   await expect(
     newDirectory(busy, async (stage) => {
@@ -337,10 +360,12 @@ test("recover without source library, decode both revisions, use history, edit a
   // The archive is the only surviving input throughout restore and re-export.
   renameSync(join(tmp, "source"), join(tmp, "detached-source"));
   try {
-    const result = cli("restore", bundle, clean);
+    const altRoot = join(tmp, "finder-parent");
+    symlinkSync(tmp, altRoot, "dir");
+    const result = cli("restore", bundle, join(altRoot, "offline"));
     expect(result.status, result.stderr).toBe(0);
-    vi.stubEnv("WORKSPACE_ROOT", join(clean, "workspace"));
-    vi.stubEnv("IMPORT_ROOT", join(clean, "imports"));
+    vi.stubEnv("WORKSPACE_ROOT", join(altRoot, "offline", "workspace"));
+    vi.stubEnv("IMPORT_ROOT", join(altRoot, "offline", "imports"));
     vi.resetModules();
     const db = await import("../src/server/jobs/db");
     const { processJob } = await import("../src/server/effect/pipeline/run");
@@ -368,16 +393,23 @@ test("recover without source library, decode both revisions, use history, edit a
     for (const r of read(bundle).revisions)
       ff(["-i", join(bundle, filmPath(r.output)), "-f", "null", "-"]);
     ff(["-i", db.mediaFile(local, local.output!.id)!, "-f", "null", "-"]);
-    for (const ext of ["vtt","srt"]) {
-      const name="r2-"+local.output!.id.replace(/\.mp4$/, "."+ext);
-      const path = db.mediaFile(local,name)!;
-      expect(readFileSync(path,"utf8")).toContain(privateLine);
+    for (const ext of ["vtt", "srt"]) {
+      const name = "r2-" + local.output!.id.replace(/\.mp4$/, "." + ext);
+      const path = db.mediaFile(local, name)!;
+      expect(readFileSync(path, "utf8")).toContain(privateLine);
       expect(path.startsWith(clean)).toBe(true);
-      expect(db.mediaFile(local,name.replace("r2-","r9-"))).toBeUndefined();
+      expect(db.mediaFile(local, name.replace("r2-", "r9-"))).toBeUndefined();
     }
     const recoveredSources = db.sourceDirectory(local);
     renameSync(recoveredSources, join(tmp, "detached-originals"));
-    expect(()=>db.command({action:"ingest",projectId:id,commandId:"disconnected",expectedRevision:2})).toThrow();
+    expect(() =>
+      db.command({
+        action: "ingest",
+        projectId: id,
+        commandId: "disconnected",
+        expectedRevision: 2,
+      }),
+    ).toThrow();
     expect(db.get(id).edl).toEqual(local.edl);
     // Restore an approved edit via the same review/accept commands the app uses.
     db.command({
@@ -448,95 +480,311 @@ test("recover without source library, decode both revisions, use history, edit a
 test("a compact recovery keeps speech timing and refuses re-import without losing the edit", async () => {
   const compact = join(tmp, "small-bundle");
   const clean = join(tmp, "small-recovered");
-  await exportProject(id, compact, {...opts, originals:false,transcripts:false});
-  const result=cli("restore",compact, clean);
-  expect(result.status,result.stderr).toBe(0);
-  vi.stubEnv("WORKSPACE_ROOT",join(clean,"workspace"));
-  vi.stubEnv("IMPORT_ROOT",join(clean,"imports"));
+  await exportProject(id, compact, {
+    ...opts,
+    originals: false,
+    transcripts: false,
+  });
+  const result = cli("restore", compact, clean);
+  expect(result.status, result.stderr).toBe(0);
+  vi.stubEnv("WORKSPACE_ROOT", join(clean, "workspace"));
+  vi.stubEnv("IMPORT_ROOT", join(clean, "imports"));
   vi.resetModules();
-  try{
+  try {
     const db = await import("../src/server/jobs/db");
-    const before=db.get(id);
-    for(const action of ["ingest","index"] as const){
-      expect(()=>db.command({action,commandId:action,projectId:id,expectedRevision:2})).toThrow();
+    const before = db.get(id);
+    for (const action of ["ingest", "index"] as const) {
+      expect(() =>
+        db.command({
+          action,
+          commandId: action,
+          projectId: id,
+          expectedRevision: 2,
+        }),
+      ).toThrow();
       expect(db.get(id)).toEqual(before);
     }
-    expect(db.editVersions(id,2)).toHaveLength(1);
-    expect(db.mediaFile(before,before.output!.id)).toBeTruthy();
-    expect(before.catalog!.clips.some(c=>c.reservedVoice?.length)).toBe(true);
+    expect(db.editVersions(id, 2)).toHaveLength(1);
+    expect(db.mediaFile(before, before.output!.id)).toBeTruthy();
+    expect(before.catalog!.clips.some((c) => c.reservedVoice?.length)).toBe(
+      true,
+    );
     expect(JSON.stringify(before)).not.toContain(privateLine);
-  }finally{
-    vi.stubEnv("WORKSPACE_ROOT",work);vi.stubEnv("IMPORT_ROOT",inputs);vi.resetModules();
+  } finally {
+    vi.stubEnv("WORKSPACE_ROOT", work);
+    vi.stubEnv("IMPORT_ROOT", inputs);
+    vi.resetModules();
   }
 });
 
-test("same render plan and backend cannot replace approved bytes",async ()=>{
+test("same render plan and backend cannot replace approved bytes", async () => {
   vi.resetModules();
   const db = await import("../src/server/jobs/db");
-  const {keepMovie} = await import("../src/server/render/cache");
-  const {matchesMovie}=await import("../src/server/render/identity");
-  const signal=new AbortController().signal;
-  const key=hash("a plan with two possible encodings");
-  const p={...approved,run:{...approved.run,renderKey:key,backend:"cpu"}};
-  const a=join(tmp,"encoding-a"),b=join(tmp,"encoding-b");
-  writeFileSync(a,"original bytes");writeFileSync(b,"reencoded bytes");
-  const old=hash([key,"cpu"])+".mp4";
-  writeFileSync(db.artifact(p,old),"approved legacy bytes");
-  const first=await keepMovie(p,a,signal);
-  const second=await keepMovie(p,b,signal);
+  const { keepMovie } = await import("../src/server/render/cache");
+  const { matchesMovie } = await import("../src/server/render/identity");
+  const signal = new AbortController().signal;
+  const key = hash("a plan with two possible encodings");
+  const p = {
+    ...approved,
+    run: { ...approved.run, renderKey: key, backend: "cpu" },
+  };
+  const a = join(tmp, "encoding-a"),
+    b = join(tmp, "encoding-b");
+  writeFileSync(a, "original bytes");
+  writeFileSync(b, "reencoded bytes");
+  const old = hash([key, "cpu"]) + ".mp4";
+  writeFileSync(db.artifact(p, old), "approved legacy bytes");
+  const first = await keepMovie(p, a, signal);
+  const second = await keepMovie(p, b, signal);
   expect(first).not.toBe(second);
-  expect(await keepMovie(p,a,signal)).toBe(first);
-  expect(matchesMovie(first,key,"cpu",await sha256(a))).toBe(true);
-  expect(matchesMovie(first,key,"cpu",await sha256(b))).toBe(false);
-  expect(matchesMovie(old,key,"cpu",await sha256(db.artifact(p,old)))).toBe(true);
-  expect(readFileSync(db.artifact(p,first),"utf8")).toBe("original bytes");
-  expect(readFileSync(db.artifact(p,old),"utf8")).toBe("approved legacy bytes");
+  expect(await keepMovie(p, a, signal)).toBe(first);
+  expect(matchesMovie(first, key, "cpu", await sha256(a))).toBe(true);
+  expect(matchesMovie(first, key, "cpu", await sha256(b))).toBe(false);
+  expect(matchesMovie(old, key, "cpu", await sha256(db.artifact(p, old)))).toBe(
+    true,
+  );
+  expect(readFileSync(db.artifact(p, first), "utf8")).toBe("original bytes");
+  expect(readFileSync(db.artifact(p, old), "utf8")).toBe(
+    "approved legacy bytes",
+  );
 });
 
-test("a seven revision copy keeps every film and its own captions offline",async ()=>{
-  const many=join(tmp,"seven");
-  const clean=join(tmp,"seven-recovered");
-  cpSync(bundle,many,{recursive:true});
-  const manifest=JSON.parse(readFileSync(join(many,"project.json"),"utf8"));
-  const source=manifest.revisions.at(-1);
-  const film=filmPath(source.output);
-  for(let i=3;i<=7;i++){
-    const r=structuredClone(source);
-    r.edl.revision=r.output.revision=i;
+test("a seven revision copy keeps every film and its own captions offline", async () => {
+  const many = join(tmp, "seven");
+  const clean = join(tmp, "seven-recovered");
+  cpSync(bundle, many, { recursive: true });
+  const manifest = JSON.parse(readFileSync(join(many, "project.json"), "utf8"));
+  const source = manifest.revisions.at(-1);
+  const film = filmPath(source.output);
+  // A second verified render of this edit has no independent caption files.
+  const alternative = structuredClone(manifest.revisions[0].output);
+  alternative.revision = 2;
+  manifest.playbackHistory.push(alternative);
+  cpSync(
+    join(many, filmPath(manifest.revisions[0].output)),
+    join(many, filmPath(alternative)),
+  );
+  for (let i = 3; i <= 7; i++) {
+    const r = structuredClone(source);
+    r.edl.revision = r.output.revision = i;
     manifest.revisions.push(r);
     manifest.captionRevisions.push(i);
-    const target=filmPath(r.output);
-    cpSync(join(many,film),join(many,target));
-    for(const ext of ["vtt","srt"]){
-      const src=join(many,film.replace(/\.mp4$/,"."+ext));
-      const dest=join(many,target.replace(/\.mp4$/,"."+ext));
-      writeFileSync(dest,readFileSync(src,"utf8").replace(privateLine,"Texto histórico "+i));
+    const target = filmPath(r.output);
+    cpSync(join(many, film), join(many, target));
+    for (const ext of ["vtt", "srt"]) {
+      const src = join(many, film.replace(/\.mp4$/, "." + ext));
+      const dest = join(many, target.replace(/\.mp4$/, "." + ext));
+      writeFileSync(
+        dest,
+        readFileSync(src, "utf8").replace(privateLine, "Texto histórico " + i),
+      );
     }
   }
-  writeFileSync(join(many,"project.json"),JSON.stringify(manifest));
-  const lines=readFileSync(join(many,"SHA256SUMS"),"utf8").trim().split("\n").map(l=>l.split("  ")[1]);
-  for(const n of readdirSync(join(many,"films")))lines.push("films/"+n);
-  const sums=await Promise.all([...new Set(lines)].map(async n=>await sha256(join(many,n))+"  "+n+"\n"));
-  writeFileSync(join(many,"SHA256SUMS"),sums.join(""));
-  const result=cli("restore",many,clean);
-  expect(result.status,result.stderr).toBe(0);
-  renameSync(many,many+"-disconnected");
-  vi.stubEnv("WORKSPACE_ROOT",join(clean,"workspace"));
-  vi.stubEnv("IMPORT_ROOT",join(clean,"imports"));
+  writeFileSync(join(many, "project.json"), JSON.stringify(manifest));
+  const lines = readFileSync(join(many, "SHA256SUMS"), "utf8")
+    .trim()
+    .split("\n")
+    .map((l) => l.split("  ")[1]);
+  for (const n of readdirSync(join(many, "films"))) lines.push("films/" + n);
+  const sums = await Promise.all(
+    [...new Set(lines)].map(
+      async (n) => (await sha256(join(many, n))) + "  " + n + "\n",
+    ),
+  );
+  writeFileSync(join(many, "SHA256SUMS"), sums.join(""));
+  const result = cli("restore", many, clean);
+  expect(result.status, result.stderr).toBe(0);
+  renameSync(many, many + "-disconnected");
+  vi.stubEnv("WORKSPACE_ROOT", join(clean, "workspace"));
+  vi.stubEnv("IMPORT_ROOT", join(clean, "imports"));
   vi.resetModules();
-  try{
-    const db=await import("../src/server/jobs/db");
-    const current=db.get(id);
-    expect(current.archive?.films.map(o=>o.revision)).toEqual([7,6,5,4,3,2,1]);
-    expect(db.mediaFile(current,manifest.revisions[0].output.id)).toBeTruthy();
-    for(const n of [3,4,5,6,7]){
-      const r=manifest.revisions[n-1];
-      for(const ext of ["vtt","srt"]){
-        const name="r"+n+"-"+r.output.id.replace(/\.mp4$/,"."+ext);
-        expect(readFileSync(db.mediaFile(current,name)!,"utf8")).toContain("Texto histórico "+n);
+  try {
+    const db = await import("../src/server/jobs/db");
+    const current = db.get(id);
+    expect(current.archive?.films.map((o) => o.revision)).toEqual([
+      7, 6, 5, 4, 3, 2, 2, 1,
+    ]);
+    expect(
+      db.mediaFile(current, "r2-" + alternative.id.replace(/\.mp4$/, ".vtt")),
+    ).toBeUndefined();
+    expect(db.mediaFile(current, manifest.revisions[0].output.id)).toBeTruthy();
+    const { processJob } = await import("../src/server/effect/pipeline/run");
+    db.command({
+      projectId: id,
+      action: "index",
+      expectedRevision: 7,
+      commandId: "refresh",
+    });
+    await processJob(db.claim(id)!);
+    const refreshed = db.get(id);
+    expect(refreshed.run.status, refreshed.run.error).toBe("succeeded");
+    expect(refreshed.catalog).toEqual(current.catalog);
+    expect(refreshed.edl).toEqual(current.edl);
+    const savedAgain = join(tmp, "seven-repacked");
+    await exportProject(id, savedAgain, {
+      ...opts,
+      work: db.root,
+      inputs: db.imports,
+    });
+    expect((await verifyProject(savedAgain)).revisions).toBe(7);
+    for (const n of [3, 4, 5, 6, 7]) {
+      const r = manifest.revisions[n - 1];
+      for (const ext of ["vtt", "srt"]) {
+        const name = "r" + n + "-" + r.output.id.replace(/\.mp4$/, "." + ext);
+        expect(readFileSync(db.mediaFile(current, name)!, "utf8")).toContain(
+          "Texto histórico " + n,
+        );
+        expect(await sha256(join(savedAgain, "films", name))).toBe(
+          await sha256(db.mediaFile(current, name)!),
+        );
       }
     }
-  }finally{
-    vi.stubEnv("WORKSPACE_ROOT",work);vi.stubEnv("IMPORT_ROOT",inputs);vi.resetModules();
+  } finally {
+    vi.stubEnv("WORKSPACE_ROOT", work);
+    vi.stubEnv("IMPORT_ROOT", inputs);
+    vi.resetModules();
   }
+});
+
+test("reopen a private backup under a fresh ID, preserving all projects, controls and source hashes", async () => {
+  vi.resetModules();
+  const drive = join(tmp, "owner-drive");
+  mkdirSync(drive);
+  vi.stubEnv("HEIRLOOM_BACKUP_ROOT", drive);
+  const api = await import("../src/server/functions/backup.server");
+  const db = await import("../src/server/jobs/db");
+  const old = db.get(id);
+  const count = db.projects().length;
+  const albumOrder = db.sources().folders.map((f) => f.id);
+  const stale = await api.saveBackup({
+    projectId: id,
+    revision: 1,
+    outputId: old.output!.id,
+    originals: false,
+    transcripts: false,
+  });
+  expect(stale).toMatchObject({
+    error: expect.stringContaining("edición cambió"),
+  });
+  const ghost = "00000000-0000-0000-0000-000000000000";
+  const partial = join(inputs, "Fuentes recuperadas " + ghost);
+  const pendingTrack = join(inputs, ghost + "-" + old.grid!.musicHash);
+  const initial = db.sources();
+  mkdirSync(partial);
+  writeFileSync(pendingTrack, "incomplete");
+  expect(db.sources()).toEqual(initial);
+  rmSync(partial, { recursive: true });
+  rmSync(pendingTrack);
+  const original = "Una copia en disco";
+  cpSync(bundle, join(drive, original), { recursive: true });
+  const info = await api.backupSummary(original);
+  expect(info).toMatchObject({ revisions: 2, originals: 2, transcripts: true });
+  expect((await api.backups()).folders).toEqual([original]);
+  const changed = await api.recoverBackup(original, "0".repeat(64));
+  expect(changed).toHaveProperty("error");
+  expect(db.projects()).toHaveLength(count);
+  const result = await api.recoverBackup(original, info.digest);
+  expect(result).toHaveProperty("projectId");
+  if (!result.projectId) throw Error(result.error);
+  const local = db.get(result.projectId);
+  expect(local.id).not.toBe(id);
+  expect(db.get(id)).toEqual(old);
+  expect(db.projects()).toHaveLength(count + 1);
+  expect(
+    db
+      .sources()
+      .folders.slice(0, albumOrder.length)
+      .map((f) => f.id),
+  ).toEqual(albumOrder);
+  expect(local).toMatchObject({
+    revision: 2,
+    consent: false,
+    limitedUse: false,
+    mode: "manual",
+    fromGooglePhotos: true,
+    catalog: { projectId: local.id },
+  });
+  expect(local.edl!.acts).toEqual(old.edl!.acts);
+  expect(local.edl!.catalogHash).toBe(hash(local.catalog));
+  expect(db.editVersions(local.id, 2)).toHaveLength(1);
+  expect(local.output?.receipt?.final.sha256).toBe(
+    old.output?.receipt?.final.sha256,
+  );
+  expect(db.sourceTrack(local.musicId)).not.toBe(db.sourceTrack(old.musicId));
+  expect(statSync(db.sourceTrack(local.musicId)!).mode & 0o077).toBe(0);
+  expect(db.sources().music.at(-1)?.id).toBe(local.musicId);
+  expect(await sha256(db.sourceTrack(local.musicId)!)).toBe(
+    local.grid!.musicHash.split(".")[0],
+  );
+  expect(db.fromGoogle(db.sourceDirectory(local))).toBe(true);
+  expect(db.sourceDirectory(local)).not.toBe(db.sourceDirectory(old));
+  const next = join(tmp, "recovered-publication");
+  await exportProject(local.id, next, opts);
+  expect((await verifyProject(next)).revisions).toBe(2);
+  const bad = "Daño parcial";
+  cpSync(bundle, join(drive, bad), { recursive: true });
+  writeFileSync(
+    join(drive, bad, filmPath(read(bundle).revisions.at(-1)!.output)),
+    "cambio",
+  );
+  const before = { folders: readdirSync(inputs), projects: readdirSync(work) };
+  expect(await api.recoverBackup(bad, info.digest)).toHaveProperty("error");
+  expect({ folders: readdirSync(inputs), projects: readdirSync(work) }).toEqual(
+    before,
+  );
+  expect(db.projects()).toHaveLength(count + 1);
+  const noMedia = await api.saveBackup({
+    projectId: id,
+    revision: 2,
+    outputId: old.output!.id,
+    originals: false,
+    transcripts: false,
+  });
+  if (!("folder" in noMedia)) throw Error(noMedia.error);
+  const start = db.sources().folders;
+  const other = await api.recoverBackup(
+    noMedia.folder,
+    (await api.backupSummary(noMedia.folder)).digest,
+  );
+  expect(other).toHaveProperty("projectId");
+  expect(db.sources().folders).toEqual(start);
+  const changedPath = join(
+    db.sourceDirectory(local),
+    read(bundle).originals![0],
+  );
+  const preserved = readFileSync(changedPath);
+  writeFileSync(changedPath, "wrong recovery bytes, same filename");
+  db.command({
+    projectId: local.id,
+    action: "ingest",
+    commandId: "reimport",
+    expectedRevision: 2,
+  });
+  const { processJob } = await import("../src/server/effect/pipeline/run");
+  await processJob(db.claim(local.id)!);
+  const failed = db.get(local.id);
+  expect(failed.run.status).toBe("failed");
+  expect(failed.edl).toEqual(local.edl);
+  expect(failed.catalog).toEqual(local.catalog);
+  expect(failed.output).toEqual(local.output);
+  expect(db.get(id)).toEqual(old);
+  writeFileSync(changedPath, preserved);
+  db.command({
+    projectId: local.id,
+    action: "retry",
+    runId: failed.run.id,
+    expectedRevision: 2,
+    commandId: "recover-fixed",
+  });
+  await processJob(db.claim(local.id)!);
+  const redone = db.get(local.id);
+  expect(redone.run.status, redone.run.error).toBe("succeeded");
+  expect(redone.catalog).toEqual(local.catalog);
+  expect(redone.revision).toBe(3);
+  expect(redone.output?.revision).toBe(3);
+  expect(db.editVersions(local.id, 3).map((x) => x.revision)).toEqual([2, 1]);
+  vi.stubEnv("HEIRLOOM_BACKUP_ROOT", join(tmp, "missing-disk"));
+  await expect(api.backups()).rejects.toThrow();
+  expect(existsSync(join(tmp, "missing-disk"))).toBe(false);
+  vi.stubEnv("HEIRLOOM_BACKUP_ROOT", "");
 });

@@ -204,22 +204,34 @@ export function captureRevision(
   const catalog = S.decodeUnknownSync(Catalog)({
     ...raw,
     clips: raw.clips.map((clip, i) => {
-      const include = selectedTranscripts.has(clip.clipId) && p.mode !== 'fixture' && p.evidence?.[clip.clipId]?.provider !== 'fixture' && !p.indexErrors?.[clip.clipId];
+      const include =
+        selectedTranscripts.has(clip.clipId) &&
+        p.mode !== "fixture" &&
+        p.evidence?.[clip.clipId]?.provider !== "fixture" &&
+        !p.indexErrors?.[clip.clipId];
       return {
-      ...clip,
-      // Local labels may be import filenames. Use stable, path-free identifiers.
-      description:
-        !include || sourceExtension.test(clip.description) || /[/\\]/.test(clip.description)
-          ? "Fuente " + (i + 1)
-          : clip.description,
-      transcript: include ? clip.transcript : null,
-      ...(!include && clip.transcript?.length ? {
-        reservedVoice: [
-          ...(clip.reservedVoice ?? []),
-          ...clip.transcript.map(({ inFrame,outFrame })=>({inFrame,outFrame})),
-        ],
-      } : {}),
-    }}),
+        ...clip,
+        // Local labels may be import filenames. Use stable, path-free identifiers.
+        description:
+          !include ||
+          sourceExtension.test(clip.description) ||
+          /[/\\]/.test(clip.description)
+            ? "Fuente " + (i + 1)
+            : clip.description,
+        transcript: include ? clip.transcript : null,
+        ...(!include && clip.transcript?.length
+          ? {
+              reservedVoice: [
+                ...(clip.reservedVoice ?? []),
+                ...clip.transcript.map(({ inFrame, outFrame }) => ({
+                  inFrame,
+                  outFrame,
+                })),
+              ],
+            }
+          : {}),
+      };
+    }),
   });
   const evidence: NonNullable<Project["evidence"]> = {};
   for (const clip of catalog.clips) {
@@ -302,7 +314,8 @@ export function texts(m: Manifest) {
       m.includeTranscripts
         ? "Esta copia puede contener conversaciones privadas completas de los clips con voz seleccionada."
         : "Esta copia omite las transcripciones y los subtítulos. La película y el sonido pueden contener voces.",
-      "Desde Heirloom ya instalado, usa estas órdenes, sustituyendo las rutas entre comillas por las tuyas.",
+      "Para editar en Heirloom, abre Mis proyectos → Recuperar una copia. Coloca la carpeta completa en la ubicación indicada y actualiza la lista. Se creará otro proyecto local.",
+      "Para recuperar en una biblioteca separada, usa estas órdenes desde Heirloom ya instalado, sustituyendo las rutas entre comillas por las tuyas.",
       'pnpm archive verify "/ruta/copia"',
       'pnpm archive restore "/ruta/copia" "/ruta/recuperacion-nueva"',
       'WORKSPACE_ROOT="/ruta/recuperacion-nueva/workspace" IMPORT_ROOT="/ruta/recuperacion-nueva/imports" pnpm dev',

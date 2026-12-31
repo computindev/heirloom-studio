@@ -1,7 +1,13 @@
-import { useMutation } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Archive, Check, Copy } from "lucide-react";
 import { useState } from "react";
-import { backupFilm } from "./server/functions/backup";
+import {
+  backupFilm,
+  checkBackup,
+  inspectBackup,
+  listBackups,
+  openBackup,
+} from "./server/functions/backup";
 import type { Project } from "./schemas/commands";
 import "./portable.css";
 
@@ -23,6 +29,15 @@ export function Portable({ p }: { p: Project }) {
     retry: false,
   });
   const { data, isPending } = action;
+  const status = useQuery({
+    queryKey: ["backup-progress", p.id, action.submittedAt],
+    queryFn: () => checkBackup({ data: p.id }),
+    enabled: isPending,
+    refetchInterval: isPending ? 1200 : false,
+    retry: false,
+    gcTime: 0,
+  });
+  const counter = isPending && status.data;
   const ready =
     p.output?.revision === p.revision && p.run.status === "succeeded";
   return (
@@ -109,6 +124,18 @@ export function Portable({ p }: { p: Project }) {
                 : "Crear copia en este equipo"}
             </button>
           )}
+          {counter && (
+            <div>
+              <small>
+                {counter.stage} · {counter.completed} de {counter.total}
+              </small>
+              <progress
+                aria-label={counter.stage}
+                value={counter.completed}
+                max={counter.total}
+              />
+            </div>
+          )}
           {isPending && (
             <small role="status">
               Mantén abierta esta ventana hasta que termine la verificación.
@@ -129,5 +156,166 @@ export function Portable({ p }: { p: Project }) {
         </small>
       )}
     </details>
+  );
+}
+
+export function RecoverCopy() {
+  const [opened, setOpen] = useState(false);
+  return (
+    <details
+      className="portable recover"
+      onToggle={(e) => {
+        if (e.currentTarget.open) setOpen(true);
+      }}
+    >
+      <summary>Recuperar una copia</summary>
+      {opened && <RecoveryPanel />}
+    </details>
+  );
+}
+
+function RecoveryPanel() {
+  const client = useQueryClient();
+  const [folder, choose] = useState("");
+  const list = useQuery({
+    queryKey: ["private-backups"],
+    queryFn: () => listBackups(),
+    retry: false,
+    gcTime: 0,
+    refetchOnWindowFocus: false,
+  });
+  const selected = useQuery({
+    queryKey: ["private-backup", folder],
+    queryFn: () => inspectBackup({ data: folder }),
+    enabled: !!folder,
+    retry: false,
+    gcTime: 0,
+    refetchOnWindowFocus: false,
+  });
+  const recover = useMutation({
+    mutationFn: ({ folder, digest }: { folder: string; digest: string }) =>
+      openBackup({ data: { folder, digest } }),
+    retry: false,
+    onSuccess(data) {
+      if ("projectId" in data)
+        void client.invalidateQueries({ queryKey: ["library"] });
+    },
+  });
+  const info = selected.data;
+  const restored =
+    recover.data && "projectId" in recover.data && recover.data.projectId;
+  return (
+    <section aria-label="Recuperación local">
+      <small>
+        Vuelve a editar en este equipo. La recuperación verifica los archivos y
+        crea un proyecto independiente, con los servicios externos desactivados.
+      </small>
+      {list.data && (
+        <p>
+          Copia la carpeta completa del respaldo dentro de{" "}
+          <code>{list.data.path}</code>
+        </p>
+      )}
+      <div className="actions">
+        {list.data?.folders.length ? (
+          <label>
+            Copia guardada
+            <select
+              value={folder}
+              disabled={recover.isPending}
+              onChange={(e) => {
+                recover.reset();
+                choose(e.target.value);
+              }}
+            >
+              <option value="">Elige una copia</option>
+              {list.data.folders.map((name) => (
+                <option value={name} key={name}>
+                  {name}
+                </option>
+              ))}
+            </select>
+          </label>
+        ) : (
+          <small role="status">
+            {list.isFetching
+              ? "Buscando copias…"
+              : list.isError
+                ? "No se pudo abrir la carpeta de copias. Comprueba si el disco está conectado."
+                : "Aún no hay copias en esta carpeta."}
+          </small>
+        )}
+        <button
+          disabled={list.isFetching || recover.isPending}
+          onClick={() => {
+            choose("");
+            recover.reset();
+            void list.refetch();
+          }}
+        >
+          Actualizar lista
+        </button>
+      </div>
+      {selected.isFetching && <small role="status">Leyendo el índice…</small>}
+      {selected.isError && (
+        <p role="alert">
+          No se pudo leer el índice de esta copia. Comprueba que se copió la
+          carpeta completa.
+        </p>
+      )}
+      {info && info.folder === folder && (
+        <div className="receipt">
+          <strong>
+            {info.name} · Versión {info.revision}
+          </strong>
+          <small>
+            {info.revisions === 1 ? "1 versión" : info.revisions + " versiones"}{" "}
+            ·{" "}
+            {info.originals
+              ? info.originals + " archivos importados"
+              : "Solo copias de edición"}
+            {info.transcripts
+              ? " · Puede incluir transcripciones privadas"
+              : ""}
+          </small>
+          {restored ? (
+            <>
+              <p role="status">
+                Copia recuperada. El proyecto anterior sigue intacto.
+              </p>
+              <a
+                className="btn primary"
+                href={"/projects/" + restored + "/preview"}
+              >
+                Ver película recuperada
+              </a>
+            </>
+          ) : (
+            <button
+              disabled={recover.isPending}
+              onClick={() => recover.mutate({ folder, digest: info.digest })}
+            >
+              {recover.isPending
+                ? "Verificando y recuperando…"
+                : "Recuperar como proyecto nuevo"}
+            </button>
+          )}
+          {recover.isPending && (
+            <small role="status">
+              Mantén abierto el estudio y deja conectado el disco.
+            </small>
+          )}
+          {recover.data && "error" in recover.data && (
+            <p role="alert">{recover.data.error}</p>
+          )}
+          {recover.isError && (
+            <p role="alert">
+              Se interrumpió la conexión. Revisa Mis proyectos antes de volver a
+              intentarlo.
+            </p>
+          )}
+        </div>
+      )}
+    </section>
   );
 }

@@ -29,6 +29,7 @@ import {
   fromGoogle,
   limitedUseNotice,
   sourceDirectory,
+  startRecoveredEdit,
   sourceTrack,
   update,
 } from "../../jobs/db";
@@ -164,7 +165,13 @@ export async function processJob(p: Project, stop = new AbortController()) {
       !!p.catalog &&
       !!Object.keys(p.indexErrors ?? {}).length &&
       (operation === "retryClip" || operation === "retryIndex");
-    const willIndex = !p.catalog || operation === "index" || retryIndex;
+    const recoveredIngest =
+      !!p.archive &&
+      operation === "ingest" &&
+      !!p.catalog &&
+      p.edl?.revision === p.revision;
+    const willIndex =
+      recoveredIngest || !p.catalog || operation === "index" || retryIndex;
     const dir = willIndex && !retryIndex ? sourceDirectory(p) : undefined;
     if (dir) p.fromGooglePhotos = !!p.fromGooglePhotos || fromGoogle(dir);
     if (
@@ -178,12 +185,47 @@ export async function processJob(p: Project, stop = new AbortController()) {
     if (willIndex) {
       let clips: Catalog["clips"][number][] = [];
       let evidence: Project["evidence"] = {};
+      const retained = new Set<string>();
       if (!dir) {
         clips = [...p.catalog!.clips];
         evidence = p.evidence ?? {};
       } else {
         stage("Preparando clips", 5);
-        const files = selectionFiles(dir, p.photos);
+        let files = selectionFiles(dir, p.photos);
+        if (p.archive && p.catalog) {
+          // Originals in a recovery are named by digest, not album order.
+          // Preserve the verified catalog, speech windows and private captions
+          // for unchanged sources. Only new material needs to be normalized.
+          const names = new Map(
+            files.map((name) => [name.split(".")[0], name]),
+          );
+          const originalHashes =
+            p.archive.originalHashes && new Set(p.archive.originalHashes);
+          // A copy may include sources that appeared only in past revisions.
+          // Retain them for history without adding them to today's selection.
+          const included = new Set(
+            files.filter((name) => originalHashes?.has(name.split(".")[0])),
+          );
+          for (const c of p.catalog.clips) {
+            if (originalHashes && !originalHashes.has(c.sourceHash)) continue;
+            const name = names.get(c.sourceHash);
+            if (
+              !name ||
+              (yield* Effect.promise((signal) =>
+                fingerprint(join(dir, name), signal),
+              )) !== c.sourceHash
+            )
+              throw Error(
+                "Cambió un archivo recuperado. El montaje anterior sigue disponible.",
+              );
+            retained.add(c.clipId);
+            included.add(name);
+            clips.push(c);
+            if (p.evidence?.[c.clipId])
+              evidence[c.clipId] = p.evidence[c.clipId];
+          }
+          files = files.filter((name) => !included.has(name));
+        }
         p.excluded = [];
         let done = 0;
         p.run.totalClips = files.length;
@@ -224,8 +266,10 @@ export async function processJob(p: Project, stop = new AbortController()) {
               audioOffsetSamples: a.audioOffsetSamples ?? 0,
               provider: "local",
             };
-        clips = assets.flatMap((a, i) =>
-          a && assets.findIndex((b) => b?.clipId === a.clipId) === i
+        const added = assets.flatMap((a, i) =>
+          a &&
+          !retained.has(a.clipId) &&
+          assets.findIndex((b) => b?.clipId === a.clipId) === i
             ? [
                 {
                   motion: a.motion,
@@ -248,12 +292,15 @@ export async function processJob(p: Project, stop = new AbortController()) {
               ]
             : [],
         );
+        clips.push(...added);
         if (!clips.length)
           throw Error("No hay clips utilizables de al menos 1,5 s.");
       }
       if (p.protectVoices && !automatic) {
         p.transcriptionWarnings = 0;
-        const recorded = clips.filter((c) => c.hasAudio);
+        const recorded = clips.filter(
+          (c) => c.hasAudio && !retained.has(c.clipId),
+        );
         for (const [i, clip] of recorded.entries()) {
           stage(
             "Escuchando las voces · " + (i + 1) + "/" + recorded.length,
@@ -318,7 +365,7 @@ export async function processJob(p: Project, stop = new AbortController()) {
         targetFrames: p.targetFrames,
         clips,
       });
-      if (p.edl) {
+      if (p.edl && !recoveredIngest) {
         const edl = { ...p.edl, catalogHash: hash(next) };
         validate(edl, next);
         p.edl = edl;
@@ -327,6 +374,13 @@ export async function processJob(p: Project, stop = new AbortController()) {
       p.catalog = next;
       p.evidence = evidence;
       p.indexErrors = errors;
+      if (recoveredIngest) {
+        if (!startRecoveredEdit(p)) {
+          stop.abort();
+          return;
+        }
+        stage("Fuentes comprobadas", 42);
+      }
       p.run.completedClips = p.run.totalClips = undefined;
       const failed = Object.keys(errors).length;
       if (failed)

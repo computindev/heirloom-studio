@@ -174,8 +174,10 @@ export type Project = {
   history?: NonNullable<Project["output"]>[];
   archive?: {
     originals: boolean;
+    originalHashes?: string[];
     films: NonNullable<Project["output"]>[];
-    captionRevisions: number[];
+    captionFilms: string[];
+    captionHashes?: Record<string, string>;
   };
   indexErrors?: Record<string, string>;
   evidence?: Record<
