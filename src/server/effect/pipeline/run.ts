@@ -46,6 +46,7 @@ import { limits } from "../services/config";
 import { indexClips } from "./index-clips";
 import { assess, visualMethod } from "../../media/visual";
 import { probe } from "../../media/process";
+import { discoverStories } from "../../editorial/discovery";
 import { storyDraft, protectSound } from "../../editorial/story";
 import { validate, hash } from "../../editorial/bounds";
 import { withEngine } from "../../render/bloodshot";
@@ -286,11 +287,22 @@ export async function processJob(p: Project, stop = new AbortController()) {
           evidence[clip.clipId].audioModel = "Silero VAD v6 · local";
           if (p.interpretDialogue && voice?.length) {
             stage(
-              "Transcribiendo en español · " + (i + 1) + "/" + recorded.length,
+              (p.speechLanguage === "en"
+                ? "Transcribiendo en inglés · "
+                : "Transcribiendo en español · ") +
+                (i + 1) +
+                "/" +
+                recorded.length,
               p.run.progress,
             );
             const words = yield* Effect.promise((s) =>
-              transcribe(artifact(p, clip.clipId + ".wav"), scanned, tmp, s),
+              transcribe(
+                artifact(p, clip.clipId + ".wav"),
+                scanned,
+                tmp,
+                s,
+                p.speechLanguage,
+              ),
             );
             if (words?.length) {
               scanned.transcript = words;
@@ -360,6 +372,11 @@ export async function processJob(p: Project, stop = new AbortController()) {
             (available / 30).toFixed(1) +
             " s de vídeo. Reduce la duración.",
         );
+      if (p.discover && !p.edl && !automatic) {
+        stage("Buscando historias", 43, true);
+        p.stories = discoverStories(cat, p.grid, p.revision, !!p.protectVoices);
+        return;
+      }
       const proposal = operation === "direct" && !!p.edl;
       stage(
         localAssembly ? "Montando en local" : "Planificando tres actos",
@@ -642,7 +659,7 @@ export async function processJob(p: Project, stop = new AbortController()) {
     await Effect.runPromise(Effect.scoped(work), { signal: stop.signal });
     measure();
     p.run.elapsed = Date.now() - start;
-    p.run.stage = "Listo";
+    p.run.stage = p.stories?.length ? "Elige una historia" : "Listo";
     p.run.progress = 100;
     update(p, "succeeded");
   } catch (e) {

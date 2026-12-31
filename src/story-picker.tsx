@@ -1,0 +1,124 @@
+import { useMemo, useState } from "react";
+import { Clapperboard, Volume2, Check } from "lucide-react";
+import { clean } from "./arrange";
+import type { Project } from "./schemas/commands";
+import { Preview } from "./workbench";
+import "./story-picker.css";
+
+export function StoryPicker({
+  p,
+  busy,
+  onChoose,
+}: {
+  p: Project;
+  busy: boolean;
+  onChoose: (id: string) => void;
+}) {
+  const [selected, select] = useState(0);
+  const [at, jump] = useState(0);
+  const ideas = p.stories!;
+  const story = ideas[selected];
+  const lookup = useMemo(
+    () => new Map(p.catalog!.clips.map((c) => [c.clipId, c])),
+    [p.catalog],
+  );
+  const draft = useMemo(
+    () => ({
+      acts: clean(story.edl),
+      finish: p.finish ?? {
+        color: "natural" as const,
+        dissolve: false,
+        title: "",
+        credit: "",
+      },
+    }),
+    [story, p.finish],
+  );
+  const cuts = draft.acts.flat();
+  const imageCount = cuts.filter((c) => lookup.get(c.clipId)?.photo).length;
+  const spoken = cuts.findIndex((c) => c.keepOriginalAudio && c.muteMusic);
+  const duration = story.edl.durationFrames / 30;
+  return (
+    <section className="storyPicker" aria-label="Historias del álbum">
+      <header>
+        <h2>
+          {ideas.length > 1
+            ? "¿Cómo quieres recordarlo?"
+            : "Tu historia, antes de exportar"}
+        </h2>
+        <p>
+          {p.catalog!.clips.length} archivos distintos ·{" "}
+          {duration.toLocaleString("es", { maximumFractionDigits: 1 })} s ·
+          Prueba local
+        </p>
+      </header>
+      <div
+        className="storyChoices"
+        role="group"
+        aria-label="Historias para probar"
+      >
+        {ideas.map((s, i) => {
+          const shots = s.edl.acts.flat();
+          const hero =
+            s.kind === "voice"
+              ? shots[1]
+              : s.kind === "photos"
+                ? shots.find((c) => lookup.get(c.clipId)?.photo)
+                : shots[0];
+          const img = lookup.get((hero ?? shots[0]).clipId)!;
+          return (
+            <button
+              key={s.id}
+              type="button"
+              aria-pressed={i === selected}
+              onClick={() => {
+                if (i !== selected) {
+                  select(i);
+                  jump(0);
+                }
+              }}
+            >
+              <img
+                alt=""
+                src={"/api/media/" + p.id + "/" + img.keyframeIds[1]}
+              />
+              <span>{s.title}</span>
+              {i === selected && <Check size={17} />}
+            </button>
+          );
+        })}
+      </div>
+      <div className="storyScreen">
+        <Preview key={story.id} p={p} draft={draft} at={at} jump={jump} />
+        <div className="storyNote" aria-live="polite">
+          <h3>{story.title}</h3>
+          <p>{story.detail}</p>
+          <small>
+            {imageCount} {imageCount === 1 ? "foto" : "fotos"} ·{" "}
+            {cuts.length - imageCount}{" "}
+            {cuts.length - imageCount === 1
+              ? "plano de vídeo"
+              : "planos de vídeo"}
+          </small>
+          {spoken !== -1 && (
+            <button type="button" onClick={() => jump(spoken)}>
+              <Volume2 size={18} /> Ir a la voz
+            </button>
+          )}
+          <button
+            className="primary"
+            type="button"
+            disabled={busy}
+            onClick={() => onChoose(story.id)}
+          >
+            <Clapperboard size={18} /> Crear esta película
+          </button>
+          <small>
+            Podrás editarla después. La mezcla final y las transiciones se
+            aplican al exportar.
+          </small>
+        </div>
+      </div>
+    </section>
+  );
+}

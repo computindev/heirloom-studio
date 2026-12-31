@@ -337,10 +337,20 @@ export function command(raw: unknown) {
         );
       const interpretDialogue =
         !!a.interpretDialogue && !!a.protectVoices && a.mode !== "fixture";
+      if (a.discover && a.mode && a.mode !== "manual")
+        throw Error("Las sugerencias previas requieren el modo local.");
       p = {
+        discover: a.discover || undefined,
+        speechLanguage:
+          interpretDialogue && a.mode !== "automatic"
+            ? a.speechLanguage
+            : undefined,
         interpretDialogue,
         adaptScore:
-          interpretDialogue && !!a.adaptScore && !!scoreFor(a.musicId),
+          interpretDialogue &&
+          !a.discover &&
+          !!a.adaptScore &&
+          !!scoreFor(a.musicId),
         format: a.format ?? "wide",
         protectVoices: a.protectVoices === true && a.mode !== "fixture",
         finish: a.finish,
@@ -414,6 +424,26 @@ export function command(raw: unknown) {
           throw Error(
             "El montaje local requiere el análisis completo y una primera edición pendiente.",
           );
+        if (a.action === "chooseStory") {
+          const choice = p.stories?.find((s) => s.id === a.storyId);
+          if (
+            !p.discover ||
+            p.mode !== "manual" ||
+            p.edl ||
+            !p.catalog ||
+            p.run.status !== "succeeded" ||
+            a.runId !== p.run.id ||
+            !choice ||
+            choice.edl.revision !== p.revision ||
+            choice.edl.durationFrames !== p.targetFrames
+          )
+            throw Error(
+              "La selección cambió. Vuelve a ver las historias disponibles.",
+            );
+          p.edl = validate(S.decodeUnknownSync(Edl)(choice.edl), p.catalog);
+          p.chosenStory = choice.kind;
+          p.stories = undefined;
+        }
         if (a.action === "scene") {
           if (!p.edl || !p.catalog) throw Error("Falta el montaje.");
           p.proposalFinish = undefined;
@@ -483,6 +513,8 @@ export function command(raw: unknown) {
           p.revision++;
           p.grid = undefined;
           p.catalog = undefined;
+          p.stories = undefined;
+          p.chosenStory = undefined;
           p.localAssembly = undefined;
           p.indexErrors = undefined;
           p.evidence = undefined;

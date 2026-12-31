@@ -194,6 +194,8 @@ function summary(p: Project, permissions: Permissions) {
     progress: run.progress,
     completedClips: run.completedClips,
     totalClips: run.totalClips,
+    stories: p.stories?.map((s) => ({ id: s.id, kind: s.kind })),
+    chosenStory: p.chosenStory,
     proposalId: p.proposalId,
     proposalSource: p.proposalSource,
     proposalFromRevision: p.proposalFromRevision,
@@ -278,6 +280,11 @@ function project(p: Project, permissions: Permissions) {
     ),
     finish: mix(p.finish, permissions),
     acts: p.edl && cuts(p.edl),
+    stories: p.stories?.map((s) => ({
+      id: s.id,
+      kind: s.kind,
+      acts: cuts(s.edl),
+    })),
     proposal: p.proposal && {
       revision: p.proposal.revision,
       durationFrames: p.proposal.durationFrames,

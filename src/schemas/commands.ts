@@ -34,6 +34,8 @@ export const Command = S.Union([
   S.Struct({
     action: S.Literal("create"),
     protectVoices: S.optional(S.Boolean),
+    discover: S.optional(S.Boolean),
+    speechLanguage: S.optional(S.Literals(["es", "en"])),
     interpretDialogue: S.optional(S.Boolean),
     adaptScore: S.optional(S.Boolean),
     commandId: Id,
@@ -56,6 +58,12 @@ export const Command = S.Union([
     targetFrames: S.Int.check(S.isBetween({ minimum: 45, maximum: 18000 })),
   }),
   restoreVersion,
+  S.Struct({
+    ...base,
+    action: S.Literal("chooseStory"),
+    storyId: Id,
+    runId: Id,
+  }),
   S.Struct({
     ...base,
     action: S.Literal("shorterTarget"),
@@ -140,7 +148,18 @@ export type Run = {
   attempt?: string;
   lease?: number;
 };
+export type StoryOption = {
+  id: string;
+  kind: "sequence" | "voice" | "photos" | "years";
+  title: string;
+  detail: string;
+  edl: Edl;
+};
 export type Project = {
+  discover?: boolean;
+  speechLanguage?: "es" | "en";
+  stories?: StoryOption[];
+  chosenStory?: StoryOption["kind"];
   fromGooglePhotos?: boolean;
   localAssembly?: boolean;
   protectVoices?: boolean;

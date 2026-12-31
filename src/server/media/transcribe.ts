@@ -65,10 +65,11 @@ export async function transcribe(
   clip: Clip,
   tmp: string,
   signal: AbortSignal,
+  language: "es" | "en" = "es",
 ) {
   const setup = whisperSetup();
   if (!setup) return null;
-  const base = join(tmp, clip.clipId + "-es");
+  const base = join(tmp, clip.clipId + "-" + language);
   try {
     await ff(
       [
@@ -92,7 +93,7 @@ export async function transcribe(
         "-m",
         setup.model,
         "-l",
-        "es",
+        language,
         "-f",
         base + ".wav",
         "-oj",
