@@ -123,10 +123,51 @@ test("progress survives restart and expiry removes only the permitted copy", () 
   expect(s.house.authenticate(a.token)).toBeUndefined();
 });
 
+test("a hidden HDMI guest can be prepared but cannot read media until returning to the TV", () => {
+  const s = studio();
+  const a = s.pair(true);
+  s.advance(21_000);
+  const f = s.share(a.id);
+  s.advance(278_999);
+  expect(s.house.dashboard().screens[0]).toMatchObject({
+    id: a.id,
+    awaitingGuest: true,
+  });
+  expect(s.house.known(a.token)).toBe(true);
+  expect(s.house.authenticate(a.token)).toBeUndefined();
+  expect(s.house.session(a.token)).toMatchObject({
+    state: "ready",
+    guest: true,
+    films: [{ id: f }],
+  });
+  expect(s.house.dashboard().screens[0].awaitingGuest).toBeUndefined();
+  s.advance(19_999);
+  expect(s.house.authenticate(a.token)?.id).toBe(a.id);
+  s.advance(1);
+  expect(s.house.known(a.token)).toBe(false);
+  s.house.cleanup();
+  expect(existsSync(join(s.root, f))).toBe(false);
+});
+
+test("unused guest setup expires at five minutes or on revocation", () => {
+  const s = studio();
+  const a = s.pair(true),
+    b = s.pair(true);
+  const film = s.share(a.id);
+  s.house.revoke(b.id);
+  expect(s.house.known(b.token)).toBe(false);
+  s.advance(300_000);
+  expect(s.house.known(a.token)).toBe(false);
+  expect(s.house.session(a.token).state).toBe("pair");
+  expect(s.house.dashboard().screens).toHaveLength(0);
+  expect(existsSync(join(s.root, film))).toBe(false);
+});
+
 test("guests vanish on host restart or when their connection lease expires", () => {
   const s = studio(),
     a = s.pair(true),
     b = s.pair();
+  expect(s.house.session(a.token).state).toBe("ready");
   const f = s.share(a.id);
   s.advance(20000);
   expect(s.house.authenticate(a.token)).toBeUndefined();

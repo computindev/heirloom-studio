@@ -22,7 +22,8 @@ export function Screening({
   const [status, say] = useState(""),
     [busy, wait] = useState(false);
   const [showManager, setShowManager] = useState(false);
-  const ready = output.receipt?.final.passed && output.revision === p.revision;
+  const verified = output.receipt?.final.passed;
+  const ready = verified && output.revision === p.revision;
   useEffect(() => {
     const v = video.current!;
     const stopped = () => {
@@ -110,7 +111,7 @@ export function Screening({
           revision={output.revision}
         />
       )}
-      {ready ? (
+      {verified ? (
         <button
           className="primary tvOpen"
           onClick={() => {
@@ -121,7 +122,7 @@ export function Screening({
           }}
         >
           <Tv />
-          Ver en TV
+          {ready ? "Ver en TV" : "Ver versión " + output.revision + " en TV"}
         </button>
       ) : (
         <small>
@@ -161,12 +162,21 @@ export function Screening({
             <Maximize2 /> Reproducir a pantalla completa
           </button>
         )}
-        <small>
-          Con HDMI, mueve esta ventana a la TV. Para duplicar por AirPlay, usa
-          el Centro de control del Mac. La duplicación muestra todo el
-          escritorio. Cierra otras ventanas y mantén el equipo despierto.
-        </small>
-        {ready && showManager && <TVManager projectId={p.id} output={output} />}
+        {ready ? (
+          <small>
+            Con HDMI, mueve esta ventana a la TV. Para duplicar por AirPlay, usa
+            el Centro de control del Mac. La duplicación muestra todo el
+            escritorio. Cierra otras ventanas y mantén el equipo despierto.
+          </small>
+        ) : (
+          <small>
+            Esta es la última película verificada. Los cambios posteriores no se
+            compartirán.
+          </small>
+        )}
+        {verified && showManager && (
+          <TVManager projectId={p.id} output={output} />
+        )}
         <p role="status">{status}</p>
       </dialog>
     </>
@@ -227,23 +237,34 @@ export function TVManager({
           : "Gestionar pantallas"}
       </strong>
       <small>{tvInstructions[manager.state]}</small>
-      {manager.state === "ready" ? (
-        <a
-          className="btn"
-          target="_blank"
-          rel="noreferrer"
-          href={
-            manager.address +
-            "#" +
-            projectId +
-            "/" +
-            output.revision +
-            "/" +
-            output.id
-          }
-        >
-          <Tv /> Gestionar pantallas
-        </a>
+      {manager.state === "ready" && !pending ? (
+        <>
+          <a
+            className="btn"
+            target="_blank"
+            rel="noreferrer"
+            href={
+              manager.address +
+              "#" +
+              projectId +
+              "/" +
+              output.revision +
+              "/" +
+              output.id
+            }
+          >
+            <Tv /> Gestionar pantallas
+          </a>
+          <button
+            type="button"
+            onClick={() => {
+              requested.current = true;
+              void checkManager();
+            }}
+          >
+            Actualizar enlace
+          </button>
+        </>
       ) : (
         <button
           type="button"

@@ -88,6 +88,15 @@ test("subtítulos locales, navegación, archivo separado y retirada al cambiar l
   await change.evaluate((update) => update());
   await expect(controls).toHaveCount(0);
   await expect(video.locator("track")).toHaveCount(0);
+  await page.getByRole("button", { name: "Ver versión 3 en TV" }).click();
+  const dialog = page.getByRole("dialog", { name: "Ver en TV" });
+  await expect(dialog).toContainText("Versión 3");
+  await expect(
+    dialog.getByRole("region", { name: "Gestionar pantallas" }),
+  ).toBeVisible();
+  await expect(
+    dialog.getByText(/Abrir en el Mac|Reproducir a pantalla completa/),
+  ).toHaveCount(0);
 });
 
 for (const language of ["en", undefined] as const) {

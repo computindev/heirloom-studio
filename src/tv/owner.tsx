@@ -6,7 +6,6 @@ import {
   useMutation,
   useQuery,
   useIsFetching,
-  useMutationState,
   useQueryClient,
 } from "@tanstack/react-query";
 import {
@@ -28,6 +27,7 @@ type Access = Extract<
   { action: "approve" | "withdraw" | "revoke" }
 >;
 type Send = (input: Access) => void;
+type ShareFilm = (input: Publish) => void;
 const localDate = (t: number) =>
   new Date(t).toLocaleString("es", {
     year: "numeric",
@@ -124,9 +124,9 @@ function Pair({ data, send }: { data: Dashboard; send: Send }) {
         <input type="checkbox" name="guest" /> Sesión de invitados
       </label>
       <p>
-        Los invitados pierden el acceso al salir, tras 20 segundos sin conexión
-        o al cabo de dos horas. Las demás pantallas quedan vinculadas por un
-        año.
+        Para invitados, vuelve a la TV en cinco minutos y deja su ventana
+        visible. La sesión termina al salir, tras 20 segundos sin conexión o al
+        cabo de dos horas. Las demás pantallas quedan vinculadas por un año.
       </p>
       <button className="primary">
         <ShieldCheck /> Autorizar pantalla
@@ -226,19 +226,15 @@ function Share({
   screen,
   candidates,
   initial,
+  publish,
 }: {
+  publish: ShareFilm;
   screen: Device;
   candidates: Candidate[];
   busy: boolean;
   initial?: Candidate;
 }) {
   const [chosen, choose] = useState(() => (initial ? key(initial) : ""));
-  const client = useQueryClient();
-  const publication = useMutation({
-    mutationKey: ["publish"],
-    mutationFn: (input: Publish) => post(manage, input),
-    onSettled: () => client.invalidateQueries({ queryKey: ["house"] }),
-  });
   const pending = useIsFetching({ queryKey: ["cover"] });
   const c = candidates.find((c) => key(c) === chosen);
   if (!candidates.length)
@@ -255,7 +251,7 @@ function Share({
         const fields = new FormData(event.currentTarget);
         if (!c || pending || busy) return;
         const text = (key: string) => String(fields.get(key)).trim();
-        publication.mutate({
+        publish({
           action: "publish",
           screen: screen.id,
           project: c.project,
@@ -276,18 +272,7 @@ function Share({
         });
       }}
     >
-      {publication.isError && (
-        <p role="alert">
-          No se pudo compartir. Comprueba la versión, el permiso, FFmpeg y el
-          espacio en disco.
-        </p>
-      )}
-      <fieldset
-        disabled={busy}
-        onChange={() => {
-          if (publication.isError) publication.reset();
-        }}
-      >
+      <fieldset disabled={busy}>
         <h3>Mostrar en esta pantalla</h3>
         <label>
           Exportación de Studio
@@ -366,7 +351,9 @@ function Profile({
   screen,
   data,
   send,
+  publish,
 }: {
+  publish: ShareFilm;
   screen: Device;
   busy: boolean;
   data: Dashboard;
@@ -383,6 +370,13 @@ function Profile({
         {localDate(screen.expires)}
       </span>
       <h2>{screen.name}</h2>
+      {screen.guest && (
+        <p>
+          {screen.awaitingGuest
+            ? "Vuelve a la pestaña de la TV antes de que pasen cinco minutos desde la autorización. Mientras tanto, puedes preparar la película aquí."
+            : "Deja la ventana de la TV visible. Si se oculta o se desconecta durante 20 segundos, la sesión termina."}
+        </p>
+      )}
       {screen.grants.length === 0 ? (
         <p>Aún no has compartido ninguna película.</p>
       ) : (
@@ -411,6 +405,7 @@ function Profile({
       )}
       <hr />
       <Share
+        publish={publish}
         busy={busy}
         screen={screen}
         candidates={remaining}
@@ -490,10 +485,17 @@ function Preparation({
 
 function Manager() {
   const [selected, select] = useState<string>();
-  const request = useMutationState({
-    filters: { mutationKey: ["publish"], status: "pending" },
-    select: (m) => m.state.variables as Publish,
-  })[0];
+  // Keep the initiating tab's result even when another screen is selected or
+  // the original screen is revoked during a long copy.
+  const client = useQueryClient();
+  const publication = useMutation({
+    mutationFn: ({ input }: { input: Publish; destination: string }) =>
+      post(manage, input),
+    onSettled: () => client.invalidateQueries({ queryKey: ["house"] }),
+  });
+  const request = publication.isPending
+    ? publication.variables.input
+    : undefined;
   const { data, isError, refetch } = useQuery({
     queryKey: ["house"],
     queryFn: () => post<Dashboard>(manage, { action: "list" }),
@@ -578,6 +580,20 @@ function Manager() {
             </nav>
             <article>
               <Preparation data={data} request={request} />
+              {publication.isError && (
+                <div role="alert">
+                  <p>
+                    No se pudo confirmar la entrega a{" "}
+                    <strong>{publication.variables.destination}</strong>.
+                    Comprueba el permiso y las películas de esa pantalla antes
+                    de volver a intentarlo. Si falta la copia, revisa la
+                    versión, FFmpeg y el espacio en disco.
+                  </p>
+                  <button type="button" onClick={() => publication.reset()}>
+                    Cerrar aviso
+                  </button>
+                </div>
+              )}
               {mutation.isError && (
                 <p role="alert">
                   {failedPair
@@ -599,6 +615,9 @@ function Manager() {
                     screen={screen}
                     data={data}
                     send={mutation.mutate}
+                    publish={(input) =>
+                      publication.mutate({ input, destination: screen.name })
+                    }
                   />
                 ) : (
                   <Pair data={data} send={mutation.mutate} />

@@ -6,6 +6,7 @@ import { Schema as S } from "effect";
 import {
   household,
   uuid,
+  type Dashboard,
   type Publication,
   type Screen,
   type Session,
@@ -14,6 +15,7 @@ import { sameExport } from "./selection";
 
 export const day = 86400000;
 const minute = 60000;
+export const guestSetupSeconds = 300;
 export const secret = () => randomBytes(32).toString("hex");
 const digest = (value: string) =>
   createHash("sha256").update(value).digest("hex");
@@ -31,7 +33,7 @@ export class House {
   private db: DatabaseSync;
   private screens: readonly Screen[];
   private pending = new Map<string, Challenge>();
-  private guests = new Map<string, number>();
+  private guests = new Map<string, { until: number; awaiting: boolean }>();
 
   constructor(
     readonly root: string,
@@ -88,7 +90,7 @@ export class House {
   private active(screen: Screen) {
     return (
       this.now() < screen.expires &&
-      (!screen.guest || this.now() < (this.guests.get(screen.id) ?? 0))
+      (!screen.guest || this.now() < (this.guests.get(screen.id)?.until ?? 0))
     );
   }
 
@@ -102,7 +104,7 @@ export class House {
   cleanup() {
     for (const [key, c] of this.pending)
       if (c.expires <= this.now()) this.pending.delete(key);
-    for (const [id, until] of this.guests)
+    for (const [id, { until }] of this.guests)
       if (until <= this.now()) this.guests.delete(id);
     const clean = this.screens
       .filter((s) => this.active(s))
@@ -114,10 +116,12 @@ export class House {
       this.save(clean);
   }
 
-  dashboard() {
+  dashboard(): Pick<Dashboard, "screens" | "requests"> {
     this.cleanup();
     return {
-      screens: this.screens.map(({ digest: _, ...s }) => s),
+      screens: this.screens.map(({ digest: _, ...s }) =>
+        this.guests.get(s.id)?.awaiting ? { ...s, awaitingGuest: true } : s,
+      ),
       requests: [...this.pending.values()]
         .filter((c) => c.requested)
         .map((c) => c.code),
@@ -130,20 +134,31 @@ export class House {
     return this.available(s);
   }
 
-  authenticate(token: string) {
+  private paired(token: string) {
     const key = digest(token);
     const s = this.screens.find((s) => s.digest === key);
     return s && this.active(s) ? this.available(s) : undefined;
   }
 
+  // The manager can prepare a guest copy while the HDMI tab is hidden.
+  // Media and progress require a receiver check-in after approval.
+  authenticate(token: string) {
+    const screen = this.paired(token);
+    return screen && !this.guests.get(screen.id)?.awaiting ? screen : undefined;
+  }
+
   known(token: string) {
-    return this.pending.has(digest(token)) || !!this.authenticate(token);
+    return this.pending.has(digest(token)) || !!this.paired(token);
   }
 
   session(token: string): Session {
-    const screen = this.authenticate(token);
+    const screen = this.paired(token);
     if (screen) {
-      if (screen.guest) this.guests.set(screen.id, this.now() + 20000);
+      if (screen.guest)
+        this.guests.set(screen.id, {
+          until: this.now() + 20_000,
+          awaiting: false,
+        });
       return {
         state: "ready",
         name: screen.name,
@@ -204,7 +219,11 @@ export class House {
       },
     ]);
     this.pending.delete(entry[0]);
-    if (guest) this.guests.set(id, this.now() + 20000);
+    if (guest)
+      this.guests.set(id, {
+        until: this.now() + guestSetupSeconds * 1000,
+        awaiting: true,
+      });
     return id;
   }
 

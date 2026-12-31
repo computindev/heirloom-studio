@@ -94,6 +94,10 @@ test("crear, revisar, acortar, cerrar y recuperar la revisión exportada", async
         .click();
       const link = options.getByRole("link", { name: "Gestionar pantallas" });
       await expect(link).toBeFocused();
+      const activeHref = await link.getAttribute("href");
+      await options.getByRole("button", { name: "Actualizar enlace" }).click();
+      await expect(link).toBeFocused();
+      await expect(link).toHaveAttribute("href", activeHref!);
       const opened = context.waitForEvent("page");
       await link.click();
       const manager = await opened;

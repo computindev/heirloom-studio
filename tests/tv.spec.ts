@@ -212,14 +212,38 @@ test("approve once, play, resume, interrupt, add a historical cut, withdraw, rev
   await owner.getByLabel("Código de la TV").fill(guestCode);
   await owner.getByLabel("Nombre de la pantalla").fill("Invitados");
   await owner.getByLabel("Sesión de invitados").check();
+  // The receiver doesn't poll while a single-screen HDMI user is in the manager.
+  await guest.evaluate(() => {
+    Object.defineProperty(document, "hidden", {
+      value: true,
+      configurable: true,
+    });
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
   await button(owner, "Autorizar pantalla").click();
-  await expect(guest.getByText(/Todo listo/)).toBeVisible();
+  await expect(owner.getByText(/Vuelve a la pestaña/)).toBeVisible();
   for (const file of [mp4, prefix + "/captions.vtt", prefix + "/0.jpg"])
     expect((await guest.request.get(file)).status()).toBe(404);
   await owner
     .getByLabel("Exportación de Studio")
     .selectOption({ label: "Paseo al río · v3 · 0:15" });
   await button(owner, "Compartir con Invitados").click();
+  await expect(owner.locator(".grant")).toHaveCount(1);
+  const pendingGuest = (await dashboard(owner)).screens.find(
+    (s) => s.name === "Invitados",
+  )!;
+  expect(pendingGuest.awaitingGuest).toBe(true);
+  const path =
+    receiver + "/watch/" + pendingGuest.grants[0].film.id + "/film.mp4";
+  expect((await guest.request.head(path)).status()).toBe(404);
+  await guest.evaluate(() => {
+    Reflect.deleteProperty(document, "hidden");
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  await expect(
+    owner.getByText(/Deja la ventana de la TV visible/),
+  ).toBeVisible();
+  expect((await guest.request.head(path)).status()).toBe(200);
   await expect(button(guest, "Ver juntos")).toBeFocused();
   await expect(guest.locator("body")).not.toContainText("Borrador privado");
   await guest.keyboard.press("Enter");
@@ -451,6 +475,11 @@ test("withdraw and revoke remain available during a delayed publication", async 
   );
   delay.release();
   expect((await rejected).status()).toBe(404);
+  await expect(owner.getByRole("alert")).toContainText("Sala A");
+  await button(owner, "Vincular TV").click();
+  await expect(owner.getByRole("alert")).toContainText("Sala A");
+  await button(owner, "Cerrar aviso").click();
+  await expect(owner.getByRole("alert")).toHaveCount(0);
   expect(
     (await dashboard(owner)).screens.some((s) => s.name === "Sala A"),
   ).toBe(false);
@@ -689,6 +718,11 @@ test("share one restored cut, opt into its saved captions and withdraw it indepe
   await cc.check();
   await share.click();
   await expect(owner.getByRole("alert")).toBeVisible();
+  await button(owner, "Vincular TV").click();
+  await expect(owner.getByRole("alert")).toContainText("Galería");
+  await button(owner, "Galería").click();
+  await expect(owner.getByRole("alert")).toContainText("Galería");
+  await button(owner, "Cerrar aviso").click();
   await select(3);
   await expect(cc).toHaveCount(0);
   await select(1);

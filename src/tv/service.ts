@@ -12,7 +12,7 @@ import { Schema as S } from "effect";
 import { root } from "../server/jobs/db";
 import { bundle } from "./assets";
 import { ownerAction, remoteAction, type Dashboard } from "./contract";
-import { day, House, secret } from "./house";
+import { day, guestSetupSeconds, House, secret } from "./house";
 import { candidates, prepare, preview } from "./library";
 import { libraryProof, ownerAddress, port, studioPath } from "./ports";
 import { Streams } from "./stream";
@@ -176,7 +176,9 @@ export async function start() {
       cookie(
         key,
         data.state === "pair"
-          ? data.seconds
+          ? // An owner can approve in the last second of a pairing code.
+            // Retain the browser key through setup. The code still expires in House.
+            data.seconds + guestSetupSeconds
           : data.guest
             ? undefined
             : 365 * 86400,

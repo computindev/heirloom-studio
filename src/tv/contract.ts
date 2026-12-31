@@ -102,7 +102,7 @@ export type Candidate = Pick<
 export type Dashboard = {
   address: string;
   requests: string[];
-  screens: Omit<Screen, "digest">[];
+  screens: (Omit<Screen, "digest"> & { awaitingGuest?: true })[];
   candidates: Candidate[];
   preparing?: {
     screen: string;
