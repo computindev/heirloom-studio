@@ -541,7 +541,17 @@ test("la envolvente ignora silencio y picos aislados sin atribuir voz al ambient
   expect(acts[1][0].keepOriginalAudio).toBe(false);
 });
 
-import { mixPasses } from "../src/server/render/ffmpeg";
+import { mixPasses, mixTrim } from "../src/server/render/ffmpeg";
+test("el ajuste de ganancia usa el margen real de AAC y conserva la dinámica", () => {
+  // A dynamic 180 s mix with a sharp field recording and soft score. Changing
+  // the target a second time drove its true peak back up to -0.17 dBTP.
+  expect(mixTrim(-14.7, 0.15)).toBeUndefined();
+  expect(mixTrim(-15.09, -3.37)).toBe(1.09);
+  expect(mixTrim(-13.2, -0.84)).toBe(-0.81);
+  expect(mixTrim(-19, -11)).toBeUndefined();
+  expect(mixTrim(-15.2, -1.05)).toBeUndefined();
+  expect(mixTrim(-Infinity, -4)).toBeUndefined();
+});
 test("el control de AAC mide picos tras comprimir sin relajar el umbral", () => {
   expect(mixPasses(-14.47, -0.88)).toBe(false);
   expect(mixPasses(-15, -1)).toBe(true);

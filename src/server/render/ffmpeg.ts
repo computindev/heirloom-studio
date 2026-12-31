@@ -140,6 +140,15 @@ export function mixPasses(integrated: number, peak: number) {
     peak <= -1
   );
 }
+// A different loudnorm target can change the whole dynamic gain envelope.
+// When the decoded AAC has headroom, correct the level on the same PCM
+// envelope instead. Leave room for reconstruction and always remeasure.
+export function mixTrim(integrated: number, peak: number) {
+  if (!Number.isFinite(integrated) || !Number.isFinite(peak)) return;
+  const gain = Math.min(-14 - integrated, -1.65 - peak);
+  if (Math.abs(gain) > 3 || Math.abs(integrated + gain + 14) > 0.8) return;
+  return Number(gain.toFixed(2));
+}
 export async function encodeMix(
   mix: string,
   dest: string,
@@ -152,31 +161,40 @@ export async function encodeMix(
     );
   let target = -14,
     ceiling = -2.1;
+  let reuse: { envelope: string; gain: number } | undefined;
   for (let pass = 0; pass < 3; pass++) {
-    const profile =
-      "loudnorm=I=" +
-      target.toFixed(2) +
-      ":TP=" +
-      ceiling.toFixed(2) +
-      ":LRA=11:print_format=json";
-    const m = await read(mix, profile);
-    if (!Number.isFinite(Number(m.input_i)))
-      throw Error("La mezcla está en silencio.");
+    let envelope: string;
+    if (reuse) envelope = reuse.envelope;
+    else {
+      const profile =
+        "loudnorm=I=" +
+        target.toFixed(2) +
+        ":TP=" +
+        ceiling.toFixed(2) +
+        ":LRA=11:print_format=json";
+      const m = await read(mix, profile);
+      if (!Number.isFinite(Number(m.input_i)))
+        throw Error("La mezcla está en silencio.");
+      envelope =
+        profile +
+        ":linear=true:measured_I=" +
+        m.input_i +
+        ":measured_TP=" +
+        m.input_tp +
+        ":measured_LRA=" +
+        m.input_lra +
+        ":measured_thresh=" +
+        m.input_thresh +
+        ":offset=" +
+        m.target_offset +
+        ",aresample=48000";
+    }
     const filter =
-      profile +
-      ":linear=true:measured_I=" +
-      m.input_i +
-      ":measured_TP=" +
-      m.input_tp +
-      ":measured_LRA=" +
-      m.input_lra +
-      ":measured_thresh=" +
-      m.input_thresh +
-      ":offset=" +
-      m.target_offset +
+      envelope +
+      (reuse ? ",volume=" + reuse.gain + "dB" : "") +
       // Dynamic loudnorm can offset timestamps when flushing its last blocks.
       // Restore the exact timeline after resampling, before AAC and QA.
-      ",aresample=48000,apad,atrim=end_sample=" +
+      ",apad,atrim=end_sample=" +
       frames * 1600 +
       ",asetpts=N/SR/TB";
     await ff(
@@ -202,6 +220,12 @@ export async function encodeMix(
       peak = Number(report.input_tp);
     if (mixPasses(integrated, peak)) return;
     if (!Number.isFinite(integrated) || !Number.isFinite(peak)) break;
+    const gain = mixTrim(integrated, peak);
+    if (!reuse && gain != null && gain !== 0) {
+      reuse = { envelope, gain };
+      continue;
+    }
+    reuse = undefined;
     if (peak > -1) ceiling = Math.max(-6, ceiling - (peak + 1.65));
     target = Math.max(-16, Math.min(-12, target - 14 - integrated));
   }
