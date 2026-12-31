@@ -1,0 +1,337 @@
+import type { Catalog, Edl } from "./schemas/contracts";
+import type { Project } from "./schemas/commands";
+
+type Clip = Catalog["clips"][number];
+export type Piece = Pick<
+  Edl["acts"][number][number],
+  "clipId" | "inFrame" | "outFrame" | "keepOriginalAudio"
+>;
+export type Sequence = Piece[][];
+export const recipes = [
+  {
+    name: "Recuerdos",
+    detail: "Una historia en orden, con un final tranquilo.",
+    frames: 74,
+  },
+  {
+    name: "Cerca",
+    detail: "Más tiempo para gestos, miradas y voces.",
+    frames: 100,
+  },
+  {
+    name: "En movimiento",
+    detail: "Acción y cortes breves al ritmo de la música.",
+    frames: 42,
+  },
+];
+const plain = (s: string) =>
+  s.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+const eventList = (c: Clip) => [
+  ...(c.moments ?? []),
+  ...(c.laughter ?? []).map((x) => ({ ...x, kind: "risa" })),
+  ...[...(c.voice ?? []), ...(c.transcript ?? [])].map((x) => ({
+    ...x,
+    kind: "voz",
+  })),
+];
+const cues: [RegExp, string][] = [
+  [/sonri/, "sonrisa"],
+  [/abraz/, "abrazo"],
+  [/risa|riendo|reir/, "risa"],
+  [/habl|convers|voc(?:es)?|voz/, "voz"],
+  [/paisaje|panoram/, "paisaje"],
+  [/playa/, "playa"],
+  [/atardecer|puesta de sol/, "atardecer"],
+  [/familia/, "familia"],
+  [/ninos?|ninas?/, "nino"],
+  [/jueg|jugando/, "juego"],
+  [/fotos?|fotograf/, "foto"],
+];
+function matches(c: Clip, word: string) {
+  if (word === "foto") return c.photo;
+  if (["abrazo", "risa", "voz", "sonrisa"].includes(word))
+    return eventList(c).some((x) => x.kind === word);
+  const desc = plain(c.description);
+  return word === "atardecer"
+    ? /atardecer|puesta de sol/.test(desc)
+    : word === "nino"
+      ? /nin[ao]/.test(desc)
+      : word === "juego"
+        ? /jueg|jugando/.test(desc)
+        : desc.includes(word);
+}
+function brief(text: string) {
+  const roles: string[][] = [[], [], []];
+  let act = 1;
+  for (const part of plain(text).split(
+    /(?=\b(?:empie|comien|arran|abre|inicio|apertura|luego|medio|despues|mas |termin|cierra|cierre|acaba|final))|[,.;]/,
+  )) {
+    if (/^(empie|comien|arran|abre|inicio|apertura)/.test(part)) act = 0;
+    if (/^(luego|medio|despues|mas )/.test(part)) act = 1;
+    if (/^(termin|cierra|cierre|acaba|final)/.test(part)) act = 2;
+    for (const [re, key] of cues) if (re.test(part)) roles[act].push(key);
+  }
+  return roles;
+}
+export const lengthOf = (x: Piece) => x.outFrame - x.inFrame;
+export const clean = (e: Edl): Sequence =>
+  e.acts.map((act) =>
+    act.map(({ clipId, inFrame, outFrame, keepOriginalAudio }) => ({
+      clipId,
+      inFrame,
+      outFrame,
+      keepOriginalAudio,
+    })),
+  );
+export function move(acts: Sequence, from: number, to: number) {
+  const order = acts.flat();
+  if (
+    from < 0 ||
+    to < 0 ||
+    from >= order.length ||
+    to >= order.length ||
+    from === to
+  )
+    return acts;
+  order.splice(to, 0, ...order.splice(from, 1));
+  return acts.map((act) => order.splice(0, act.length));
+}
+// The RGB signature contains three 36-bin samples. Reject near copies without
+// equating different files just because their names or dates are similar.
+export function similar(a: Clip, b: Clip) {
+  if (!a.signature || !b.signature) return false;
+  if (a.signature === b.signature) return true;
+  if (a.signature.length !== 216 || b.signature.length !== 216) return false;
+  let diff = 0;
+  for (let i = 0; i < 216; i += 2) {
+    diff += Math.abs(
+      parseInt(a.signature.slice(i, i + 2), 16) -
+        parseInt(b.signature.slice(i, i + 2), 16),
+    );
+    if (diff > 34) return false;
+  }
+  return diff <= 34;
+}
+const position = (i: number, n: number) =>
+  i < Math.ceil(n / 3) ? 0 : i < Math.ceil((2 * n) / 3) ? 1 : 2;
+export type Idea = {
+  acts: Sequence;
+  missing: string[];
+  name: string;
+  detail: string;
+};
+// Like Reels' variant planner, derive each recipe from one immutable snapshot.
+// Reserve at least 15 frames for every remaining cut and enough source for the tail.
+export function ideas(p: Project, text = ""): Idea[] {
+  const cat = p.catalog!,
+    total = p.edl!.durationFrames,
+    all = cat.clips;
+  const roles = brief(text),
+    request = plain(text);
+  const pool = [...all].sort(
+    (a, b) =>
+      Number(roles.flat().some((w) => matches(b, w))) -
+      Number(roles.flat().some((w) => matches(a, w))),
+  );
+  const distinct: Clip[] = [],
+    copies: Clip[] = [];
+  for (const c of pool)
+    (distinct.some((other) => similar(c, other)) ? copies : distinct).push(c);
+  const variants = new Set<string>();
+  return recipes.flatMap(({ name, detail, frames }, style) => {
+    const pace = /tranquil|lent|calma/.test(request)
+      ? 1.3
+      : /rapido|dinamic/.test(request)
+        ? 0.72
+        : 1;
+    const goal = Math.min(
+      Math.floor(total / 15),
+      Math.max(3, Math.round(total / (frames * pace))),
+    );
+    const available = [...distinct];
+    let capacity = available.reduce((n, c) => n + c.frames, 0);
+    for (const c of copies)
+      if (capacity < total) {
+        available.push(c);
+        capacity += c.frames;
+      }
+    // Very short albums reuse disjoint ranges from the existing validated cut.
+    if (available.length < 3) {
+      const flat = clean(p.edl!).flat();
+      const ordered =
+        style === 1
+          ? flat.reverse()
+          : style === 2
+            ? [...flat.slice(1), flat[0]]
+            : flat;
+      const acts = p.edl!.acts.map((a) => ordered.splice(0, a.length));
+      return [
+        {
+          name,
+          detail: "Pocas fuentes. Reordena los tramos existentes.",
+          acts,
+          missing: roles.flat(),
+        },
+      ];
+    }
+    let n = Math.min(available.length, goal);
+    const longest = available.map((c) => c.frames).sort((a, b) => b - a);
+    while (
+      n < available.length &&
+      longest.slice(0, n).reduce((a, b) => a + b, 0) < total
+    )
+      n++;
+    const selected: Clip[] = [],
+      pool = [...available];
+    let needed = total;
+    for (let i = 0; i < n; i++) {
+      const act = position(i, n),
+        want = roles[act];
+      const ranked = [...pool].sort((a, b) => b.frames - a.frames);
+      const tail = ranked.slice(0, n - i - 1),
+        max = tail.reduce((s, c) => s + c.frames, 0);
+      const eligible = pool.filter(
+        (c) =>
+          c.frames +
+            (tail.includes(c)
+              ? max - c.frames + ranked[tail.length].frames
+              : max) >=
+          needed,
+      );
+      const score = (c: Clip) => {
+        const matchesHere = want.filter((w) => matches(c, w)).length;
+        // Keep the most specific closing match for the final shot.
+        const closing =
+          act === 2 &&
+          i < n - 1 &&
+          matchesHere > 0 &&
+          pool.filter((k) => want.some((w) => matches(k, w))).length === 1;
+        const saveForLater =
+          roles
+            .slice(act + 1)
+            .flat()
+            .some((w) => matches(c, w)) && !matchesHere;
+        const quality = c.visualQuality ?? 0.6;
+        const energy = c.motion ?? 0.3;
+        const target = act === 1 ? 0.9 : act === 2 ? 0.1 : 0.4;
+        const moment = eventList(c).length > 0;
+        const rhythm =
+          style === 0
+            ? -all.indexOf(c) / all.length
+            : style === 1
+              ? (moment ? 2 : 0) +
+                (c.emotionScore ?? 0.5) -
+                energy * 0.65 +
+                (c.photo ? 0.12 : 0)
+              : 1 -
+                Math.abs(energy - target) +
+                energy * 0.4 +
+                (moment && act === 1 ? 0.35 : 0);
+        return (
+          (closing ? -8 : 8 * matchesHere) -
+          (saveForLater ? 4 : 0) +
+          rhythm +
+          quality * (style === 0 ? 0 : 0.45)
+        );
+      };
+      const pick = eligible.sort((a, b) => score(b) - score(a))[0];
+      if (!pick) return [];
+      selected.push(pick);
+      needed -= pick.frames;
+      pool.splice(pool.indexOf(pick), 1);
+    }
+    let left = total;
+    const acts: Sequence = [[], [], []];
+    const heard = new Set<string>();
+    for (const [i, c] of selected.entries()) {
+      const act = position(i, n);
+      const remaining = selected.slice(i + 1);
+      const min = Math.max(
+        15,
+        left - remaining.reduce((s, c) => s + c.frames, 0),
+      );
+      const max = Math.min(c.frames, left - 15 * remaining.length);
+      const factor =
+        remaining.length === 0
+          ? 1
+          : style === 0
+            ? 1
+            : style === 1
+              ? act === 1
+                ? 0.86
+                : 1.1
+              : act === 1
+                ? 0.76
+                : 1.04;
+      let length = Math.min(
+        max,
+        Math.max(min, Math.round((left / (n - i)) * factor)),
+      );
+      const at = total - left;
+      const beat = p.grid?.beats
+        .filter(
+          (b) =>
+            b >= at + min && b <= at + max && Math.abs(b - at - length) <= 6,
+        )
+        .sort(
+          (a, b) => Math.abs(a - at - length) - Math.abs(b - at - length),
+        )[0];
+      if (remaining.length && beat !== undefined) length = beat - at;
+      const events = eventList(c);
+      const focus = events
+        .sort(
+          (a, b) =>
+            Number(roles[act].includes(b.kind)) -
+            Number(roles[act].includes(a.kind)),
+        )
+        .find((x) => x.outFrame - x.inFrame <= length);
+      const center = focus
+        ? (focus.inFrame + focus.outFrame) / 2
+        : style === 0
+          ? c.frames * 0.5
+          : style === 1
+            ? c.frames * 0.42
+            : (c.focusFrame ?? c.frames * 0.63);
+      const start = Math.min(
+        c.frames - length,
+        Math.max(0, Math.round(center - length / 2)),
+      );
+      const visible = events.filter(
+        (x) => x.inFrame >= start && x.outFrame <= start + length,
+      );
+      for (const w of roles[act])
+        if (
+          ["risa", "sonrisa", "abrazo", "voz"].includes(w)
+            ? visible.some((e) => e.kind === w)
+            : matches(c, w)
+        )
+          heard.add(act + w);
+      const sound = visible.some((e) => e.kind === "voz" || e.kind === "risa");
+      acts[act].push({
+        clipId: c.clipId,
+        inFrame: start,
+        outFrame: start + length,
+        keepOriginalAudio:
+          c.hasAudio &&
+          !/sin audio|solo musica/.test(request) &&
+          (sound || /audio original|sonido ambiente/.test(request)),
+      });
+      left -= length;
+    }
+    const key = JSON.stringify(acts);
+    if (variants.has(key)) return [];
+    variants.add(key);
+    const missing = roles.flatMap((words, i) =>
+      words.filter((w) => !heard.has(i + w)),
+    );
+    if (
+      text.trim() &&
+      !roles.flat().length &&
+      !/tranquil|lent|calma|rapido|dinamic|audio original|sonido ambiente|sin audio|solo musica/.test(
+        request,
+      )
+    )
+      missing.push("instrucción no reconocida");
+    return [{ name, detail, acts, missing }];
+  });
+}

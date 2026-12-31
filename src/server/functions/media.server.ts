@@ -10,7 +10,13 @@ export function stream(req: Request, projectId: string, id: string) {
     const size = statSync(path).size,
       range = req.headers.get("range");
     const headers = new Headers({
-      "Content-Type": id.endsWith(".mp4") ? "video/mp4" : "image/jpeg",
+      "Content-Type": id.endsWith(".wav")
+        ? "audio/wav"
+        : id.endsWith(".mp3")
+          ? "audio/mpeg"
+          : id.endsWith(".mp4")
+            ? "video/mp4"
+            : "image/jpeg",
       "Accept-Ranges": "bytes",
       "Cache-Control": "private, max-age=86400",
       "Cross-Origin-Resource-Policy": "same-origin",

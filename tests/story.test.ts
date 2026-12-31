@@ -50,6 +50,43 @@ test("montaje local con fotografía, escena pendiente y versión anterior", asyn
     const revised = get(projectId);
     expect(revised.output?.revision, revised.run.error).toEqual(2);
     expect(revised.output?.frames).toBe(180);
+    const { clean } = await import("../src/arrange");
+    const finish = {
+      title: "Día 1 · 100% de sol",
+      credit: "Ana's film",
+      color: "sun",
+      dissolve: true,
+    };
+    command({
+      projectId,
+      expectedRevision: 2,
+      commandId: "finish",
+      action: "save",
+      draft: { acts: clean(revised.edl!) },
+      finish,
+    });
+    await processJob(claim(projectId)!);
+    const finished = get(projectId);
+    expect(finished.run.status, finished.run.error).toBe("succeeded");
+    expect(finished.finish).toEqual(finish);
+    expect(finished.output?.frames).toBe(180);
+    expect(finished.output?.receipt?.final.sha256).not.toBe(
+      revised.output?.receipt?.final.sha256,
+    );
+    if (process.env.BLOODSHOT_ENABLED === "true") {
+      command({
+        projectId,
+        expectedRevision: 3,
+        commandId: "second",
+        action: "render",
+        engine: "bloodshot",
+      });
+      await processJob(claim(projectId)!);
+      const second = get(projectId);
+      expect(second.run.status, second.run.error).toBe("succeeded");
+      expect(second.output?.receipt?.effective).toBe("bloodshot");
+      expect(second.output?.frames).toBe(180);
+    }
   } finally {
     rmSync(dirname(env.WORKSPACE_ROOT), { recursive: true, force: true });
   }

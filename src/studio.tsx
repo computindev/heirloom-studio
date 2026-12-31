@@ -1,3 +1,4 @@
+import { Workbench } from "./workbench";
 import { ImportPanel } from "./import-panel";
 import { formats, type Format } from "./schemas/formats";
 import { useMemo, useState, useRef, useEffect, type ReactNode } from "react";
@@ -1055,54 +1056,9 @@ function History({ p }: { p: Project }) {
     </div>
   );
 }
-function Timeline({ p }: { p: Project }) {
-  const edits = p.edl!;
-  let offset = 0;
-  return (
-    <div className="timeline">
-      <div className="ruler">
-        <span>0 s</span>
-        <span>{(edits.durationFrames / 60).toFixed(1)} s</span>
-        <span>{(edits.durationFrames / 30).toFixed(1)} s</span>
-      </div>
-      <div className="filmstrip" aria-label="Línea de tiempo">
-        {edits.acts.map((act, i) =>
-          act.map((cut, j) => {
-            const clip = p.catalog!.clips.find((c) => c.clipId === cut.clipId)!;
-            const n = cut.outFrame - cut.inFrame;
-            const label =
-              ["Apertura", "Desarrollo", "Cierre"][i] +
-              " · " +
-              (offset / 30).toFixed(1) +
-              " s · " +
-              clip.description;
-            offset += n;
-            const still =
-              p.qa?.checks.filter((x) => x.cutId === cut.cutId)[1]?.stillId ??
-              clip.keyframeIds[1];
-            return (
-              <a
-                key={cut.cutId}
-                href={"#cut-" + cut.cutId}
-                style={{ flex: n }}
-                title={label}
-                aria-label={label}
-                data-act={i}
-              >
-                <img src={media(p, still)} alt="" />
-                <span>
-                  {i + 1}.{j + 1}
-                </span>
-              </a>
-            );
-          }),
-        )}
-      </div>
-    </div>
-  );
-}
 function Director({ p }: { p: Project }) {
   const { busy, submit, error } = useCommand();
+  const [drafting, setDrafting] = useState(false);
   const [chosen, choose] = useState<Cut>(),
     [image, show] = useState("");
   const clips = p.catalog!.clips,
@@ -1146,7 +1102,14 @@ function Director({ p }: { p: Project }) {
           </a>
         )}
       </div>
-      <Timeline p={p} />
+      <Workbench
+        p={p}
+        disabled={busy || pending(p)}
+        dirty={setDrafting}
+        save={({ acts, finish }) =>
+          submit({ ...base(), action: "save", draft: { acts }, finish })
+        }
+      />
       {p.qa?.checks.some((x) => x.status === "review") && (
         <small>
           Revisa los fotogramas con borde naranja. Pueden estar borrosos o tener
@@ -1154,110 +1117,113 @@ function Director({ p }: { p: Project }) {
         </small>
       )}
       {error && !chosen && <p role="alert">{error}</p>}
-      {acts.map((a, i) => (
-        <section key={i} className="act">
-          <h3>
-            0{i + 1} · {["Apertura", "Desarrollo", "Cierre"][i]}
-          </h3>
-          {a.map((x) => {
-            const n = acts.flat().indexOf(x),
-              clip = clips.find((c) => c.clipId === x.clipId)!;
-            const warning = p.qa?.checks.find(
-              (check) => check.cutId === x.cutId && check.status === "review",
-            );
-            const adjustment = p.changes?.find(
-              (change) => change.cutId === x.cutId,
-            );
-            const stills =
-              p.qa?.checks
-                .filter((y) => y.cutId === x.cutId)
-                .map((y) => y.stillId) ?? clip.keyframeIds;
-            return (
-              <div
-                className="cut"
-                data-format={p.format}
-                id={"cut-" + x.cutId}
-                key={x.cutId}
-              >
-                <div className="frames">
-                  {stills.map((id) => (
-                    <button
-                      key={id}
-                      title={p.qa?.checks.find((c) => c.stillId === id)?.reason}
-                      data-review={
-                        p.qa?.checks.find((c) => c.stillId === id)?.status
-                      }
-                      aria-label="Ampliar fotograma"
-                      onClick={() => show(media(p, id))}
-                    >
-                      <img src={media(p, id)} alt="" />
-                    </button>
-                  ))}
-                </div>
-                <div>
-                  <strong>{clip.description}</strong>
-                  {clip.photo && <small>Fotografía</small>}
-                  {clip.moments
-                    ?.filter(
-                      (m) => m.inFrame >= x.inFrame && m.inFrame < x.outFrame,
-                    )
-                    .map((m, index) => (
-                      <small key={index}>
-                        {m.kind} · {(m.inFrame / 30).toFixed(2)} s
-                      </small>
+      {!drafting &&
+        acts.map((a, i) => (
+          <section key={i} className="act">
+            <h3>
+              0{i + 1} · {["Apertura", "Desarrollo", "Cierre"][i]}
+            </h3>
+            {a.map((x) => {
+              const n = acts.flat().indexOf(x),
+                clip = clips.find((c) => c.clipId === x.clipId)!;
+              const warning = p.qa?.checks.find(
+                (check) => check.cutId === x.cutId && check.status === "review",
+              );
+              const adjustment = p.changes?.find(
+                (change) => change.cutId === x.cutId,
+              );
+              const stills =
+                p.qa?.checks
+                  .filter((y) => y.cutId === x.cutId)
+                  .map((y) => y.stillId) ?? clip.keyframeIds;
+              return (
+                <div
+                  className="cut"
+                  data-format={p.format}
+                  id={"cut-" + x.cutId}
+                  key={x.cutId}
+                >
+                  <div className="frames">
+                    {stills.map((id) => (
+                      <button
+                        key={id}
+                        title={
+                          p.qa?.checks.find((c) => c.stillId === id)?.reason
+                        }
+                        data-review={
+                          p.qa?.checks.find((c) => c.stillId === id)?.status
+                        }
+                        aria-label="Ampliar fotograma"
+                        onClick={() => show(media(p, id))}
+                      >
+                        <img src={media(p, id)} alt="" />
+                      </button>
                     ))}
-                  {p.qa?.adjustment?.cutId === x.cutId && (
+                  </div>
+                  <div>
+                    <strong>{clip.description}</strong>
+                    {clip.photo && <small>Fotografía</small>}
+                    {clip.moments
+                      ?.filter(
+                        (m) => m.inFrame >= x.inFrame && m.inFrame < x.outFrame,
+                      )
+                      .map((m, index) => (
+                        <small key={index}>
+                          {m.kind} · {(m.inFrame / 30).toFixed(2)} s
+                        </small>
+                      ))}
+                    {p.qa?.adjustment?.cutId === x.cutId && (
+                      <small>
+                        Encuadre ajustado · {p.qa.adjustment.beforeIn} →{" "}
+                        {p.qa.adjustment.afterIn} f
+                      </small>
+                    )}
+                    {warning && <small>Revisar · {warning.reason}</small>}
+                    {adjustment?.reason && <small>{adjustment.reason}</small>}
                     <small>
-                      Encuadre ajustado · {p.qa.adjustment.beforeIn} →{" "}
-                      {p.qa.adjustment.afterIn} f
+                      {(x.inFrame / 30).toFixed(2)} –{" "}
+                      {(x.outFrame / 30).toFixed(2)} s
                     </small>
-                  )}
-                  {warning && <small>Revisar · {warning.reason}</small>}
-                  {adjustment?.reason && <small>{adjustment.reason}</small>}
-                  <small>
-                    {(x.inFrame / 30).toFixed(2)} –{" "}
-                    {(x.outFrame / 30).toFixed(2)} s
-                  </small>
+                  </div>
+                  <div className="actions">
+                    <button
+                      disabled={busy || n === 0}
+                      className="icon"
+                      aria-label="Subir"
+                      onClick={() => reorder(n, -1)}
+                    >
+                      <ArrowUp />
+                    </button>
+                    <button
+                      disabled={busy || n === acts.flat().length - 1}
+                      className="icon"
+                      aria-label="Bajar"
+                      onClick={() => reorder(n, 1)}
+                    >
+                      <ArrowDown />
+                    </button>
+                    <button
+                      disabled={!clip.hasAudio || busy}
+                      onClick={() =>
+                        save(x, { op: "audio", keep: !x.keepOriginalAudio })
+                      }
+                    >
+                      {x.keepOriginalAudio ? <Volume2 /> : <VolumeX />}
+                      {!clip.hasAudio
+                        ? "Sin audio"
+                        : x.keepOriginalAudio
+                          ? "Quitar audio"
+                          : "Mantener audio"}
+                    </button>
+                    <button onClick={() => choose(x)}>
+                      <Scissors /> Editar corte
+                    </button>
+                  </div>
                 </div>
-                <div className="actions">
-                  <button
-                    disabled={busy || n === 0}
-                    className="icon"
-                    aria-label="Subir"
-                    onClick={() => reorder(n, -1)}
-                  >
-                    <ArrowUp />
-                  </button>
-                  <button
-                    disabled={busy || n === acts.flat().length - 1}
-                    className="icon"
-                    aria-label="Bajar"
-                    onClick={() => reorder(n, 1)}
-                  >
-                    <ArrowDown />
-                  </button>
-                  <button
-                    disabled={!clip.hasAudio || busy}
-                    onClick={() =>
-                      save(x, { op: "audio", keep: !x.keepOriginalAudio })
-                    }
-                  >
-                    {x.keepOriginalAudio ? <Volume2 /> : <VolumeX />}
-                    {!clip.hasAudio
-                      ? "Sin audio"
-                      : x.keepOriginalAudio
-                        ? "Quitar audio"
-                        : "Mantener audio"}
-                  </button>
-                  <button onClick={() => choose(x)}>
-                    <Scissors /> Editar corte
-                  </button>
-                </div>
-              </div>
-            );
-          })}
-        </section>
-      ))}
+              );
+            })}
+          </section>
+        ))}
       {image && (
         <Modal close={() => show("")}>
           <img src={image} alt="Fotograma" />

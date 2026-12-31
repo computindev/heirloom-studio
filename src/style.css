@@ -842,6 +842,247 @@ dialog:has(.drop) form > label:has(input[placeholder="Mi película"]) {
   }
 }
 
-dialog:has(.drop) .modal { padding-block: 23px; gap: 13px; }
-dialog:has(.drop) form.stack { gap: 10px 14px; }
-dialog:has(.drop) .drop { padding-block: 10px; }
+dialog:has(.drop) .modal {
+  padding-block: 23px;
+  gap: 13px;
+}
+dialog:has(.drop) form.stack {
+  gap: 10px 14px;
+}
+dialog:has(.drop) .drop {
+  padding-block: 10px;
+}
+.bench {
+  margin: 20px 0 32px;
+  background: white;
+  border: 1px solid var(--line);
+  border-radius: 19px;
+  padding: clamp(12px, 2vw, 25px);
+  box-shadow: 0 6px 22px #29291806;
+}
+.desk {
+  display: grid;
+  grid-template-columns: 1.48fr 1fr;
+  gap: clamp(16px, 2.2vw, 30px);
+  align-items: center;
+}
+.rush {
+  border-radius: 14px;
+  overflow: hidden;
+  color: #f9f8f0;
+  background: #191a17;
+  min-width: 0;
+}
+.monitor {
+  position: relative;
+  aspect-ratio: 16/9;
+  background: #10100f;
+}
+.monitor video {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  max-height: none;
+  border-radius: 0;
+}
+.monitor[data-tone="silver"] video {
+  filter: grayscale(1) contrast(1.07);
+}
+.monitor[data-tone="sun"] video {
+  filter: sepia(0.13) saturate(1.15) contrast(1.03);
+}
+.monitor strong {
+  position: absolute;
+  top: 73%;
+  left: 5%;
+  width: 90%;
+  text-align: center;
+  font: clamp(18px, 2.5vw, 36px) "Instrument Serif";
+  color: white;
+  text-shadow: 0 2px 4px #0009;
+}
+.monitor span {
+  position: absolute;
+  left: 14px;
+  top: 14px;
+  background: #15151488;
+  padding: 4px 9px;
+  border-radius: 6px;
+  font-size: 11px;
+}
+.transport {
+  display: flex;
+  align-items: center;
+  padding: 6px 10px;
+  gap: 9px;
+  font-size: 12px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.transport input {
+  accent-color: #fe754b;
+  width: 100%;
+  min-width: 20px;
+  padding: 0;
+  cursor: pointer;
+}
+.transport button,
+.bench .tools button[aria-label],
+.inspect button {
+  padding: 8px;
+  height: 34px;
+  min-width: 34px;
+}
+.transport button {
+  color: white;
+  background: none;
+  border: none;
+}
+.recipes {
+  display: grid;
+  gap: 8px;
+}
+.recipes .eyebrow {
+  color: var(--accent);
+  margin: 0;
+}
+.recipes h2 {
+  font: normal clamp(27px, 2.6vw, 38px)/1.05 "Instrument Serif";
+  letter-spacing: -0.02em;
+  margin: 0 0 4px;
+}
+.recipes form {
+  display: flex;
+  position: relative;
+  margin-bottom: 4px;
+}
+.recipes input {
+  width: 100%;
+  padding: 11px 43px 11px 12px;
+  font-size: 13px;
+}
+.recipes form button {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  bottom: 5px;
+  background: #282a23;
+  color: white;
+  height: auto;
+  padding: 7px;
+}
+.recipes > button {
+  border: 1px solid var(--line);
+  display: grid;
+  grid-template-columns: 52px 1fr auto;
+  width: 100%;
+  height: auto;
+  padding: 7px;
+  text-align: left;
+  white-space: normal;
+  gap: 10px;
+}
+.recipes > button[aria-pressed="true"],
+.recipes > button:hover {
+  border-color: #d9704f;
+  background: #fdf6ee;
+}
+.recipes img {
+  border-radius: 6px;
+  width: 52px;
+  height: 46px;
+  object-fit: cover;
+}
+.recipes b {
+  font-size: 14px;
+}
+.recipes em {
+  font-style: normal;
+  font-size: 11px;
+  color: #717166;
+  padding-right: 3px;
+}
+.bench small {
+  display: block;
+  color: #66685f;
+  font-size: 12px;
+  line-height: 1.36;
+  font-weight: 400;
+}
+.bench .tools {
+  margin: 20px 0 12px;
+  flex-wrap: wrap;
+}
+.bench .filmstrip a {
+  cursor: grab;
+}
+.bench .filmstrip a[aria-current="true"]::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border: 3px solid #ff8458;
+  pointer-events: none;
+}
+.filmstrip i {
+  position: absolute;
+  top: 0;
+  height: 8px;
+  width: 1px;
+  background: #fffd;
+}
+.bench .inspect {
+  margin-top: 5px;
+}
+.inspect small {
+  overflow-wrap: anywhere;
+}
+.bench details {
+  border-top: 1px solid var(--line);
+  padding-top: 13px;
+  margin-top: 14px;
+  font-size: 14px;
+}
+.bench summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+.finishing {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 16px;
+  margin: 16px 0;
+}
+.finishing input[type="checkbox"] {
+  width: auto;
+  margin-right: 6px;
+}
+.finishing label {
+  font-size: 13px;
+}
+@media (max-width: 900px) {
+  .desk {
+    grid-template-columns: 1fr;
+  }
+  .bench .actions {
+    flex-wrap: wrap;
+  }
+  .finishing label {
+    width: 100%;
+  }
+  .bench .tools {
+    gap: 8px;
+  }
+  .bench .inspect {
+    display: grid;
+    grid-template-columns: 1fr auto;
+  }
+}
+.recipes form button,
+.bench button[aria-label] {
+  min-height: 32px;
+}
+.finishing input[type="checkbox"] {
+  height: 18px;
+  vertical-align: middle;
+}

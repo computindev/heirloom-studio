@@ -11,7 +11,10 @@ process.env.WORKSPACE_ROOT = dir;
 process.env.RENDER_ENGINE = "bloodshot";
 process.env.BLOODSHOT_ENABLED = "true";
 delete process.env.GOOGLE_GENERATIVE_AI_API_KEY;
-const album = "Zapallar 2026";
+const mixed = process.argv.includes("--album");
+const album = synthetic
+  ? "Zapallar 2026"
+  : process.env.ZAPALLAR_ALBUM || "Zapallar 2026";
 if (synthetic) {
   const inputs = join(dir, "inputs");
   process.env.IMPORT_ROOT = inputs;
@@ -26,6 +29,18 @@ if (synthetic) {
       ...args,
     ]);
   ff("-f", "lavfi", "-i", "sine=f=220:r=48000:d=31", join(inputs, "qa.wav"));
+  if (mixed)
+    ff(
+      "-f",
+      "lavfi",
+      "-i",
+      "testsrc2=size=320x180:rate=8",
+      "-frames:v",
+      "142",
+      "-threads",
+      "1",
+      join(inputs, album, "foto-%03d.jpg"),
+    );
   for (let i = 0; i < 12; i++) {
     const base = join(dir, i + ".mov"),
       hlg = i !== 11;
@@ -108,20 +123,26 @@ const { projectId } = command({
   musicId: track.id,
   targetFrames: 900,
   mode: "manual",
+  photos: mixed,
+  style: mixed ? "lively" : "classic",
   tempo: { bpm: 100, first: 0 },
 });
 const input = sourcePaths(get(projectId));
 async function hashes() {
   const result = [];
   for (const file of readdirSync(input.dir)
-    .filter((f) => /\.(mov|mp4|m4v)$/i.test(f))
+    .filter(
+      (f) =>
+        /\.(mov|mp4|m4v)$/i.test(f) ||
+        (mixed && /\.(jpe?g|png|webp)$/i.test(f)),
+    )
     .sort())
     result.push(await fingerprint(join(input.dir, file)));
   return result;
 }
 const before = await hashes();
 console.log("Prueba local sin IA. Resultados en", dir);
-assert.equal(before.length, 12);
+assert.equal(before.length, mixed ? 154 : 12);
 const rows = [];
 let first;
 for (const [i, engine] of (
@@ -144,11 +165,19 @@ for (const [i, engine] of (
     "succeeded",
     p.run.error + " " + p.excluded.join(", "),
   );
-  const evidence = Object.values(p.evidence ?? {});
+  const clips = p.catalog!.clips;
+  const photos = clips.filter((c) => c.photo);
+  const used = new Set(p.edl!.acts.flat().map((c) => c.clipId));
+  const evidence = Object.entries(p.evidence ?? {})
+    .filter(([id]) => !photos.some((c) => c.clipId === id))
+    .map(([, e]) => e);
   const receipt = p.output!.receipt!;
   const row = {
     engine,
     synthetic,
+    photos: photos.length,
+    photosUsed: photos.filter((c) => used.has(c.clipId)).length,
+    videoUsed: clips.filter((c) => !c.photo && used.has(c.clipId)).length,
     vertical: evidence.filter((e) => e.vertical).length,
     hdr: evidence.filter((e) => e.transfer).length,
     hardware: evidence.filter((e) => e.encoder === "videotoolbox").length,
@@ -158,8 +187,10 @@ for (const [i, engine] of (
   rows.push(row);
   writeFileSync(join(dir, "resultados.json"), JSON.stringify(rows, null, 2));
   console.log(row);
-  assert.equal(p.catalog!.clips.length, 12);
-  assert.equal(new Set(p.edl!.acts.flat().map((c) => c.clipId)).size, 12);
+  assert.equal(clips.length, mixed ? 154 : 12);
+  assert.equal(photos.length, mixed ? 142 : 0);
+  if (mixed) assert(row.photosUsed > 0 && row.videoUsed > 0);
+  else assert.equal(used.size, 12);
   assert.equal(row.vertical, 7);
   assert.equal(row.hdr, 11);
   assert.equal(receipt.effective, engine);
@@ -175,5 +206,5 @@ for (const [i, engine] of (
 assert.deepEqual(before, await hashes());
 console.log(
   "Integridad y exportaciones correctas. Objetivo de 120 s en la primera pasada:",
-  rows[0].elapsed < 120000 ? "cumplido" : "pendiente",
+  mixed ? "solo vídeo" : rows[0].elapsed < 120000 ? "cumplido" : "pendiente",
 );

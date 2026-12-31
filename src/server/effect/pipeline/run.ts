@@ -288,10 +288,14 @@ export async function processJob(p: Project, stop = new AbortController()) {
       mixId: hash([musicId, edl.acts]),
       width: formats[p.format ?? "wide"].width,
       height: formats[p.format ?? "wide"].height,
-      sources: cat.clips.map((x) => ({
-        clipId: x.clipId,
-        sourceId: x.clipId + ".mov",
-      })),
+      sources: cat.clips
+        .filter((c) =>
+          edl.acts.some((act) => act.some((x) => x.clipId === c.clipId)),
+        )
+        .map((x) => ({
+          clipId: x.clipId,
+          sourceId: x.clipId + ".mov",
+        })),
     });
     let adjustment: QaReport["adjustment"];
     let attempted = false;

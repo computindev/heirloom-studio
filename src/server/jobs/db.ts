@@ -63,6 +63,8 @@ export const folder = (p: Project) => join(root, p.id);
 export const artifact = (p: Project, name: string) =>
   join(folder(p), "artifacts", name);
 export function mediaFile(p: Project, id: string) {
+  if (/^[a-f0-9]{64}\.(wav|mp3)$/.test(id) && id === p.grid?.musicHash)
+    return inside(root, artifact(p, id));
   if (!/^[a-f0-9-]+\.(mp4|jpg)$/.test(id)) return;
   const allowed = [
     p.output?.id,
@@ -230,6 +232,7 @@ export function command(raw: unknown) {
       else {
         if (a.action === "edit" || a.action === "save") {
           if (!p.catalog || !p.edl) throw Error("Falta el catálogo.");
+          if (a.action === "save" && a.finish) p.finish = a.finish;
           p.edl =
             a.action === "edit"
               ? edit(p.edl, p.catalog, a)

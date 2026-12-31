@@ -1,3 +1,4 @@
+import { finishFilters } from "./finish";
 import { findRender, sampleHit } from "./cache";
 import { Layer, Effect } from "effect";
 import { renameSync, existsSync } from "node:fs";
@@ -165,7 +166,12 @@ export function FfmpegEngineLive(p: Project, tmp: string, picture?: string) {
         alpha +
         ")':eval=frame[music]",
     );
-    ag.push("[music][orig]amix=inputs=2:normalize=0:duration=first[mix]");
+    const tail = p.finish?.dissolve
+      ? ",afade=t=out:st=" + (total / 30 - 0.45) + ":d=0.45"
+      : "";
+    ag.push(
+      "[music][orig]amix=inputs=2:normalize=0:duration=first" + tail + "[mix]",
+    );
     const mix = join(tmp, "mix.wav");
     await ff(
       [
@@ -199,7 +205,8 @@ export function FfmpegEngineLive(p: Project, tmp: string, picture?: string) {
       m.input_thresh +
       ":offset=" +
       m.target_offset;
-    vg.push(concat("v") + ":v=1:a=0[out]");
+    const look = finishFilters(p.finish, plan, tmp);
+    vg.push(concat("v") + ":v=1:a=0" + (look ? "," + look : "") + "[out]");
     if (picture)
       await ff(
         [
@@ -211,8 +218,22 @@ export function FfmpegEngineLive(p: Project, tmp: string, picture?: string) {
           "0:v",
           "-map",
           "1:a",
-          "-c:v",
-          "copy",
+          ...(look
+            ? [
+                "-vf",
+                look,
+                "-c:v",
+                "libx264",
+                "-preset",
+                "veryfast",
+                "-threads",
+                "3",
+                "-crf",
+                "19",
+                "-pix_fmt",
+                "yuv420p",
+              ]
+            : ["-c:v", "copy"]),
           "-af",
           filter,
           "-ar",
