@@ -1,155 +1,271 @@
-import { audioRequest } from "../../arrange";
 import type { Action, Operation, Plan } from "../../agent/types";
 
 export const normalize = (s: string) =>
   s.toLowerCase().normalize("NFD").replace(/\p{M}/gu, "").trim();
-const shots = /\b(?:toma|plano|corte|shot|cut)\s*#?\s*(\d+)\b/;
+
+const caption =
+  /^(?:(?:pon|usa|agrega|escribe|abre con|cierra con|set|add)\s+)?(?:(?:el|un|los|the)\s+)?(t[ií]tulo|cr[eé]ditos?|title|credits?)\b\s*:?\s*(.*)$/iu;
+const quoted = /^(?:"([^"]+)"|“([^”]+)”|«([^»]+)»|'([^']+)')\s*[.?!]?$/u;
+
+// Quotes protect punctuation and command words in titles. An unquoted title
+// is literal through the end of the line or the next semicolon.
+function clauses(raw: string) {
+  const parts: { input: string; reset: boolean }[] = [];
+  let from = 0,
+    reset = true;
+  const separators =
+    /"[^"]*"|“[^”]*”|«[^»]*»|(?<!\w)'[^']*'|blanco y negro|black and white|[;\n]|[,.!?](?=\s|$)|\s+(?:y|and|then|luego)\s+/giu;
+  for (const m of raw.matchAll(separators)) {
+    if (/^["“«']|^(?:blanco|black) /i.test(m[0])) continue;
+    const input = raw.slice(from, m.index).trim();
+    const line = /[;\n]/.test(m[0]);
+    const title = caption.exec(input);
+    if (!line && title && !quoted.test(title[2])) continue;
+    if (input) parts.push({ input, reset });
+    from = m.index + m[0].length;
+    if (line || /[.!?]/.test(m[0])) reset = true;
+    else if (input) reset = false;
+  }
+  const input = raw.slice(from).trim();
+  if (input) parts.push({ input, reset });
+  return parts;
+}
+
+const events: Record<string, string> = {
+  hug: "abrazo",
+  abrazo: "abrazo",
+  smile: "sonrisa",
+  sonrisa: "sonrisa",
+  laugh: "risa",
+  laughter: "risa",
+  risa: "risa",
+  risas: "risa",
+  voice: "voz",
+  voz: "voz",
+  beach: "playa",
+  playa: "playa",
+  landscape: "paisaje",
+  paisaje: "paisaje",
+  sunset: "atardecer",
+  atardecer: "atardecer",
+};
+
+export function edgeRequest(input: string) {
+  const match = normalize(input).match(
+    /^(empieza|comienza|abre|apertura|inicio|termina|acaba|cierra|cierre|final|end|finish|close|start|open|begin)\s+(?:(?:con|en|with|on)\s+)?(?:(?:el|la|las|un|una|the|a|an)\s+)?([a-z]+)[.!?]?$/,
+  );
+  if (!match || !Object.hasOwn(events, match[2])) return;
+  return {
+    first: /^(empieza|comienza|abre|apertura|inicio|start|open|begin)$/.test(
+      match[1],
+    ),
+    kind: events[match[2]],
+  };
+}
+
+// Keeping the selected voice is a mix change. Searching for a different
+// recording that happens to contain speech is a separate editorial request.
+const scenes: [RegExp, string][] = [
+  [
+    /^(?:sin voz ni musica|sin musica ni voz|mute (?:the )?shot)$/,
+    "sin voz ni musica",
+  ],
+  [
+    /^(?:sin|quita|apaga|retira|silencia|mute|remove|drop|no|without|turn off) (?:la |the )?(?:musica|music)$/,
+    "sin musica",
+  ],
+  [/^music off$/, "sin musica"],
+  [
+    /^(?:(?:con|activa|pon|recupera|devuelve|restore|keep|unmute|turn on) (?:la |the )?(?:musica|music)|music on)$/,
+    "con musica",
+  ],
+  [
+    /^(?:(?:sin|quita|apaga|retira|silencia|mute|remove|drop|no|without) (?:(?:el|la|las|su|the|her|his|their) )?(?:voz|voces|dialogo|audio(?: original)?|sonido(?: original)?|voice|(?:original )?(?:audio|sound))|silencia)$/,
+    "sin voz",
+  ],
+  [
+    /^(?:con|conserva|manten|deja|activa|recupera|keep|preserve|restore|unmute|turn on) (?:(?:el|la|las|su|sus|the|her|his|their) )?(?:voz|voces|audio(?: original)?|sonido(?: original)?|dialogo|voice|(?:original )?(?:audio|sound))$/,
+    "con audio",
+  ],
+  [
+    /^(?:(?:solo|solo deja|deja solo|only) (?:la |su |her |the )?(?:voz|voice|audio original|sonido original|original sound)|(?:voice|original sound) only)$/,
+    "solo voz",
+  ],
+  [
+    /^(?:(?:solo|deja solo|only) (?:la |the )?(?:musica|music)|music only)$/,
+    "solo musica",
+  ],
+  [
+    /^(?:(?:busca )?(?:otra(?: toma)?|otro plano)|cambia (?:la )?(?:toma|escena)|(?:find )?another (?:shot|take))$/,
+    "otra toma",
+  ],
+  [
+    /^(?:(?:otra toma con )?(?:mas )?(?:movimiento|accion|energia)|more (?:movement|energy))$/,
+    "mas movimiento",
+  ],
+  [/^(?:(?:mas )?(?:calma|tranquil[ao])|calmer|more calm)$/, "mas calma"],
+];
+
+const shotRef =
+  /\b(?:(?:en|de|para|on|in|for|of) )?(?:(?:la|el|the) )?(?:(?:toma|plano|corte|shot|cut)\s*(?:numero |number |#\s*)?(\d+|uno|dos|tres|one|two|three)\b(?![.,]\d)|(primer[ao]?|segund[ao]|tercer[ao]?|ultim[ao]|first|second|third|last) (?:toma|plano|corte|shot|cut)\b)/;
+
+function position(word: string, count: number) {
+  if (/^(?:ultim[ao]|last|final|end)$/.test(word)) return count;
+  if (/^(?:primer[ao]?|uno|one|first|inicio|principio|start)$/.test(word))
+    return 1;
+  if (/^(?:segund[ao]|dos|two|second)$/.test(word)) return 2;
+  if (/^(?:tercer[ao]?|tres|three|third)$/.test(word)) return 3;
+  return Number(word.replace("#", ""));
+}
+
 function actionFor(
   input: string,
   focus: number,
   count: number,
 ): Action | undefined {
-  const s = normalize(input)
-    .replace(/[!?¿]+/g, " ")
-    .trim();
-  const target = shots.exec(s);
-  const shot = target
-    ? Number(target[1])
-    : /\b(ultima|ultimo|cierre|final|last|end)\b/.test(s)
-      ? count
-      : /\b(primera?|inicio|apertura|first|start)\b/.test(s)
-        ? 1
-        : focus;
+  let shot = focus;
   const a = (op: Operation, text = "", amount = 0): Action => ({
     op,
     shot,
     text,
     amount,
   });
-  const caption = input.match(
-    /^(?:(?:pon|usa|agrega|escribe|abre con|cierra con|set|add)\s+)?(?:(?:el|un|los|the)\s+)?(t[ií]tulo|cr[eé]ditos?|title|credits?)\s*[:“"«']?\s*(.*?)\s*[”"»']?$/iu,
-  );
-  if (caption && caption[2])
-    return a(/^cr/i.test(caption[1]) ? "credit" : "title", caption[2]);
+  const title = caption.exec(input);
+  if (title) {
+    const literal = title[2].trim();
+    const match = quoted.exec(literal);
+    const text = match ? match.slice(1).find(Boolean) : literal;
+    if (!text?.trim() || (!match && /^["“«']/.test(literal))) return;
+    return a(/^cr/i.test(title[1]) ? "credit" : "title", text);
+  }
+  const s = normalize(input).replace(/[¿¡]/g, "").replace(/\s+/g, " ").trim();
   if (
-    /^(?:quita|borra|sin|remove|clear) (?:el |los |the )?(?:titulo|creditos?|title|credits?)$/.test(
+    /^(?:quita|borra|elimina|sin|remove|clear) (?:el |los |the )?(?:titulo|creditos?|title|credits?)$/.test(
       s,
     )
   )
     return a(/credit/.test(s) ? "credit" : "title");
   if (
-    /\b(?:estado|status|duracion|cuanto dura|cuantas tomas|progreso|how long)\b/.test(
+    /^(?:estado|status|duracion|cuanto dura|cuantas tomas|progreso|how long|duration)(?: (?:el montaje|la pelicula|is it|is the film))?$/.test(
       s,
     )
   )
     return a("status");
   if (
-    /\b(?:revisa|revisar|analiza|review|sugiere|check|que mejorarias|que me sugieres|sugerencias?)\b/.test(
+    /^(?:revisa|revisar|analiza|review|sugiere|check|que mejorarias|que me sugieres|sugerencias?)(?: (?:el montaje|la pelicula|mis cortes|the cut|the edit|the film|el video))?$/.test(
       s,
     )
   )
     return a("review");
-  if (/^(?:mejora|corrige|aplica la sugerencia|fix|apply suggestion)\b/.test(s))
-    return a("fix", "", Number(s.match(/\d+/)?.[0] ?? 1));
-  if (/\b(?:mueve|move|pasa)\b/.test(s) && target) {
-    const indexes = s.match(/\d+/g);
-    if (indexes?.length === 2) return a("move", "", Number(indexes[1]));
-  }
-  const amount = s.match(
-    /([+-]?\d+(?:[.,]\d+)?)\s*(s(?:egundos?|econds?)?|f(?:rames?|otogramas?)?)\b/,
+  const fix = s.match(
+    /^(?:mejora|corrige|aplica (?:la )?sugerencia|fix|apply suggestion)(?: #?(\d+))?$/,
   );
-  if (
-    amount &&
-    /\b(acorta|recorta|shorten|trim|desplaza|slip|roll|alarga)\b/.test(s)
-  ) {
-    const frames = Math.round(
-      Number(amount[1].replace(",", ".")) * (amount[2][0] === "s" ? 30 : 1),
-    );
+  if (fix) return a("fix", "", Number(fix[1] ?? 1));
+
+  const target = shotRef.exec(s);
+  if (target) shot = position(target[1] ?? target[2], count);
+  const text = s
+    .replace(shotRef, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .replace(/^:\s*/, "");
+  const destination = text.match(
+    /^(?:mueve|pasa|move) (?:al? |to )?(?:la |the )?(?:(?:posicion|position|toma|shot) )?(inicio|principio|final|start|end|first|last|uno|dos|tres|one|two|three|#?\d+)$/,
+  );
+  if (destination && target)
+    return a("move", "", position(destination[1], count));
+  const trim = text.match(
+    /^(acorta|recorta|shorten|trim|desplaza|slip|roll|alarga|extend) (?:by |en )?([+-]?(?:\d+(?:[.,]\d+)?|[.,]\d+))\s*(s(?:egundos?|econds?|ecs?)?|f(?:rames?|otogramas?)?)$/,
+  );
+  if (trim) {
+    const value = Number(trim[2].replace(",", "."));
+    const frames =
+      trim[3][0] === "s"
+        ? Math.sign(value) * Math.round(Math.abs(value) * 30)
+        : value;
+    if (
+      !Number.isSafeInteger(frames) ||
+      !frames ||
+      (frames < 0 && !/desplaza|slip|roll/.test(trim[1]))
+    )
+      return;
     return a(
-      /desplaza|slip/.test(s)
+      /desplaza|slip/.test(trim[1])
         ? "slip"
-        : /roll|alarga/.test(s)
+        : /roll|alarga|extend/.test(trim[1])
           ? "roll"
           : "shorten",
       "",
       frames,
     );
   }
-  const db = s.match(/(\d+)\s*db\b/);
-  if (db)
-    return a(
-      /voz|original|micro|voice/.test(s) && !/musica|music\b/.test(s)
-        ? "gain"
-        : "duck",
-      "",
-      Number(db[1]),
-    );
-  if (/\b(?:color calido|calido|calida|warm)\b/.test(s))
+  for (const [pattern, scene] of scenes)
+    if (pattern.test(text)) return a("scene", scene);
+  const event = text.match(
+    /^(?:(?:busca|elige|pon|find|use) )?(?:(?:un|una|la|el|a|the) )?(abrazo|sonrisa|risas?|hug|smile|laugh|laughter)$/,
+  );
+  if (event) return a("scene", events[event[1]]);
+  if (target) return; // No global operation can silently ignore a shot number.
+
+  const db = s.match(
+    /^(?:(?:baja|reduce|atenua|lower|duck) )?(?:el |la |the )?(voz|audio original|sonido original|microfono|voice|original audio|original sound|music|musica) (?:by |en )?[-−]?(\d+)\s*db(?: bajo la voz| under (?:the )?voice)?$/,
+  );
+  if (db) return a(/^music/.test(db[1]) ? "duck" : "gain", "", Number(db[2]));
+  const look = s.replace(
+    /^(?:pon|usa|aplica|agrega|hazlo|set|use|add|make it) (?:un |una |el |a |the )?/,
+    "",
+  );
+  if (/^(?:(?:color |tono )?calid[oa]|warm(?: color)?)$/.test(look))
     return a("color", "sun");
-  if (/\b(?:blanco y negro|monocromo|b&w|black and white)\b/.test(s))
+  if (/^(?:blanco y negro|monocromo|b&w|black and white)$/.test(look))
     return a("color", "silver");
-  if (/\b(?:color natural|natural)\b/.test(s)) return a("color", "natural");
-  if (/\b(?:encadenados?|transicion suave|crossfade|dissolve)\b/.test(s))
+  if (/^(?:color natural|natural(?: color)?)$/.test(look))
+    return a("color", "natural");
+  if (
+    /^(?:encadenados?(?: suaves?)?|transicion suave|crossfade|dissolve)$/.test(
+      look,
+    )
+  )
     return a("transition", "cross");
-  if (/\b(?:fundidos?|negro entre actos|fade to black)\b/.test(s))
+  if (/^(?:fundidos?(?: a negro)?|negro entre actos|fade to black)$/.test(look))
     return a("transition", "dip");
-  if (/\b(?:cortes? directos?|sin transiciones|hard cuts?)\b/.test(s))
+  if (
+    /^(?:cortes? directos?|sin transiciones|sin fundidos?|hard cuts?|no transitions)$/.test(
+      look,
+    )
+  )
     return a("transition", "cut");
-  if (/\b(?:cronologico|cronica|orden original|chronological)\b/.test(s))
-    return a("arrange", input, 1);
-  if (/\b(?:intimo|intima|cercano|cercana|intimate)\b/.test(s))
-    return a("arrange", input, 2);
-  if (/\b(?:dinamico|dinamica|festivo|energetic)\b/.test(s))
-    return a("arrange", input, 3);
-  const text = s
-    .replace(
-      /\b(?:mute music|music off|no music|without music)\b/g,
-      "sin musica",
-    )
-    .replace(/\b(?:music on|restore music)\b/g, "con musica")
-    .replace(/\b(?:voice only|only voice|original sound only)\b/g, "solo voz")
-    .replace(/\b(?:mute voice|no original audio)\b/g, "sin voz")
-    .replace(/\b(?:another shot|another take)\b/g, "otra toma")
-    .replace(/\b(?:more movement|more energy)\b/g, "mas movimiento")
-    .replace(/\b(?:hug|smile|laughter)\b/g, (x) =>
-      x === "hug" ? "abrazo" : x === "smile" ? "sonrisa" : "risa",
+
+  const edge = edgeRequest(s);
+  if (edge)
+    return a(
+      "arrange",
+      (edge.first ? "empieza con " : "termina con ") + edge.kind,
+      1,
     );
-  const mix = audioRequest(text);
-  if (
-    !target &&
-    /\b(?:empieza|termina|abre|cierra)\b/.test(text) &&
-    /\b(?:abrazo|sonrisa|risas?|voz|playa|paisaje|atardecer)\b/.test(
-      mix.subject,
-    )
-  )
-    return a("arrange", text, 1);
-  if (
-    mix.mute ||
-    mix.sound ||
-    mix.muteMusic !== undefined ||
-    /\b(?:otra|otro|movimiento|accion|calma|tranquil[a-o]|abrazo|sonrisa|risa)\b/.test(
-      text,
-    )
-  )
-    return a("scene", text);
-  return undefined;
+  const style = look.replace(/^(?:montaje |estilo |make it )/, "");
+  if (/^(?:cronologico|cronica|orden original|chronological)$/.test(style))
+    return a("arrange", "", 1);
+  if (/^(?:intimo|intima|cercano|cercana|intimate)$/.test(style))
+    return a("arrange", "", 2);
+  if (/^(?:dinamico|dinamica|festivo|energetic|dynamic)$/.test(style))
+    return a("arrange", "", 3);
 }
+
 export function localPlan(raw: string, focus: number, count: number): Plan {
   const actions: Action[] = [];
-  const lines = raw
-    .trim()
-    .split(
-      /[;\n]+|\s+(?:y|and)\s+(?=(?:pon|quita|activa|cambia|acorta|mueve|agrega|encadenado|fundido|set|add|mute|move|trim)\b)/i,
-    )
-    .filter(Boolean);
-  for (const line of lines) {
-    const action = actionFor(line.trim(), focus, count);
+  let selected = focus;
+  for (const { input, reset } of clauses(raw.trim())) {
+    if (reset) selected = focus;
+    const action = actionFor(input, selected, count);
     if (!action || actions.length === 8)
       return {
         reply:
           "No pude interpretar toda la petición. Prueba «Revisa el montaje», «Toma 2 sin música» o «Título: La primavera». Puedes separar hasta ocho cambios con punto y coma.",
         actions: [],
       };
+    if (action.op === "move") selected = action.amount;
+    else if (action.op === "scene") selected = action.shot;
     actions.push(action);
   }
   return { reply: "", actions };
