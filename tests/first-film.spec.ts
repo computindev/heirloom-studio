@@ -1,0 +1,76 @@
+import { expect, test } from "@playwright/test";
+import { join } from "node:path";
+
+test("elegir antes de crear y cambiar la foto sin perder el sonido", async ({
+  page,
+}) => {
+  test.setTimeout(200000);
+  const { IMPORT_ROOT } = JSON.parse(process.env.HS_TEST_ENV!);
+  await page.goto("/");
+  await page.getByText("Nuevo proyecto").click();
+  await page.getByLabel("Nombre del proyecto").fill("Pasos en el bosque");
+  await page
+    .getByLabel("Seleccionar archivos")
+    .setInputFiles([
+      "public/demo/1470071459604-3b5ec3a7fe05.jpg",
+      join(IMPORT_ROOT, "Prueba", "B.mp4"),
+      "public/demo/1476514525535-07fb3b4ae5f1.jpg",
+      "public/demo/1518837695005-2083093ee35b.jpg",
+    ]);
+  await expect(page.getByText(/Importación lista/)).toBeVisible();
+  await page.getByLabel("Duración en segundos").fill("10");
+  await page.getByLabel("Pista musical").selectOption("walzer-tender");
+  await page.getByLabel(/Quiero elegir la historia/).check();
+  await page.getByRole("button", { name: "Descubrir historias" }).click();
+  const stories = page.getByRole("region", { name: "Historias del álbum" });
+  await expect(stories).toBeVisible({ timeout: 90000 });
+  await expect(
+    page.getByRole("heading", { name: "Procesamiento" }),
+  ).toHaveCount(0);
+  await expect(page.getByRole("link", { name: "Vista previa" })).toHaveCount(0);
+  await expect(
+    stories.getByRole("group").getByRole("button").nth(1),
+  ).toBeVisible();
+  await page.setViewportSize({ width: 375, height: 780 });
+  await stories.getByRole("group").getByRole("button").nth(1).click();
+  await expect(
+    stories.getByRole("group").getByRole("button").nth(1),
+  ).toHaveAttribute("aria-pressed", "true");
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(
+    375,
+  );
+  await stories.getByRole("button", { name: "Tal como llegó" }).click();
+  await stories.getByRole("button", { name: "Crear esta película" }).click();
+  await expect(stories).toHaveCount(0);
+  await expect(
+    page.getByRole("heading", { name: "Listo", exact: true }),
+  ).toBeVisible({ timeout: 90000 });
+  await page.setViewportSize({ width: 1260, height: 920 });
+  await page.getByRole("link", { name: "Montaje", exact: true }).click();
+  const film = page.locator(".filmstrip");
+  await film.getByRole("link", { name: /B\.mp4/ }).click();
+  await page.getByText("Ajuste fino y sonido de la toma").click();
+  const source = page.getByRole("button", { name: /Sonido original/ });
+  if ((await source.getAttribute("aria-pressed")) === "false")
+    await source.click();
+  const choose = page.getByLabel("Foto sobre la voz", { exact: true });
+  await choose.selectOption({ index: 1 });
+  await expect(source).toBeDisabled();
+  const selected = await choose.inputValue();
+  await choose.selectOption({ index: 2 });
+  await expect(choose).not.toHaveValue(selected);
+  await page.getByRole("button", { name: "Deshacer", exact: true }).click();
+  await expect(choose).toHaveValue(selected);
+  const video = page.locator(".monitor video").first();
+  await expect(video).toHaveJSProperty("muted", false);
+  const still = page.locator(".monitor .cutawayStill");
+  await expect(still).toBeHidden();
+  await page.getByRole("button", { name: "Reproducir montaje" }).click();
+  await expect(still).toBeVisible();
+  await page.getByRole("button", { name: "Pausar montaje" }).click();
+  await expect(video).toHaveJSProperty("muted", false);
+  await choose.selectOption("");
+  await expect(still).toHaveCount(0);
+  await expect(source).toBeEnabled();
+  await expect(source).toHaveAttribute("aria-pressed", "true");
+});

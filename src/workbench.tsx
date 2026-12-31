@@ -314,12 +314,12 @@ export function Workbench({
     finish: p.finish ?? initial,
     missing: [],
   };
-  const [stack, history] = useState([original]),
+  const [stack, history] = useState([{ edit: original, selection: 0 }]),
     [cursor, setCursor] = useState(0);
   const [at, jump] = useState(0),
     [text, type] = useState(""),
     [request, ask] = useState("");
-  const active = stack[cursor],
+  const active = stack[cursor].edit,
     cuts = active.acts.flat(),
     finish = active.finish;
   const options = useMemo(() => ideas(p, request), [p, request]);
@@ -414,7 +414,13 @@ export function Workbench({
     return () => window.removeEventListener("beforeunload", warn);
   }, [changed, saved, older, dirty]);
   function commit(next: Revision, target = 0) {
-    const updates = [...stack.slice(0, cursor + 1), next];
+    // Remember the shot that was visible before each operation, including a
+    // manual jump since the last edit. Undo and redo restore that view too.
+    const updates = [
+      ...stack.slice(0, cursor),
+      { edit: active, selection: at },
+      { edit: next, selection: target },
+    ];
     if (updates.length > 80) updates.splice(1, 1);
     history(updates);
     setCursor(updates.length - 1);
@@ -544,7 +550,7 @@ export function Workbench({
             aria-label="Deshacer"
             onClick={() => {
               setCursor(cursor - 1);
-              jump(0);
+              jump(stack[cursor - 1].selection);
             }}
           >
             <Undo2 />
@@ -554,7 +560,7 @@ export function Workbench({
             aria-label="Rehacer"
             onClick={() => {
               setCursor(cursor + 1);
-              jump(0);
+              jump(stack[cursor + 1].selection);
             }}
           >
             <Redo2 />
