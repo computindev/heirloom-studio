@@ -25,7 +25,7 @@ export async function findRender(
   if (!version) throw Error("Versión de FFmpeg desconocida.");
   if (p.run.effective === "ffmpeg") p.run.engineVersion = version;
   const key = hash([
-    "export-7",
+    "export-8",
     ...(p.finish ? ["finish-3", p.finish] : []),
     plan.edl.acts,
     plan.musicId,

@@ -1,4 +1,4 @@
-import { attenuation } from "../../mix";
+import { attenuation, musicPauses, downFrames, upFrames } from "../../mix";
 import { finishFilters } from "./finish";
 import { findRender, sampleHit } from "./cache";
 import { Layer, Effect } from "effect";
@@ -66,6 +66,36 @@ export function ducking(e: Edl, audible: boolean[]) {
     t = end;
   });
   return windows;
+}
+// Keep the parser depth logarithmic even for a 200-shot album.
+function maximum(values: string[]): string {
+  if (values.length === 0) return "0";
+  if (values.length === 1) return values[0];
+  const mid = Math.floor(values.length / 2);
+  return (
+    "max(" +
+    maximum(values.slice(0, mid)) +
+    "," +
+    maximum(values.slice(mid)) +
+    ")"
+  );
+}
+export function bedFilter(e: Edl) {
+  const ramps = musicPauses(e.acts.flat()).map(
+    ({ start, end }) =>
+      // One 240-sample block of extra lead guarantees zero music at a
+      // cut that falls between two blocks. Only the bed is affected.
+      "clip(min((t-" +
+      (start / 30 - 0.005 - downFrames / 30) +
+      ")/" +
+      downFrames / 30 +
+      ",(" +
+      (end / 30 + upFrames / 30) +
+      "-t)/" +
+      upFrames / 30 +
+      "),0,1)",
+  );
+  return ramps.length ? "*(0.5+0.5*cos(PI*(" + maximum(ramps) + ")))" : "";
 }
 function metrics(log: string) {
   const match = log.match(/\{\s*"input_i"[^}]*\}/);
@@ -247,7 +277,7 @@ export function FfmpegEngineLive(p: Project, tmp: string, picture?: string) {
           ":a]apad,atrim=end_sample=" +
           length * 1600 +
           ",asetpts=PTS-STARTPTS" +
-          edgeFades(cuts, i, p.finish?.duckDb === 7) +
+          edgeFades(cuts, i, p.finish?.duckDb === 7 && !c.muteMusic) +
           "[a" +
           i +
           "]",
@@ -262,7 +292,7 @@ export function FfmpegEngineLive(p: Project, tmp: string, picture?: string) {
         end / 30 +
         "+0.15-t)/0.15)))",
     );
-    const alpha = ramps.reduce((a, b) => "max(" + a + "," + b + ")", "0");
+    const alpha = maximum(ramps);
     const concat = (k: string) =>
       cuts.map((_, i) => "[" + k + i + "]").join("") +
       "concat=n=" +
@@ -279,11 +309,13 @@ export function FfmpegEngineLive(p: Project, tmp: string, picture?: string) {
         cuts.length +
         ":a]aresample=48000,apad,atrim=end_sample=" +
         total * 1600 +
-        ",asetpts=PTS-STARTPTS,asetnsamples=n=240:p=0,volume='1-" +
+        ",asetpts=PTS-STARTPTS,asetnsamples=n=240:p=0,volume='(1-" +
         (1 - attenuation(p.finish?.duckDb)) +
         "*(" +
         alpha +
-        ")':eval=frame[bed]",
+        "))" +
+        bedFilter(plan.edl) +
+        "':eval=frame[bed]",
     );
     // Fade the bed, not the last words of a family member.
     const tailSamples =

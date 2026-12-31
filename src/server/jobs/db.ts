@@ -209,6 +209,7 @@ export function command(raw: unknown) {
         );
       p = {
         format: a.format ?? "wide",
+        protectVoices: a.protectVoices === true && a.mode !== "fixture",
         finish: a.finish,
         style: a.style ?? "classic",
         photos: a.photos ?? false,

@@ -1,3 +1,5 @@
+import { phrase } from "../../../phrasing";
+import { localVoices } from "../../media/speech";
 import { scoreFor } from "../../../scores";
 import { writeScore } from "../../media/score";
 import { preparePhoto } from "../../media/photo";
@@ -192,7 +194,7 @@ export async function processJob(p: Project, stop = new AbortController()) {
               transfer: a.transfer,
               vertical: a.vertical,
               audioStream: a.audioStream,
-              levels:a.levels,
+              levels: a.levels,
               sampleFrames: a.sampleFrames ?? [],
               audioOffsetSamples: a.audioOffsetSamples ?? 0,
               provider: "local",
@@ -223,6 +225,20 @@ export async function processJob(p: Project, stop = new AbortController()) {
         );
         if (!clips.length)
           throw Error("No hay clips utilizables de al menos 1,5 s.");
+      }
+      if (p.protectVoices && !automatic) {
+        const recorded = clips.filter((c) => c.hasAudio);
+        for (const [i, clip] of recorded.entries()) {
+          stage(
+            "Escuchando las voces · " + (i + 1) + "/" + recorded.length,
+            36 + Math.round((6 * i) / recorded.length),
+          );
+          const voice = yield* Effect.promise((s) =>
+            localVoices(p, clip, tmp, s),
+          );
+          clips[clips.indexOf(clip)] = { ...clip, voice };
+          evidence[clip.clipId].audioModel = "Silero VAD v6 · local";
+        }
       }
       let errors: Record<string, string> = {};
       if (automatic) {
@@ -289,17 +305,26 @@ export async function processJob(p: Project, stop = new AbortController()) {
         ? yield* Effect.gen(function* () {
             return yield* (yield* AiService).direct(cat, grid);
           }).pipe(Effect.provide(AiServiceLive(p)))
-        : storyDraft(cat, p.style);
+        : storyDraft(cat, p.style, p.protectVoices);
       const raw = fit(
         draft,
         cat,
         operation === "direct" ? p.revision + 1 : p.revision,
       );
-      const adjusted = snapToBeat(
-        automatic ? protectSound(raw, cat) : raw,
-        grid,
-        cat,
-      );
+      const assembly = automatic ? protectSound(raw, cat) : raw;
+      const framed = p.protectVoices
+        ? validate(
+            S.decodeUnknownSync(Edl)({
+              ...assembly,
+              acts: phrase(
+                assembly.acts.map((a) => [...a]),
+                cat,
+              ),
+            }),
+            cat,
+          )
+        : assembly;
+      const adjusted = snapToBeat(framed, grid, cat);
       if (operation === "direct") {
         p.proposal = adjusted.edl;
         p.proposalChanges = adjusted.changes;

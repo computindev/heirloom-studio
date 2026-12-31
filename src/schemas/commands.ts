@@ -20,6 +20,7 @@ export const Finish = S.Struct({
 export const Command = S.Union([
   S.Struct({
     action: S.Literal("create"),
+    protectVoices: S.optional(S.Boolean),
     commandId: Id,
     mode: S.optional(S.Literals(["manual", "automatic", "fixture"])),
     consent: S.optional(S.Boolean),
@@ -115,6 +116,7 @@ export type Run = {
   lease?: number;
 };
 export type Project = {
+  protectVoices?: boolean;
   finish?: typeof Finish.Type;
   style?: "classic" | "intimate" | "lively";
   photos?: boolean;

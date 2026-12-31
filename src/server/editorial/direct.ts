@@ -70,8 +70,14 @@ export function snapToBeat(e: Edl, g: typeof BeatGrid.Type, c: Catalog) {
       b = cuts[i + 1];
     time += a.outFrame - a.inFrame;
     const requested = time;
-    let reason = a.locked || b.locked ? "Corte bloqueado" : "Sin pulso cercano";
-    if (!a.locked && !b.locked)
+    const protectedMoment = a.muteMusic || b.muteMusic;
+    let reason =
+      a.locked || b.locked
+        ? "Corte bloqueado"
+        : protectedMoment
+          ? "Pausa protegida"
+          : "Sin pulso cercano";
+    if (!a.locked && !b.locked && !protectedMoment)
       for (const t of g.beats
         .filter((f) => Math.abs(f - time) <= 3)
         .sort((x, y) => Math.abs(x - time) - Math.abs(y - time) || x - y)) {

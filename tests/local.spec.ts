@@ -426,6 +426,10 @@ test("ajuste a un fotograma, bucle, mezcla y recuperación en la misma pestaña"
   ).toBeVisible();
   await page.getByLabel("Desplazar fragmento +5 f", { exact: true }).click();
   await expect(page.locator(".sourceReadout")).toContainText("00:00:05");
+  const score = page.getByLabel("Música en toma 2", { exact: true });
+  await score.click();
+  await expect(score).toHaveAttribute("aria-pressed", "false");
+  await expect(page.locator(".rush audio")).toHaveJSProperty("muted", true);
   await page.getByLabel("Mezcla de la película").selectOption("20");
   await expect(page.getByText(/Borrador en esta pestaña/)).toBeVisible();
   await page.reload();
@@ -434,6 +438,7 @@ test("ajuste a un fotograma, bucle, mezcla y recuperación en la misma pestaña"
   await page.getByText("Ajuste fino y sonido de la toma").click();
   await expect(page.locator(".sourceReadout")).toContainText("00:00:05");
   await expect(page.getByLabel("Mezcla de la película")).toHaveValue("20");
+  await expect(score).toHaveAttribute("aria-pressed", "false");
   await page.getByRole("button", { name: "Guardar y exportar" }).click();
   await expect(page.getByText("Versión 2", { exact: true })).toBeVisible();
   await page.getByText("Vista previa", { exact: true }).click();

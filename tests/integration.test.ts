@@ -164,3 +164,53 @@ test("la interrupción detiene FFmpeg durante una decodificación real", async (
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+import { execFileSync } from "node:child_process";
+import { bedFilter } from "../src/server/render/ffmpeg";
+import { analyzeSpeech } from "../src/server/media/speech";
+import type { Edl } from "../src/schemas/contracts";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+test("la pista cae a cero entre cortes y vuelve después, también entre bloques de audio", () => {
+  const plan = {
+    acts: [false, true, false].map((muteMusic) => [
+      { inFrame: 0, outFrame: 61, muteMusic },
+    ]),
+  } as unknown as Edl;
+  const pcm = execFileSync("ffmpeg", [
+    "-loglevel",
+    "error",
+    "-f",
+    "lavfi",
+    "-i",
+    "aevalsrc=0.4:s=48000:d=6.1",
+    "-af",
+    "asetnsamples=n=240:p=0,volume='1" + bedFilter(plan) + "':eval=frame",
+    "-f",
+    "s16le",
+    "-",
+  ]);
+  const value = (frame: number) => pcm.readInt16LE(frame * 1600 * 2);
+  expect(value(40)).toBeGreaterThan(12000);
+  expect(value(56)).toBeGreaterThan(5000);
+  expect(value(56)).toBeLessThan(7500);
+  expect(pcm.subarray(61 * 3200, 122 * 3200).every((n) => n === 0)).toBe(true);
+  expect(value(131)).toBeLessThan(7500);
+  expect(value(141)).toBe(value(40));
+});
+test("Silero en CPU local no confunde las tres piezas de Walzer con conversación", async () => {
+  const temp = mkdtempSync(join(tmpdir(), "heirloom-vad-"));
+  try {
+    for (const name of ["tender", "play", "memory"]) {
+      const found = await analyzeSpeech(
+        "public/music/walzer-" + name + ".m4a",
+        360,
+        temp,
+        new AbortController().signal,
+      );
+      expect(found).toEqual([]);
+    }
+  } finally {
+    rmSync(temp, { recursive: true, force: true });
+  }
+}, 30000);
