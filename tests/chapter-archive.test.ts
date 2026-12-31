@@ -868,3 +868,57 @@ test("reject changes during recovery, keep concurrent files, and hide staged pro
     expect(readdirSync(db.imports)).toEqual(originalInputs);
   }
 });
+
+test("the owner can review and recover the approved story separately from a single project", async () => {
+  const { db } = await activeLibrary("story-ui");
+  const sourceId = chapters[0].projectId;
+  const version = readStory(db.root, sourceId).version;
+  const drive = join(temp, "story-drive");
+  mkdirSync(drive);
+  vi.stubEnv("HEIRLOOM_BACKUP_ROOT", drive);
+  const api = await import("../src/server/functions/backup.server");
+  const stale = await api.saveStoryBackup({
+    projectId: sourceId,
+    expectedVersion: version + 1,
+  });
+  expect(stale).toMatchObject({
+    error: expect.stringContaining("historia cambió"),
+  });
+  expect((await api.backups()).folders).toEqual([]);
+  const saved = await api.saveStoryBackup({
+    projectId: sourceId,
+    expectedVersion: version,
+  });
+  if (!saved.folder) throw Error(saved.error);
+  const path = join(drive, saved.folder);
+  const summary = await api.backupSummary(saved.folder);
+  expect(summary).toMatchObject({
+    kind: "story",
+    folder: saved.folder,
+    count: chapters.length,
+    chapters: chapters.map(({ title, credit }) => ({ title, credit })),
+  });
+  expect(JSON.stringify(summary)).not.toContain("PRIVATE-");
+  expect(JSON.stringify(summary)).not.toContain("movieId");
+  expect(api.backupProgress(sourceId)).toBeNull();
+  expect((await api.backups()).folders).toEqual([saved.folder]);
+  const previous = db.projects();
+  const failure = await api.recoverBackup(saved.folder, "0".repeat(64));
+  expect(failure).toHaveProperty("error");
+  expect(db.projects()).toEqual(previous);
+  const good = await api.recoverBackup(saved.folder, summary.digest);
+  if (!good.projectId) throw Error(good.error);
+  expect(good.projectId).not.toBe(sourceId);
+  expect(
+    readStory(db.root, good.projectId).chapters.map((c) => c.sha256),
+  ).toEqual(chapters.map((c) => c.sha256));
+  const count = db.projects().length;
+  expect(count).toBe(previous.length + chapters.length);
+  writeFileSync(join(path, "project.json"), "{}");
+  expect((await api.backups()).folders).toEqual([]);
+  await expect(api.backupSummary(saved.folder)).rejects.toThrow();
+  expect(await api.recoverBackup(saved.folder, summary.digest)).toHaveProperty(
+    "error",
+  );
+  expect(db.projects()).toHaveLength(count);
+});

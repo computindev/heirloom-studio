@@ -7,7 +7,9 @@ import { projectId, parseManifest, requireArchive } from "../archive/format";
 import { boundedText, textHash } from "../archive/files";
 import { verifyProject, duplicateProject } from "../archive/restore";
 import { root, imports } from "../jobs/db";
-import type { BackupChoice } from "./backup";
+import { duplicateStory, exportStory, inspectStory } from "../chapters/backup";
+import { ChapterError } from "../chapters";
+import type { StoryCopy, BackupChoice } from "./backup";
 
 async function privateDirectory() {
   const home = await realpath(homedir());
@@ -126,6 +128,76 @@ export async function saveBackup(choice: BackupChoice) {
   }
 }
 
+export async function saveStoryBackup(choice: StoryCopy) {
+  const { projectId: id, expectedVersion } = choice;
+  projectId(id);
+  if (!Number.isSafeInteger(expectedVersion) || expectedVersion < 1)
+    return { error: "Revisa la historia antes de guardarla." };
+  if (working.has(id))
+    return { error: "Ya hay una copia en curso para este proyecto." };
+  working.add(id);
+  try {
+    const { home, dir } = await privateDirectory();
+    const folder =
+      "Historia-" +
+      new Date().toISOString().slice(0, 10) +
+      "-" +
+      randomUUID().slice(0, 8);
+    const path = join(dir, folder);
+    // This variant always seals and verifies the entire story before returning.
+    const count = await exportStory(
+      id,
+      path,
+      { work: root, inputs: imports },
+      (stage, completed, total) => counts.set(id, { stage, completed, total }),
+      { expectedVersion },
+    );
+    return {
+      count,
+      folder,
+      path: dir.startsWith(home + sep)
+        ? "~/" + path.slice(home.length + 1)
+        : path,
+    };
+  } catch (e) {
+    if (e instanceof ChapterError && e.message.startsWith("La historia cambió"))
+      return { error: e.message };
+    const cause = e as NodeJS.ErrnoException;
+    if (
+      cause.code === "ENOSPC" ||
+      cause.message?.includes("espacio suficiente")
+    )
+      return {
+        error:
+          "Falta espacio para la copia. Libera espacio o elige otro disco.",
+      };
+    return {
+      error:
+        "No se pudo guardar y comprobar la historia completa. Revisa el disco y las películas de cada capítulo.",
+    };
+  } finally {
+    counts.delete(id);
+    working.delete(id);
+  }
+}
+
+// A folder with conflicting markers cannot safely advertise a scope. Treat
+// a symlink, directory or inaccessible marker as present but untrusted.
+async function backupKind(path: string) {
+  const marker = (name: string) =>
+    lstat(join(path, name)).catch((error: NodeJS.ErrnoException) => {
+      if (error.code === "ENOENT") return null;
+      throw error;
+    });
+  const [single, story] = await Promise.all([
+    marker("project.json"),
+    marker("story.json"),
+  ]);
+  if (!story && single?.isFile()) return "project" as const;
+  if (!single && story?.isFile()) return "story" as const;
+  throw Error("Elige una copia completa.");
+}
+
 const validName = (name: string) =>
   !!name &&
   name.length <= 255 &&
@@ -149,10 +221,8 @@ export async function backups() {
   const folders: string[] = [];
   for (const f of await readdir(dir, { withFileTypes: true })) {
     if (!f.isDirectory() || !validName(f.name)) continue;
-    const manifest = await lstat(join(dir, f.name, "project.json")).catch(
-      () => null,
-    );
-    if (manifest?.isFile()) folders.push(f.name);
+    if (await backupKind(join(dir, f.name)).catch(() => null))
+      folders.push(f.name);
   }
   return {
     path: dir.startsWith(home + sep) ? "~/" + dir.slice(home.length + 1) : dir,
@@ -162,10 +232,13 @@ export async function backups() {
 
 export async function backupSummary(folder: string) {
   const dir = await archiveFolder(folder);
+  if ((await backupKind(dir)) === "story")
+    return { kind: "story" as const, folder, ...(await inspectStory(dir)) };
   const json = await boundedText(dir, "project.json", 128 * 1024 * 1024);
   const m = parseManifest(json);
   return {
     folder,
+    kind: "project" as const,
     digest: textHash(json),
     name: m.name,
     revision: m.revisions.at(-1)!.edl.revision,
@@ -181,8 +254,12 @@ export async function recoverBackup(folder: string, digest: string) {
   if (working.has(key)) return { error: "Esta copia ya se está recuperando." };
   working.add(key);
   try {
+    const dir = await archiveFolder(folder);
+    if ((await backupKind(dir)) === "story")
+      return { kind: "story" as const, ...(await duplicateStory(dir, digest)) };
     return {
-      projectId: await duplicateProject(await archiveFolder(folder), digest),
+      projectId: await duplicateProject(dir, digest),
+      kind: "project" as const,
     };
   } catch (e) {
     const err = e as NodeJS.ErrnoException;

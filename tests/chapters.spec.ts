@@ -122,7 +122,9 @@ test("revisa, descarta y aprueba capítulos privados sin perder la película de 
     const chapterUrl = "/api/chapters/" + projectId;
     await page.setViewportSize({ width: 375, height: 812 });
     await page.goto("/projects/" + projectId + "/preview");
-    const master = page.getByRole("link", { name: "Descargar MP4" });
+    const master = page.getByRole("link", {
+      name: "Descargar MP4 del proyecto · Versión 2",
+    });
     await expect(master).toHaveAttribute(
       "href",
       "/api/media/" + projectId + "/" + current.id,
@@ -192,6 +194,10 @@ test("revisa, descarta y aprueba capítulos privados sin perder la película de 
     ).toBe(404);
     await expect(box.getByRole("button", { name: "Ver en TV" })).toHaveCount(0);
     await expect(video).toHaveAttribute("disableremoteplayback", "");
+    await expect(
+      box.getByRole("link", { name: /Descargar capítulo/ }),
+    ).toHaveCount(0);
+    await expect(box.getByText("Guardar historia aprobada")).toHaveCount(0);
     rmSync(next.file);
     await approve.click();
     await expect(box.getByRole("alert")).toContainText(
@@ -208,6 +214,17 @@ test("revisa, descarta y aprueba capítulos privados sin perder la película de 
       box.getByRole("heading", { name: "Historia aprobada" }),
     ).toBeVisible();
     await expect(box).toContainText("Aporte de Ana de prueba");
+    await expect(
+      box.getByRole("link", {
+        name: /Descargar capítulo 1 · MP4 · El primer viaje · Versión 1/,
+      }),
+    ).toHaveAttribute("href", chapterUrl + "/0");
+    await expect(
+      box.getByRole("link", {
+        name: /Descargar capítulo 2 · MP4 · Volvimos al lago · Versión 1/,
+      }),
+    ).toHaveAttribute("href", chapterUrl + "/1");
+    await expect(box.getByText("Guardar historia aprobada")).toBeVisible();
     const opening = await request.get(chapterUrl + "/0");
     expect(await opening.body()).toEqual(first.bytes);
     const metadata = await request.head(chapterUrl + "/1");
@@ -239,6 +256,12 @@ test("revisa, descarta y aprueba capítulos privados sin perder la película de 
     ).toHaveAttribute("aria-current", "true");
     await version.selectOption({ label: "Película de apertura" });
     await expect(playlist.getByRole("listitem")).toHaveCount(1);
+    await expect(
+      box.getByRole("link", { name: /Descargar capítulo/ }),
+    ).toHaveCount(1);
+    await expect(
+      box.getByRole("link", { name: /Descargar capítulo/ }),
+    ).toHaveAttribute("href", chapterUrl + "/0");
     await expect(master).toHaveAttribute(
       "href",
       "/api/media/" + projectId + "/" + current.id,

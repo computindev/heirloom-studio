@@ -9,6 +9,7 @@ import { moods, type measureAlbum } from "./album";
 import { scoreFor } from "./scores";
 import { ProjectYears, ReturnIdea } from "./years";
 import { StoryPicker } from "./story-picker";
+import { StoryChapters } from "./story-chapters";
 import { Portable, RecoverCopy } from "./portable";
 import { Screening, TVManager } from "./screening";
 import { Workbench } from "./workbench";
@@ -1555,11 +1556,19 @@ export function ProjectView({ id, view }: { id: string; view: string }) {
               download={p.name + ".mp4"}
               href={media(p, p.output.id)}
             >
-              <Download /> Descargar MP4
+              <Download /> Descargar MP4 del proyecto · Versión{" "}
+              {p.output.revision}
             </a>
             <Portable key={p.id + "-" + p.output.id + "-" + p.revision} p={p} />
           </div>
         </section>
+      )}
+      {view === "preview" && p.output && (
+        <StoryChapters
+          key={p.id + p.output.id}
+          projectId={p.id}
+          title={p.name}
+        />
       )}
       {view === "preview" && !choosing && !p.output && (
         <p>El vídeo aparecerá aquí después de la verificación.</p>

@@ -3,6 +3,7 @@ import { Archive, Check, Copy } from "lucide-react";
 import { useState } from "react";
 import {
   backupFilm,
+  backupStory,
   checkBackup,
   inspectBackup,
   inspectBackupNotes,
@@ -71,6 +72,10 @@ export function Portable({ p }: { p: Project }) {
       <summary>Guardar una copia privada</summary>
       {ready ? (
         <section aria-label="Copia privada">
+          <small>
+            Solo este proyecto. Para copiar una historia con varios capítulos,
+            abre Capítulos y elige «Guardar historia aprobada».
+          </small>
           <small>
             Incluye las películas, el montaje y todo el material de edición,
             incluso voces y tomas que no aparecen en la película. La carpeta se
@@ -216,6 +221,109 @@ export function Portable({ p }: { p: Project }) {
   );
 }
 
+export function CopyApprovedStory({
+  projectId,
+  version,
+  count,
+}: {
+  projectId: string;
+  version: number;
+  count: number;
+}) {
+  const client = useQueryClient();
+  const save = useMutation({
+    mutationFn: () =>
+      backupStory({ data: { projectId, expectedVersion: version } }),
+    retry: false,
+    onSuccess(data) {
+      if ("folder" in data)
+        void client.invalidateQueries({ queryKey: ["private-backups"] });
+    },
+  });
+  const { data, isPending } = save;
+  const progress = useQuery({
+    queryKey: ["backup-progress", projectId, save.submittedAt],
+    queryFn: () => checkBackup({ data: projectId }),
+    enabled: isPending,
+    refetchInterval: isPending ? 1200 : false,
+    retry: false,
+    gcTime: 0,
+  });
+  const reading = isPending && progress.data;
+  return (
+    <details className="portable">
+      <summary>Guardar historia aprobada</summary>
+      <section aria-label="Copia de la historia">
+        <p>
+          La copia guarda los {count} capítulos aprobados, en orden y con sus
+          créditos, aunque estés viendo una versión más corta.
+        </p>
+        <small>
+          La carpeta se guarda sin cifrar en este equipo. Incluye todas las
+          exportaciones guardadas de cada proyecto, la música y el material de
+          edición, incluso voces y tomas sin usar.
+        </small>
+        <small>
+          Se excluyen las propuestas pendientes, las notas privadas, los
+          archivos originales, los subtítulos, las transcripciones y los
+          permisos de TV. Conserva los originales por separado.
+        </small>
+        {data && "folder" in data ? (
+          <div className="receipt" role="status">
+            <strong>
+              <Check aria-hidden="true" />
+              Historia verificada · {data.count} capítulos
+            </strong>
+            <code>{data.path}</code>
+            <small>
+              Copia la carpeta completa a otro disco. Abre HISTORIA.m3u en un
+              reproductor de listas o recupera la carpeta desde Mis proyectos.
+            </small>
+          </div>
+        ) : (
+          <button
+            type="button"
+            disabled={isPending}
+            onClick={() => save.mutate()}
+          >
+            <Archive aria-hidden="true" />
+            {isPending
+              ? "Guardando y comprobando…"
+              : "Guardar los " + count + " capítulos"}
+          </button>
+        )}
+        {isPending && (
+          <div role="status">
+            {reading && (
+              <>
+                <small>
+                  {reading.stage} capítulo {reading.completed} de{" "}
+                  {reading.total}
+                </small>
+                <progress
+                  max={reading.total}
+                  value={reading.completed}
+                  aria-label={reading.stage}
+                />
+              </>
+            )}
+            <small>
+              Deja conectado el disco y espera a que termine la comprobación.
+            </small>
+          </div>
+        )}
+        {data && "error" in data && <p role="alert">{data.error}</p>}
+        {save.isError && (
+          <p role="alert">
+            Se interrumpió la conexión. Revisa las copias en Mis proyectos antes
+            de intentarlo otra vez.
+          </p>
+        )}
+      </section>
+    </details>
+  );
+}
+
 export function RecoverCopy() {
   const [opened, setOpen] = useState(false);
   return (
@@ -265,7 +373,8 @@ function RecoveryPanel() {
     <section aria-label="Recuperación local">
       <small>
         Vuelve a editar en este equipo. La recuperación verifica los archivos y
-        crea un proyecto independiente, con los servicios externos desactivados.
+        crea un proyecto independiente por cada película de la historia, con los
+        servicios externos desactivados.
       </small>
       {list.data && (
         <p>
@@ -322,35 +431,67 @@ function RecoveryPanel() {
       )}
       {info && info.folder === folder && (
         <div className="receipt">
-          <strong>
-            {info.name} · Versión {info.revision}
-          </strong>
-          <small>
-            {info.revisions === 1 ? "1 versión" : info.revisions + " versiones"}{" "}
-            ·{" "}
-            {info.originals
-              ? info.originals + " archivos importados"
-              : "Solo copias de edición"}
-            {info.transcripts
-              ? " · Puede incluir transcripciones privadas"
-              : ""}
-          </small>
-          <small>
-            {info.notes > 0
-              ? noteCount(info.notes) +
-                " sin cifrar. Consulta las notas en Clips → Recuerdos entre años. Las sugerencias en Inicio quedarán desactivadas hasta que las actives."
-              : "Sin notas privadas."}
-          </small>
+          {info.kind === "story" ? (
+            <>
+              <strong>Historia aprobada · {info.count} capítulos</strong>
+              <ol>
+                {info.chapters.map((chapter, i) => (
+                  <li key={i}>
+                    {i + 1}. {chapter.title}
+                    {chapter.credit && " · Aporte de " + chapter.credit}
+                  </li>
+                ))}
+              </ol>
+              <small>
+                Se recuperarán {info.count} proyectos, con sus películas,
+                materiales de edición y voces. Sin notas privadas, permisos de
+                TV ni sugerencias en Inicio.
+              </small>
+            </>
+          ) : (
+            <>
+              <strong>
+                {info.name} · Versión {info.revision}
+              </strong>
+              <small>
+                {info.revisions === 1
+                  ? "1 versión"
+                  : info.revisions + " versiones"}{" "}
+                ·{" "}
+                {info.originals
+                  ? info.originals + " archivos importados"
+                  : "Solo copias de edición"}
+                {info.transcripts
+                  ? " · Puede incluir transcripciones privadas"
+                  : ""}
+              </small>
+              <small>
+                {info.notes > 0
+                  ? noteCount(info.notes) +
+                    " sin cifrar. Consulta las notas en Clips → Recuerdos entre años. Las sugerencias en Inicio quedarán desactivadas hasta que las actives."
+                  : "Sin notas privadas."}
+              </small>
+            </>
+          )}
           {restored ? (
             <>
               <p role="status">
-                Copia recuperada. El proyecto anterior sigue intacto.
+                {info.kind === "story"
+                  ? "Historia recuperada. Los proyectos anteriores siguen intactos."
+                  : "Copia recuperada. El proyecto anterior sigue intacto."}
               </p>
               <a
                 className="btn primary"
-                href={"/projects/" + restored + "/preview"}
+                href={
+                  "/projects/" +
+                  restored +
+                  "/preview" +
+                  (info.kind === "story" ? "#historia-aprobada" : "")
+                }
               >
-                Ver película recuperada
+                {info.kind === "story"
+                  ? "Ver historia recuperada"
+                  : "Ver película recuperada"}
               </a>
             </>
           ) : (
@@ -360,7 +501,9 @@ function RecoveryPanel() {
             >
               {recover.isPending
                 ? "Verificando y recuperando…"
-                : "Recuperar como proyecto nuevo"}
+                : info.kind === "story"
+                  ? "Recuperar como historia nueva"
+                  : "Recuperar como proyecto nuevo"}
             </button>
           )}
           {recover.isPending && (
