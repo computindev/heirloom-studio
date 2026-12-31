@@ -72,13 +72,13 @@ El comando requiere la ejecución que generó las historias. Una segunda elecci�
 
 Una toma puede tener `cutawayPhotoId` cuando la foto aparece sobre la grabación. Conserva ese campo al proponer otros cambios. Para retirar la imagen puedes pedir «Quita la foto de la segunda escena». La voz sigue activa. La propuesta íntima también puede incluir `finish.softenAmbience`.
 
-## Protected shots
+## Tomas protegidas
 
-Read `project.keptMoment` and `project.proposal.keptMoment` when present. `shot` identifies the first contributing shot, counting from one. Match on `clipId` and the half-open source interval `[inFrame, outFrame)`. The corresponding `[movieInFrame, movieOutFrame)` can move between edits. Both clocks run at 30 fps. The local response includes the microphone, music and optional photo decisions. Reading it grants no access to private text.
+Consulta `project.keptMoment` y `project.proposal.keptMoment` si existen. El campo `shot` indica la primera toma que contiene el momento, contando desde 1. Identifica el pasaje por `clipId` y el intervalo original `[inFrame, outFrame)`. La posición `[movieInFrame, movieOutFrame)` puede cambiar. Ambos relojes usan 30 fps. La respuesta incluye la mezcla y la foto elegida. El permiso para leer texto privado se concede por separado.
 
-For example, a protected recording from source frame 60 up to frame 150 with `keepOriginalAudio: true` and `muteMusic: true` needs all 90 frames in order, mic on and music off throughout. Proposing frame 61 as the new start fails with `kept_moment`. The current edit and publication remain in place. Leave the shot intact and shorten a neighbour instead. A pending historical edit must also honor today's choice.
+Una selección de 60 a 150 con `keepOriginalAudio: true` y `muteMusic: true` exige los 90 fotogramas seguidos con micrófono y sin música. Si propones empezar en 61, recibirás `kept_moment`. Conserva el pasaje y recorta una toma vecina. Una revisión con `versions[].protectedConflict: true` se puede ver, pero recuperarla como propuesta alteraría la selección.
 
-Only a [Studio save](director.md#keeping-one-shot-across-edits) or delegated `save` with `--write` can change protection. To protect or replace it, include `"keepShot": 2` for the second whole shot in the submitted `draft.acts` across all three acts. To release, use `"keepShot": null`. Both require `expectedCatalogHash` from the current project, alongside the usual revision and command ID. Omission keeps the existing selection. The server derives its source fingerprint and mix. Never put these fields inside a draft. Proposal-only commands cannot change protection or start export.
+Solo se puede cambiar la protección al [guardar en Studio](director.md#proteger-una-toma) o mediante `save` con `--write` y permiso del propietario. Incluye `"keepShot": 2` para proteger la segunda toma de `draft.acts`, contando desde el primer acto. Usa `"keepShot": null` para liberarla. En ambos casos pasa también `expectedCatalogHash`, la revisión y el identificador de la orden. Si omites `keepShot`, se conserva la elección actual. Estos campos van fuera de `draft`. El servidor calcula la huella del original y la mezcla. Una propuesta por sí sola conserva la protección y deja la exportación pendiente.
 
 ## Buscar y subtitular
 

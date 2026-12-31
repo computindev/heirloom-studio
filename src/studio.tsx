@@ -1376,11 +1376,19 @@ export function ProjectView({ id, view }: { id: string; view: string }) {
               ))}
             </select>
           </label>
-          {p.mode === "automatic" && (
+          {p.edl?.keptMoment ? (
             <small>
-              Proponer otro montaje volverá a consultar al Director y puede
-              generar costes.
+              Proponer otro montaje reorganiza las tomas en este equipo y
+              conserva la toma protegida y su sonido. No se envía material al
+              Director.
             </small>
+          ) : (
+            p.mode === "automatic" && (
+              <small>
+                Proponer otro montaje volverá a consultar al Director y puede
+                generar costes.
+              </small>
+            )
           )}
         </section>
       )}

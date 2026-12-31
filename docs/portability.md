@@ -71,7 +71,7 @@ One local project is the unit of export. Version 1 is a directory of ordinary fi
 
 ### Protected shots
 
-Each revision may include one [protected shot](director.md#keeping-one-shot-across-edits) in `edl.keptMoment`. Its source hash, clip ID, half-open frame range and mic, music and photo choices survive transcript redaction. Recovery checks each interval against that revision's own catalog and cuts. No quotation, label or event interpretation accompanies it. The marker does not change the rendering or mix digest.
+Each revision may include one [protected shot](director.md#proteger-una-toma) in `edl.keptMoment`. Its source hash, clip ID, half-open frame range and mic, music and photo choices survive transcript redaction. Recovery checks each interval against that revision's own catalog and cuts. No quotation, label or event interpretation accompanies it. The marker does not change the rendering or mix digest.
 
 Older v1 copies without this field remain readable. If any archived revision contains protection, use a Studio reader that supports **Proteger esta toma**. Earlier strict v1 readers reject the added field even if the latest edit released protection. Independent MP4 playback is unaffected.
 

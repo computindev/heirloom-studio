@@ -180,7 +180,7 @@ export async function processJob(p: Project, stop = new AbortController()) {
       p.mode === "automatic" &&
       !localAssembly &&
       !p.limitedUse &&
-      (willIndex || !p.edl || operation === "direct") &&
+      (willIndex || !p.edl || (operation === "direct" && !p.edl.keptMoment)) &&
       (p.fromGooglePhotos ?? fromGoogle(sourceDirectory(p)))
     )
       throw Error(limitedUseNotice);
@@ -412,7 +412,9 @@ export async function processJob(p: Project, stop = new AbortController()) {
     if (!p.edl || operation === "direct") {
       if (Object.keys(p.indexErrors ?? {}).length)
         throw Error("Completa el análisis de los clips antes de dirigir.");
-      if (p.edl?.keptMoment && p.mode !== "automatic") {
+      // The generative draft does not carry a centered photo or the per-shot mix.
+      // Reorder the existing material locally in every mode when it is protected.
+      if (p.edl?.keptMoment) {
         const current = JSON.stringify(clean(p.edl));
         const other = ideas(p).find(
           (idea) => JSON.stringify(idea.acts) !== current,
