@@ -113,3 +113,31 @@ test("un solo recuerdo no se vende como tres historias distintas", () => {
   expect(options).toHaveLength(1);
   expect(options[0].edl.durationFrames).toBe(105);
 });
+
+test.each(["mixto", "fotos", "vídeos"])(
+  "ofrece otro ritmo en un álbum %s sin conversación cuando los cortes se repetirían",
+  (kind) => {
+    const pictures = Array.from({ length: 8 }, (_, i) => source("p" + i, true));
+    const movies = Array.from({ length: 8 }, (_, i) =>
+      source("v" + i, false, 250),
+    );
+    const clips =
+      kind === "mixto"
+        ? [...pictures.slice(0, 5), ...movies.slice(0, 2), ...pictures.slice(5)]
+        : kind === "vídeos"
+          ? movies
+          : pictures;
+    const c = S.decodeUnknownSync(Catalog)({
+      ...album(),
+      targetFrames: 270,
+      clips,
+    });
+    const stories = discoverStories(c, grid, 1, true);
+    expect(stories.length).toBeGreaterThan(1);
+    expect(stories[1].edl.acts.flat().map((c) => c.clipId)).not.toEqual(
+      stories[0].edl.acts.flat().map((c) => c.clipId),
+    );
+    for (const s of stories)
+      expect(validate(s.edl, c).durationFrames).toBe(270);
+  },
+);

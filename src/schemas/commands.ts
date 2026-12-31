@@ -150,7 +150,7 @@ export type Run = {
 };
 export type StoryOption = {
   id: string;
-  kind: "sequence" | "voice" | "photos" | "years";
+  kind: "sequence" | "voice" | "photos" | "pulse" | "years";
   title: string;
   detail: string;
   edl: Edl;

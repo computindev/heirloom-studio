@@ -199,5 +199,22 @@ export function discoverStories(
         );
     }
   }
+  // Albums without speech may produce the same selection twice. Only
+  // offer a rhythm study when the viewer will see a different sequence.
+  if (choices.length === 1) {
+    const rhythm = storyDraft(cat, "lively", listen);
+    const baseline = choices[0].edl.acts.flat();
+    const alternate = rhythm.acts.flat();
+    if (
+      alternate.length !== baseline.length ||
+      alternate.some((c, i) => c.clipId !== baseline[i].clipId)
+    )
+      add(
+        "pulse",
+        "A otro ritmo",
+        "Combina los planos por ritmo y movimiento. El orden puede cambiar. Compara el inicio y el final con la selección del álbum.",
+        rhythm,
+      );
+  }
   return choices;
 }

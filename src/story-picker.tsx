@@ -68,7 +68,11 @@ export function StoryPicker({
                       c.clipId !== shots[0].clipId &&
                       lookup.get(c.clipId)?.photo,
                   ) ?? shots.find((c) => lookup.get(c.clipId)?.photo))
-                : shots[0];
+                : s.kind === "pulse"
+                  ? shots.find(
+                      (c) => c.clipId !== ideas[0].edl.acts[0][0].clipId,
+                    )
+                  : shots[0];
           const img = lookup.get((hero ?? shots[0]).clipId)!;
           return (
             <button
