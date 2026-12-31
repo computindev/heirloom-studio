@@ -1,0 +1,76 @@
+.captions {
+  min-width: 0;
+}
+.captionActions,
+.captionSearch {
+  display: flex;
+  gap: 8px;
+}
+.captionActions {
+  flex-wrap: wrap;
+}
+.captionActions button {
+  flex-grow: 1;
+}
+.captionActions [aria-pressed="true"] {
+  background: #242420;
+  color: white;
+}
+.captionActions [aria-expanded="true"] svg {
+  transform: rotate(180deg);
+}
+.captionPanel {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  padding: 14px;
+  margin-top: 10px;
+  background: white;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+}
+.captionPanel small {
+  color: #575957;
+}
+.captionSearch button {
+  padding-inline: 12px;
+}
+.captionPanel ol {
+  list-style: none;
+  overflow-y: auto;
+  max-height: min(34vh, 280px);
+  overscroll-behavior: contain;
+}
+.captionPanel li button {
+  width: 100%;
+  justify-content: start;
+  text-align: start;
+  padding: 10px;
+  border: 0;
+  font-weight: 450;
+  overflow-wrap: anywhere;
+}
+.captionPanel li button span {
+  flex-shrink: 0;
+  color: #66665f;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.captionPanel li [aria-current="time"] {
+  background: #fff0e9;
+  box-shadow: inset 3px 0 var(--accent);
+  font-weight: 650;
+}
+.captionPanel li button:focus-visible {
+  outline-offset: -2px;
+}
+@media (max-width: 480px) {
+  .captionPanel li button {
+    flex-direction: column;
+    align-items: start;
+    gap: 3px;
+  }
+  .captions button {
+    padding-inline: 10px;
+  }
+}
