@@ -431,6 +431,33 @@ test("CLI JSON consume stdin, no eleva permisos y aplica órdenes idempotentes",
   expect(db.get(projectId).edl?.acts[0][0].keepOriginalAudio).toBe(true);
 });
 
+test("la búsqueda maneja un catálogo vacío recuperado sin exponer datos", async () => {
+  const { p, projectId, db } = await workspace();
+  // Existing snapshots are loaded from SQLite before full catalog validation.
+  Object.assign(p.catalog!, { clips: [] });
+  p.edl = undefined;
+  expect(db.update(p, "succeeded")).toBe(true);
+  const { invoke } = await import("../src/server/agent/headless");
+  expect(
+    await invoke(
+      "search",
+      { projectId, text: "familia" },
+      {
+        write: false,
+        transcripts: true,
+        labels: false,
+        allowExternal: false,
+      },
+    ),
+  ).toMatchObject({
+    ok: true,
+    hits: [],
+    matchedClips: 0,
+    total: 0,
+    nextOffset: null,
+  });
+});
+
 test("la búsqueda filtra por permisos y los subtítulos siguen la película publicada", async () => {
   const { p, env, projectId, publish, db } = await workspace();
   const draft = assemble(p.catalog!);

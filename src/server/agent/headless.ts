@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import { isDeepStrictEqual } from "node:util";
-import { Schema as S } from "effect";
+import { Array as Arr, Schema as S } from "effect";
 import { plainLook } from "../../agent/types";
 import { audioRequest } from "../../arrange";
 import { readyForAssembly } from "../../assembly";
@@ -421,11 +421,10 @@ function search(query: typeof inputs.search.Type, permissions: Permissions) {
     transcript:
       c.transcript?.map((t) => ({ ...t, text: text(t.text) })) ?? null,
   });
-  const [first, ...rest] = p.catalog.clips;
   const result = searchClips(
     {
       ...p,
-      catalog: { ...p.catalog, clips: [visible(first), ...rest.map(visible)] },
+      catalog: { ...p.catalog, clips: Arr.map(p.catalog.clips, visible) },
     },
     query,
   );

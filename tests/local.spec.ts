@@ -734,8 +734,12 @@ test("el director prepara en local y con Gemini, y el estudio recibe la propuest
   await page.getByText("Nuevo proyecto").click();
   await page.getByLabel("Nombre del proyecto").fill("Estación de prueba");
   await page.getByLabel("Carpeta de vídeos").selectOption({ label: "Prueba" });
+  // A previous upload may sort ahead of the fixture and last only 2 s.
+  await page.getByLabel("Pista musical").selectOption({ label: "Test.wav" });
   await page.getByLabel("Duración en segundos").fill("6");
-  await page.getByText("Crear montaje").click();
+  const create = page.getByRole("button", { name: "Crear montaje" });
+  await expect(create).toBeEnabled({ timeout: 15000 });
+  await create.click();
   await expect(
     page.getByRole("heading", { name: "Listo", exact: true }),
   ).toBeVisible({ timeout: 110000 });
