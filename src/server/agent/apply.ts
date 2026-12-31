@@ -57,6 +57,7 @@ function snapshot(acts: Sequence, finish: Look) {
     !!finish.crossfade,
     finish.duckDb ?? 14,
     finish.sourceReduction ?? 0,
+    !!finish.softenAmbience,
   ]);
 }
 const sameWindow = (a: Piece, b: Piece) =>
@@ -319,8 +320,26 @@ export function applyPlan(
         if (
           mix.keepOriginalAudio &&
           !catalog.clips.find((c) => c.clipId === cut.clipId)?.hasAudio
-        )
-          fail("La toma " + shot + " no tiene sonido original.");
+        ) {
+          const alternative = cuts.findIndex(
+            (c) =>
+              c.keepOriginalAudio &&
+              exchanges(catalog.clips.find((x) => x.clipId === c.clipId)!).some(
+                (t) => t.inFrame < c.outFrame && t.outFrame > c.inFrame,
+              ),
+          );
+          fail(
+            "La toma " +
+              shot +
+              " no tiene sonido original. " +
+              (alternative < 0
+                ? "Elige un vídeo con voz."
+                : "Puedes conservar la voz de la toma " +
+                  (alternative + 1) +
+                  ".") +
+              " Mantengo tu versión sin cambios.",
+          );
+        }
         if (!staged.has(i)) staged.set(i, cut);
         mixed.add(windowKey(cut));
         acts = replaceAt(acts, i, { ...cut, ...mix });
@@ -478,13 +497,14 @@ export function applyPlan(
         finish = {
           ...finish,
           duckDb: Math.max(18, finish.duckDb ?? 14),
+          softenAmbience: true,
           dissolve: false,
           crossfade: true,
         };
         changes.push(
           "Encadenados suaves entre actos. Bajo la música " +
             finish.duckDb +
-            " dB durante las grabaciones sin mover los cortes.",
+            " dB durante las grabaciones. Suavizo el ambiente al exportar.",
         );
         break;
       }

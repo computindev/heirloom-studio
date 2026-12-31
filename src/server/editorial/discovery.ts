@@ -111,7 +111,27 @@ export function discoverStories(
           cat,
         )
       : raw;
-    const edl = snapToBeat(protectedEdit, grid, cat).edl;
+    // The voice-led promise overrides the generic treatment for a
+    // celebration. Offer it only if the second shot still carries speech.
+    let prepared = protectedEdit;
+    if (kind === "voice") {
+      const lead = protectedEdit.acts.flat()[1];
+      const source = lead && byId.get(lead.clipId);
+      if (
+        !source ||
+        !lead.keepOriginalAudio ||
+        !canUseOriginalAudio(source, lead) ||
+        !exchanges(source).some(
+          (w) => lead.inFrame <= w.inFrame && w.outFrame <= lead.outFrame,
+        )
+      )
+        return;
+      const acts = protectedEdit.acts.map((a) =>
+        a.map((c) => (c === lead ? { ...c, muteMusic: true } : c)),
+      ) as unknown as Edl["acts"];
+      prepared = validate({ ...protectedEdit, acts }, cat);
+    }
+    const edl = snapToBeat(prepared, grid, cat).edl;
     const id = hash([edl.catalogHash, edl.beatsHash, edl.acts]);
     if (!choices.some((s) => s.id === id))
       choices.push({ id, kind, title, detail, edl });

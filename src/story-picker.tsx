@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import { Clapperboard, Volume2, Check } from "lucide-react";
 import { clean } from "./arrange";
+import { exchanges } from "./dialogue";
 import type { Project } from "./schemas/commands";
 import { Preview } from "./workbench";
 import "./story-picker.css";
@@ -36,7 +37,12 @@ export function StoryPicker({
   );
   const cuts = draft.acts.flat();
   const imageCount = cuts.filter((c) => lookup.get(c.clipId)?.photo).length;
-  const spoken = cuts.findIndex((c) => c.keepOriginalAudio && c.muteMusic);
+  const recorded = (c: (typeof cuts)[number]) =>
+    c.keepOriginalAudio &&
+    exchanges(lookup.get(c.clipId)!).some(
+      (v) => v.inFrame < c.outFrame && v.outFrame > c.inFrame,
+    );
+  const spoken = story.kind === "voice" ? 1 : cuts.findIndex(recorded);
   const duration = story.edl.durationFrames / 30;
   return (
     <section className="storyPicker" aria-label="Historias del álbum">
@@ -108,6 +114,18 @@ export function StoryPicker({
               ? "plano de vídeo"
               : "planos de vídeo"}
           </small>
+          {cuts[1] && (
+            <small>
+              Segunda toma ·{" "}
+              {recorded(cuts[1])
+                ? "Voz original" + (cuts[1].muteMusic ? " sin música" : "")
+                : lookup.get(cuts[1].clipId)?.photo
+                  ? "Fotografía"
+                  : cuts[1].keepOriginalAudio
+                    ? "Sonido original"
+                    : "Vídeo sin sonido original"}
+            </small>
+          )}
           {spoken !== -1 && (
             <button type="button" onClick={() => jump(spoken)}>
               <Volume2 size={18} /> Ir a la voz

@@ -768,7 +768,14 @@ export function Workbench({
                 onChange={(e) => finishWith({ duckDb: Number(e.target.value) })}
               >
                 <option value={20}>Priorizar las voces · −20 dB</option>
+                <option value={18}>Íntima · −18 dB</option>
                 <option value={14}>Equilibrada · −14 dB</option>
+                {finish.duckDb !== undefined &&
+                  ![0, 7, 14, 18, 20].includes(finish.duckDb) && (
+                    <option value={finish.duckDb}>
+                      Personalizada · −{finish.duckDb} dB
+                    </option>
+                  )}
                 <option value={7}>Ambiente y música · −7 dB</option>
                 <option value={0}>Música constante · 0 dB</option>
               </select>
@@ -791,9 +798,21 @@ export function Workbench({
                 <option value={18}>Lejano · −18 dB</option>
               </select>
             </label>
+            <label className="ambienceCheck">
+              <input
+                type="checkbox"
+                checked={!!finish.softenAmbience}
+                onChange={(e) =>
+                  finishWith({ softenAmbience: e.currentTarget.checked })
+                }
+              />
+              Suavizar el ambiente al exportar
+            </label>
             <small>
-              La mezcla se aplica donde coinciden música y sonido original
-              audible. La pista vuelve suavemente después de cada pausa.
+              En las tomas analizadas sin voces ni risas detectadas, esta opción
+              suaviza las entradas y salidas y reduce los sonidos fuertes. La
+              mezcla se aplica donde coinciden música y sonido original audible.
+              La pista vuelve suavemente después de cada pausa.
             </small>
           </div>
         )}

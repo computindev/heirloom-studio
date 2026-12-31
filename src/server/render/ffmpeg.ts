@@ -6,7 +6,7 @@ import { Layer, Effect } from "effect";
 import { renameSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import type { Project } from "../../schemas/commands";
-import type { RenderPlan, Edl } from "../../schemas/contracts";
+import type { RenderPlan, Edl, Catalog } from "../../schemas/contracts";
 import {
   RenderEngine,
   FfmpegRenderError,
@@ -18,6 +18,30 @@ import { fingerprint } from "../media/ingest";
 import { hash } from "../editorial/bounds";
 
 export const gain = attenuation();
+
+// An unscanned microphone might carry words. A detected exchange, a
+// deliberate music pause and a laugh keep the original edge treatment.
+export function ambientEdge(
+  cut: Edl["acts"][number][number],
+  clip?: Catalog["clips"][number],
+) {
+  if (
+    !clip ||
+    !cut.keepOriginalAudio ||
+    cut.muteMusic ||
+    !Array.isArray(clip.voice)
+  )
+    return false;
+  return ![
+    ...clip.voice,
+    ...(clip.transcript ?? []),
+    ...(clip.laughter ?? []),
+  ].some((e) => e.inFrame < cut.outFrame && e.outFrame > cut.inFrame);
+}
+export function ambienceReduction(meanDb: number) {
+  // Attenuate only. An exceptionally quiet ambience should stay quiet.
+  return Number.isFinite(meanDb) ? Math.min(10, Math.max(0, meanDb + 30)) : 0;
+}
 
 // Ramps are sample-based so a half-second cut still keeps its full duration.
 // Preserve a continuous recording across two adjacent editorial regions.
@@ -257,6 +281,21 @@ export function FfmpegEngineLive(p: Project, tmp: string, picture?: string) {
     }
     for (const [i, c] of cuts.entries()) {
       const length = c.outFrame - c.inFrame;
+      const connected =
+        (cuts[i - 1]?.keepOriginalAudio &&
+          cuts[i - 1].clipId === c.clipId &&
+          cuts[i - 1].outFrame === c.inFrame) ||
+        (cuts[i + 1]?.keepOriginalAudio &&
+          cuts[i + 1].clipId === c.clipId &&
+          cuts[i + 1].inFrame === c.outFrame);
+      const ambient =
+        !!p.finish?.softenAmbience &&
+        !connected &&
+        ambientEdge(
+          c,
+          p.catalog?.clips.find((x) => x.clipId === c.clipId),
+        );
+      let reduction = 0;
       if (c.keepOriginalAudio) {
         const wav = file(c.clipId + ".wav");
         const args = [
@@ -272,6 +311,10 @@ export function FfmpegEngineLive(p: Project, tmp: string, picture?: string) {
           signal,
         );
         audible[i] = Number(err.match(/max_volume: ([-.\d]+)/)?.[1]) > -50;
+        if (ambient)
+          reduction = ambienceReduction(
+            Number(err.match(/mean_volume: ([-.\d]+)/)?.[1]),
+          );
         audio.push(...args);
       } else
         audio.push(
@@ -288,7 +331,12 @@ export function FfmpegEngineLive(p: Project, tmp: string, picture?: string) {
           ":a]apad,atrim=end_sample=" +
           length * 1600 +
           ",asetpts=PTS-STARTPTS" +
-          edgeFades(cuts, i, p.finish?.duckDb === 7 && !c.muteMusic) +
+          (reduction ? ",volume=" + attenuation(reduction) : "") +
+          edgeFades(
+            cuts,
+            i,
+            ambient || (p.finish?.duckDb === 7 && !c.muteMusic),
+          ) +
           "[a" +
           i +
           "]",

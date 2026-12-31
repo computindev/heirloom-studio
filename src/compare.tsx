@@ -21,6 +21,7 @@ function finishDescription(look: Look) {
     look.credit && "Crédito «" + look.credit + "»",
     "Música con voces " + reduction(look.duckDb ?? 14),
     "Sonido original " + reduction(look.sourceReduction ?? 0),
+    look.softenAmbience && "Ambiente suave al exportar",
   ]
     .filter(Boolean)
     .join(" · ");

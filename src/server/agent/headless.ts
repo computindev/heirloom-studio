@@ -239,6 +239,7 @@ function mix(f: Project["finish"], { labels }: Permissions) {
     dissolve: f?.dissolve ?? false,
     crossfade: f?.crossfade ?? false,
     sourceReduction: f?.sourceReduction ?? 0,
+    ...(f?.softenAmbience ? { softenAmbience: true } : {}),
     duckDb: f?.duckDb ?? 14,
     ...(labels
       ? { title: text(f?.title ?? ""), credit: text(f?.credit ?? "") }

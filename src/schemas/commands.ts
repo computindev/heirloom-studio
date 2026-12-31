@@ -12,6 +12,7 @@ export const Finish = S.Struct({
   color: S.Literals(["natural", "sun", "silver"]),
   dissolve: S.Boolean,
   crossfade: S.optional(S.Boolean),
+  softenAmbience: S.optional(S.Boolean),
   sourceReduction: S.optional(S.Literals([0, 6, 12, 18])),
   duckDb: S.optional(S.Int.check(S.isBetween({ minimum: 0, maximum: 24 }))),
   title: S.String.check(S.isMaxLength(44)),

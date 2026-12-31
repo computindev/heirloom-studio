@@ -141,3 +141,18 @@ test.each(["mixto", "fotos", "vídeos"])(
       expect(validate(s.edl, c).durationFrames).toBe(270);
   },
 );
+
+test.each(["¡Feliz cumpleaños!", "¿Dónde dejamos las cajas?"])(
+  "la historia que abre con voz cumple la promesa de silencio incluso con «%s»",
+  (line) => {
+    const data = album(line);
+    const voice = discoverStories(data, grid, 1, true).find(
+      (s) => s.kind === "voice",
+    );
+    expect(voice?.edl.acts.flat()[1]).toMatchObject({
+      clipId: "memory",
+      keepOriginalAudio: true,
+      muteMusic: true,
+    });
+  },
+);

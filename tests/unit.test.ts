@@ -417,7 +417,11 @@ test("la crónica recorre todo el álbum aunque el montaje sea corto", () => {
 
 import { albumLength } from "../src/album";
 import { review, roll, slip, handles } from "../src/cutting";
-import { edgeFades } from "../src/server/render/ffmpeg";
+import {
+  edgeFades,
+  ambientEdge,
+  ambienceReduction,
+} from "../src/server/render/ffmpeg";
 import { attenuation } from "../src/mix";
 test("una selección mixta propone tiempo conservador y admite códecs sin metadatos", () => {
   expect(albumLength(3, [])).toBe(9);
@@ -1313,4 +1317,27 @@ test("la petición de un gesto y un cambio de música se cumplen en la misma tom
   });
   expect(changed.acts[0][0].inFrame).toBeLessThanOrEqual(54);
   expect(changed.acts[0][0].outFrame).toBeGreaterThanOrEqual(55);
+});
+
+test("el fundido del ambiente deja intactas la conversación y una risa en el borde", () => {
+  const scene = e.acts[1][0];
+  const field = { ...cat.clips[1], voice: [], laughter: [], transcript: [] };
+  expect(ambientEdge(scene, field)).toBe(true);
+  expect(ambienceReduction(-46)).toBe(0);
+  expect(ambienceReduction(-26)).toBe(4);
+  expect(ambienceReduction(-18)).toBe(10);
+  expect(ambienceReduction(Number.NaN)).toBe(0);
+  expect(ambientEdge(scene, cat.clips[1])).toBe(false);
+  expect(ambientEdge({ ...scene, muteMusic: true }, field)).toBe(false);
+  expect(
+    ambientEdge(scene, { ...field, voice: [{ inFrame: 2, outFrame: 32 }] }),
+  ).toBe(false);
+  expect(
+    ambientEdge(scene, { ...field, laughter: [{ inFrame: 57, outFrame: 60 }] }),
+  ).toBe(false);
+  expect(
+    ambientEdge(scene, { ...field, laughter: [{ inFrame: 60, outFrame: 70 }] }),
+  ).toBe(true);
+  expect(edgeFades([scene], 0, true)).toContain("ns=9600");
+  expect(edgeFades([scene], 0, false)).toContain("ns=576");
 });

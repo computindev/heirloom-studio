@@ -540,6 +540,7 @@ test("la misma petición familiar en ambos idiomas añade fotos sin tapar gestos
     crossfade: true,
     dissolve: false,
     duckDb: 18,
+    softenAmbience: true,
     title: "Verano",
   });
   expect(p).toEqual(before);

@@ -1314,6 +1314,17 @@ dialog:has(.drop) form .audition {
   gap: 5px;
   font-size: 13px;
 }
+.mixControl label.ambienceCheck {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  grid-column: 1/-1;
+}
+.ambienceCheck input[type="checkbox"] {
+  width: 18px;
+  height: 18px;
+  accent-color: #cb4826;
+}
 .voicePhoto {
   display: grid;
   gap: 7px;
