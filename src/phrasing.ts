@@ -1,0 +1,229 @@
+import type { Catalog } from "./schemas/contracts";
+import type { Piece, Sequence } from "./arrange";
+
+type Clip = Catalog["clips"][number];
+type Span = { inFrame: number; outFrame: number };
+const span = (x: Span) => x.outFrame - x.inFrame;
+const overlap = (a: Span, b: Span) =>
+  a.inFrame < b.outFrame && b.inFrame < a.outFrame;
+
+// A pause is part of the exchange. Join overlapping transcript / VAD evidence
+// and nearby replies before deciding whether the conversation fits.
+export function exchanges(clip: Clip) {
+  if (!clip.hasAudio) return [];
+  const groups: Span[] = [];
+  for (const e of [...(clip.voice ?? []), ...(clip.transcript ?? [])].sort(
+    (a, b) => a.inFrame - b.inFrame,
+  )) {
+    if (e.inFrame >= e.outFrame || e.outFrame > clip.frames) continue;
+    const prev = groups.at(-1);
+    if (prev && e.inFrame - prev.outFrame <= 48)
+      prev.outFrame = Math.max(prev.outFrame, e.outFrame);
+    else groups.push({ inFrame: e.inFrame, outFrame: e.outFrame });
+  }
+  return groups;
+}
+
+type Run = {
+  first: number;
+  last: number;
+  clip: Clip;
+  source: Span;
+  voices: Span[];
+};
+function runs(cuts: Piece[], cat: Catalog) {
+  const list: Run[] = [];
+  for (const [i, cut] of cuts.entries()) {
+    const prev = list.at(-1);
+    if (
+      prev?.clip.clipId === cut.clipId &&
+      prev.source.outFrame === cut.inFrame
+    ) {
+      prev.last = i;
+      prev.source.outFrame = cut.outFrame;
+    } else {
+      const clip = cat.clips.find((x) => x.clipId === cut.clipId)!;
+      list.push({
+        first: i,
+        last: i,
+        clip,
+        source: { inFrame: cut.inFrame, outFrame: cut.outFrame },
+        voices: exchanges(clip),
+      });
+    }
+  }
+  return list;
+}
+function limits(run: Run, all: Run[]) {
+  let lo = 0,
+    hi = run.clip.frames;
+  for (const other of all) {
+    if (other === run || other.clip !== run.clip) continue;
+    if (other.source.outFrame <= run.source.inFrame)
+      lo = Math.max(lo, other.source.outFrame);
+    if (other.source.inFrame >= run.source.outFrame)
+      hi = Math.min(hi, other.source.inFrame);
+  }
+  return { lo, hi };
+}
+
+export function clippedSpeech(acts: Sequence, cat: Catalog) {
+  const cuts = acts.flat();
+  return runs(cuts, cat).flatMap((run) => {
+    const partial = run.voices.find(
+      (e) =>
+        overlap(e, run.source) &&
+        (e.inFrame < run.source.inFrame || e.outFrame > run.source.outFrame),
+    );
+    if (!partial) return [];
+    return [
+      {
+        at: run.first,
+        last: run.last,
+        seconds: Math.ceil(span(partial) / 3) / 10,
+      },
+    ];
+  });
+}
+
+// Work on a new assembly, never on locked edits. Borrow only from pictures
+// with no recorded sound or catalogued gesture. Preserve total running time,
+// order, three acts, all source boundaries and every continuous recording.
+export function phrase(
+  acts: Sequence,
+  cat: Catalog,
+  repairAt?: number,
+  extraFrames = 0,
+) {
+  const cuts = acts.flat().map((c) => ({ ...c }));
+  const list = runs(cuts, cat);
+  const protectedRuns = new Set<Run>();
+  const donors = list.filter(
+    (r) =>
+      r.first === r.last &&
+      !r.voices.length &&
+      !r.clip.moments?.length &&
+      !r.clip.laughter?.length &&
+      !cuts[r.first].keepOriginalAudio &&
+      !cuts[r.first].muteMusic,
+  );
+  function fit(
+    run: Run,
+    focus: Span,
+    lead: number,
+    tail: number,
+    minimum: number,
+  ) {
+    let { lo, hi } = limits(run, list);
+    // Leave unrelated phrases outside the handles, even with very long shots.
+    for (const e of run.voices) {
+      if (e.outFrame <= focus.inFrame) lo = Math.max(lo, e.outFrame);
+      if (e.inFrame >= focus.outFrame) hi = Math.min(hi, e.inFrame);
+    }
+    if (focus.inFrame < lo || focus.outFrame > hi) return false;
+    const current = span(run.source);
+    const pool = donors
+      .filter((r) => r !== run && !protectedRuns.has(r))
+      .map((r) => {
+        const floor = r === list.at(-1) ? 54 : r === list[0] ? 45 : 36;
+        return { r, free: Math.max(0, span(r.source) - floor) };
+      });
+    const maxLength = Math.min(
+      hi - lo,
+      current + (extraFrames || pool.reduce((sum, x) => sum + x.free, 0)),
+    );
+    if (maxLength < Math.max(current, span(focus))) return false;
+    const first = Math.max(lo, focus.inFrame - lead);
+    const last = Math.min(hi, focus.outFrame + tail);
+    const length = Math.min(
+      maxLength,
+      Math.max(current, last - first, minimum),
+    );
+    // If space is tight, give the words precedence over the handles.
+    const start =
+      last - first <= length
+        ? Math.max(
+            last - length,
+            Math.min(first, run.source.inFrame, hi - length),
+          )
+        : Math.min(focus.inFrame, last - length);
+    const window = { inFrame: start, outFrame: start + length };
+    if (
+      run.voices.some(
+        (e) =>
+          overlap(window, e) &&
+          (e.inFrame < start || e.outFrame > window.outFrame),
+      )
+    )
+      return false;
+    // Only a separately accepted suggestion may lengthen the movie.
+    // In that case keep every other shot untouched.
+    let need = extraFrames ? 0 : length - current;
+    const capacity = pool.reduce((sum, x) => sum + x.free, 0);
+    let remaining = capacity;
+    for (const { r, free } of pool) {
+      if (!need) break;
+      const take = Math.min(free, Math.round((need * free) / remaining));
+      remaining -= free;
+      const c = cuts[r.first];
+      c.inFrame += Math.floor(take / 2);
+      c.outFrame -= Math.ceil(take / 2);
+      r.source = { inFrame: c.inFrame, outFrame: c.outFrame };
+      need -= take;
+    }
+    let cursor = start;
+    for (let i = run.first; i <= run.last; i++) {
+      const cut = cuts[i],
+        n = span(cut);
+      cut.inFrame = cursor;
+      cursor += n;
+      cut.outFrame = i === run.last ? window.outFrame : cursor;
+    }
+    run.source = window;
+    protectedRuns.add(run);
+    return true;
+  }
+  for (const run of list) {
+    if (
+      !run.voices.length ||
+      (repairAt !== undefined && run.first !== repairAt)
+    )
+      continue;
+    const hits = run.voices.filter((e) => overlap(e, run.source));
+    if (!hits.length) continue;
+    const focus = { inFrame: hits[0].inFrame, outFrame: hits.at(-1)!.outFrame };
+    const complete = fit(run, focus, 8, 16, 0);
+    for (let i = run.first; i <= run.last; i++) {
+      const cut = cuts[i];
+      // Do not turn a truncated utterance into the centre of the mix.
+      cut.keepOriginalAudio = complete;
+      if (!complete) delete cut.muteMusic;
+      else if (span(focus) >= 27 || hits.length > 1) cut.muteMusic = true;
+    }
+  }
+  for (const run of list) {
+    if (run.voices.length || repairAt !== undefined) continue;
+    const closing = run === list.at(-1);
+    const event = [
+      ...(run.clip.laughter ?? []),
+      ...(run.clip.moments ?? []),
+    ].find((e) => overlap(e, run.source));
+    if (event) {
+      if (
+        fit(run, event, 7, 18, 60) &&
+        run.clip.hasAudio &&
+        run.clip.laughter?.includes(event)
+      )
+        for (let i = run.first; i <= run.last; i++)
+          cuts[i].keepOriginalAudio = true;
+    } else if (
+      closing &&
+      (run.clip.photo || (run.clip.motion ?? 1) < 0.15) &&
+      span(run.source) < 84
+    ) {
+      fit(run, run.source, 12, 12, 84);
+    }
+  }
+  let i = 0;
+  return acts.map((a) => a.map(() => cuts[i++]));
+}

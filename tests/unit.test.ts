@@ -574,3 +574,189 @@ test("dos fuentes de 1,5 s bastan para tres actos breves", () => {
     }
   }
 });
+
+import { exchanges, phrase, clippedSpeech } from "../src/phrasing";
+import { musicPauses, bedVolume } from "../src/mix";
+import { speechRegions } from "../src/server/media/speech";
+import { finishFilters } from "../src/server/render/finish";
+import type { RenderPlan } from "../src/schemas/contracts";
+const conversation = S.decodeUnknownSync(Catalog)({
+  ...cat,
+  targetFrames: 420,
+  clips: [
+    { ...clips[0], frames: 170 },
+    {
+      ...clips[1],
+      frames: 243,
+      voice: [
+        { inFrame: 14, outFrame: 59 },
+        { inFrame: 84, outFrame: 116 },
+        { inFrame: 157, outFrame: 209 },
+      ],
+    },
+    { ...clips[0], clipId: "C", frames: 170 },
+  ],
+});
+const scene = (clipId: string, inFrame: number, outFrame: number) => [
+  { clipId, inFrame, outFrame, keepOriginalAudio: false },
+];
+test("un intercambio con dos pausas gana espacio, preserva los extremos y no se ajusta al pulso", () => {
+  const acts = [scene("A", 0, 160), scene("B", 20, 120), scene("C", 0, 160)];
+  const framed = phrase(acts, conversation);
+  expect(acts[1][0].inFrame).toBe(20);
+  expect(framed[1][0]).toMatchObject({
+    inFrame: 6,
+    outFrame: 225,
+    keepOriginalAudio: true,
+    muteMusic: true,
+  });
+  expect(clippedSpeech(framed, conversation)).toEqual([]);
+  const edl = compile(
+    S.decodeUnknownSync(Draft)({ acts: framed }),
+    conversation,
+    1,
+    false,
+  );
+  expect(edl.durationFrames).toBe(420);
+  expect(clean(edl)).toEqual(framed);
+  const pauses = musicPauses(edl.acts.flat());
+  const { start, end } = pauses[0];
+  expect(bedVolume(pauses, start - 5)).toBeCloseTo(0.5);
+  expect(bedVolume(pauses, end + 9)).toBeCloseTo(0.5);
+  expect(bedVolume(pauses, start + 90)).toBe(0);
+  const snapped = snapToBeat(
+    edl,
+    {
+      method: "manual",
+      beats: [start - 2, end + 3],
+      musicHash: "m",
+      confidence: null,
+      onsets: [],
+    },
+    conversation,
+  );
+  expect(snapped.edl.acts).toEqual(edl.acts);
+  expect(
+    suggestScene(edl, conversation, "1-0", "devuelve la música").acts[1][0]
+      .muteMusic,
+  ).toBe(false);
+  const request = review(
+    { protectVoices: true, catalog: conversation } as Project,
+    acts,
+  );
+  expect(request[0].acts).toEqual(framed);
+});
+test("si el intercambio no cabe se avisa sin reproducir medias palabras", () => {
+  const acts = [scene("A", 0, 48), scene("B", 14, 89), scene("C", 0, 57)];
+  const framed = phrase(acts, conversation);
+  expect(framed).toEqual(acts);
+  expect(clippedSpeech(framed, conversation)).toEqual([
+    { at: 1, last: 1, seconds: 6.5 },
+  ]);
+  expect(
+    review(
+      { protectVoices: true, catalog: conversation } as Project,
+      framed,
+    ).some((x) => x.acts[1][0].keepOriginalAudio),
+  ).toBe(false);
+});
+test("un único plano hablado atraviesa los actos sin microcortes, fundidos ni música intermedia", () => {
+  const framed = phrase(
+    [scene("B", 0, 64), scene("B", 64, 160), scene("B", 160, 243)],
+    conversation,
+  );
+  expect(musicPauses(framed.flat())).toEqual([{ start: 0, end: 243 }]);
+  expect(clippedSpeech(framed, conversation)).toEqual([]);
+  const edl = compile(
+    S.decodeUnknownSync(Draft)({ acts: framed }),
+    conversation,
+    1,
+  );
+  const plan = { edl } as RenderPlan;
+  expect(
+    finishFilters(
+      {
+        color: "natural",
+        title: "",
+        credit: "",
+        dissolve: false,
+        crossfade: true,
+      },
+      plan,
+      ".",
+    ),
+  ).toBe("");
+});
+test("un saludo breve solo baja la música y un cierre quieto respira", () => {
+  const catalog = S.decodeUnknownSync(Catalog)({
+    ...conversation,
+    clips: [
+      conversation.clips[0],
+      { ...conversation.clips[1], voice: [{ inFrame: 15, outFrame: 29 }] },
+      { ...conversation.clips[2], photo: true },
+    ],
+  });
+  const framed = phrase(
+    [scene("A", 0, 150), scene("B", 0, 60), scene("C", 10, 52)],
+    catalog,
+  );
+  expect(framed[1][0].keepOriginalAudio).toBe(true);
+  expect(musicPauses(framed.flat())).toEqual([]);
+  expect(framed[2][0].outFrame - framed[2][0].inFrame).toBe(84);
+  expect(
+    exchanges({
+      ...catalog.clips[1],
+      transcript: [{ inFrame: 78, outFrame: 96, text: "Hola" }],
+    }),
+  ).toHaveLength(2);
+});
+test("la detección rechaza picos, respeta pausas cortas, vacía al final y limita el último tramo", () => {
+  expect(speechRegions([0, 1, 0, 0, 0, 0], 6)).toEqual([]);
+  expect(speechRegions([1, 1, 1, 0, 0, 1, 1, 1, 1], 9)).toEqual([
+    { inFrame: 0, outFrame: 9 },
+  ]);
+  expect(() =>
+    compile(
+      S.decodeUnknownSync(Draft)({
+        acts: clean(e).map((a) =>
+          a.map((c) => ({ ...c, muteMusic: true, keepOriginalAudio: false })),
+        ),
+      }),
+      cat,
+      1,
+    ),
+  ).toThrow();
+});
+test("solo una propuesta explícita puede extender el borrador y queda limitada por la música", () => {
+  const acts = [scene("A", 0, 48), scene("B", 14, 89), scene("C", 0, 57)];
+  const project = {
+    protectVoices: true,
+    catalog: conversation,
+    musicId: "walzer-tender",
+    edl: compile(S.decodeUnknownSync(Draft)({ acts }), conversation, 1),
+    revision: 1,
+  } as Project;
+  const option = review(project, acts)[0];
+  expect(option.title).toBe("Dar tiempo a la conversación");
+  expect(option.acts[1][0]).toMatchObject({
+    inFrame: 6,
+    outFrame: 225,
+    muteMusic: true,
+    keepOriginalAudio: true,
+  });
+  expect(option.acts[0]).toEqual(acts[0]);
+  expect(option.acts[2]).toEqual(acts[2]);
+  const raw = JSON.stringify({
+    revision: 1,
+    catalogHash: project.edl!.catalogHash,
+    durationFrames: 324,
+    acts: option.acts,
+    finish: { color: "natural", dissolve: false, title: "", credit: "" },
+  });
+  expect(recover(project, raw)?.acts).toEqual(option.acts);
+  const limited = { ...project, musicId: "original", musicFrames: 220 };
+  expect(recover(limited, raw)).toBeUndefined();
+  expect(review(limited, acts).some((s) => s.title === option.title)).toBe(
+    false,
+  );
+});

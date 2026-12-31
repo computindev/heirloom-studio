@@ -1402,6 +1402,19 @@ dialog:has(.drop) form .audition {
   justify-content: space-between;
   flex-wrap: wrap;
 }
+.waveRow .voiceKey {
+  color: #265649;
+  font-weight: 600;
+}
+.voiceKey::before {
+  content: "";
+  display: inline-block;
+  width: 16px;
+  height: 4px;
+  background: currentColor;
+  margin-right: 6px;
+  vertical-align: middle;
+}
 .waveRow svg {
   display: block;
   width: 100%;
@@ -1409,4 +1422,50 @@ dialog:has(.drop) form .audition {
   border-radius: 7px;
   background: #f3f4ef;
   margin: 7px 0;
+}
+.tracks {
+  overflow-x: auto;
+  padding-bottom: 4px;
+}
+.soundstrip {
+  display: flex;
+  gap: 3px;
+}
+.bench .soundstrip button[aria-label] {
+  background: #f4e8ce;
+  color: #785320;
+  height: 34px;
+  min-width: 36px;
+  padding: 0;
+  border: 0;
+  gap: 6px;
+  overflow: hidden;
+  font-size: 12px;
+  container-type: inline-size;
+}
+.bench .soundstrip button[aria-pressed="false"] {
+  background: #d9eae2;
+  color: #265649;
+}
+.bench .soundstrip button[aria-label]:hover {
+  filter: brightness(0.94);
+}
+@container (width < 115px) {
+  .soundstrip button span {
+    display: none;
+  }
+}
+.bench .soundNote {
+  display: block;
+  margin: 5px 0 14px;
+}
+.bench .speechGap {
+  color: #813816;
+  background: #fff3e3;
+  white-space: normal;
+  text-align: left;
+  height: auto;
+  padding: 10px;
+  margin: 8px 0;
+  font-size: 13px;
 }

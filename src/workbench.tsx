@@ -1,8 +1,12 @@
 import { recover, recoveryKey } from "./draft";
-import { attenuation } from "./mix";
+import { scoreFor } from "./scores";
+import { clippedSpeech } from "./phrasing";
+import { replaceAt } from "./cutting";
+import { attenuation, bedVolume, musicPauses } from "./mix";
 import { Suggestions, Trim, timecode } from "./trim";
 import { useState, useEffect, useMemo, useRef } from "react";
 import {
+  Music2,
   Play,
   Pause,
   Undo2,
@@ -65,10 +69,32 @@ function Preview({
     cut = cuts[at],
     clip = p.catalog!.clips.find((c) => c.clipId === cut.clipId)!;
   const start = cuts.slice(0, at).reduce((n, c) => n + lengthOf(c), 0);
-  const total = p.edl!.durationFrames;
+  const total = cuts.reduce((n, x) => n + lengthOf(x), 0);
+  // For a longer Walzer draft, audition the existing score from its
+  // beginning and end. The worker recomposes it on export.
+  const overflow = scoreFor(p.musicId)
+    ? Math.max(0, total - (p.musicFrames ?? total))
+    : 0;
+  const scoreTime = (pos: number) =>
+    Math.max(
+      0,
+      pos -
+        Math.min(
+          overflow,
+          pauses.reduce(
+            (n, w) => n + Math.max(0, Math.min(pos, w.end) - w.start),
+            0,
+          ),
+        ),
+    ) / 30;
   const size = lengthOf(cut),
     pos = start + frame;
   const finish = draft.finish;
+  const pauses = useMemo(() => musicPauses(draft.acts.flat()), [draft.acts]);
+  const volume = (delta: number) =>
+    0.8 *
+    (cut.keepOriginalAudio ? attenuation(finish.duckDb) : 1) *
+    bedVolume(pauses, start + delta);
   const bookend = (i: number) => Math.max(50, lengthOf(cuts.at(i)!) - 5);
   const activeTitle =
     pos < Math.min(86, Math.floor(total * 0.42), bookend(0))
@@ -108,7 +134,7 @@ function Preview({
         if (loop) {
           v.currentTime = cut.inFrame / 30;
           seek(0);
-          if (a) a.currentTime = start / 30;
+          if (a) a.currentTime = scoreTime(start);
           v.play()
             .then(() => {
               if (!stale) tick = requestAnimationFrame(next);
@@ -127,7 +153,8 @@ function Preview({
       }
       seek(delta);
       if (a && v.readyState >= 3) {
-        const t = (start + delta) / 30;
+        a.volume = volume(delta);
+        const t = scoreTime(start + delta);
         if (Math.abs(a.currentTime - t) > 0.14) a.currentTime = t;
         if (a.paused && !a.ended) a.play().catch(() => {});
       } else a?.pause();
@@ -135,9 +162,8 @@ function Preview({
     };
     if (playing) {
       if (a) {
-        a.currentTime = (start + frame) / 30;
-        a.volume =
-          0.8 * (cut.keepOriginalAudio ? attenuation(finish.duckDb) : 1);
+        a.currentTime = scoreTime(start + frame);
+        a.volume = volume(frame);
       }
       v.play()
         .then(() => {
@@ -186,7 +212,7 @@ function Preview({
       {p.grid?.musicHash && (
         <audio
           ref={music}
-          muted={mute}
+          muted={mute || !!cut.muteMusic}
           preload="metadata"
           src={media(p, p.grid.musicHash)}
         />
@@ -283,7 +309,16 @@ export function Workbench({
       : p.grid?.beats.length
         ? "Pulsos de la pista marcados en la línea de tiempo."
         : "Arrastra las tomas para probar otro orden.";
+  const total = cuts.reduce((n, x) => n + lengthOf(x), 0);
   const changed = cursor !== 0;
+  const gaps = useMemo(
+    () => clippedSpeech(active.acts, p.catalog!),
+    [active.acts, p.catalog],
+  );
+  const silent = cuts.every((c) => c.muteMusic && !c.keepOriginalAudio);
+  const unscored = cuts
+    .filter((c) => c.muteMusic)
+    .reduce((n, c) => n + lengthOf(c), 0);
   const [saved, offer] = useState<Revision>();
   const [storageError, setStorageError] = useState(false);
   const key = recoveryKey(p);
@@ -320,6 +355,7 @@ export function Workbench({
         key,
         JSON.stringify({
           acts: active.acts,
+          durationFrames: total,
           finish: active.finish,
           revision: p.revision,
           catalogHash: p.edl!.catalogHash,
@@ -358,7 +394,7 @@ export function Workbench({
     if (acts !== active.acts)
       commit({ ...active, name: "Mi versión", acts }, target);
   }
-  const total = p.edl!.durationFrames;
+
   let offset = 0,
     index = 0;
   return (
@@ -473,7 +509,7 @@ export function Workbench({
               </button>
               <button
                 className="primary"
-                disabled={disabled}
+                disabled={disabled || silent}
                 onClick={() => save(active)}
               >
                 Guardar y exportar
@@ -489,65 +525,141 @@ export function Workbench({
             : "Borrador en esta pestaña · Si recargas, puedes recuperarlo. Guarda antes de cerrarla."}
         </small>
       )}
-      <div className="ruler">
-        {[0, 0.25, 0.5, 0.75, 1].map((x) => (
-          <span key={x}>{seconds(total * x)}</span>
-        ))}
-      </div>
-      <div className="filmstrip" aria-label="Línea de tiempo">
-        {active.acts.map((act, i) =>
-          act.map((c, j) => {
-            const clip = byId.get(c.clipId)!,
-              n = index++,
-              start = offset;
-            offset += lengthOf(c);
-            const label =
-              labels[i] + " · " + seconds(start) + " · " + clip.description;
-            return (
-              <a
-                draggable
-                key={i + "-" + j}
-                href={"#cut-" + i + "-" + j}
-                title={label}
-                aria-label={label}
-                aria-current={at === n}
-                style={{ flex: lengthOf(c) }}
-                data-act={i}
-                onClick={(e) => {
-                  e.preventDefault();
-                  jump(n);
-                }}
-                onDragStart={(e) =>
-                  e.dataTransfer.setData("application/x-heirloom", String(n))
-                }
-                onDragOver={(e) => e.preventDefault()}
-                onDrop={(e) => {
-                  e.preventDefault();
-                  const from = e.dataTransfer.getData("application/x-heirloom");
-                  if (/^\d+$/.test(from)) reorder(Number(from), n);
-                }}
-              >
-                <img
-                  draggable={false}
-                  alt=""
-                  src={media(p, clip.keyframeIds[1])}
-                />
-                <span>
-                  {i + 1}.{j + 1}
-                </span>
-                {p.grid?.beats
-                  .filter((b) => b >= start && b < offset)
-                  .map((b) => (
-                    <i
-                      key={b}
-                      style={{ left: ((b - start) / lengthOf(c)) * 100 + "%" }}
+      {total > p.edl!.durationFrames && (
+        <small className="draftStatus">
+          Versión ampliada · {seconds(total)}
+          {scoreFor(p.musicId)
+            ? " · Al exportar, Walzer adaptará la música a la nueva duración."
+            : ""}
+        </small>
+      )}
+      <div className="tracks">
+        <div style={{ minWidth: cuts.length * 46 }}>
+          <div className="ruler">
+            {[0, 0.25, 0.5, 0.75, 1].map((x) => (
+              <span key={x}>{seconds(total * x)}</span>
+            ))}
+          </div>
+          <div className="filmstrip" aria-label="Línea de tiempo">
+            {active.acts.map((act, i) =>
+              act.map((c, j) => {
+                const clip = byId.get(c.clipId)!,
+                  n = index++,
+                  start = offset;
+                offset += lengthOf(c);
+                const label =
+                  labels[i] + " · " + seconds(start) + " · " + clip.description;
+                return (
+                  <a
+                    draggable
+                    key={i + "-" + j}
+                    href={"#cut-" + i + "-" + j}
+                    title={label}
+                    aria-label={label}
+                    aria-current={at === n}
+                    style={{ flex: lengthOf(c) }}
+                    data-act={i}
+                    onClick={(e) => {
+                      e.preventDefault();
+                      jump(n);
+                    }}
+                    onDragStart={(e) =>
+                      e.dataTransfer.setData(
+                        "application/x-heirloom",
+                        String(n),
+                      )
+                    }
+                    onDragOver={(e) => e.preventDefault()}
+                    onDrop={(e) => {
+                      e.preventDefault();
+                      const from = e.dataTransfer.getData(
+                        "application/x-heirloom",
+                      );
+                      if (/^\d+$/.test(from)) reorder(Number(from), n);
+                    }}
+                  >
+                    <img
+                      draggable={false}
+                      alt=""
+                      src={media(p, clip.keyframeIds[1])}
                     />
-                  ))}
-              </a>
-            );
-          }),
-        )}
+                    <span>
+                      {i + 1}.{j + 1}
+                    </span>
+                    {p.grid?.beats
+                      .filter((b) => b >= start && b < offset)
+                      .map((b) => (
+                        <i
+                          key={b}
+                          style={{
+                            left: ((b - start) / lengthOf(c)) * 100 + "%",
+                          }}
+                        />
+                      ))}
+                  </a>
+                );
+              }),
+            )}
+          </div>
+          <div className="soundstrip" aria-label="Música por toma">
+            {cuts.map((c, i) => {
+              const Icon = c.muteMusic
+                ? c.keepOriginalAudio
+                  ? Volume2
+                  : VolumeX
+                : Music2;
+              const label = c.muteMusic
+                ? c.keepOriginalAudio
+                  ? "Solo original"
+                  : "Silencio"
+                : c.keepOriginalAudio
+                  ? "Mezcla"
+                  : "Música";
+              return (
+                <button
+                  key={i}
+                  style={{ flex: lengthOf(c) }}
+                  title={
+                    label +
+                    " · " +
+                    (c.muteMusic ? "Activar" : "Quitar") +
+                    " música"
+                  }
+                  aria-label={"Música en toma " + (i + 1)}
+                  aria-pressed={!c.muteMusic}
+                  onClick={() =>
+                    adjust(
+                      replaceAt(active.acts, i, {
+                        ...c,
+                        muteMusic: !c.muteMusic,
+                      }),
+                      i,
+                    )
+                  }
+                >
+                  <Icon size={15} />
+                  <span>{label}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
       </div>
+      <small className="soundNote" role="status">
+        {silent
+          ? "Activa la música o el sonido original en al menos una toma para exportar."
+          : (unscored ? seconds(unscored) + " sin música · " : "") +
+            "Pulsa la pista de cada toma para quitar o devolver la música."}
+      </small>
+      {gaps.map((g) => (
+        <button className="speechGap" key={g.at} onClick={() => jump(g.at)}>
+          Toma {g.at + 1} · La conversación queda cortada. Necesita{" "}
+          {g.seconds.toFixed(1)} s seguidos.{" "}
+          {cuts[g.at].keepOriginalAudio
+            ? "Revisa el corte."
+            : "El sonido original está apagado."}
+        </button>
+      ))}
       <div className="row inspect">
         <small>
           {selected.description} · {seconds(lengthOf(cuts[at]))}
@@ -606,8 +718,8 @@ export function Workbench({
               </select>
             </label>
             <small>
-              La música baja solo donde conserves sonido original audible. La
-              exportación suaviza los cambios entre grabaciones.
+              La mezcla se aplica donde coinciden música y sonido original
+              audible. La pista vuelve suavemente después de cada pausa.
             </small>
           </div>
         )}

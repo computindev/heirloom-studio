@@ -17,6 +17,8 @@ export function validate(e: Edl, c: Catalog) {
     hash(c) !== e.catalogHash
   )
     fail("El catálogo cambió.");
+  if (cuts.every((c) => c.muteMusic && !c.keepOriginalAudio))
+    fail("Activa la música o el sonido original en al menos una toma.");
   let total = 0;
   for (const cut of cuts) {
     const clip = c.clips.find((x) => x.clipId === cut.clipId);
@@ -83,11 +85,15 @@ export function edit(
       if (x.cutId !== input.cutId) return x;
       const patch =
         a.op === "audio"
-          ? { keepOriginalAudio: a.keep }
+          ? {
+              keepOriginalAudio: a.keep,
+              ...(!a.keep ? { muteMusic: false } : {}),
+            }
           : a.op === "shorten"
             ? { outFrame: x.outFrame - a.frames }
             : {
                 clipId: a.clipId,
+                muteMusic: false,
                 inFrame: a.start,
                 outFrame: a.start + x.outFrame - x.inFrame,
                 keepOriginalAudio:

@@ -89,6 +89,7 @@ export function Trim({ p, acts, at, apply }: { at: number } & Editor) {
     c = cuts[at],
     clip = p.catalog!.clips.find((x) => x.clipId === c.clipId)!;
   const h = handles(cuts, at, clip.frames);
+  const voices = (clip.voice?.length ? clip.voice : clip.transcript) ?? [];
   const levels = p.evidence?.[c.clipId]?.levels;
   const bars = useMemo(() => {
     if (!levels) return [];
@@ -112,6 +113,12 @@ export function Trim({ p, acts, at, apply }: { at: number } & Editor) {
             <small>
               Fragmento elegido · {timecode(c.inFrame)} – {timecode(c.outFrame)}
             </small>
+            {voices.length > 0 && (
+              <small className="voiceKey">
+                Voz detectada ·{" "}
+                {voices.length === 1 ? "1 tramo" : voices.length + " tramos"}
+              </small>
+            )}
           </div>
           <svg
             role="img"
@@ -143,6 +150,16 @@ export function Trim({ p, acts, at, apply }: { at: number } & Editor) {
                 />
               );
             })}
+            {voices.map((v, i) => (
+              <rect
+                key={"voice-" + i}
+                x={(bars.length * v.inFrame) / clip.frames}
+                y="31"
+                height="3"
+                width={(bars.length * (v.outFrame - v.inFrame)) / clip.frames}
+                fill="#265649"
+              />
+            ))}
           </svg>
         </div>
       )}

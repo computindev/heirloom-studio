@@ -1,3 +1,4 @@
+import { scoreFor } from "./scores";
 import { Schema as S } from "effect";
 import { Finish, type Project } from "./schemas/commands";
 import { Draft } from "./schemas/contracts";
@@ -8,6 +9,7 @@ import { lengthOf, type Sequence } from "./arrange";
 export const recoveryKey = (p: Project) => "heirloom:edit:" + p.id;
 const Checkpoint = S.Struct({
   revision: S.Natural,
+  durationFrames: S.optional(S.Natural),
   catalogHash: S.String,
   acts: Draft.fields.acts,
   finish: Finish,
@@ -24,9 +26,16 @@ export function recover(p: Project, raw: string) {
       return;
     const acts: Sequence = value.acts.map((a) => [...a]);
     const cuts = acts.flat();
+    const duration = value.durationFrames ?? p.edl.durationFrames;
     if (
-      cuts.length > p.edl.durationFrames / 15 ||
-      cuts.reduce((t, c) => t + lengthOf(c), 0) !== p.edl.durationFrames
+      duration !== p.edl.durationFrames &&
+      (duration < p.edl.durationFrames ||
+        duration > (scoreFor(p.musicId) ? 18000 : (p.musicFrames ?? 0)))
+    )
+      return;
+    if (
+      cuts.length > duration / 15 ||
+      cuts.reduce((t, c) => t + lengthOf(c), 0) !== duration
     )
       return;
     for (const c of cuts) {

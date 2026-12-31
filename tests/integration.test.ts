@@ -164,3 +164,93 @@ test("la interrupción detiene FFmpeg durante una decodificación real", async (
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+import { execFileSync } from "node:child_process";
+import type { Edl } from "../src/schemas/contracts";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+test("la pista cae a cero entre cortes y vuelve después, también entre bloques de audio", async () => {
+  const { bedFilter } = await import("../src/server/render/ffmpeg");
+  const plan = {
+    acts: [false, true, false].map((muteMusic) => [
+      { inFrame: 0, outFrame: 61, muteMusic },
+    ]),
+  } as unknown as Edl;
+  const pcm = execFileSync("ffmpeg", [
+    "-loglevel",
+    "error",
+    "-f",
+    "lavfi",
+    "-i",
+    "aevalsrc=0.4:s=48000:d=6.1",
+    "-af",
+    "asetnsamples=n=240:p=0,volume='1" + bedFilter(plan) + "':eval=frame",
+    "-f",
+    "s16le",
+    "-",
+  ]);
+  const value = (frame: number) => pcm.readInt16LE(frame * 1600 * 2);
+  expect(value(40)).toBeGreaterThan(12000);
+  expect(value(56)).toBeGreaterThan(5000);
+  expect(value(56)).toBeLessThan(7500);
+  expect(pcm.subarray(61 * 3200, 122 * 3200).every((n) => n === 0)).toBe(true);
+  expect(value(131)).toBeLessThan(7500);
+  expect(value(141)).toBe(value(40));
+});
+test("Silero en CPU local no confunde las tres piezas de Walzer con conversación", async () => {
+  const { analyzeSpeech } = await import("../src/server/media/speech");
+  const temp = mkdtempSync(join(tmpdir(), "heirloom-vad-"));
+  try {
+    for (const name of ["tender", "play", "memory"]) {
+      const found = await analyzeSpeech(
+        "public/music/walzer-" + name + ".m4a",
+        360,
+        temp,
+        new AbortController().signal,
+      );
+      expect(found).toEqual([]);
+    }
+  } finally {
+    rmSync(temp, { recursive: true, force: true });
+  }
+}, 30000);
+test("el máster AAC conserva los 388 fotogramas de una versión ampliada", async () => {
+  const { encodeMix } = await import("../src/server/render/ffmpeg");
+  const temp = mkdtempSync(join(tmpdir(), "heirloom-mix-"));
+  try {
+    const input = join(temp, "mix.wav"),
+      output = join(temp, "encoded.m4a");
+    execFileSync("ffmpeg", [
+      "-loglevel",
+      "error",
+      "-f",
+      "lavfi",
+      "-i",
+      "sine=frequency=400:r=48000:d=13",
+      "-af",
+      "atrim=end_sample=620800,volume='if(between(t,4,4.05),6,0.7)':eval=frame",
+      "-ac",
+      "2",
+      input,
+    ]);
+    await encodeMix(input, output, 388, new AbortController().signal);
+    const t = Number(
+      execFileSync(
+        "ffprobe",
+        [
+          "-v",
+          "error",
+          "-show_entries",
+          "stream=duration",
+          "-of",
+          "csv=p=0",
+          output,
+        ],
+        { encoding: "utf8" },
+      ),
+    );
+    expect(Math.abs(t - 388 / 30)).toBeLessThan(0.002);
+  } finally {
+    rmSync(temp, { recursive: true, force: true });
+  }
+}, 30000);

@@ -119,6 +119,7 @@ function Create({ data, close }: { data: Library; close: () => void }) {
   const { submit, busy, error } = useCommand();
   const [mode, setMode] = useState<NonNullable<Project["mode"]>>("manual");
   const [style, setStyle] = useState<NonNullable<Project["style"]>>("classic");
+  const [protectVoices, care] = useState(true);
   const [transition, setTransition] = useState("cut");
   const [album, setAlbum] =
     useState<Awaited<ReturnType<typeof measureAlbum>>>();
@@ -155,6 +156,7 @@ function Create({ data, close }: { data: Library; close: () => void }) {
                 crossfade: transition === "cross",
               }
             : undefined,
+        protectVoices: protectVoices && mode !== "fixture",
         consent: mode === "automatic" && consent,
         tempo:
           !scoreFor(v.musicId) && bpm
@@ -407,6 +409,26 @@ function Create({ data, close }: { data: Library; close: () => void }) {
           />
           Abrir con un título basado en el nombre · hasta 44 caracteres
         </label>
+        {mode !== "fixture" && (
+          <label className="consent care">
+            <input
+              type="checkbox"
+              checked={protectVoices}
+              onChange={(e) => care(e.target.checked)}
+            />
+            <span>
+              Cuidar las voces
+              <small>
+                {mode === "manual"
+                  ? "Detección local de voz. "
+                  : "Usa el análisis autorizado. "}
+                Puede activar el sonido original, alargar un plano y retirar la
+                música para escuchar una conversación. Revisa el resultado antes
+                de compartir.
+              </small>
+            </span>
+          </label>
+        )}
         {mode === "fixture" && (
           <small>
             Los eventos y textos son ejemplos simulados. El audio del vídeo se
@@ -1211,7 +1233,8 @@ function Director({ p }: { p: Project }) {
   const reorder = (i: number, delta: number) => {
     const ordered = acts
       .flat()
-      .map(({ clipId, inFrame, outFrame, keepOriginalAudio }) => ({
+      .map(({ clipId, inFrame, outFrame, keepOriginalAudio, muteMusic }) => ({
+        ...(muteMusic !== undefined ? { muteMusic } : {}),
         clipId,
         inFrame,
         outFrame,

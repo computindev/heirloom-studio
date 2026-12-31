@@ -1,3 +1,4 @@
+import { phrase } from "./phrasing";
 import { paceWeights, shotLength } from "./pacing";
 import type { Catalog, Edl } from "./schemas/contracts";
 import type { Project } from "./schemas/commands";
@@ -5,7 +6,7 @@ import type { Project } from "./schemas/commands";
 type Clip = Catalog["clips"][number];
 export type Piece = Pick<
   Edl["acts"][number][number],
-  "clipId" | "inFrame" | "outFrame" | "keepOriginalAudio"
+  "clipId" | "inFrame" | "outFrame" | "keepOriginalAudio" | "muteMusic"
 >;
 export type Sequence = Piece[][];
 export const recipes = [
@@ -77,7 +78,8 @@ function brief(text: string) {
 export const lengthOf = (x: Piece) => x.outFrame - x.inFrame;
 export const clean = (e: Edl): Sequence =>
   e.acts.map((act) =>
-    act.map(({ clipId, inFrame, outFrame, keepOriginalAudio }) => ({
+    act.map(({ clipId, inFrame, outFrame, keepOriginalAudio, muteMusic }) => ({
+      ...(muteMusic !== undefined ? { muteMusic } : {}),
       clipId,
       inFrame,
       outFrame,
@@ -129,6 +131,13 @@ export function ideas(p: Project, text = ""): Idea[] {
     all = cat.clips;
   const roles = brief(text),
     request = plain(text);
+  const shape = (acts: Sequence) => {
+    if (/sin audio|solo musica/.test(request))
+      return acts.map((a) =>
+        a.map((c) => ({ ...c, keepOriginalAudio: false, muteMusic: false })),
+      );
+    return p.protectVoices ? phrase(acts, cat) : acts;
+  };
   const pool = [...all].sort(
     (a, b) =>
       Number(roles.flat().some((w) => matches(b, w))) -
@@ -179,7 +188,7 @@ export function ideas(p: Project, text = ""): Idea[] {
         {
           name,
           detail: "Pocas fuentes. Reordena los tramos existentes.",
-          acts,
+          acts: shape(acts),
           missing: roles.flatMap((words, i) =>
             words.filter(
               (word) =>
@@ -329,7 +338,8 @@ export function ideas(p: Project, text = ""): Idea[] {
       });
       left -= length;
     }
-    const key = JSON.stringify(acts);
+    const framed = shape(acts);
+    const key = JSON.stringify(framed);
     if (variants.has(key)) return [];
     variants.add(key);
     const missing = roles.flatMap((words, i) =>
@@ -343,6 +353,6 @@ export function ideas(p: Project, text = ""): Idea[] {
       )
     )
       missing.push("instrucción no reconocida");
-    return [{ name, detail, acts, missing }];
+    return [{ name, detail, acts: framed, missing }];
   });
 }

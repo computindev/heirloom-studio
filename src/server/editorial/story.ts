@@ -1,3 +1,4 @@
+import { exchanges } from "../../phrasing";
 import { similar } from "../../arrange";
 import { paceWeights, shotLength } from "../../pacing";
 import type { Catalog, Edl } from "../../schemas/contracts";
@@ -43,7 +44,7 @@ function bestStart(c: Clip, length: number, requested?: string) {
     (x) =>
       x.outFrame - x.inFrame <= length && (!requested || x.kind === requested),
   );
-  const best = candidates[0];
+  const best = candidates[0] ?? (!requested ? exchanges(c)[0] : undefined);
   const center = best
     ? (best.inFrame + best.outFrame) / 2
     : (c.focusFrame ?? c.frames / 2);
@@ -52,7 +53,11 @@ function bestStart(c: Clip, length: number, requested?: string) {
     Math.min(c.frames - length, Math.round(center - length / 2)),
   );
 }
-export function storyDraft(cat: Catalog, style: Project["style"]) {
+export function storyDraft(
+  cat: Catalog,
+  style: Project["style"],
+  protectVoices = false,
+) {
   const mixed =
     cat.clips.some((c) => c.photo) && cat.clips.some((c) => !c.photo);
   const chronological = !style || style === "classic";
@@ -109,8 +114,32 @@ export function storyDraft(cat: Catalog, style: Project["style"]) {
       selected.every((x) => !!x.photo === !!last.photo)
         ? options.filter((x) => !!x.photo !== !!last.photo)
         : [];
+    // Reserve a middle slot for a possible exchange, leaving time for
+    // the bookends. Respect a required photo bridge in a mixed chronicle.
+    const dialogue =
+      protectVoices &&
+      count >= 3 &&
+      selected.length === Math.floor(count / 2) &&
+      !selected.some((x) => exchanges(x).length)
+        ? (bridge.length ? bridge : pool).filter(
+            (x) =>
+              (!chronological || x !== last) &&
+              exchanges(x).some(
+                (v) =>
+                  v.outFrame - v.inFrame >= 27 &&
+                  v.outFrame - v.inFrame <=
+                    cat.targetFrames - 45 - 54 - 36 * (count - 3),
+              ),
+          )
+        : [];
     const c = (
-      bridge.length ? bridge : desired.length ? desired : options
+      dialogue.length
+        ? dialogue
+        : bridge.length
+          ? bridge
+          : desired.length
+            ? desired
+            : options
     ).sort((a, b) => rank(b) - rank(a))[0];
     selected.push(c);
     capacity += c.frames;
@@ -182,6 +211,19 @@ export function suggestScene(
     .toLowerCase()
     .normalize("NFD")
     .replace(/[\u0300-\u036f]/g, "");
+  if (
+    /sin musica|(?:quita|retira|apaga|silencia).*musica|solo (?:las? )?(?:voces|voz|audio original)/.test(
+      text,
+    )
+  )
+    return replace({
+      muteMusic: true,
+      ...(/solo (?:las? )?(?:voces|voz|audio original)/.test(text)
+        ? { keepOriginalAudio: true }
+        : {}),
+    });
+  if (/con musica|(?:vuelve|devuelve|recupera|activa|pon).*musica/.test(text))
+    return replace({ muteMusic: false });
   const mute = /sin audio|silencia|quita.*audio|sin sonido/.test(text);
   const sound = /mant[eé]n.*audio|con audio|con sonido|conserva.*audio/.test(
     text,
@@ -206,7 +248,11 @@ export function suggestScene(
     return validate({ ...edl, revision: edl.revision + 1, acts }, cat);
   }
   if (!kind && !lively && !quiet && !/otr[oa]|cambia|distint/.test(text)) {
-    if (mute || sound) return replace({ keepOriginalAudio: !mute });
+    if (mute || sound)
+      return replace({
+        keepOriginalAudio: !mute,
+        ...(mute ? { muteMusic: false } : {}),
+      });
     throw Error(
       "Prueba «otra toma», «más movimiento», «busca una risa» o «sin audio».",
     );
@@ -239,6 +285,7 @@ export function suggestScene(
       if (kind && !events.some((e) => intersects(e, start, end))) continue;
       return replace({
         clipId: c.clipId,
+        muteMusic: false,
         inFrame: start,
         outFrame: end,
         keepOriginalAudio:

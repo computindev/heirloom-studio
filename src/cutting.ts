@@ -1,3 +1,5 @@
+import { scoreFor } from "./scores";
+import { clippedSpeech, phrase } from "./phrasing";
 import { lengthOf, similar, type Piece, type Sequence } from "./arrange";
 import type { Project } from "./schemas/commands";
 import type { Catalog } from "./schemas/contracts";
@@ -109,6 +111,39 @@ export function review(p: Project, acts: Sequence) {
       key: title + "-" + at,
     });
   };
+  const clipped =
+    p.protectVoices && p.mode !== "fixture"
+      ? clippedSpeech(acts, p.catalog!)
+      : [];
+  for (const gap of clipped) {
+    const next = phrase(acts, p.catalog!, gap.at);
+    if (next.flat()[gap.at].keepOriginalAudio)
+      add(
+        "Recuperar la conversación",
+        "Reparte el tiempo entre planos para escuchar la frase y su respuesta sin alargar la película.",
+        gap.at,
+        next,
+      );
+    else {
+      const duration = cuts.reduce((n, c) => n + lengthOf(c), 0);
+      const room =
+        (scoreFor(p.musicId) ? 18000 : (p.musicFrames ?? 0)) - duration;
+      if (room <= 0) continue;
+      const extended = phrase(acts, p.catalog!, gap.at, room);
+      if (!extended.flat()[gap.at].keepOriginalAudio) continue;
+      const total = extended.flat().reduce((n, c) => n + lengthOf(c), 0);
+      add(
+        "Dar tiempo a la conversación",
+        "Escucha la grabación completa de este diálogo sin música. La película pasaría de " +
+          (duration / 30).toFixed(1) +
+          " a " +
+          (total / 30).toFixed(1) +
+          " s, sin recortar los demás planos.",
+        gap.at,
+        extended,
+      );
+    }
+  }
   const unused = catalog
     .filter((c) => !used.has(c.clipId))
     .sort(
@@ -120,6 +155,7 @@ export function review(p: Project, acts: Sequence) {
   // value, an emotion score, a filename or a simulated annotation.
   for (const [i, c] of cuts.entries()) {
     const clip = byId.get(c.clipId)!;
+    if (clipped.some((g) => g.at <= i && i <= g.last)) continue;
     const mic = clip.hasAudio && p.mode !== "fixture";
     const length = lengthOf(c);
     const audio = sound(clip);
@@ -208,7 +244,13 @@ export function review(p: Project, acts: Sequence) {
       left = byId.get(a.clipId)!,
       right = byId.get(b.clipId)!;
     position += lengthOf(a);
-    if (a.clipId === b.clipId || a.keepOriginalAudio || b.keepOriginalAudio)
+    if (
+      a.clipId === b.clipId ||
+      a.keepOriginalAudio ||
+      b.keepOriginalAudio ||
+      a.muteMusic ||
+      b.muteMusic
+    )
       continue;
     const proposal = (delta: number) => {
       const changed = roll(acts, i, delta, left.frames);
