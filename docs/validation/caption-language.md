@@ -9,3 +9,7 @@ Portable v1 copies now store the recorded `en` or `es` in optional `revisions[].
 The five-revision Yellowstone legacy archive also passed CLI verification and restored into a separate Linux library. All five films remained eligible for TV with their pinned subtitle tracks. The latest film staged its track with language still unidentified. TV validation used the local library and publication schema.
 
 `pnpm exec playwright test tests/captions.spec.ts --workers=1` passed in local Chromium. The three tests covered Spanish caption controls and downloads, and verified browser track and download language behavior for English and unidentified subtitles.
+
+## Browser receiver check with licensed media
+
+A second export from the original English-language NPS project wrote five language labels. The five MP4s, five SRT files and five WebVTT files were byte-identical to the earlier copy. The 296-file bundle verified and opened in a separate local library. In isolated Chromium, a QR pairing and specific approval of revision 5 with captions let a new 1920 × 1080 browser receiver play the original MP4. It matched the SHA-256 of [cut E](rehearsal.md). At 4.582 s the English line appeared above the controls, the track reported `en`, and revocation removed playback access. The browser observed no external requests or page errors. The earlier bundle still plays with unidentified language.
