@@ -113,11 +113,26 @@ test("Gemini con transporte grabado recupera solo el clip pendiente y descarta u
     expect(second.run.error).not.toMatch(/inventado|Revisa el modelo/);
     expect(second.edl).toBeUndefined();
     expect(calls).toEqual({ audio: 2, vision: 2, director: 1 });
-    command({ ...base, commandId: "three", action: "retry" });
+    command({
+      ...base,
+      commandId: "three",
+      action: "retry",
+      runId: get(projectId).run.id,
+    });
     expect(get(projectId).run.operation).toBeUndefined();
-    command({ ...base, commandId: "stop", action: "cancel" });
+    command({
+      ...base,
+      commandId: "stop",
+      action: "cancel",
+      runId: get(projectId).run.id,
+    });
     command({ ...base, commandId: "local", action: "localAssembly" });
-    command({ ...base, commandId: "stop-local", action: "cancel" });
+    command({
+      ...base,
+      commandId: "stop-local",
+      action: "cancel",
+      runId: get(projectId).run.id,
+    });
     command({ ...base, commandId: "first", action: "direct" });
     const visual = await import("../src/server/media/visual");
     const assess = vi
@@ -129,7 +144,12 @@ test("Gemini con transporte grabado recupera solo el clip pendiente y descarta u
     expect(interrupted.edl?.revision).toBe(1);
     expect(interrupted.output).toBeUndefined();
     expect(calls.director).toBe(2);
-    command({ ...base, commandId: "resume", action: "retry" });
+    command({
+      ...base,
+      commandId: "resume",
+      action: "retry",
+      runId: get(projectId).run.id,
+    });
     const third = await run();
     expect(third.run.status, third.run.error).toBe("succeeded");
     expect(third.output?.revision).toBe(1);

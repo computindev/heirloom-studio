@@ -2,7 +2,7 @@ import { Effect } from "effect";
 import type { Catalog } from "../../../schemas/contracts";
 import type { Project } from "../../../schemas/commands";
 import { AiService } from "../services";
-import { AiServiceLive, signalModels } from "../services/ai";
+import { AiServiceLive, signalModels, type AudioResult } from "../services/ai";
 import { limits } from "../services/config";
 
 type Clip = Catalog["clips"][number];
@@ -23,6 +23,7 @@ export function indexClips(
     (c) => !retry || (errors[c.clipId] && (!selected || selected === c.clipId)),
   );
   const evidence = { ...project.evidence };
+  const audio = new Map<string, AudioResult>();
   return Effect.gen(function* () {
     const ai = yield* AiService;
     let done = 0;
@@ -39,10 +40,6 @@ export function indexClips(
             Effect.tap(() =>
               Effect.sync(() => {
                 delete errors[c.clipId];
-                evidence[c.clipId] = {
-                  ...evidence[c.clipId],
-                  ...signalModels(project.mode, c.hasAudio),
-                };
               }),
             ),
             Effect.catchTags({
@@ -64,12 +61,30 @@ export function indexClips(
       { concurrency: limits.ai },
     );
     const results = new Map(
-      indexed.map((c, i) => [c.clipId, { ...pending[i], ...c }]),
+      indexed.map((c, i) => {
+        const partial = audio.get(c.clipId);
+        const complete = !errors[c.clipId];
+        if (complete || partial)
+          evidence[c.clipId] = {
+            ...evidence[c.clipId],
+            ...signalModels(
+              project.mode,
+              c.hasAudio,
+              partial?.silent,
+              complete,
+            ),
+          };
+        return [c.clipId, { ...pending[i], ...c, ...partial?.audio }];
+      }),
     );
     return {
       clips: clips.map((c) => results.get(c.clipId) ?? c),
       errors,
       evidence,
     };
-  }).pipe(Effect.provide(AiServiceLive(project)));
+  }).pipe(
+    Effect.provide(
+      AiServiceLive(project, (id, result) => audio.set(id, result)),
+    ),
+  );
 }

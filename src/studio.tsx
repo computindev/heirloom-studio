@@ -1,5 +1,6 @@
 import { GoogleConnections } from "./google-connections";
 import { readyForAssembly } from "./assembly";
+import { recoveryKey } from "./draft";
 import { configured, type GoogleAction } from "./schemas/google";
 import { moods, type measureAlbum } from "./album";
 import { scoreFor } from "./scores";
@@ -9,7 +10,7 @@ import { ImportPanel } from "./import-panel";
 import { formats, type Format } from "./schemas/formats";
 import { useMemo, useState, useRef, useEffect, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useForm } from "@tanstack/react-form";
+import { useForm, useStore } from "@tanstack/react-form";
 import {
   getCoreRowModel,
   useReactTable,
@@ -39,7 +40,7 @@ import {
   ArrowDown,
   Search,
 } from "lucide-react";
-import { library, send } from "./server/functions/api";
+import { library, send, trackDuration } from "./server/functions/api";
 import type { Command, Library, Project } from "./schemas/commands";
 import type { Catalog, Edl } from "./schemas/contracts";
 const media = (p: Project, id: string) => "/api/media/" + p.id + "/" + id;
@@ -72,15 +73,17 @@ function useCommand() {
   const q = useQueryClient();
   const [error, setError] = useState(""),
     [busy, setBusy] = useState(false);
-  async function submit(data: Command) {
+  async function submit(data: Command, onAccepted?: () => void) {
     setBusy(true);
     setError("");
     try {
       const r = await send({ data });
       if (!r.ok) {
         setError(r.error);
+        await q.invalidateQueries({ queryKey: ["library"] });
         return;
       }
+      onAccepted?.();
       await q.invalidateQueries({ queryKey: ["library"] });
       return r;
     } catch {
@@ -164,14 +167,18 @@ function Create({
   }
   const [bpm, setBpm] = useState(""),
     [first, setFirst] = useState("0");
+  // A background Query refresh can insert a new first folder before the
+  // person starts typing. The form and consent belong to this selection.
+  const [defaults] = useState(() => ({
+    name: "",
+    folderId: data.folders[0]?.id || "",
+    musicId: data.music[0]?.id || "",
+    seconds: data.music[0]?.label === "Prueba · Ambiente.wav" ? 6 : 30,
+  }));
   const form = useForm({
-    defaultValues: {
-      name: "",
-      folderId: data.folders[0]?.id || "",
-      musicId: data.music[0]?.id || "",
-      seconds: data.music[0]?.label === "Prueba · Ambiente.wav" ? 6 : 30,
-    },
+    defaultValues: defaults,
     onSubmit: async ({ value: v }) => {
+      if (unavailable || importing || busy || tooLong || measuring) return;
       const r = await submit({
         action: "create",
         commandId: crypto.randomUUID(),
@@ -206,6 +213,33 @@ function Create({
       if (r) location.assign("/projects/" + r.projectId);
     },
   });
+  const { folderId, musicId, seconds } = useStore(form.store, (s) => s.values);
+  const unavailable =
+    !data.folders.some((x) => x.id === folderId) ||
+    !data.music.some((x) => x.id === musicId);
+  const ownTrack = !!musicId && !scoreFor(musicId);
+  const { data: track, isFetching: measuring } = useQuery({
+    queryKey: ["trackDuration", musicId],
+    enabled: ownTrack,
+    queryFn: () => trackDuration({ data: musicId }),
+    retry: false,
+  });
+  const suggested = Math.min(
+    album?.seconds ?? defaults.seconds,
+    track ?? Infinity,
+  );
+  const tooLong = track != null && seconds > track;
+  useEffect(() => {
+    if (!durationEdited.current && suggested >= 1.5)
+      form.setFieldValue("seconds", suggested);
+  }, [suggested, form]);
+  useEffect(() => {
+    setBpm("");
+    setFirst("0");
+  }, [musicId]);
+  useEffect(() => {
+    if (unavailable) resetConsent();
+  }, [unavailable]);
   return (
     <Modal
       close={() => {
@@ -229,8 +263,6 @@ function Create({
               form.setFieldValue("folderId", folder);
               setPhotos(withPhotos);
               setAlbum(measured);
-              if (measured && !durationEdited.current)
-                form.setFieldValue("seconds", measured.seconds);
               if (!music && !form.getFieldMeta("musicId")?.isDirty)
                 form.setFieldValue("musicId", "walzer-tender");
             }
@@ -246,12 +278,13 @@ function Create({
             </span>
             <button
               type="button"
+              disabled={measuring || suggested < 1.5}
               onClick={() => {
-                form.setFieldValue("seconds", album.seconds);
+                form.setFieldValue("seconds", suggested);
                 durationEdited.current = false;
               }}
             >
-              Usar duración sugerida · {album.seconds} s
+              Usar duración sugerida · {suggested} s
             </button>
           </div>
         )}
@@ -317,12 +350,22 @@ function Create({
                 <select
                   required
                   value={f.state.value}
+                  disabled={importing}
                   onChange={(e) => {
                     f.handleChange(e.target.value);
                     if (k === "folderId") setAlbum(undefined);
                     resetConsent();
                   }}
                 >
+                  {!(k === "folderId" ? data.folders : data.music).some(
+                    (x) => x.id === f.state.value,
+                  ) && (
+                    <option value={f.state.value} disabled>
+                      {k === "folderId"
+                        ? "Elige una carpeta"
+                        : "Elige una pista"}
+                    </option>
+                  )}
                   {(k === "folderId" ? data.folders : data.music).map((x) => (
                     <option key={x.id} value={x.id}>
                       {x.label}
@@ -425,6 +468,11 @@ function Create({
             </label>
           )}
         </form.Field>
+        {tooLong && (
+          <p role="alert">
+            La pista dura {track} s. Acorta la película o elige otra pista.
+          </p>
+        )}
         <label>
           Modo
           <select
@@ -623,7 +671,14 @@ function Create({
         </form.Subscribe>
         {error && <p role="alert">{error}</p>}
         <button
-          disabled={importing || busy || (mode === "automatic" && !gemini)}
+          disabled={
+            unavailable ||
+            importing ||
+            measuring ||
+            tooLong ||
+            busy ||
+            (mode === "automatic" && !gemini)
+          }
           className="primary"
         >
           Crear montaje <ChevronRight />
@@ -798,6 +853,41 @@ export function Home() {
     </>
   );
 }
+function Usage({ p }: { p: Project }) {
+  if (!p.usage?.length) return null;
+  return (
+    <>
+      {(["audio", "vision", "director"] as const).map((stage) => {
+        const usage = p.usage?.filter((u) => u.stage === stage);
+        if (!usage?.length) return null;
+        return (
+          <small key={stage}>
+            {
+              {
+                vision: "Visión",
+                audio: "Audio",
+                director: "Director",
+              }[stage]
+            }{" "}
+            · {[...new Set(usage.map((x) => x.model))].join(", ")} ·{" "}
+            {usage.length} solicitudes ·{" "}
+            {usage.reduce((n, x) => n + (x.total ?? x.input + x.output), 0)}{" "}
+            tokens
+          </small>
+        );
+      })}
+      <small>
+        IA ·{" "}
+        {p.usage?.reduce((n, x) => n + (x.total ?? x.input + x.output), 0) ?? 0}{" "}
+        tokens ·{" "}
+        {p.usage?.some((x) => x.cost === null)
+          ? "Coste desconocido"
+          : "USD " +
+            (p.usage?.reduce((n, x) => n + (x.cost ?? 0), 0) ?? 0).toFixed(6)}
+      </small>
+    </>
+  );
+}
 const tabs = [
   ["index", "Resumen"],
   ["catalog", "Clips"],
@@ -808,6 +898,15 @@ export function ProjectView({ id, view }: { id: string; view: string }) {
   const { data, isError } = useLibrary();
   const p = data?.projects.find((x) => x.id === id);
   const { submit, error, busy } = useCommand();
+  const [drafting, setDrafting] = useState(false);
+  useEffect(() => {
+    if (!p) return;
+    try {
+      setDrafting(!!sessionStorage.getItem(recoveryKey(p)));
+    } catch {
+      /* The editor also reports in-memory changes. */
+    }
+  }, [id, p?.revision]);
   if (!data || !p)
     return <p>{data || isError ? "Proyecto no disponible." : "Cargando…"}</p>;
   const receipt = p.output?.receipt;
@@ -832,14 +931,20 @@ export function ProjectView({ id, view }: { id: string; view: string }) {
       | "accept"
       | "discard",
     engine?: "ffmpeg" | "bloodshot",
-  ) =>
-    submit({
-      action,
-      engine,
+  ) => {
+    const base = {
       projectId: id,
       commandId: crypto.randomUUID(),
       expectedRevision: p.revision,
-    });
+    };
+    if (action === "cancel" || action === "retry")
+      return submit({ ...base, action, runId: p.run.id });
+    if (action === "accept" || action === "discard") {
+      if (!p.proposalId) return;
+      return submit({ ...base, action, proposalId: p.proposalId });
+    }
+    return submit({ ...base, action, engine });
+  };
   return (
     <>
       <a className="back" href="/">
@@ -882,7 +987,9 @@ export function ProjectView({ id, view }: { id: string; view: string }) {
             {p.run.eta ? " · aprox. " + p.run.eta + " s restantes" : ""}
             <progress value={p.run.progress} max="100" />
           </div>
-          <button onClick={() => run("cancel")}>Cancelar</button>
+          <button disabled={busy} onClick={() => run("cancel")}>
+            Cancelar
+          </button>
         </div>
       )}
       {["failed", "cancelled"].includes(p.run.status) && (
@@ -936,6 +1043,16 @@ export function ProjectView({ id, view }: { id: string; view: string }) {
           </div>
         </div>
       )}
+      {!!p.usage?.length &&
+        view !== "preview" &&
+        (view === "index" || !sameRevision || p.run.status === "failed") && (
+          <details className="usage">
+            <summary>
+              Consumo de IA · {p.usage.length} respuestas registradas
+            </summary>
+            <Usage p={p} />
+          </details>
+        )}
       {view === "catalog" &&
         p.localAssembly &&
         sameRevision &&
@@ -968,6 +1085,12 @@ export function ProjectView({ id, view }: { id: string; view: string }) {
           </button>
         )}
       {error && <p role="alert">{error}</p>}
+      {drafting && view !== "director" && (
+        <p className="notice">
+          Tienes cambios sin exportar en esta pestaña.{" "}
+          <a href={url(p, "director")}>Revisar el borrador en Montaje</a>
+        </p>
+      )}
       {view === "index" && (
         <section className="summary">
           <Thumb p={p} />
@@ -1021,7 +1144,7 @@ export function ProjectView({ id, view }: { id: string; view: string }) {
             {!pending(p) && (
               <div className="actions">
                 <button
-                  disabled={busy}
+                  disabled={busy || drafting}
                   onClick={() => {
                     if (
                       confirm(
@@ -1047,12 +1170,18 @@ export function ProjectView({ id, view }: { id: string; view: string }) {
         <section className="act stack">
           <h3>Procesamiento</h3>
           <div className="actions">
-            <button disabled={busy || !p.catalog} onClick={() => run("index")}>
+            <button
+              disabled={busy || drafting || !p.catalog}
+              onClick={() => run("index")}
+            >
               Actualizar catálogo
             </button>
             <button
               disabled={
-                busy || !p.catalog || !!Object.keys(p.indexErrors ?? {}).length
+                busy ||
+                drafting ||
+                !p.catalog ||
+                !!Object.keys(p.indexErrors ?? {}).length
               }
               onClick={() => run("direct")}
             >
@@ -1065,7 +1194,7 @@ export function ProjectView({ id, view }: { id: string; view: string }) {
           <label>
             Cambiar pista y volver a exportar
             <select
-              disabled={busy}
+              disabled={busy || drafting}
               value={p.musicId}
               onChange={(e) =>
                 submit({
@@ -1077,6 +1206,9 @@ export function ProjectView({ id, view }: { id: string; view: string }) {
                 })
               }
             >
+              {!data.music.some((m) => m.id === p.musicId) && (
+                <option value={p.musicId}>Pista del proyecto</option>
+              )}
               {data?.music.map((m) => (
                 <option key={m.id} value={m.id}>
                   {m.label}
@@ -1099,7 +1231,7 @@ export function ProjectView({ id, view }: { id: string; view: string }) {
           pausas de voz. Revisa Whisper antes de volver a procesar.
         </p>
       )}
-      {p.proposal && !pending(p) && (
+      {p.proposal && p.proposalId && !pending(p) && (
         <div className="notice stack">
           <h3>Propuesta pendiente</h3>
           {p.proposal.acts.map((a, i) => (
@@ -1112,22 +1244,42 @@ export function ProjectView({ id, view }: { id: string; view: string }) {
                       ?.description ?? "Clip") +
                     " (" +
                     ((c.outFrame - c.inFrame) / 30).toFixed(1) +
-                    " s)",
+                    " s · " +
+                    (c.keepOriginalAudio
+                      ? "audio original"
+                      : "sin audio original") +
+                    (c.muteMusic ? " · sin música)" : " · con música)"),
                 )
                 .join(" · ")}
             </p>
           ))}
+          {drafting && (
+            <small>
+              Guarda o descarta el borrador antes de aceptar otra versión.
+            </small>
+          )}
           <div className="actions">
-            <button className="primary" onClick={() => run("accept")}>
+            <button
+              className="primary"
+              disabled={busy || drafting}
+              onClick={() => run("accept")}
+            >
               Aceptar y exportar
             </button>
-            <button onClick={() => run("discard")}>Descartar</button>
+            <button disabled={busy} onClick={() => run("discard")}>
+              Descartar
+            </button>
           </div>
         </div>
       )}
       {view === "catalog" && p.catalog && <ClipTable p={p} />}
       {view === "director" && p.edl && p.catalog && (
-        <Director key={p.revision} p={p} />
+        <Director
+          key={JSON.stringify([p.id, p.revision, p.edl])}
+          p={p}
+          drafting={drafting}
+          setDrafting={setDrafting}
+        />
       )}
       {view === "preview" && p.output && (
         <section className="summary" data-format={p.format}>
@@ -1202,34 +1354,7 @@ export function ProjectView({ id, view }: { id: string; view: string }) {
                   {k} · {(t / 1000).toFixed(1)} s
                 </small>
               ))}
-              {(["audio", "vision", "director"] as const).map((stage) => {
-                const usage = p.usage?.filter((u) => u.stage === stage);
-                if (!usage?.length) return null;
-                return (
-                  <small key={stage}>
-                    {
-                      {
-                        vision: "Visión",
-                        audio: "Audio",
-                        director: "Director",
-                      }[stage]
-                    }{" "}
-                    · {[...new Set(usage.map((x) => x.model))].join(", ")} ·{" "}
-                    {usage.length} solicitudes ·{" "}
-                    {usage.reduce((n, x) => n + x.input + x.output, 0)} tokens
-                  </small>
-                );
-              })}
-              <small>
-                IA · {p.usage?.reduce((n, x) => n + x.input + x.output, 0) ?? 0}{" "}
-                tokens ·{" "}
-                {p.usage?.some((x) => x.cost === null)
-                  ? "Coste desconocido"
-                  : "USD " +
-                    (
-                      p.usage?.reduce((n, x) => n + (x.cost ?? 0), 0) ?? 0
-                    ).toFixed(4)}
-              </small>
+              <Usage p={p} />
             </details>
             <a
               className="btn primary"
@@ -1431,9 +1556,16 @@ function History({ p }: { p: Project }) {
     </div>
   );
 }
-function Director({ p }: { p: Project }) {
+function Director({
+  p,
+  drafting,
+  setDrafting,
+}: {
+  p: Project;
+  drafting: boolean;
+  setDrafting: (dirty: boolean) => void;
+}) {
   const { busy, submit, error } = useCommand();
-  const [drafting, setDrafting] = useState(false);
   const [chosen, choose] = useState<Cut>(),
     [image, show] = useState("");
   const clips = p.catalog!.clips,
@@ -1482,9 +1614,20 @@ function Director({ p }: { p: Project }) {
         p={p}
         disabled={busy || pending(p)}
         dirty={setDrafting}
-        save={({ acts, finish }) =>
-          submit({ ...base(), action: "save", draft: { acts }, finish })
-        }
+        save={({ acts, finish }) => {
+          const key = recoveryKey(p);
+          let checkpoint: string | null = null;
+          try {
+            checkpoint = sessionStorage.getItem(key);
+          } catch {}
+          submit({ ...base(), action: "save", draft: { acts }, finish }, () => {
+            // A later edit, even while saving, belongs to a new draft.
+            try {
+              if (checkpoint && sessionStorage.getItem(key) === checkpoint)
+                sessionStorage.removeItem(key);
+            } catch {}
+          });
+        }}
       />
       {p.qa?.checks.some((x) => x.status === "review") && (
         <small>

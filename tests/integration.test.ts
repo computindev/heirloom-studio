@@ -23,9 +23,19 @@ test("FFmpeg, recuperación de reserva, cancelación, QA y publicación", async 
   const first = claim()!;
   expect(claim()).toBeUndefined();
   const base = { projectId: first.id, expectedRevision: 1 };
-  command({ ...base, action: "cancel", commandId: "cancel" });
+  command({
+    ...base,
+    action: "cancel",
+    commandId: "cancel",
+    runId: first.run.id,
+  });
   expect(update(first, "succeeded")).toBe(false);
-  command({ ...base, action: "retry", commandId: "again" });
+  command({
+    ...base,
+    action: "retry",
+    commandId: "again",
+    runId: first.run.id,
+  });
   const job = claim()!;
   await processJob(job);
   const p = get(job.id);
@@ -42,12 +52,19 @@ test("FFmpeg, recuperación de reserva, cancelación, QA y publicación", async 
   expect(statSync(dest).ino).toBe(statSync(mediaFile(p, p.output!.id)!).ino);
   command({ ...base, action: "render", commandId: "rerun" });
   const old = claim()!;
+  const recorded = p
+    .edl!.acts.flat()
+    .find((cut) =>
+      p.catalog!.clips.some(
+        (clip) => clip.clipId === cut.clipId && clip.hasAudio,
+      ),
+    )!;
   const edit = {
     ...base,
     commandId: "cut",
     action: "edit",
-    cutId: "1-0",
-    change: { op: "audio", keep: false },
+    cutId: recorded.cutId,
+    change: { op: "audio", keep: !recorded.keepOriginalAudio },
   };
   command(edit);
   expect(() => command({ ...edit, commandId: "stale" })).toThrow();
@@ -66,12 +83,15 @@ test("FFmpeg, recuperación de reserva, cancelación, QA y publicación", async 
   });
   await processJob(claim()!);
   expect(get(p.id).proposal?.revision).toBe(3);
+  expect(get(p.id).proposalId).toBeTruthy();
+  expect(get(p.id).proposalSource).toBe("director");
   expect(get(p.id).edl?.revision).toBe(2);
   command({
     projectId: p.id,
     expectedRevision: 2,
     action: "discard",
     commandId: "discard",
+    proposalId: get(p.id).proposalId,
   });
   expect(get(p.id).proposal).toBeUndefined();
   command({

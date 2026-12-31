@@ -1,4 +1,4 @@
-import { reading } from "./dialogue";
+import { canUseOriginalAudio, reading } from "./dialogue";
 import { scoreFor } from "./scores";
 import { clippedSpeech, phrase } from "./phrasing";
 import { lengthOf, similar, type Piece, type Sequence } from "./arrange";
@@ -123,6 +123,20 @@ export function review(p: Project, acts: Sequence) {
         .some((c) => reading(byId.get(c.clipId)!, c)?.tone === "delicate")
     )
       continue;
+    if (gap.muted) {
+      const muted = new Set(gap.muted.map((i) => cuts[i]));
+      const restored = acts.map((act) =>
+        act.map((c) => (muted.has(c) ? { ...c, keepOriginalAudio: true } : c)),
+      );
+      if (!clippedSpeech(restored, p.catalog!).some((g) => g.at === gap.at))
+        add(
+          "Recuperar la conversación",
+          "Activa el sonido de la parte silenciada sin cambiar los cortes ni la música.",
+          gap.muted[0],
+          restored,
+        );
+      continue;
+    }
     const next = phrase(acts, p.catalog!, gap.at);
     if (next.flat()[gap.at].keepOriginalAudio)
       add(
@@ -172,7 +186,7 @@ export function review(p: Project, acts: Sequence) {
     for (const e of events) {
       const hear = mic && audio.includes(e);
       if (inside(e, c)) {
-        if (hear && !c.keepOriginalAudio)
+        if (hear && !c.keepOriginalAudio && canUseOriginalAudio(clip, c))
           add(
             "Recuperar el sonido original",
             "Hay voz o risas en esta toma. Escucha el fragmento con la música más baja.",
@@ -195,7 +209,12 @@ export function review(p: Project, acts: Sequence) {
         inFrame: c.inFrame + delta,
         outFrame: c.outFrame + delta,
       };
-      if (!inside(e, shifted) || changesCue(clip, c, shifted)) continue;
+      if (
+        !inside(e, shifted) ||
+        changesCue(clip, c, shifted) ||
+        ((c.keepOriginalAudio || hear) && !canUseOriginalAudio(clip, shifted))
+      )
+        continue;
       add(
         hear ? "Completar la frase o la risa" : "Dejar el gesto entero",
         "Desplaza el fragmento " +
@@ -239,6 +258,7 @@ export function review(p: Project, acts: Sequence) {
       "Prueba otra toma del álbum sin cambiar la duración ni la música.",
       i,
       replaceAt(acts, i, {
+        ...c,
         clipId: candidate.clipId,
         inFrame: start,
         outFrame: start + length,

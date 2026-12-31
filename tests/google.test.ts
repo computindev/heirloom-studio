@@ -204,6 +204,31 @@ const draft = { opening: shot(0), middle: shot(30), closing: shot(60) };
 const local = () =>
   new Request(host + "/", { method: "POST", headers: { origin: host } });
 
+test.each([
+  [{ ...notes, voice: [{ inFrame: 2, outFrame: 31 }] }, "Tiempos"],
+  [
+    { ...notes, transcript: [{ inFrame: 2, outFrame: 12, text: " " }] },
+    "vacía",
+  ],
+  [{ ...notes, laughter: [{ inFrame: 2, outFrame: 12 }] }, "silencio"],
+  [{ ...notes, voice: null }, "silencio"],
+] as const)(
+  "la sonda de audio rechaza señales sin respaldo en el silencio (%#)",
+  async (audio, reason) => {
+    vi.stubEnv("GEMINI_API_KEY", sampleKey);
+    const transport = vi
+      .fn()
+      .mockResolvedValueOnce(response(vision))
+      .mockResolvedValueOnce(response(audio));
+    vi.stubGlobal("fetch", transport);
+    const reply = await manage(local(), "testGemini");
+    expect(reply.ok).toBe(false);
+    expect(reply.message).toContain("Audio");
+    expect(reply.message).toContain(reason);
+    expect(transport).toHaveBeenCalledTimes(2);
+  },
+);
+
 test("la prueba en vivo requiere una orden local y una clave", async () => {
   const transport = vi.fn();
   vi.stubGlobal("fetch", transport);

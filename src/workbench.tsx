@@ -104,9 +104,11 @@ function Preview({
         ? finish.credit
         : "";
   useEffect(() => {
+    video.current!.volume = attenuation(finish.sourceReduction ?? 0);
+  }, [finish.sourceReduction]);
+  useEffect(() => {
     const v = video.current!,
       a = music.current;
-    v.volume = attenuation(finish.sourceReduction ?? 0);
     const offset = target.current;
     target.current = 0;
     function load() {
@@ -120,7 +122,7 @@ function Preview({
       v.pause();
       a?.pause();
     };
-  }, [at, draft]);
+  }, [at, clip.proxyId, cut.inFrame, cut.outFrame]);
   useEffect(() => {
     const v = video.current!,
       a = music.current;
@@ -321,6 +323,7 @@ export function Workbench({
     .filter((c) => c.muteMusic)
     .reduce((n, c) => n + lengthOf(c), 0);
   const [saved, offer] = useState<Revision>();
+  const [older, setOlder] = useState<string>();
   const [storageError, setStorageError] = useState(false);
   const key = recoveryKey(p);
   const edited = useRef(false);
@@ -330,7 +333,10 @@ export function Workbench({
       if (raw) {
         const found = recover(p, raw);
         if (found) offer(found);
-        else sessionStorage.removeItem(key);
+        else {
+          setOlder(raw);
+          offer(recover(p, raw, true));
+        }
       }
     } catch {
       setStorageError(true);
@@ -338,6 +344,7 @@ export function Workbench({
   }, [key]);
   function discard() {
     offer(undefined);
+    setOlder(undefined);
     try {
       sessionStorage.removeItem(key);
     } catch {
@@ -351,6 +358,7 @@ export function Workbench({
     }
     edited.current = true;
     offer(undefined);
+    setOlder(undefined);
     try {
       sessionStorage.setItem(
         key,
@@ -368,7 +376,7 @@ export function Workbench({
     }
   }, [key, active, changed]);
   useEffect(() => {
-    dirty(changed);
+    dirty(changed || !!saved || !!older);
     if (!changed) return;
     const warn = (e: BeforeUnloadEvent) => {
       e.preventDefault();
@@ -376,7 +384,7 @@ export function Workbench({
     };
     window.addEventListener("beforeunload", warn);
     return () => window.removeEventListener("beforeunload", warn);
-  }, [changed]);
+  }, [changed, saved, older, dirty]);
   function commit(next: Revision, target = 0) {
     const updates = [...stack.slice(0, cursor + 1), next];
     if (updates.length > 80) updates.splice(1, 1);
@@ -400,18 +408,40 @@ export function Workbench({
     index = 0;
   return (
     <section className="bench">
-      {saved && (
+      {(saved || older) && (
         <div className="recovery" role="status">
           <div>
-            <b>Quedó un montaje sin exportar</b>
+            <b>
+              {older
+                ? "El proyecto cambió en otra sesión"
+                : "Quedó un montaje sin exportar"}
+            </b>
             <small>
+              {older &&
+                (saved
+                  ? "Puedes recuperar los cortes anteriores como borrador para compararlos con esta versión. "
+                  : "El catálogo o la duración ya no coinciden. Puedes guardar una copia de las decisiones. ")}
               Si empiezas otro borrador, se reemplazará el de esta pestaña.
             </small>
           </div>
+          {older && (
+            <a
+              className="btn"
+              download="borrador-heirloom.json"
+              href={
+                "data:application/json;charset=utf-8," +
+                encodeURIComponent(older)
+              }
+            >
+              Descargar borrador
+            </a>
+          )}
           <button onClick={() => discard()}>Descartar borrador</button>
-          <button className="primary" onClick={() => commit(saved)}>
-            Recuperar borrador
-          </button>
+          {saved && (
+            <button className="primary" onClick={() => commit(saved)}>
+              Recuperar borrador
+            </button>
+          )}
         </div>
       )}
       <div className="desk">
@@ -656,12 +686,24 @@ export function Workbench({
             "Pulsa la pista de cada toma para quitar o devolver la música."}
       </small>
       {gaps.map((g) => (
-        <button className="speechGap" key={g.at} onClick={() => jump(g.at)}>
-          Toma {g.at + 1} · La conversación queda cortada. Necesita{" "}
-          {g.seconds.toFixed(1)} s seguidos.{" "}
-          {cuts[g.at].keepOriginalAudio
-            ? "Revisa el corte."
-            : "El sonido original está apagado."}
+        <button
+          className="speechGap"
+          key={g.at}
+          onClick={() => jump(g.muted?.[0] ?? g.at)}
+        >
+          {g.muted?.length ? (
+            "La conversación se interrumpe en la toma " +
+            (g.muted[0] + 1) +
+            ". Revisa el sonido original."
+          ) : (
+            <>
+              Toma {g.at + 1} · La conversación queda cortada. Necesita{" "}
+              {g.seconds.toFixed(1)} s seguidos.{" "}
+              {cuts[g.at].keepOriginalAudio
+                ? "Revisa el corte."
+                : "El sonido original está apagado."}
+            </>
+          )}
         </button>
       ))}
       <div className="row inspect">

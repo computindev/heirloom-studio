@@ -76,18 +76,24 @@ export const Command = S.Union([
   }),
   S.Struct({
     ...base,
+    action: S.Literals(["accept", "discard"]),
+    proposalId: Id,
+  }),
+  S.Struct({
+    ...base,
+    action: S.Literals(["cancel", "retry"]),
+    runId: Id,
+  }),
+  S.Struct({
+    ...base,
     engine: S.optional(S.Literals(["ffmpeg", "bloodshot"])),
     action: S.Literals([
-      "cancel",
-      "retry",
       "render",
       "ingest",
       "index",
       "localAssembly",
       "direct",
       "qa",
-      "accept",
-      "discard",
     ]),
   }),
 ]);
@@ -120,6 +126,7 @@ export type Run = {
   lease?: number;
 };
 export type Project = {
+  fromGooglePhotos?: boolean;
   localAssembly?: boolean;
   protectVoices?: boolean;
   interpretDialogue?: boolean;
@@ -150,6 +157,8 @@ export type Project = {
   >;
   proposalChanges?: Project["changes"];
   proposal?: Edl;
+  proposalId?: string;
+  proposalSource?: "scene" | "director" | "agent";
   engine?: "bloodshot" | "ffmpeg";
   mode?: "manual" | "automatic" | "fixture";
   consent?: boolean;
@@ -167,6 +176,7 @@ export type Project = {
     model: string;
     input: number;
     output: number;
+    total?: number;
     cost: number | null;
   }[];
   timings?: Record<string, number>;

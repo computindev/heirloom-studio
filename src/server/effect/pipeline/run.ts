@@ -18,6 +18,7 @@ import {
   existsSync,
 } from "node:fs";
 import { join, extname } from "node:path";
+import { randomUUID } from "node:crypto";
 import { Effect, Schema as S } from "effect";
 import { Catalog, Edl, QaReport, RenderPlan } from "../../../schemas/contracts";
 import type { Project } from "../../../schemas/commands";
@@ -26,7 +27,8 @@ import {
   folder,
   fromGoogle,
   limitedUseNotice,
-  sourcePaths,
+  sourceDirectory,
+  sourceTrack,
   update,
 } from "../../jobs/db";
 import {
@@ -82,13 +84,12 @@ export async function processJob(p: Project, stop = new AbortController()) {
       (path) =>
         Effect.sync(() => rmSync(path, { recursive: true, force: true })),
     );
-    const { dir, music: original } = sourcePaths(p);
     const mood = scoreFor(p.musicId);
     const length = p.edl?.durationFrames ?? p.targetFrames;
-    let music = original ?? join(tmp, "score.wav");
+    let music = join(tmp, "score.wav");
     let tempo = p.tempo;
+    const saved = p.grid?.musicHash;
     if (mood) {
-      const saved = p.grid?.musicHash;
       if (
         saved &&
         /^[a-f0-9]{64}\.wav$/.test(saved) &&
@@ -106,16 +107,31 @@ export async function processJob(p: Project, stop = new AbortController()) {
         );
         tempo = { bpm, first: 0 };
       }
+    } else {
+      // Once indexed, the revision refers to a particular recording. Replacing
+      // the import with a file of the same name must not change the mix.
+      const pinned =
+        saved && /^[a-f0-9]{64}\.(mp3|wav)$/.test(saved)
+          ? artifact(p, saved)
+          : undefined;
+      music = pinned && existsSync(pinned) ? pinned : sourceTrack(p.musicId)!;
     }
     const operation = p.run.operation;
     let musicId =
       (yield* Effect.promise((s) => fingerprint(music, s))) +
       extname(music).toLowerCase();
-    if (
-      music !== artifact(p, musicId) &&
-      (mood || !existsSync(artifact(p, musicId)))
-    ) {
+    if (!mood && saved && saved !== musicId)
+      throw Error(
+        "La pista guardada cambió. Restaura el original o elige otra pista para una versión nueva.",
+      );
+    if (music !== artifact(p, musicId)) {
       copyFileSync(music, join(tmp, musicId));
+      if (
+        !mood &&
+        (yield* Effect.promise((s) => fingerprint(join(tmp, musicId), s))) !==
+          musicId.split(".")[0]
+      )
+        throw Error("La pista cambió durante la copia. Vuelve a intentarlo.");
       renameSync(join(tmp, musicId), artifact(p, musicId));
     }
     const track = yield* Effect.promise((s) => probe(artifact(p, musicId), s));
@@ -150,18 +166,20 @@ export async function processJob(p: Project, stop = new AbortController()) {
       !!Object.keys(p.indexErrors ?? {}).length &&
       (operation === "retryClip" || operation === "retryIndex");
     const willIndex = !p.catalog || operation === "index" || retryIndex;
+    const dir = willIndex && !retryIndex ? sourceDirectory(p) : undefined;
+    if (dir) p.fromGooglePhotos = !!p.fromGooglePhotos || fromGoogle(dir);
     if (
       p.mode === "automatic" &&
       !localAssembly &&
       !p.limitedUse &&
-      fromGoogle(dir) &&
-      (willIndex || !p.edl || operation === "direct")
+      (willIndex || !p.edl || operation === "direct") &&
+      (p.fromGooglePhotos ?? fromGoogle(sourceDirectory(p)))
     )
       throw Error(limitedUseNotice);
     if (willIndex) {
       let clips: Catalog["clips"][number][] = [];
       let evidence: Project["evidence"] = {};
-      if (retryIndex) {
+      if (!dir) {
         clips = [...p.catalog!.clips];
         evidence = p.evidence ?? {};
       } else {
@@ -175,9 +193,12 @@ export async function processJob(p: Project, stop = new AbortController()) {
           )
           .map((x) => x.name)
           .sort();
-        if (!files.length || files.length > (p.photos ? 200 : 30))
+        const includesPhotos = files.some((file) =>
+          /\.(jpe?g|png|webp)$/i.test(file),
+        );
+        if (!files.length || files.length > (includesPhotos ? 200 : 30))
           throw Error(
-            p.photos
+            includesPhotos
               ? "Elige entre 1 y 200 archivos."
               : "Elige una carpeta con 1 a 30 vídeos.",
           );
@@ -393,6 +414,8 @@ export async function processJob(p: Project, stop = new AbortController()) {
       const adjusted = snapToBeat(framed, grid, cat);
       if (proposal) {
         p.proposal = adjusted.edl;
+        p.proposalId = randomUUID();
+        p.proposalSource = "director";
         p.proposalChanges = adjusted.changes;
         return;
       }
@@ -484,6 +507,7 @@ export async function processJob(p: Project, stop = new AbortController()) {
             !automatic ||
             ![
               "create",
+              "firstDirection",
               "ingest",
               "retryClip",
               "retryIndex",
@@ -503,6 +527,7 @@ export async function processJob(p: Project, stop = new AbortController()) {
               clip &&
               !cut.locked &&
               !cut.keepOriginalAudio &&
+              !clip.moments?.length &&
               !clip.laughter?.length &&
               !clip.voice?.length &&
               !clip.transcript?.length &&

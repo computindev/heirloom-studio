@@ -24,6 +24,24 @@ export const Audio = S.Struct({
   voice: S.NullOr(S.Array(Range)),
   laughter: S.NullOr(S.Array(Range)),
 });
+
+export function audioIssue(audio: typeof Audio.Type, frames: number) {
+  for (const segments of [audio.transcript, audio.voice, audio.laughter]) {
+    let previous = -1;
+    for (const segment of segments ?? []) {
+      if (
+        segment.inFrame < previous ||
+        segment.outFrame <= segment.inFrame ||
+        segment.outFrame > frames
+      )
+        return "Tiempos de audio inválidos.";
+      previous = segment.inFrame;
+    }
+  }
+  if (audio.transcript?.some((t) => !t.text.trim()))
+    return "Transcripción vacía en un intervalo.";
+}
+
 export const Vision = S.Struct({
   description: S.String,
   emotionScore: Score,

@@ -3,7 +3,8 @@ import { whisperSetup } from "../media/transcribe";
 import { getRequest } from "@tanstack/react-start/server";
 import { Effect } from "effect";
 import { bloodshotAvailability } from "../render/runtime";
-import { command, projects, sources } from "../jobs/db";
+import { command, projects, sourceTrack, sources } from "../jobs/db";
+import { probe } from "../media/process";
 export function local(request: Request) {
   const host = request.headers.get("host") || new URL(request.url).host;
   const origin = request.headers.get("origin");
@@ -31,6 +32,20 @@ export async function list() {
     projects: projects(),
     ...sources(),
   };
+}
+export async function musicSeconds(id: string) {
+  const req = getRequest();
+  local(req);
+  try {
+    const file = sourceTrack(id);
+    if (!file) return null;
+    const { audio, seconds } = await probe(file, req.signal);
+    if (audio && Number.isFinite(seconds))
+      return Math.floor(Math.round(30 * seconds) / 3) / 10;
+  } catch {
+    // The worker remains authoritative if a local file is unavailable.
+  }
+  return null;
 }
 export async function submit(raw: unknown) {
   local(getRequest());

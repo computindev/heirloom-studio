@@ -55,24 +55,37 @@ function limits(run: Run, all: Run[]) {
 export function clippedSpeech(acts: Sequence, cat: Catalog) {
   const cuts = acts.flat();
   return runs(cuts, cat).flatMap((run) => {
-    const partial = run.voices.find(
-      (e) =>
-        overlap(e, run.source) &&
-        (e.inFrame < run.source.inFrame || e.outFrame > run.source.outFrame),
-    );
-    if (
-      !partial ||
-      (!cuts[run.first].keepOriginalAudio &&
-        ["routine", "delicate"].includes(
-          reading(run.clip, partial)?.tone ?? "",
-        ))
-    )
-      return [];
+    const pieces = cuts.slice(run.first, run.last + 1);
+    const partial = run.voices.find((e) => {
+      if (!overlap(e, run.source)) return false;
+      const audible = pieces.some((c) => c.keepOriginalAudio && overlap(e, c));
+      if (
+        !audible &&
+        ["routine", "delicate"].includes(reading(run.clip, e)?.tone ?? "")
+      )
+        return false;
+      return (
+        e.inFrame < run.source.inFrame ||
+        e.outFrame > run.source.outFrame ||
+        (audible && pieces.some((c) => !c.keepOriginalAudio && overlap(e, c)))
+      );
+    });
+    if (!partial) return [];
+    // If the whole exchange is already in frame, only its microphone was cut.
+    // Repairing it does not require borrowing time or remixing nearby music.
+    const muted =
+      partial.inFrame >= run.source.inFrame &&
+      partial.outFrame <= run.source.outFrame
+        ? pieces.flatMap((c, i) =>
+            !c.keepOriginalAudio && overlap(partial, c) ? [run.first + i] : [],
+          )
+        : undefined;
     return [
       {
         at: run.first,
         last: run.last,
         seconds: Math.ceil(span(partial) / 3) / 10,
+        ...(muted ? { muted } : {}),
       },
     ];
   });
@@ -142,7 +155,22 @@ export function phrase(
       if (e.outFrame <= focus.inFrame) lo = Math.max(lo, e.outFrame);
       if (e.inFrame >= focus.outFrame) hi = Math.min(hi, e.inFrame);
     }
-    if (focus.inFrame < lo || focus.outFrame > hi) return false;
+    // Keep all previously framed gestures and laughs. Sacrifice the extra
+    // breathing room first, and decline the move if the events cannot coexist.
+    const required = { inFrame: focus.inFrame, outFrame: focus.outFrame };
+    for (const marker of [
+      ...(run.clip.moments ?? []),
+      ...(run.clip.laughter ?? []),
+    ]) {
+      if (
+        marker.inFrame >= run.source.inFrame &&
+        marker.outFrame <= run.source.outFrame
+      ) {
+        required.inFrame = Math.min(required.inFrame, marker.inFrame);
+        required.outFrame = Math.max(required.outFrame, marker.outFrame);
+      }
+    }
+    if (required.inFrame < lo || required.outFrame > hi) return false;
     const current = span(run.source);
     const pool = donors
       .filter((r) => r !== run && !protectedRuns.has(r))
@@ -154,9 +182,15 @@ export function phrase(
       hi - lo,
       current + (extraFrames || pool.reduce((sum, x) => sum + x.free, 0)),
     );
-    if (maxLength < Math.max(current, span(focus))) return false;
-    const first = Math.max(lo, focus.inFrame - lead);
-    const last = Math.min(hi, focus.outFrame + tail);
+    if (maxLength < Math.max(current, span(required))) return false;
+    const first = Math.max(
+      lo,
+      Math.min(required.inFrame, focus.inFrame - lead),
+    );
+    const last = Math.min(
+      hi,
+      Math.max(required.outFrame, focus.outFrame + tail),
+    );
     const length = Math.min(
       maxLength,
       Math.max(current, last - first, minimum),
@@ -169,7 +203,7 @@ export function phrase(
             last - length,
             Math.min(first, run.source.inFrame, hi - length),
           )
-        : Math.min(focus.inFrame, last - length);
+        : Math.min(required.inFrame, last - length);
     const window = { inFrame: start, outFrame: start + length };
     if (
       run.voices.some(

@@ -1,9 +1,9 @@
 import { useMemo } from "react";
 import { MessageCircle, ArrowUpRight } from "lucide-react";
 import type { Project } from "./schemas/commands";
-import type { Sequence } from "./arrange";
+import type { Piece, Sequence } from "./arrange";
 import { scoreFor } from "./scores";
-import { highlights } from "./dialogue";
+import { completeAudioAt, highlights } from "./dialogue";
 
 export function DialoguePanel({
   p,
@@ -21,14 +21,16 @@ export function DialoguePanel({
     return p
       .catalog!.clips.flatMap((clip) =>
         highlights(clip).flatMap((cue) => {
-          const i = cuts.findIndex(
-            (c) =>
-              c.clipId === clip.clipId &&
-              c.inFrame < cue.outFrame &&
-              c.outFrame > cue.inFrame,
-          );
+          const includes = (c: Piece) =>
+            c.clipId === clip.clipId &&
+            c.inFrame < cue.outFrame &&
+            c.outFrame > cue.inFrame;
+          const i = cuts.findIndex(includes);
           if (i < 0) return [];
-          return [{ ...cue, at: i, cut: cuts[i] }];
+          const interrupted =
+            completeAudioAt(cuts, clip.clipId, cue) < 0 &&
+            cuts.some((c) => c.keepOriginalAudio && includes(c));
+          return [{ ...cue, at: i, cut: cuts[i], interrupted }];
         }),
       )
       .sort((a, b) => b.weight - a.weight || a.at - b.at);
@@ -43,13 +45,15 @@ export function DialoguePanel({
         <MessageCircle size={16} /> <b>{note.label}</b>{" "}
         <span>· Toma {note.at + 1}</span>
         <span className="cueMix">
-          {note.cut.keepOriginalAudio
-            ? note.cut.muteMusic
-              ? "Solo voz y ambiente"
-              : "Voz + " + track
-            : note.cut.muteMusic
-              ? "Silencio"
-              : track + " · voz apagada"}
+          {note.interrupted
+            ? "Voz interrumpida"
+            : note.cut.keepOriginalAudio
+              ? note.cut.muteMusic
+                ? "Solo voz y ambiente"
+                : "Voz + " + track
+              : note.cut.muteMusic
+                ? "Silencio"
+                : track + " · voz apagada"}
         </span>
       </div>
       {note.tone !== "delicate" && (

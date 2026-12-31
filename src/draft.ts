@@ -14,13 +14,14 @@ const Checkpoint = S.Struct({
   acts: Draft.fields.acts,
   finish: Finish,
 });
-export function recover(p: Project, raw: string) {
+export function recover(p: Project, raw: string, reviewOlder = false) {
   try {
     const value = S.decodeUnknownSync(Checkpoint)(JSON.parse(raw));
     if (
       !p.edl ||
       !p.catalog ||
-      value.revision !== p.revision ||
+      (value.revision !== p.revision &&
+        !(reviewOlder && value.revision < p.revision)) ||
       value.catalogHash !== p.edl.catalogHash
     )
       return;
@@ -29,7 +30,7 @@ export function recover(p: Project, raw: string) {
     const duration = value.durationFrames ?? p.edl.durationFrames;
     if (
       duration !== p.edl.durationFrames &&
-      (duration < p.edl.durationFrames ||
+      ((!reviewOlder && duration < p.edl.durationFrames) ||
         duration > (scoreFor(p.musicId) ? 18000 : (p.musicFrames ?? 0)))
     )
       return;

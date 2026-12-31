@@ -14,9 +14,6 @@ export async function measureAlbum(files: File[]) {
   ).length;
   const queue = files.filter((f) => /\.(mp4|m4v|webm|mkv|mov)$/i.test(f.name));
   const videos = queue.length;
-  const track = files.find((f) => /\.(mp3|wav)$/i.test(f.name));
-  if (track) queue.unshift(track);
-  let trackDuration = Infinity;
   const durations: (number | null)[] = [];
   // Inspect local metadata concurrently with the upload. Bound decoder use and
   // total wait, even if the browser does not understand the phone's codec.
@@ -25,7 +22,7 @@ export async function measureAlbum(files: File[]) {
     while (queue.length && Date.now() < until && durations.length < 40) {
       const file = queue.shift()!;
       const duration = await new Promise<number | null>((resolve) => {
-        const v = document.createElement(file === track ? "audio" : "video");
+        const v = document.createElement("video");
         const url = URL.createObjectURL(file);
         const timeout = setTimeout(
           () => done(null),
@@ -45,21 +42,14 @@ export async function measureAlbum(files: File[]) {
         v.onerror = () => done(null);
         v.src = url;
       });
-      if (file === track) trackDuration = duration ?? Infinity;
-      else durations.push(duration);
+      durations.push(duration);
     }
   }
   await Promise.all(Array.from({ length: 3 }, measure));
   return {
     photos,
     videos,
-    seconds: Math.max(
-      1.5,
-      Math.min(
-        Math.floor(trackDuration * 10) / 10,
-        albumLength(photos, [...durations, ...queue.map(() => null)]),
-      ),
-    ),
+    seconds: albumLength(photos, [...durations, ...queue.map(() => null)]),
   };
 }
 

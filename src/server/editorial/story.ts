@@ -1,5 +1,5 @@
-import { exchanges, candidate } from "../../dialogue";
-import { similar } from "../../arrange";
+import { exchanges, candidate, canUseOriginalAudio } from "../../dialogue";
+import { audioRequest, eventList, similar } from "../../arrange";
 import { paceWeights, shotLength } from "../../pacing";
 import type { Catalog, Edl } from "../../schemas/contracts";
 import { assemble, validate } from "./bounds";
@@ -29,23 +29,13 @@ export function arcScore(c: Clip, act: number, style: Project["style"]) {
     (act === 1 && moment ? 0.35 : 0)
   );
 }
-function moments(c: Clip) {
-  return [
-    ...(c.moments ?? []),
-    ...(c.laughter ?? []).map((x) => ({ ...x, kind: "risa" })),
-    ...[...(c.transcript ?? []), ...(c.voice ?? [])].map((x) => ({
-      ...x,
-      kind: "voz",
-    })),
-  ];
-}
 function bestStart(
   c: Clip,
   length: number,
   requested?: string,
   favorite?: ReturnType<typeof candidate>,
 ) {
-  const candidates = moments(c).filter(
+  const candidates = eventList(c).filter(
     (x) =>
       x.outFrame - x.inFrame <= length && (!requested || x.kind === requested),
   );
@@ -215,8 +205,8 @@ export function storyDraft(
       x.outFrame = x.inFrame + length;
     }
     x.keepOriginalAudio =
-      c.hasAudio &&
-      audible(c).some((e) => intersects(e, x.inFrame, x.outFrame));
+      audible(c).some((e) => intersects(e, x.inFrame, x.outFrame)) &&
+      canUseOriginalAudio(c, x);
   }
   return draft;
 }
@@ -228,11 +218,14 @@ export function protectSound(edl: Edl, catalog: Catalog) {
       acts: edl.acts.map((a) =>
         a.map((cut) => {
           const c = catalog.clips.find((c) => c.clipId === cut.clipId)!;
-          return !cut.locked &&
-            c.hasAudio &&
-            audible(c).some((e) => intersects(e, cut.inFrame, cut.outFrame))
-            ? { ...cut, keepOriginalAudio: true }
-            : cut;
+          if (cut.locked) return cut;
+          const keepOriginalAudio =
+            (cut.keepOriginalAudio ||
+              audible(c).some((e) =>
+                intersects(e, cut.inFrame, cut.outFrame),
+              )) &&
+            canUseOriginalAudio(c, cut);
+          return { ...cut, keepOriginalAudio };
         }),
       ) as unknown as Edl["acts"],
     },
@@ -249,27 +242,9 @@ export function suggestScene(
 ) {
   const cut = edl.acts.flat().find((c) => c.cutId === id);
   if (!cut) throw Error("Corte desconocido.");
-  const text = instruction
-    .toLowerCase()
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "");
-  if (
-    /sin musica|(?:quita|retira|apaga|silencia).*musica|solo (?:las? )?(?:voces|voz|audio original)/.test(
-      text,
-    )
-  )
-    return replace({
-      muteMusic: true,
-      ...(/solo (?:las? )?(?:voces|voz|audio original)/.test(text)
-        ? { keepOriginalAudio: true }
-        : {}),
-    });
-  if (/con musica|(?:vuelve|devuelve|recupera|activa|pon).*musica/.test(text))
-    return replace({ muteMusic: false });
-  const mute = /sin audio|silencia|quita.*audio|sin sonido/.test(text);
-  const sound = /mant[eé]n.*audio|con audio|con sonido|conserva.*audio/.test(
-    text,
-  );
+  const { subject: text, mute, sound, muteMusic } = audioRequest(instruction);
+  const source = cat.clips.find((c) => c.clipId === cut.clipId)!;
+  const music = muteMusic === undefined ? {} : { muteMusic };
   const kind =
     /risas?|riendo|reir/.test(text) && !text.includes("sonris")
       ? "risa"
@@ -284,29 +259,41 @@ export function suggestScene(
   const quiet = /calma|tranquil|seren/.test(text);
   const length = cut.outFrame - cut.inFrame;
   function replace(patch: Partial<Cut>) {
+    if (
+      patch.keepOriginalAudio &&
+      !patch.clipId &&
+      source.hasAudio &&
+      !canUseOriginalAudio(source, cut!)
+    )
+      throw Error(
+        "Revisa la conversación en el ajuste fino antes de activar su sonido.",
+      );
     const acts = edl.acts.map((a) =>
       a.map((x) => (x === cut ? { ...x, ...patch, locked: true } : x)),
     ) as unknown as Edl["acts"];
     return validate({ ...edl, revision: edl.revision + 1, acts }, cat);
   }
   if (!kind && !lively && !quiet && !/otr[oa]|cambia|distint/.test(text)) {
-    if (mute || sound)
-      return replace({
-        keepOriginalAudio: !mute,
-        ...(mute ? { muteMusic: false } : {}),
-      });
+    if (mute || sound) return replace({ ...music, keepOriginalAudio: !mute });
+    if (muteMusic !== undefined) return replace(music);
     throw Error(
       "Prueba «otra toma», «más movimiento», «busca una risa» o «sin audio».",
     );
   }
   const others = edl.acts.flat().filter((x) => x !== cut);
+  const requestedAudio = !mute && (sound || kind === "voz" || kind === "risa");
   const score = (c: Clip) =>
     (lively ? 1 : quiet ? -1 : 0) * (c.motion ?? 0) +
     (others.some((x) => x.clipId === c.clipId) ? 0 : 0.4) +
     (c.visualQuality ?? 0.5) * 0.2;
   for (const c of [...cat.clips].sort((a, b) => score(b) - score(a))) {
-    if (c.frames < length || (sound && !c.hasAudio)) continue;
-    const events = moments(c).filter((e) => e.kind === kind);
+    if (
+      c.frames < length ||
+      (requestedAudio && !c.hasAudio) ||
+      (c.photo && c.clipId === cut.clipId)
+    )
+      continue;
+    const events = eventList(c).filter((e) => e.kind === kind);
     if (kind && !events.length) continue;
     const used = others.filter((x) => x.clipId === c.clipId);
     const starts = [
@@ -324,18 +311,17 @@ export function suggestScene(
         (cut.clipId === c.clipId && cut.inFrame === start)
       )
         continue;
-      if (kind && !events.some((e) => intersects(e, start, end))) continue;
+      if (kind && !events.some((e) => start <= e.inFrame && e.outFrame <= end))
+        continue;
+      const window = { inFrame: start, outFrame: end };
+      const safe = canUseOriginalAudio(c, window);
+      if (requestedAudio && !safe) continue;
       return replace({
         clipId: c.clipId,
-        muteMusic: false,
-        inFrame: start,
-        outFrame: end,
+        ...window,
+        ...music,
         keepOriginalAudio:
-          !mute &&
-          c.hasAudio &&
-          (sound ||
-            cut.keepOriginalAudio ||
-            audible(c).some((e) => intersects(e, start, end))),
+          safe && !mute && (requestedAudio || cut.keepOriginalAudio),
       });
     }
   }

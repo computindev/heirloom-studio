@@ -266,6 +266,16 @@ test("importación local, formato vertical, propuesta por escena y comparación"
     .fill("Otra toma con más movimiento");
   await page.getByText("Proponer cambio").click();
   await expect(page.getByText("Propuesta pendiente")).toBeVisible();
+  await page.getByLabel("Fotograma siguiente", { exact: true }).click();
+  const playhead = await page.getByLabel("Posición del montaje").inputValue();
+  await page.getByText("Color, fundidos y títulos").click();
+  await page.getByLabel("Título", { exact: true }).fill("Un domingo");
+  await expect(page.getByLabel("Posición del montaje")).toHaveValue(playhead);
+  await expect(page.getByText("Aceptar y exportar")).toBeDisabled();
+  await page.reload();
+  await expect(page.getByText("Recuperar borrador")).toBeVisible();
+  await expect(page.getByText("Aceptar y exportar")).toBeDisabled();
+  await page.getByText("Descartar borrador").click();
   await page.getByText("Aceptar y exportar").click();
   await expect(page.getByText("Versión 2", { exact: true })).toBeVisible();
   await page.getByText("Vista previa", { exact: true }).click();
@@ -414,7 +424,7 @@ test("ajuste a un fotograma, bucle, mezcla y recuperación en la misma pestaña"
   await page.getByLabel("Fotograma anterior", { exact: true }).click();
   await expect(page.locator(".tc")).toHaveText("00:00:00");
   const strip = page.locator(".filmstrip a");
-  await strip.nth(1).click();
+  await strip.last().click();
   await page.getByLabel("Repetir toma").click();
   await expect(page.getByLabel("Repetir toma")).toHaveAttribute(
     "aria-pressed",
@@ -426,7 +436,7 @@ test("ajuste a un fotograma, bucle, mezcla y recuperación en la misma pestaña"
   ).toBeVisible();
   await page.getByLabel("Desplazar fragmento +5 f", { exact: true }).click();
   await expect(page.locator(".sourceReadout")).toContainText("00:00:05");
-  const score = page.getByLabel("Música en toma 2", { exact: true });
+  const score = page.getByLabel("Música en toma 3", { exact: true });
   await score.click();
   await expect(score).toHaveAttribute("aria-pressed", "false");
   await expect(page.locator(".rush audio")).toHaveJSProperty("muted", true);
@@ -434,7 +444,7 @@ test("ajuste a un fotograma, bucle, mezcla y recuperación en la misma pestaña"
   await expect(page.getByText(/Borrador en esta pestaña/)).toBeVisible();
   await page.reload();
   await page.getByText("Recuperar borrador", { exact: true }).click();
-  await strip.nth(1).click();
+  await strip.last().click();
   await page.getByText("Ajuste fino y sonido de la toma").click();
   await expect(page.locator(".sourceReadout")).toContainText("00:00:05");
   await expect(page.getByLabel("Mezcla de la película")).toHaveValue("20");
@@ -529,6 +539,8 @@ test("recupera el primer montaje desde Clips sin volver a enviar el catálogo a 
   await page.getByLabel(/Autorizo enviar muestras/).check();
   await page.getByText("Crear montaje").click();
   await expect(page.getByRole("alert")).toContainText(/Montaje.*otro corte/);
+  await page.getByText(/Consumo de IA/).click();
+  await expect(page.getByText(/IA · 40 tokens/)).toBeVisible();
   await page.getByText("Clips", { exact: true }).click();
   await page.reload();
   await expect(
@@ -561,4 +573,65 @@ test("recupera el primer montaje desde Clips sin volver a enviar el catálogo a 
   expect(after.qa.final).toMatchObject({ passed: true, frames: 180 });
   await movie.click();
   await expect(page.getByText(/180 frames/)).toBeVisible();
+});
+
+test("la autorización mantiene el álbum al actualizar y otra pista recalcula la sugerencia", async ({
+  page,
+}) => {
+  const { IMPORT_ROOT, WORKSPACE_ROOT } = JSON.parse(process.env.HS_TEST_ENV!);
+  const { join, basename } = await import("node:path");
+  const { mkdtempSync, rmSync } = await import("node:fs");
+  const { execFileSync } = await import("node:child_process");
+  await page.goto("/");
+  await page.getByText("Nuevo proyecto").click();
+  const folder = page.getByLabel("Carpeta de vídeos");
+  const original = await folder.inputValue();
+  await page
+    .getByRole("combobox", { name: "Modo", exact: true })
+    .selectOption("automatic");
+  const share = page.getByLabel(/Autorizo enviar muestras/);
+  await share.check();
+  const inserted = mkdtempSync(join(IMPORT_ROOT, "!Álbum-"));
+  try {
+    await page.evaluate(() =>
+      window.dispatchEvent(new Event("visibilitychange")),
+    );
+    await expect(
+      folder.locator("option", { hasText: basename(inserted) }),
+    ).toHaveCount(1);
+    await expect(folder).toHaveValue(original);
+    await expect(share).toBeChecked();
+    await folder.selectOption({ label: basename(inserted) });
+    await expect(share).not.toBeChecked();
+  } finally {
+    rmSync(inserted, { recursive: true, force: true });
+  }
+  await page
+    .getByRole("combobox", { name: "Modo", exact: true })
+    .selectOption("manual");
+  const uploads = page.getByLabel("Seleccionar archivos");
+  await uploads.setInputFiles([
+    "public/demo/1470071459604-3b5ec3a7fe05.jpg",
+    "public/demo/1476514525535-07fb3b4ae5f1.jpg",
+  ]);
+  await expect(page.getByLabel("Duración en segundos")).toHaveValue("6");
+  const track = join(WORKSPACE_ROOT, "corta.wav");
+  execFileSync("ffmpeg", [
+    "-y",
+    "-loglevel",
+    "error",
+    "-f",
+    "lavfi",
+    "-i",
+    "sine=frequency=440:d=2",
+    track,
+  ]);
+  await uploads.setInputFiles(track);
+  await expect(page.getByText(/Usar duración sugerida · 2 s/)).toBeVisible();
+  await expect(page.getByLabel("Duración en segundos")).toHaveValue("2");
+  await page.getByText("Ritmo · Detectar automáticamente").click();
+  await page.getByLabel("BPM opcional").fill("94");
+  await page.getByLabel("Pista musical").selectOption({ label: "Test.wav" });
+  await expect(page.getByLabel("BPM opcional")).toHaveValue("");
+  await expect(page.getByLabel("Duración en segundos")).toHaveValue("6");
 });

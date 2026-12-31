@@ -25,7 +25,18 @@ const cat = S.decodeUnknownSync(Catalog)({
   targetFrames: 180,
   clips,
 });
-const draft = assemble(cat);
+// Explicit A–B–A fixture for tests of handles, audio and reused sources.
+// The automatic chronicle must never infer this pattern from a duration.
+const draft = {
+  acts: ["A", "B", "A"].map((clipId, i) => [
+    {
+      clipId,
+      inFrame: i === 2 ? 60 : 0,
+      outFrame: i === 2 ? 120 : 60,
+      keepOriginalAudio: clipId === "B",
+    },
+  ]),
+};
 const e = compile(draft, cat, 1);
 test("seis segundos y tres actos", () => {
   expect(e.durationFrames).toBe(180);
@@ -313,7 +324,7 @@ test("una sonrisa no requiere risa y el audio solicitado se respeta con dos fuen
       moments: [{ kind: "sonrisa", inFrame: 70, outFrame: 75 }],
     })),
   });
-  const edl = compile(assemble(catalog), catalog, 1);
+  const edl = compile(draft, catalog, 1);
   const small = { catalog, edl } as Project;
   expect(edl.acts.flat().some((c) => c.keepOriginalAudio)).toBe(true);
   const picks = ideas(small, "Solo música, sin audio. Termina con una sonrisa");
@@ -995,4 +1006,311 @@ test("completa una selección al final de los clips con el margen anterior dispo
   expect(() => fitDraft(selected, { ...cat, targetFrames: 241 }, 1)).toThrow();
   Object.assign(selected.acts[0][0], { inFrame: 85 });
   expect(() => fitDraft(selected, cat, 1)).toThrow();
+});
+
+test.each([179, 180, 181])(
+  "Crónica conserva el orden y deja el micrófono apagado a %i f",
+  (targetFrames) => {
+    const album = { ...cat, targetFrames };
+    const result = compile(storyDraft(album, "classic", false), album, 1);
+    const cuts = result.acts.flat();
+    expect(cuts.map((cut) => cut.clipId)).toEqual(["A", "A", "B"]);
+    expect(cuts[0].outFrame).toBe(cuts[1].inFrame);
+    expect(cuts.every((cut) => !cut.keepOriginalAudio)).toBe(true);
+    expect(result.durationFrames).toBe(targetFrames);
+  },
+);
+
+test("otra toma cambia la fotografía aunque el mismo archivo tenga otros fotogramas disponibles", () => {
+  const album = S.decodeUnknownSync(Catalog)({
+    ...cat,
+    clips: ["A", "B", "C", "D"].map((clipId) => ({
+      ...clips[0],
+      clipId,
+      photo: true,
+    })),
+  });
+  const edl = compile(storyDraft(album, "classic"), album, 1);
+  const next = suggestScene(edl, album, "0-0", "Otra toma");
+  expect(next.acts[0][0].clipId).toBe("B");
+  expect(next.acts.slice(1)).toEqual(edl.acts.slice(1));
+});
+
+test("una instrucción visual no abre el micrófono, y tampoco ofrece activar una conversación delicada", () => {
+  const album = dialogueCatalog("No lo compartas.");
+  const acts = [scene("A", 0, 75), scene("C", 0, 60), scene("A", 75, 120)];
+  const edl = compile({ acts }, album, 1);
+  const next = suggestScene(edl, album, "0-0", "Otra toma");
+  expect(next.acts[0][0]).toMatchObject({
+    clipId: "B",
+    keepOriginalAudio: false,
+  });
+  expect(() => suggestScene(next, album, "0-0", "Mantén el audio")).toThrow(
+    "Revisa la conversación",
+  );
+  expect(() =>
+    suggestScene(edl, album, "0-0", "Busca una conversación"),
+  ).toThrow("No hay");
+  const safe = dialogueCatalog("Te quiero mucho.");
+  const shorter = compile({ acts }, safe, 1);
+  expect(() =>
+    suggestScene(shorter, safe, "2-0", "Busca una conversación"),
+  ).toThrow("No hay");
+});
+
+test("un reemplazo conserva la pausa de música y no hereda el audio de una grabación delicada", () => {
+  const sensitive = dialogueCatalog("No me grabes.");
+  const album = S.decodeUnknownSync(Catalog)({
+    ...sensitive,
+    clips: [...sensitive.clips, { ...clips[1], clipId: "D" }],
+  });
+  const edl = compile(
+    {
+      acts: [
+        scene("A", 0, 45),
+        [{ ...scene("D", 0, 90)[0], keepOriginalAudio: true, muteMusic: true }],
+        scene("C", 0, 45),
+      ],
+    },
+    album,
+    1,
+  );
+  const change = {
+    action: "edit",
+    projectId: "x",
+    commandId: "edit",
+    expectedRevision: 1,
+    cutId: "1-0",
+  } as const;
+  for (const patch of [
+    { op: "replace", clipId: "B", start: 0 },
+    { op: "audio", keep: false },
+  ] as const) {
+    expect(
+      edit(edl, album, { ...change, change: patch }).acts[1][0],
+    ).toMatchObject({ muteMusic: true, keepOriginalAudio: false });
+  }
+  expect(suggestScene(edl, album, "1-0", "Sin audio").acts[1][0]).toMatchObject(
+    { muteMusic: true, keepOriginalAudio: false },
+  );
+});
+
+test("la revisión conserva el silencio al sustituir un plano repetido", () => {
+  const album = S.decodeUnknownSync(Catalog)({
+    ...cat,
+    clips: ["A", "B", "C", "D"].map((clipId, i) => ({
+      ...clips[0],
+      clipId,
+      signature: i < 2 ? "x" : clipId,
+    })),
+  });
+  const acts = [
+    scene("A", 0, 60),
+    [{ ...scene("B", 0, 60)[0], muteMusic: true }],
+    scene("C", 0, 60),
+  ];
+  const [tip] = review({ catalog: album } as Project, acts);
+  expect(tip.acts[1][0]).toMatchObject({
+    clipId: "D",
+    keepOriginalAudio: false,
+    muteMusic: true,
+  });
+});
+
+test("el ajuste al pulso no elimina el fotograma de un gesto", () => {
+  const album = S.decodeUnknownSync(Catalog)({
+    ...cat,
+    clips: [
+      { ...clips[0], moments: [{ kind: "abrazo", inFrame: 59, outFrame: 60 }] },
+      clips[1],
+    ],
+  });
+  const timeline = structuredClone(draft);
+  Object.assign(timeline.acts[1][0], { inFrame: 10, outFrame: 70 });
+  const edl = compile(timeline, album, 1, false);
+  const result = snapToBeat(
+    edl,
+    {
+      musicHash: "x",
+      method: "manual",
+      beats: [58],
+      onsets: [],
+      confidence: null,
+    },
+    album,
+  );
+  expect(result.changes[0]).toMatchObject({
+    actual: 60,
+    reason: "Gesto protegido",
+  });
+  expect(result.edl.acts).toEqual(edl.acts);
+});
+
+test("los gestos pedidos se conservan al dar espacio a la conversación y las coincidencias se comprueban al final", () => {
+  const album = S.decodeUnknownSync(Catalog)({
+    ...cat,
+    clips: ["A", "B", "C"].map((clipId) => ({
+      ...clips[0],
+      clipId,
+      frames: 300,
+      ...(clipId === "C"
+        ? {
+            hasAudio: true,
+            moments: [{ kind: "abrazo", inFrame: 45, outFrame: 46 }],
+            voice: [{ inFrame: 60, outFrame: 120 }],
+          }
+        : {}),
+    })),
+  });
+  const project = {
+    catalog: album,
+    edl: compile(assemble(album), album, 1),
+    protectVoices: true,
+  } as Project;
+  const options = ideas(project, "Termina con un abrazo");
+  expect(options).toHaveLength(3);
+  for (const option of options) {
+    const last = option.acts[2][0];
+    expect(option.missing).toEqual([]);
+    expect(last.clipId).toBe("C");
+    expect(last.inFrame).toBeLessThanOrEqual(45);
+    expect(last.outFrame).toBeGreaterThanOrEqual(120);
+    expect(last.keepOriginalAudio).toBe(true);
+    expect(compile(option, album, 1).durationFrames).toBe(180);
+  }
+});
+
+test("el director solo da por oída la voz si se oye completa tras ajustar el montaje", () => {
+  const album = S.decodeUnknownSync(Catalog)({
+    ...cat,
+    clips: [
+      {
+        ...clips[1],
+        clipId: "A",
+        frames: 300,
+        transcript: [
+          {
+            inFrame: 10,
+            outFrame: 100,
+            intent: "tender",
+            text: "Te quiero mucho",
+          },
+        ],
+      },
+      { ...clips[0], clipId: "B", frames: 300 },
+      { ...clips[0], clipId: "C", frames: 300 },
+    ],
+  });
+  const project = {
+    catalog: album,
+    edl: compile(assemble(album), album, 1),
+    protectVoices: true,
+  } as Project;
+  for (const option of ideas(project, "Empieza con la voz")) {
+    expect(option.acts[0][0]).toMatchObject({
+      inFrame: 10,
+      outFrame: 100,
+      keepOriginalAudio: true,
+    });
+    expect(option.missing).toEqual([]);
+  }
+  for (const option of ideas(project, "Empieza con la voz, solo música")) {
+    expect(option.missing).toContain("voz");
+  }
+});
+
+test("una grabación continua sin sonido no introduce transiciones, y silenciar parte de la frase se detecta", () => {
+  const acts = [scene("B", 0, 60), scene("B", 60, 150), scene("B", 150, 243)];
+  const edl = compile({ acts }, conversation, 1);
+  const look = {
+    color: "natural",
+    title: "",
+    credit: "",
+    dissolve: true,
+  } as const;
+  const plan = { edl } as RenderPlan;
+  expect(finishFilters({ ...look, crossfade: true }, plan, ".")).toBe("");
+  expect(finishFilters(look, plan, ".").match(/fade=in/g)).toHaveLength(1);
+  expect(clippedSpeech(acts, conversation)).toEqual([]);
+  acts[0][0].keepOriginalAudio = acts[2][0].keepOriginalAudio = true;
+  expect(clippedSpeech(acts, conversation)).toEqual([
+    { at: 0, last: 2, seconds: 6.5, muted: [1] },
+  ]);
+  const [repair] = review(
+    { catalog: conversation, protectVoices: true } as Project,
+    acts,
+  );
+  expect(repair.at).toBe(1);
+  expect(repair.acts).toEqual([
+    acts[0],
+    [{ ...acts[1][0], keepOriginalAudio: true }],
+    acts[2],
+  ]);
+  expect(clippedSpeech(repair.acts, conversation)).toEqual([]);
+});
+
+test("sin voz silencia solo el micrófono y solo música reactiva la pista", () => {
+  const album = dialogueCatalog("Te quiero mucho.");
+  const acts = [
+    scene("A", 0, 45),
+    [{ ...scene("B", 0, 90)[0], keepOriginalAudio: true, muteMusic: true }],
+    scene("C", 0, 45),
+  ];
+  const edl = compile({ acts }, album, 1);
+  const project = { catalog: album, edl, protectVoices: true } as Project;
+  const silent = ideas(project, "sin voz y sin música");
+  expect(silent.length).toBeGreaterThan(0);
+  for (const variant of silent)
+    expect(
+      variant.acts.flat().every((c) => c.muteMusic && !c.keepOriginalAudio),
+    ).toBe(true);
+  for (const instruction of ["sin voz", "silencia las voces", "solo música"]) {
+    const changed = suggestScene(edl, album, "1-0", instruction);
+    expect(changed.acts[1][0]).toMatchObject({
+      ...edl.acts[1][0],
+      keepOriginalAudio: false,
+      muteMusic: instruction !== "solo música",
+    });
+    const variants = ideas(
+      { catalog: album, edl, protectVoices: true } as Project,
+      instruction,
+    );
+    expect(variants.length).toBeGreaterThan(0);
+    for (const option of variants) {
+      expect(option.acts.flat().every((x) => !x.keepOriginalAudio)).toBe(true);
+      for (const c of option.acts
+        .flat()
+        .filter((c) => c.clipId === "B" && c.inFrame < 90))
+        expect(c.muteMusic).toBe(instruction !== "solo música");
+      expect(option.missing).toEqual([]);
+    }
+  }
+});
+
+test("la petición de un gesto y un cambio de música se cumplen en la misma toma", () => {
+  const album = S.decodeUnknownSync(Catalog)({
+    ...cat,
+    clips: [
+      ...clips,
+      {
+        ...clips[1],
+        clipId: "D",
+        moments: [{ kind: "abrazo", inFrame: 54, outFrame: 55 }],
+      },
+    ],
+  });
+  const edl = compile(draft, album, 1);
+  const changed = suggestScene(
+    edl,
+    album,
+    "0-0",
+    "Otra toma con un abrazo sin música",
+  );
+  expect(changed.acts[0][0]).toMatchObject({
+    clipId: "D",
+    keepOriginalAudio: false,
+    muteMusic: true,
+  });
+  expect(changed.acts[0][0].inFrame).toBeLessThanOrEqual(54);
+  expect(changed.acts[0][0].outFrame).toBeGreaterThanOrEqual(55);
 });

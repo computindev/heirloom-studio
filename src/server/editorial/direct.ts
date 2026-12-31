@@ -72,15 +72,20 @@ export function snapToBeat(e: Edl, g: typeof BeatGrid.Type, c: Catalog) {
     throw new EdlValidationError({
       reason: "Los pulsos deben estar ordenados y sin duplicados.",
     });
-  const speech = (id: string, from: number, to: number) => {
+  const protectedEvent = (id: string, from: number, to: number) => {
+    if (from === to) return;
     const clip = c.clips.find((x) => x.clipId === id);
-    return [
-      ...(clip?.voice ?? []),
-      ...(clip?.laughter ?? []),
-      ...(clip?.transcript ?? []),
-    ].some(
-      (x) => x.inFrame < Math.max(from, to) && Math.min(from, to) < x.outFrame,
-    );
+    const crossed = (x: { inFrame: number; outFrame: number }) =>
+      x.inFrame < Math.max(from, to) && Math.min(from, to) < x.outFrame;
+    if (
+      [
+        ...(clip?.voice ?? []),
+        ...(clip?.laughter ?? []),
+        ...(clip?.transcript ?? []),
+      ].some(crossed)
+    )
+      return "Frase protegida";
+    if (clip?.moments?.some(crossed)) return "Gesto protegido";
   };
   for (let i = 0; i < cuts.length - 1; i++) {
     const a = cuts[i],
@@ -99,12 +104,11 @@ export function snapToBeat(e: Edl, g: typeof BeatGrid.Type, c: Catalog) {
         .filter((f) => Math.abs(f - time) <= 3)
         .sort((x, y) => Math.abs(x - time) - Math.abs(y - time) || x - y)) {
         const delta = t - time;
-        if (
-          delta !== 0 &&
-          (speech(a.clipId, a.outFrame, a.outFrame + delta) ||
-            speech(b.clipId, b.inFrame, b.inFrame + delta))
-        ) {
-          reason = "Frase protegida";
+        const event =
+          protectedEvent(a.clipId, a.outFrame, a.outFrame + delta) ??
+          protectedEvent(b.clipId, b.inFrame, b.inFrame + delta);
+        if (event) {
+          reason = event;
           continue;
         }
         a.outFrame += delta;

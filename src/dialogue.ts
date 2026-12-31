@@ -1,5 +1,5 @@
 import type { Catalog, Intent } from "./schemas/contracts";
-import type { Sequence } from "./arrange";
+import type { Piece, Sequence } from "./arrange";
 type Clip = Catalog["clips"][number];
 type Span = { inFrame: number; outFrame: number };
 export type Tone = typeof Intent.Type;
@@ -159,6 +159,21 @@ export function reading(clip: Clip, window: Span) {
     outFrame: window.outFrame,
   };
 }
+// Scene replacements and suggestions must not open an unrelated microphone
+// on a partial exchange or a sensitive passage. Explicit manual controls remain
+// available after the editor has listened to the source.
+export function canUseOriginalAudio(clip: Clip | undefined, window: Span) {
+  return (
+    !!clip?.hasAudio &&
+    exchanges(clip).every(
+      (e) =>
+        !overlap(e, window) ||
+        (window.inFrame <= e.inFrame &&
+          e.outFrame <= window.outFrame &&
+          reading(clip, e)?.tone !== "delicate"),
+    )
+  );
+}
 export const highlights = (clip: Clip) =>
   exchanges(clip)
     .flatMap((e) => {
@@ -166,30 +181,36 @@ export const highlights = (clip: Clip) =>
       return cue ? [cue] : [];
     })
     .sort((a, b) => b.weight - a.weight || a.inFrame - b.inFrame);
+// An exchange may span technical cuts. Check that the whole source interval
+// is present, in order, with the microphone on in every contributing piece.
+export function completeAudioAt(
+  cuts: readonly Piece[],
+  clipId: string,
+  cue: Span,
+) {
+  const at = cuts.findIndex(
+    (x) =>
+      x.clipId === clipId &&
+      x.inFrame <= cue.inFrame &&
+      x.outFrame > cue.inFrame,
+  );
+  if (at < 0) return -1;
+  let end = cuts[at].inFrame;
+  for (let i = at; i < cuts.length && end < cue.outFrame; i++) {
+    const cut = cuts[i];
+    if (cut.clipId !== clipId || cut.inFrame !== end || !cut.keepOriginalAudio)
+      return -1;
+    end = cut.outFrame;
+  }
+  return end >= cue.outFrame ? at : -1;
+}
 export function audibleHighlights(acts: Sequence, cat: Catalog) {
   const cuts = acts.flat();
   const result = [];
   for (const c of cat.clips) {
     for (const cue of highlights(c)) {
-      const at = cuts.findIndex(
-        (x) =>
-          x.clipId === c.clipId &&
-          x.inFrame <= cue.inFrame &&
-          x.outFrame > cue.inFrame,
-      );
-      if (at < 0) continue;
-      let end = cuts[at].inFrame;
-      for (let i = at; i < cuts.length && end < cue.outFrame; i++) {
-        const cut = cuts[i];
-        if (
-          cut.clipId !== c.clipId ||
-          cut.inFrame !== end ||
-          !cut.keepOriginalAudio
-        )
-          break;
-        end = cut.outFrame;
-      }
-      if (end >= cue.outFrame) result.push({ ...cue, at });
+      const at = completeAudioAt(cuts, c.clipId, cue);
+      if (at >= 0) result.push({ ...cue, at });
     }
   }
   return result.sort((a, b) => b.weight - a.weight || a.at - b.at);
