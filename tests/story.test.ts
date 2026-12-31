@@ -1,6 +1,6 @@
 import { test, expect } from "vitest";
 import { join, dirname } from "node:path";
-import { copyFileSync, rmSync } from "node:fs";
+import { copyFileSync, rmSync, existsSync } from "node:fs";
 import { fixture } from "./fixtures";
 test("montaje local con fotografía, escena pendiente y versión anterior", async () => {
   const env = fixture();
@@ -10,7 +10,16 @@ test("montaje local con fotografía, escena pendiente y versión anterior", asyn
       "public/demo/1476514525535-07fb3b4ae5f1.jpg",
       join(env.IMPORT_ROOT, "Prueba", "foto.jpg"),
     );
-    const { get, command, claim, sources } =
+    for (const file of [
+      "1470770841072-f978cf4d019e.jpg",
+      "1470071459604-3b5ec3a7fe05.jpg",
+    ]) {
+      copyFileSync(
+        join("public/demo", file),
+        join(env.IMPORT_ROOT, "Prueba", file),
+      );
+    }
+    const { get, command, claim, sources, artifact, mediaFile } =
       await import("../src/server/jobs/db");
     const { processJob } = await import("../src/server/effect/pipeline/run");
     const { folders, music } = sources();
@@ -31,7 +40,7 @@ test("montaje local con fotografía, escena pendiente y versión anterior", asyn
       p.catalog!.clips.find((x) => x.photo),
       p.excluded.join(","),
     ).toMatchObject({ frames: 120, hasAudio: false });
-    expect(p.edl!.acts.flat()).toHaveLength(3);
+    expect(p.edl!.acts.flat()).toHaveLength(4);
     expect(p.usage).toEqual([]);
     const base = { expectedRevision: 1, projectId };
     command({
@@ -51,6 +60,28 @@ test("montaje local con fotografía, escena pendiente y versión anterior", asyn
     expect(revised.output?.revision, revised.run.error).toEqual(2);
     expect(revised.output?.frames).toBe(180);
     const { clean } = await import("../src/arrange");
+    const draft = clean(revised.edl!);
+    const spare = revised.catalog!.clips.find(
+      (c) => c.photo && !draft.flat().some((x) => x.clipId === c.clipId),
+    )!;
+    expect(existsSync(artifact(revised, spare.clipId + ".mov"))).toBe(false);
+    expect(existsSync(artifact(revised, spare.clipId + "-still.mkv"))).toBe(
+      true,
+    );
+    expect(mediaFile(revised, spare.proxyId)).toBe(
+      artifact(revised, spare.proxyId),
+    );
+    expect(mediaFile(revised, spare.keyframeIds[0])).toBeTruthy();
+    const { probe } = await import("../src/server/media/process");
+    expect((await probe(artifact(revised, spare.proxyId))).seconds).toBe(4);
+    // Only remove our temporary fixture copy. An unused photo must remain
+    // editable offline even if the library is no longer mounted.
+    rmSync(join(env.IMPORT_ROOT, "Prueba", spare.description));
+    draft[0][0] = {
+      ...draft[0][0],
+      clipId: spare.clipId,
+      keepOriginalAudio: false,
+    };
     const finish = {
       title: "Día 1 · 100% de sol",
       credit: "Ana's film",
@@ -62,12 +93,13 @@ test("montaje local con fotografía, escena pendiente y versión anterior", asyn
       expectedRevision: 2,
       commandId: "finish",
       action: "save",
-      draft: { acts: clean(revised.edl!) },
+      draft: { acts: draft },
       finish,
     });
     await processJob(claim(projectId)!);
     const finished = get(projectId);
     expect(finished.run.status, finished.run.error).toBe("succeeded");
+    expect(existsSync(artifact(finished, spare.clipId + ".mov"))).toBe(true);
     expect(finished.finish).toEqual(finish);
     expect(finished.output?.frames).toBe(180);
     expect(finished.output?.receipt?.final.sha256).not.toBe(

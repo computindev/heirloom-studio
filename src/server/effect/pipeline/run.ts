@@ -1,3 +1,4 @@
+import { preparePhoto } from "../../media/photo";
 import { formats } from "../../../schemas/formats";
 import { publishRender } from "../../render/cache";
 import {
@@ -281,6 +282,17 @@ export async function processJob(p: Project, stop = new AbortController()) {
           (p.musicFrames / 30).toFixed(1) +
           " s. Elige una duración menor.",
       );
+    const used = new Set(edl.acts.flat().map((x) => x.clipId));
+    const selected = cat.clips.filter((c) => used.has(c.clipId));
+    const photos = selected.filter((c) => c.photo);
+    if (photos.length) {
+      stage("Preparando fotos", 44);
+      yield* Effect.forEach(
+        photos,
+        (c) => Effect.promise((s) => preparePhoto(p, tmp, c.clipId, s)),
+        { concurrency: limits.media },
+      );
+    }
     stage("Revisando encuadres", 45, true);
     let plan = S.decodeUnknownSync(RenderPlan)({
       edl,
@@ -288,14 +300,10 @@ export async function processJob(p: Project, stop = new AbortController()) {
       mixId: hash([musicId, edl.acts]),
       width: formats[p.format ?? "wide"].width,
       height: formats[p.format ?? "wide"].height,
-      sources: cat.clips
-        .filter((c) =>
-          edl.acts.some((act) => act.some((x) => x.clipId === c.clipId)),
-        )
-        .map((x) => ({
-          clipId: x.clipId,
-          sourceId: x.clipId + ".mov",
-        })),
+      sources: selected.map((x) => ({
+        clipId: x.clipId,
+        sourceId: x.clipId + ".mov",
+      })),
     });
     let adjustment: QaReport["adjustment"];
     let attempted = false;

@@ -1,7 +1,13 @@
 import "dotenv/config";
 import assert from "node:assert/strict";
 import { join, resolve } from "node:path";
-import { mkdirSync, mkdtempSync, readdirSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  writeFileSync,
+} from "node:fs";
 import { execFileSync } from "node:child_process";
 const synthetic = process.argv.includes("--synthetic");
 const root = resolve(process.env.WORKSPACE_ROOT || "workspace");
@@ -91,7 +97,7 @@ if (synthetic) {
     );
   }
 }
-const { get, sources, command, claim, sourcePaths } =
+const { get, sources, command, claim, sourcePaths, artifact, mediaFile } =
   await import("../src/server/jobs/db");
 const { processJob } = await import("../src/server/effect/pipeline/run");
 const { fingerprint } = await import("../src/server/media/ingest");
@@ -176,6 +182,9 @@ for (const [i, engine] of (
     engine,
     synthetic,
     photos: photos.length,
+    photoMovies: photos.filter((c) =>
+      existsSync(artifact(p, c.clipId + ".mov")),
+    ).length,
     photosUsed: photos.filter((c) => used.has(c.clipId)).length,
     videoUsed: clips.filter((c) => !c.photo && used.has(c.clipId)).length,
     vertical: evidence.filter((e) => e.vertical).length,
@@ -189,8 +198,18 @@ for (const [i, engine] of (
   console.log(row);
   assert.equal(clips.length, mixed ? 154 : 12);
   assert.equal(photos.length, mixed ? 142 : 0);
-  if (mixed) assert(row.photosUsed > 0 && row.videoUsed > 0);
-  else assert.equal(used.size, 12);
+  if (mixed) {
+    assert(row.photosUsed > 0 && row.videoUsed > 0);
+    assert.equal(row.photoMovies, row.photosUsed);
+    for (const c of photos) {
+      assert(mediaFile(p, c.proxyId));
+      assert(mediaFile(p, c.keyframeIds[0]));
+      assert.equal(
+        existsSync(artifact(p, c.clipId + ".mov")),
+        used.has(c.clipId),
+      );
+    }
+  } else assert.equal(used.size, 12);
   assert.equal(row.vertical, 7);
   assert.equal(row.hdr, 11);
   assert.equal(receipt.effective, engine);

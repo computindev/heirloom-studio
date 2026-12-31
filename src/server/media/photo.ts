@@ -1,0 +1,142 @@
+import { copyFileSync, existsSync, readFileSync, renameSync } from "node:fs";
+import { join } from "node:path";
+import type { Project } from "../../schemas/commands";
+import { artifact, atomic } from "../jobs/db";
+import { ff, probe } from "./process";
+import { normalize } from "./normalize";
+import { shotFeatures, representativeFrames } from "./visual";
+
+// One decode gives the album its lightweight preview, analysis, poster and
+// a single lossless normalized frame. Unused photos never become full movies.
+export async function indexPhoto(
+  p: Project,
+  input: string[],
+  filter: string,
+  clipId: string,
+  temp: (id: string) => string,
+  portrait: boolean,
+  signal: AbortSignal,
+) {
+  const master = clipId + "-still.mkv",
+    proxyId = clipId + "-6.mp4",
+    rgb = temp("samples.rgb");
+  const keyframeIds = [1, 2, 3].map((n) => clipId + "-6-" + n + ".jpg");
+  const graph =
+    "[0:v:0]" +
+    filter +
+    ",split=3[full][preview][image];" +
+    "[preview]scale=-2:480,tpad=stop_mode=clone:stop=119,fps=1[proxy];" +
+    "[image]scale=" +
+    (portrait ? "540:960" : "960:540") +
+    "[poster];" +
+    "[0:v:0]scale=32:18:flags=area,format=rgb24,tpad=stop_mode=clone:stop=15[rgb]";
+  await ff(
+    [
+      ...input,
+      "-filter_complex",
+      graph,
+      "-map",
+      "[full]",
+      "-frames:v",
+      "1",
+      "-c:v",
+      "ffv1",
+      "-threads",
+      "1",
+      temp(master),
+      "-map",
+      "[proxy]",
+      "-frames:v",
+      "4",
+      "-c:v",
+      "libx264",
+      "-threads",
+      "1",
+      "-preset",
+      "veryfast",
+      "-crf",
+      "22",
+      "-pix_fmt",
+      "yuv420p",
+      temp(proxyId),
+      "-map",
+      "[poster]",
+      "-frames:v",
+      "1",
+      "-q:v",
+      "3",
+      "-threads",
+      "1",
+      temp(keyframeIds[0]),
+      "-map",
+      "[rgb]",
+      "-frames:v",
+      "16",
+      "-threads",
+      "1",
+      "-f",
+      "rawvideo",
+      rgb,
+    ],
+    signal,
+  );
+  const pixels = readFileSync(rgb);
+  if (pixels.length !== 16 * 32 * 18 * 3) throw Error("Foto ilegible.");
+  for (const id of keyframeIds.slice(1))
+    copyFileSync(temp(keyframeIds[0]), temp(id));
+  for (const id of [master, proxyId, ...keyframeIds])
+    renameSync(temp(id), artifact(p, id));
+  return {
+    ...shotFeatures(pixels, 120),
+    frames: 120,
+    proxyId,
+    keyframeIds,
+    sampleFrames: representativeFrames(pixels, 120),
+    encoder: "ffv1",
+    wavId: null,
+    audioOffsetSamples: 0,
+  };
+}
+
+export async function preparePhoto(
+  p: Project,
+  tmp: string,
+  clipId: string,
+  signal: AbortSignal,
+) {
+  const file = artifact(p, clipId + ".mov");
+  const record = artifact(p, clipId + "-photo-encoder.json");
+  const evidence = p.evidence?.[clipId];
+  if (existsSync(file)) {
+    if (evidence?.encoder === "ffv1" && existsSync(record)) {
+      const prior = JSON.parse(readFileSync(record, "utf8"));
+      if (prior === "videotoolbox" || prior === "libx264")
+        evidence.encoder = prior;
+    }
+    return;
+  }
+  const master = artifact(p, clipId + "-still.mkv");
+  if (!existsSync(master))
+    throw Error("Falta la copia de la foto. Vuelve a importar el álbum.");
+  const dest = join(tmp, clipId + ".mov");
+  const encoder = await normalize(
+    [
+      "-xerror",
+      "-i",
+      master,
+      "-vf",
+      "setpts=PTS-STARTPTS,tpad=stop_mode=clone:stop=119,setpts=N/(30*TB)",
+      "-r",
+      "30",
+    ],
+    ["-frames:v", "120", dest],
+    false,
+    signal,
+  );
+  const result = await probe(dest, signal);
+  if (Number(result.video?.nb_frames) !== 120 || result.fps !== 30)
+    throw Error("No se pudo preparar la fotografía seleccionada.");
+  atomic(record, encoder);
+  renameSync(dest, file);
+  if (evidence) evidence.encoder = encoder;
+}

@@ -1,3 +1,4 @@
+import { indexPhoto } from "./photo";
 import { formats } from "../../schemas/formats";
 import { colorFilter, cpu, normalize, framing } from "./normalize";
 import {
@@ -68,7 +69,9 @@ export function MediaProbeLive(p: Project, dir: string, tmp: string) {
         [
           cached.proxyId,
           ...cached.keyframeIds,
-          clipId + ".mov",
+          cached.photo && cached.proxyId.endsWith("-6.mp4")
+            ? clipId + "-still.mkv"
+            : clipId + ".mov",
           ...(cached.wavId ? [cached.wavId] : []),
         ].every((id) => existsSync(artifact(p, id)))
       )
@@ -102,29 +105,42 @@ export function MediaProbeLive(p: Project, dir: string, tmp: string) {
       "-i",
       path,
     ];
+    const filter = framing(
+      width,
+      height,
+      tone,
+      vertical !== height > width &&
+        (height > width || (!!p.style && p.style !== "classic")),
+    );
+    if (photo) {
+      const asset = {
+        ...(await indexPhoto(
+          p,
+          input,
+          filter,
+          clipId,
+          temp,
+          height > width,
+          signal,
+        )),
+        clipId,
+        sourceHash,
+        vertical,
+        photo,
+        transfer: tone ? video.color_transfer : undefined,
+      };
+      atomic(index, asset);
+      return asset;
+    }
     const rgb = temp("samples.rgb");
     const encoder = await normalize(
-      [
-        ...input,
-        "-map",
-        "0:" + video.index,
-        "-vf",
-        framing(
-          width,
-          height,
-          tone,
-          vertical !== height > width &&
-            (height > width || (!!p.style && p.style !== "classic")),
-        ) + (photo ? ",tpad=stop_mode=clone:stop=119" : ""),
-      ],
+      [...input, "-map", "0:" + video.index, "-vf", filter],
       [
         temp(videoId),
         "-map",
         "0:" + video.index,
         "-vf",
-        photo
-          ? "scale=32:18:flags=area,format=rgb24,tpad=stop_mode=clone:stop=15"
-          : "fps=4:start_time=0:round=near,scale=32:18:flags=area,format=rgb24",
+        "fps=4:start_time=0:round=near,scale=32:18:flags=area,format=rgb24",
         "-threads",
         "1",
         "-f",
