@@ -427,6 +427,9 @@ export function FfmpegEngineLive(p: Project, tmp: string, picture?: string) {
               i,
               ambient || (p.finish?.duckDb === 7 && !c.muteMusic),
             )) +
+          (c.originalReduction
+            ? ",volume=" + attenuation(c.originalReduction)
+            : "") +
           "[a" +
           i +
           "]",

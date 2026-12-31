@@ -32,6 +32,8 @@ El director propone hasta tres fotos distintas, guiándose por el orden del álb
 
 La prueba íntima suaviza las transiciones entre actos y baja la pista musical al menos 18 dB durante las grabaciones. En la exportación también suaviza los sonidos ambientales fuertes donde no detectó voces ni risas. En **Montaje** puedes desactivar **Suavizar el ambiente al exportar**. Comprueba el resultado en el MP4.
 
+Para suavizar toda una grabación, elige **Nivel original de esta toma** en **Montaje → Ajuste fino y sonido de la toma**. Prueba −6 o −9 dB y escucha las dos transiciones. Selecciona 0 dB para recuperar el nivel previo. También puedes pedir «Baja el sonido original de la toma 31 en 9 dB» o «Lower the original sound of shot 31 by 9 dB». La reducción se suma al ajuste de micrófono de toda la película.
+
 Para elegir tú la imagen, selecciona la toma en **Montaje → Ajuste fino y sonido de la toma**. Activa **Sonido original** y cambia **Foto sobre la voz**. Elige **Solo el vídeo** para volver a la imagen original o para silenciar el micrófono. **Deshacer** y **Rehacer** recuperan la toma que estabas editando.
 
 En el chat local, elige una toma con voz y abre **Elegir una foto**. La miniatura escribe la petición. Tú decides cuándo enviarla. El número corresponde al catálogo del proyecto, que también incluye vídeos. «Pon la foto 6 en la toma 2» y «Quita la foto de la toma 2» permiten probar otra imagen o descubrir el vídeo. Si pides «Añade fotos a la secuencia», el director busca un grupo largo de fotos y reparte el mismo tiempo entre más imágenes. Las grabaciones conservan su posición.

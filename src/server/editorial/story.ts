@@ -281,8 +281,10 @@ export function suggestScene(
       throw Error(
         "Revisa la conversación en el ajuste fino antes de activar su sonido.",
       );
+    const next = { ...cut!, ...patch, locked: true };
+    if (next.clipId !== cut!.clipId) delete next.originalReduction;
     const acts = edl.acts.map((a) =>
-      a.map((x) => (x === cut ? { ...x, ...patch, locked: true } : x)),
+      a.map((x) => (x === cut ? next : x)),
     ) as unknown as Edl["acts"];
     return validate({ ...edl, revision: edl.revision + 1, acts }, cat);
   }

@@ -76,6 +76,7 @@ export function changedRanges(before: Timeline, after: Timeline) {
       a.end === b.end &&
       a.cut.clipId === b.cut.clipId &&
       a.cut.inFrame === b.cut.inFrame &&
+      a.cut.originalReduction === b.cut.originalReduction &&
       a.cut.keepOriginalAudio === b.cut.keepOriginalAudio &&
       !!a.cut.muteMusic === !!b.cut.muteMusic &&
       a.cut.cutawayPhotoId === b.cut.cutawayPhotoId;

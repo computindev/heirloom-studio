@@ -1,3 +1,4 @@
+import { setOriginalReduction } from "./mix";
 import { editableFrames } from "./photo-time";
 import { useMemo, useState } from "react";
 import {
@@ -207,6 +208,28 @@ export function Trim({ p, acts, at, apply }: { at: number } & Editor) {
             )}
             Sonido original {c.keepOriginalAudio ? "activo" : "silenciado"}
           </button>
+        )}
+        {clip.hasAudio && c.keepOriginalAudio && (
+          <label>
+            Nivel original de esta toma
+            <select
+              value={c.originalReduction ?? 0}
+              onChange={(e) =>
+                apply(
+                  replaceAt(
+                    acts,
+                    at,
+                    setOriginalReduction(c, Number(e.currentTarget.value)),
+                  ),
+                  at,
+                )
+              }
+            >
+              <option value={0}>0 dB</option>
+              <option value={6}>−6 dB</option>
+              <option value={9}>−9 dB</option>
+            </select>
+          </label>
         )}
       </div>
       {clip.hasAudio &&

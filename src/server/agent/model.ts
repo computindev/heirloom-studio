@@ -17,7 +17,7 @@ const instructions = [
   "Cada operación tiene op, shot (toma desde 1, usa focus si se omite), amount (entero, 0 si no aplica) y text (cadena breve, vacía si no aplica). 30 fotogramas por segundo.",
   "status informa duración y mezcla. review revisa la película. fix usa amount 1, 2 o 3 para una sugerencia de la revisión local.",
   "title o credit usan text literal de hasta 44 caracteres, vacío para limpiar. color usa text sun, natural o silver. transition usa text cut, cross o dip.",
-  "duck reduce la música durante el sonido original de 0 a 24 dB en amount. gain reduce el micrófono en 0, 6, 12 o 18 dB en amount.",
+  "duck reduce la música durante el sonido original de 0 a 24 dB en amount. shotGain ajusta solo la toma shot en 0, 6 o 9 dB. gain reduce el micrófono de toda la película en 0, 6, 12 o 18 dB en amount.",
   "ending limita la música al final sin reducir la grabación ni cambiar cortes. Usa amount 1 si pide un final más tranquilo y 0 para recuperar la música del final.",
   "intimate suaviza las transiciones y deja espacio a la grabación, sin reordenar la película. Para pedir más intimidad junto a fotos o voz utiliza intimate, no arrange.",
   "photos añade fotografías del álbum sobre grabaciones conservando el audio original. shot indica la toma preferida. No eliges nombres ni archivos. cutaway muestra una foto en una sola toma con audio original, o la retira si text es quitar. Si se pide conservar la voz de una escena concreta, usa scene con audio para esa toma antes de photos y usa el mismo número en ambas.",
@@ -49,6 +49,9 @@ export function contextFor(p: Project, t: Turn) {
           frames: c.outFrame - c.inFrame,
           hasAudio: !!media.get(c.clipId)?.hasAudio,
           mic: c.keepOriginalAudio,
+          ...(c.originalReduction
+            ? { originalReduction: c.originalReduction }
+            : {}),
           music: !c.muteMusic,
         },
       ];

@@ -117,6 +117,7 @@ export function edit(
       else {
         if (x.cutawayPhotoId)
           fail("Quita la foto de la toma antes de sustituir la grabación.");
+        if (next.clipId !== a.clipId) delete next.originalReduction;
         next.clipId = a.clipId;
         next.inFrame = a.start;
         next.outFrame = a.start + x.outFrame - x.inFrame;

@@ -182,6 +182,26 @@ function actionFor(
     .replace(/\s+/g, " ")
     .trim()
     .replace(/^:\s*/, "");
+  const selected =
+    /(?:\b(?:de |en )?(?:esta|la) toma seleccionada|\bde esta toma|\b(?:of |in )?(?:the selected shot|this shot))\b/;
+  const levelText = text.replace(selected, "").replace(/\s+/g, " ").trim();
+  const level = levelText.match(
+    /^(?:baja|reduce|atenua|lower|soften) (?:el |la |the )?(?:sonido original|audio original|reaccion|multitud|crowd|reaction|original audio|original sound) (?:en |by )?(\d+)\s*db$/,
+  );
+  // Keep unscoped microphone commands compatible with the film-wide control.
+  if (
+    level &&
+    (target ||
+      selected.test(text) ||
+      /crowd|reaction|reaccion|multitud/.test(text))
+  )
+    return a("shotGain", "", Number(level[1]));
+  if (
+    /^(?:restore (?:the )?original level|restaura (?:el )?nivel original)$/.test(
+      levelText,
+    )
+  )
+    return a("shotGain");
   if (keepLaughterRequest(text)) return a("scene", "conserva la risa original");
   if (
     /^(?:(?:conserva|manten|guarda|keep|preserve) )?(?:(?:la|su|the|their|her|his) )?(?:voz original|original voice)$/.test(

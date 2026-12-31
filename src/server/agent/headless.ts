@@ -275,6 +275,9 @@ function project(p: Project, permissions: Permissions) {
       outFrame: mark.outFrame,
       movieInFrame,
       movieOutFrame: movieInFrame + mark.outFrame - mark.inFrame,
+      ...(mark.originalReduction
+        ? { originalReduction: mark.originalReduction }
+        : {}),
       keepOriginalAudio: mark.keepOriginalAudio,
       muteMusic: !!mark.muteMusic,
       ...(mark.cutawayPhotoId ? { cutawayPhotoId: mark.cutawayPhotoId } : {}),
@@ -288,6 +291,9 @@ function project(p: Project, permissions: Permissions) {
         clipId: c.clipId,
         inFrame: c.inFrame,
         outFrame: c.outFrame,
+        ...(c.originalReduction
+          ? { originalReduction: c.originalReduction }
+          : {}),
         keepOriginalAudio: c.keepOriginalAudio,
         muteMusic: !!c.muteMusic,
         ...(c.cutawayPhotoId
