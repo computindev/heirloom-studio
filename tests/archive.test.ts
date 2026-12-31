@@ -1,0 +1,424 @@
+import { beforeAll, afterAll, expect, test, vi } from "vitest";
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  renameSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
+import { DatabaseSync } from "node:sqlite";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { hash } from "../src/server/editorial/bounds";
+import { exportProject } from "../src/server/archive/export";
+import { verifyProject } from "../src/server/archive/restore";
+import { enoughSpace, newDirectory, sha256 } from "../src/server/archive/files";
+import { filmPath, readManifest } from "../src/server/archive/format";
+import { Catalog } from "../src/schemas/contracts";
+import { Schema } from "effect";
+import type { Project } from "../src/schemas/commands";
+
+const tmp = mkdtempSync(join(tmpdir(), "heirloom-portability-"));
+const work = join(tmp, "source", "workspace");
+const inputs = join(tmp, "source", "imports");
+const album = join(inputs, "Nombres privados");
+const bundle = join(tmp, "archive");
+const privateLine = "Una línea de prueba";
+const opts = { work, inputs, transcripts: true, originals: true };
+let id: string;
+let approved: Project;
+function ff(args: string[]) {
+  execFileSync("ffmpeg", [
+    "-nostdin",
+    "-v",
+    "error",
+    "-xerror",
+    "-filter_threads",
+    "1",
+    "-filter_complex_threads",
+    "1",
+    ...args,
+  ]);
+}
+function read(dir: string) {
+  return readManifest(
+    JSON.parse(readFileSync(join(dir, "project.json"), "utf8")),
+  );
+}
+function cli(...args: string[]) {
+  return spawnSync(
+    process.execPath,
+    ["--import", "tsx", "scripts/archive.ts", ...args],
+    { encoding: "utf8", timeout: 60000 },
+  );
+}
+beforeAll(async () => {
+  vi.stubEnv("WORKSPACE_ROOT", work);
+  vi.stubEnv("IMPORT_ROOT", inputs);
+  vi.stubEnv("MEDIA_CONCURRENCY", "1");
+  vi.stubEnv("RENDER_ENGINE", "ffmpeg");
+  vi.stubEnv("HS_TEST_ENV", "1");
+  vi.stubGlobal("fetch", () => {
+    throw Error("Conexión externa inesperada.");
+  });
+  mkdirSync(album, { recursive: true });
+  ff([
+    "-f",
+    "lavfi",
+    "-i",
+    "testsrc2=size=192x108:rate=30:duration=2.5",
+    "-f",
+    "lavfi",
+    "-i",
+    "sine=frequency=440:duration=2.5",
+    "-threads",
+    "1",
+    join(album, "A-privado.mp4"),
+  ]);
+  ff([
+    "-f",
+    "lavfi",
+    "-i",
+    "color=c=teal:size=192x108",
+    "-frames:v",
+    "1",
+    "-threads",
+    "1",
+    join(album, "B-privado.png"),
+  ]);
+  ff([
+    "-f",
+    "lavfi",
+    "-i",
+    "sine=frequency=300:duration=5",
+    "-ac",
+    "2",
+    join(inputs, "Tono privado.wav"),
+  ]);
+  const db = await import("../src/server/jobs/db");
+  const { processJob } = await import("../src/server/effect/pipeline/run");
+  id = db.command({
+    action: "create",
+    commandId: "base",
+    name: "Álbum controlado",
+    folderId: hash("Nombres privados"),
+    musicId: hash("Tono privado.wav"),
+    targetFrames: 60,
+    photos: true,
+  }).projectId;
+  await processJob(db.claim(id)!);
+  const first = db.get(id);
+  expect(first.run.status, first.run.error).toBe("succeeded");
+  const audio = first.catalog!.clips.find((c) => c.hasAudio)!;
+  const cut = first.edl!.acts.flat().find((c) => c.clipId === audio.clipId)!;
+  // Controlled transcript metadata on the synthetic calibration tone. No
+  // transcription service or personal voice is used by this recovery test.
+  first.catalog = Schema.decodeUnknownSync(Catalog)({
+    ...first.catalog,
+    clips: first.catalog!.clips.map((c) =>
+      c === audio
+        ? {
+            ...c,
+            transcript: [
+              {
+                inFrame: cut.inFrame + 2,
+                outFrame: cut.inFrame + 9,
+                text: privateLine,
+              },
+            ],
+          }
+        : c,
+    ),
+  });
+  first.edl = { ...first.edl!, catalogHash: hash(first.catalog) };
+  first.fromGooglePhotos = true;
+  first.consent = true;
+  first.limitedUse = true;
+  first.excluded = ["/PRIVATE-PATH/skipped.mp4"];
+  first.usage = [
+    {
+      stage: "vision",
+      model: "PRIVATE-PROVIDER-LOG",
+      input: 1,
+      output: 2,
+      cost: null,
+    },
+  ];
+  const sql = new DatabaseSync(join(work, "jobs.sqlite"));
+  sql
+    .prepare("UPDATE projects SET data=? WHERE id=?")
+    .run(JSON.stringify(first), id);
+  sql
+    .prepare("UPDATE revisions SET data=? WHERE project=? AND rev=1")
+    .run(JSON.stringify(first), id);
+  sql.close();
+  db.command({
+    action: "edit",
+    commandId: "voz",
+    projectId: id,
+    expectedRevision: 1,
+    cutId: cut.cutId,
+    change: { op: "audio", keep: true },
+  });
+  await processJob(db.claim(id)!);
+  approved = db.get(id);
+  expect(approved.run.status, approved.run.error).toBe("succeeded");
+  expect(approved.output?.revision).toBe(2);
+  db.command({
+    action: "create",
+    commandId: "unrelated",
+    name: "UNRELATED-PROJECT",
+    folderId: first.folderId,
+    musicId: first.musicId,
+    targetFrames: 45,
+  });
+  writeFileSync(
+    join(db.artifact(approved, ""), "unrelated-secret.txt"),
+    "PRIVATE-PROVIDER-LOG",
+  );
+  await exportProject(id, bundle, opts);
+}, 120000);
+afterAll(() => {
+  vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
+  rmSync(tmp, { force: true, recursive: true });
+});
+
+test("only selected project media and opted-in transcripts, captions and originals travel", async () => {
+  const manifest = read(bundle);
+  expect(manifest.revisions.map((r) => r.edl.revision)).toEqual([1, 2]);
+  expect(manifest.originals).toHaveLength(2);
+  const json = readFileSync(join(bundle, "project.json"), "utf8");
+  for (const hidden of [
+    tmp,
+    "PRIVATE-",
+    "UNRELATED-PROJECT",
+    "Tono privado",
+    "A-privado",
+    "B-privado",
+    "consent",
+    "limitedUse",
+  ])
+    expect(json).not.toContain(hidden);
+  expect(json).toContain(privateLine);
+  const last = manifest.revisions[1];
+  const film = join(bundle, filmPath(last.output));
+  for (const ext of ["srt", "vtt"])
+    expect(readFileSync(film.replace(/\.mp4$/, "." + ext), "utf8")).toContain(
+      privateLine,
+    );
+  expect(await sha256(film)).toBe(approved.output!.receipt!.final.sha256);
+  expect(readdirSync(join(bundle, "media"))).not.toContain(
+    "unrelated-secret.txt",
+  );
+  expect((await verifyProject(bundle)).revisions).toBe(2);
+  const compact = join(tmp, "compact");
+  const exported = cli("export", id, compact);
+  expect(exported.status, exported.stderr).toBe(0);
+  expect(cli("verify", compact).status).toBe(0);
+  expect(read(compact).originals).toBeNull();
+  expect(readFileSync(join(compact, "project.json"), "utf8")).not.toContain(
+    privateLine,
+  );
+  expect(
+    readdirSync(join(compact, "films")).every((n) => n.endsWith(".mp4")),
+  ).toBe(true);
+  const protectedPath = join(tmp, "occupied");
+  mkdirSync(protectedPath);
+  writeFileSync(join(protectedPath, "keep"), "untouched");
+  expect(cli("restore", compact, protectedPath).status).toBe(1);
+  expect(readFileSync(join(protectedPath, "keep"), "utf8")).toBe("untouched");
+  await expect(exportProject(id, compact, opts)).rejects.toThrow();
+  // Verification is read-only; independent checksum tools need no application.
+  const checksum =
+    process.platform === "darwin"
+      ? ["shasum", "-a", "256", "-c", "SHA256SUMS"]
+      : ["sha256sum", "-c", "SHA256SUMS"];
+  execFileSync(checksum[0], checksum.slice(1), { cwd: bundle, stdio: "pipe" });
+});
+
+test("changed bytes, missing masters, incomplete indexes and insufficient space fail before installation", async () => {
+  const broken = join(tmp, "broken");
+  cpSync(bundle, broken, { recursive: true });
+  const media = join(broken, "media");
+  const key = readdirSync(media).find((n) => n.endsWith("-still.mkv"))!;
+  const original = readFileSync(join(media, key));
+  writeFileSync(
+    join(media, key),
+    Buffer.concat([original, Buffer.from("changed")]),
+  );
+  await expect(verifyProject(broken)).rejects.toThrow(/huella/);
+  const dest = join(tmp, "incomplete");
+  expect(cli("restore", broken, dest).status).toBe(1);
+  expect(existsSync(dest)).toBe(false);
+  rmSync(join(media, key));
+  await expect(verifyProject(broken)).rejects.toThrow();
+  const list = readFileSync(join(broken, "SHA256SUMS"), "utf8");
+  writeFileSync(
+    join(broken, "SHA256SUMS"),
+    list
+      .split("\n")
+      .filter((l) => !l.includes(key))
+      .join("\n"),
+  );
+  await expect(verifyProject(broken)).rejects.toThrow(/todos/);
+  writeFileSync(join(broken, "SHA256SUMS"), list);
+  symlinkSync(join(bundle, "media", key), join(media, key));
+  await expect(verifyProject(broken)).rejects.toThrow(/enlaces/);
+  await expect(enoughSpace(tmp, Number.MAX_SAFE_INTEGER)).rejects.toThrow(
+    /espacio/,
+  );
+  const badMaster = join(
+    work,
+    id,
+    "artifacts",
+    approved.catalog!.clips.find((c) => !c.photo)!.clipId + ".mov",
+  );
+  renameSync(badMaster, badMaster + ".saved");
+  try {
+    ff([
+      "-f",
+      "lavfi",
+      "-i",
+      "color=c=red:s=1920x1080:r=30:d=0.1",
+      "-threads",
+      "1",
+      badMaster,
+    ]);
+    const dest = join(tmp, "short-master");
+    await expect(exportProject(id, dest, opts)).rejects.toThrow(/fotogramas/);
+    expect(existsSync(dest)).toBe(false);
+  } finally {
+    renameSync(badMaster + ".saved", badMaster);
+  }
+  const busy = join(tmp, "destination-in-use");
+  await expect(
+    newDirectory(busy, async (stage) => {
+      writeFileSync(join(stage, "private-work"), "pending");
+      writeFileSync(join(busy, "keep"), "concurrent user file");
+      return 1;
+    }),
+  ).rejects.toThrow();
+  expect(readdirSync(busy)).toEqual(["keep"]);
+  expect(readFileSync(join(busy, "keep"), "utf8")).toBe("concurrent user file");
+  const originalSource = join(album, "A-privado.mp4");
+  renameSync(originalSource, originalSource + ".saved");
+  try {
+    const dest = join(tmp, "missing-original");
+    await expect(exportProject(id, dest, opts)).rejects.toThrow(/originales/);
+    expect(existsSync(dest)).toBe(false);
+  } finally {
+    renameSync(originalSource + ".saved", originalSource);
+  }
+});
+
+test("recover without source library, decode both revisions, use history, edit and export a third independent MP4", async () => {
+  const clean = join(tmp, "offline");
+  // The archive is the only surviving input throughout restore and re-export.
+  renameSync(join(tmp, "source"), join(tmp, "detached-source"));
+  try {
+    const result = cli("restore", bundle, clean);
+    expect(result.status, result.stderr).toBe(0);
+    vi.stubEnv("WORKSPACE_ROOT", join(clean, "workspace"));
+    vi.stubEnv("IMPORT_ROOT", join(clean, "imports"));
+    vi.resetModules();
+    const db = await import("../src/server/jobs/db");
+    const { processJob } = await import("../src/server/effect/pipeline/run");
+    expect(db.projects().map((p) => p.id)).toEqual([id]);
+    const local = db.get(id);
+    expect(local).toMatchObject({
+      mode: "manual",
+      consent: false,
+      limitedUse: false,
+      fromGooglePhotos: true,
+      revision: 2,
+    });
+    expect(local.edl!.acts).toEqual(approved.edl!.acts);
+    expect(db.editVersions(id, 2).map((s) => s.revision)).toEqual([1]);
+    const expected = new Map(
+      read(bundle).originals!.map((n) => [n, n.split(".")[0]]),
+    );
+    for (const [name, sum] of expected)
+      expect(await sha256(join(db.sourceDirectory(local), name))).toBe(sum);
+    const music = db.sourceTrack(local.musicId)!;
+    expect(await sha256(music)).toBe(local.grid!.musicHash.split(".")[0]);
+    expect(statSync(music).ino).not.toBe(
+      statSync(db.artifact(local, local.grid!.musicHash)).ino,
+    );
+    for (const r of read(bundle).revisions)
+      ff(["-i", join(bundle, filmPath(r.output)), "-f", "null", "-"]);
+    ff(["-i", db.mediaFile(local, local.output!.id)!, "-f", "null", "-"]);
+    const recoveredSources = db.sourceDirectory(local);
+    renameSync(recoveredSources, join(tmp, "detached-originals"));
+    // Restore an approved edit via the same review/accept commands the app uses.
+    db.command({
+      action: "restoreVersion",
+      commandId: "revisar",
+      projectId: id,
+      expectedRevision: 2,
+      revision: 1,
+    });
+    const proposal = db.get(id);
+    expect(proposal.proposalSource).toBe("history");
+    db.command({
+      action: "accept",
+      commandId: "aceptar",
+      projectId: id,
+      expectedRevision: 2,
+      proposalId: proposal.proposalId,
+    });
+    await processJob(db.claim(id)!);
+    const changed = db.get(id);
+    expect(changed.run.status, changed.run.error).toBe("succeeded");
+    expect(changed.output).toMatchObject({
+      revision: 3,
+      receipt: { final: { passed: true, decoded: true, frames: 60 } },
+    });
+    ff([
+      "-i",
+      join(db.folder(changed), "output", "final.mp4"),
+      "-f",
+      "null",
+      "-",
+    ]);
+    renameSync(join(tmp, "detached-originals"), recoveredSources);
+    const next = join(tmp, "new-export");
+    await exportProject(id, next, {
+      work: db.root,
+      inputs: db.imports,
+      transcripts: true,
+      originals: true,
+    });
+    expect((await verifyProject(next)).revisions).toBe(3);
+    expect(changed.edl!.acts).toEqual(read(bundle).revisions[0].edl.acts);
+    expect(changed.output!.receipt!.final.sha256).not.toBe(
+      local.output!.receipt!.final.sha256,
+    );
+    // Optional retention is restricted to the synthetic proof and a new folder.
+    if (process.env.HEIRLOOM_ARCHIVE_PROOF) {
+      const proof = process.env.HEIRLOOM_ARCHIVE_PROOF;
+      mkdirSync(proof, { mode: 0o700 });
+      cpSync(bundle, join(proof, "approved"), {
+        recursive: true,
+        errorOnExist: true,
+        force: false,
+      });
+      cpSync(next, join(proof, "re-exported"), {
+        recursive: true,
+        errorOnExist: true,
+        force: false,
+      });
+    }
+  } finally {
+    renameSync(join(tmp, "detached-source"), join(tmp, "source"));
+    vi.stubEnv("WORKSPACE_ROOT", work);
+    vi.stubEnv("IMPORT_ROOT", inputs);
+  }
+});

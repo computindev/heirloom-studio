@@ -1,0 +1,219 @@
+import { DatabaseSync } from "node:sqlite";
+import { readdir, realpath, lstat, writeFile, mkdir } from "node:fs/promises";
+import { basename, dirname, extname, join, resolve, sep } from "node:path";
+import { captionsFor } from "../../captions";
+import { formats } from "../../schemas/formats";
+import { probe } from "../media/process";
+import type { Project } from "../../schemas/commands";
+import { hash } from "../editorial/bounds";
+import {
+  captureRevision,
+  payload,
+  masterId,
+  portableOutput,
+  projectId,
+  readManifest,
+  requireArchive,
+  sourceExtension,
+  sourceHashes,
+  texts,
+} from "./format";
+import {
+  copy,
+  enoughSpace,
+  newDirectory,
+  regular,
+  sha256,
+  textHash,
+} from "./files";
+
+function snapshots(path: string, id: string) {
+  const db = new DatabaseSync(path, { readOnly: true });
+  try {
+    db.exec("BEGIN");
+    const row = db.prepare("SELECT data FROM projects WHERE id=?").get(id);
+    requireArchive(row, "No se encontró el proyecto.");
+    const current = JSON.parse(String(row.data)) as Project;
+    requireArchive(
+      current.id === id && current.run?.status === "succeeded",
+      "Elige un proyecto con una exportación terminada.",
+    );
+    const previous: Project[] = [];
+    for (const row of db
+      .prepare(
+        "SELECT rev,data FROM revisions WHERE project=? AND rev<? ORDER BY rev",
+      )
+      .iterate(id, current.revision)) {
+      const saved = JSON.parse(String(row.data)) as Project;
+      requireArchive(
+        saved.id === id && saved.revision === row.rev,
+        "Una revisión guardada no corresponde al proyecto.",
+      );
+      // Interrupted and queued checkpoints can refer to an older movie.
+      if (
+        saved.edl?.revision === saved.revision &&
+        saved.output?.revision === saved.revision
+      )
+        previous.push(saved);
+    }
+    return [...previous, current];
+  } finally {
+    db.close();
+  }
+}
+
+async function findOriginals(
+  inputs: string,
+  revisions: Project[],
+  needed: Set<string>,
+) {
+  const found = new Map<string, string>();
+  const folders = new Set(revisions.map((p) => p.folderId));
+  for (const entry of await readdir(inputs, { withFileTypes: true })) {
+    if (!entry.isDirectory() || !folders.has(hash(entry.name))) continue;
+    const dir = join(inputs, entry.name);
+    for (const f of await readdir(dir, { withFileTypes: true })) {
+      if (!needed.size) break;
+      if (!f.isFile() || !sourceExtension.test(f.name)) continue;
+      const path = await regular(dir, f.name);
+      const sum = await sha256(path);
+      if (needed.delete(sum))
+        found.set(sum + extname(f.name).toLowerCase(), path);
+    }
+  }
+  requireArchive(
+    !needed.size,
+    "Faltan originales o su contenido cambió. Recupera los originales indicados por el catálogo o exporta solo las copias de montaje.",
+  );
+  return found;
+}
+export async function exportProject(
+  id: string,
+  dest: string,
+  options: {
+    work: string;
+    inputs: string;
+    transcripts: boolean;
+    originals: boolean;
+  },
+) {
+  projectId(id);
+  const work = await realpath(options.work);
+  const data = snapshots(await regular(work, "jobs.sqlite"), id);
+  const current = data.at(-1)!;
+  const selected = new Set<string>();
+  if (options.transcripts)
+    for (const p of data)
+      for (const cut of p.edl?.acts.flat() ?? [])
+        if (cut.keepOriginalAudio) selected.add(cut.clipId);
+  const base = readManifest({
+    format: "heirloom-project",
+    version: 1,
+    id,
+    name: current.name,
+    fromGooglePhotos: data.some((p) => p.fromGooglePhotos)
+      ? true
+      : data.every((p) => p.fromGooglePhotos === false)
+        ? false
+        : null,
+    includeTranscripts: options.transcripts,
+    captionRevisions: options.transcripts
+      ? data.filter((p) => captionsFor(p).length).map((p) => p.revision)
+      : [],
+    originals: null,
+    revisions: data.map((p) => captureRevision(p, selected)),
+    playbackHistory: (current.history ?? []).map(portableOutput),
+  });
+  const originals = options.originals
+    ? await findOriginals(
+        await realpath(options.inputs),
+        data,
+        sourceHashes(base),
+      )
+    : new Map<string, string>();
+  const m = readManifest({
+    ...base,
+    originals: options.originals ? [...originals.keys()].sort() : null,
+  });
+  const directory = join(work, id, "artifacts");
+  requireArchive(
+    (await realpath(directory)) === directory,
+    "La carpeta de medios no es válida.",
+  );
+  const files = new Map<string, { source: string; pinned?: string }>();
+  for (const [path, item] of payload(m)) {
+    files.set(path, {
+      source: await regular(directory, item.artifact),
+      pinned: item.pinned,
+    });
+  }
+  for (const [name, source] of originals)
+    files.set("originals/" + name, { source, pinned: name.split(".")[0] });
+  const destination = join(
+    await realpath(dirname(resolve(dest))),
+    basename(resolve(dest)),
+  );
+  for (const root of [work, resolve(options.inputs)])
+    requireArchive(
+      destination !== root && !destination.startsWith(root + sep),
+      "Elige un destino fuera de la biblioteca.",
+    );
+  return newDirectory(destination, async (dir) => {
+    let bytes = 0;
+    for (const { source } of files.values())
+      bytes += (await lstat(source)).size;
+    await enoughSpace(dir, bytes);
+    const sums = new Map<string, string>();
+    for (const [name, entry] of files)
+      sums.set(name, await copy(entry.source, join(dir, name), entry.pinned));
+    // Masters are named for the source and ingest profile, not for the master's
+    // own bytes. Check their actual tracks before sealing this new archive.
+    const inspected = new Set<string>();
+    for (const r of m.revisions) {
+      for (const c of r.catalog.clips) {
+        const id = masterId(c);
+        if (inspected.has(id)) continue;
+        inspected.add(id);
+        const { video } = await probe(join(dir, "media", id));
+        const { width, height } = formats[r.format];
+        requireArchive(
+          video?.width === width &&
+            video.height === height &&
+            (id.endsWith(".mkv")
+              ? video.codec_name === "ffv1"
+              : Number(video.nb_frames) === c.frames),
+          "La copia de montaje no contiene los fotogramas necesarios.",
+        );
+        if (c.hasAudio) {
+          const track = await probe(join(dir, "media", c.clipId + ".wav"));
+          requireArchive(
+            track.audio?.sample_rate === "48000" &&
+              track.seconds * 30 >= c.frames - 0.5,
+            "La copia de sonido no cubre todo el clip.",
+          );
+        }
+      }
+    }
+    const documents = texts(m);
+    const json = JSON.stringify(m, null, 2) + "\n";
+    requireArchive(
+      Buffer.byteLength(json) <= 128 * 1024 * 1024,
+      "El proyecto supera el tamaño admitido para el índice.",
+    );
+    documents.set("project.json", json);
+    for (const [name, content] of documents) {
+      await mkdir(dirname(join(dir, name)), { recursive: true });
+      await writeFile(join(dir, name), content, { flag: "wx", mode: 0o600 });
+      sums.set(name, textHash(content));
+    }
+    await writeFile(
+      join(dir, "SHA256SUMS"),
+      [...sums.keys()]
+        .sort()
+        .map((name) => sums.get(name) + "  " + name + "\n")
+        .join(""),
+      { flag: "wx", mode: 0o600 },
+    );
+    return { revisions: m.revisions.length, files: sums.size };
+  });
+}
