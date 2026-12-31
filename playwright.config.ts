@@ -10,10 +10,6 @@ process.env.HS_TEST_ENV = JSON.stringify(env);
 export default defineConfig({
   testDir: "tests",
   testMatch: "**/*.spec.ts",
-  // This suite deliberately exercises one local worker and import library.
-  // Queueing two unrelated film exports against the same worker can make
-  // either browser wait for the entire other journey on slower runners.
-  workers: 1,
   timeout: 120000,
   expect: { timeout: 60000 },
   use: {

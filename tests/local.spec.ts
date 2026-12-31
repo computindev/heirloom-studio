@@ -4,6 +4,10 @@ test("crear, revisar, acortar, cerrar y recuperar la revisión exportada", async
   context,
 }) => {
   test.setTimeout(200000);
+  // Fail on the specific blocked control, not at the end of the entire
+  // journey. Slow exports have their own assertion timeouts.
+  context.setDefaultTimeout(20000);
+  context.setDefaultNavigationTimeout(30000);
   await page.goto("/");
   await page.getByText("Nuevo proyecto").click();
   await page.getByLabel("Nombre del proyecto").fill("Recuerdos");
@@ -57,9 +61,38 @@ test("crear, revisar, acortar, cerrar y recuperar la revisión exportada", async
   await next.getByRole("button", { name: "Ver en TV" }).click();
   const options = next.getByRole("dialog", { name: "Ver en TV" });
   await expect(options).toContainText("Versión 2");
-  await options
-    .getByRole("button", { name: "Reproducir a pantalla completa" })
-    .click();
+  const present = options.getByRole("button", {
+    name: "Reproducir a pantalla completa",
+  });
+  const movie = next.locator("video");
+  // Keep a genuine refusal distinct from a normal exit by the viewer.
+  await movie.evaluate((v) => {
+    v.requestFullscreen = () => Promise.reject(new TypeError("denied"));
+  });
+  await present.click();
+  await expect(options.getByRole("status")).toContainText("Pulsa el control");
+  // Run real playback and deliver a pending play rejection on pause, as
+  // happens when the user exits before Chrome resolves the first play().
+  await movie.evaluate((el) => {
+    const v = el as HTMLVideoElement;
+    Reflect.deleteProperty(v, "requestFullscreen");
+    const play = v.play.bind(v);
+    v.play = () => {
+      Reflect.deleteProperty(v, "play");
+      return new Promise<void>((_, reject) => {
+        v.addEventListener(
+          "pause",
+          () => {
+            reject(new DOMException("play interrupted", "AbortError"));
+            v.dataset.interrupted = "yes";
+          },
+          { once: true },
+        );
+        void play().catch(reject);
+      });
+    };
+  });
+  await present.click();
   await expect
     .poll(() => next.evaluate(() => document.fullscreenElement?.tagName), {
       timeout: 7000,
@@ -72,10 +105,17 @@ test("crear, revisar, acortar, cerrar y recuperar la revisión exportada", async
     .toBe(true);
   await next.evaluate(() => document.exitFullscreen());
   await expect
+    .poll(() => next.evaluate(() => document.fullscreenElement === null), {
+      timeout: 7000,
+    })
+    .toBe(true);
+  await expect
     .poll(() =>
       next.locator("video").evaluate((v) => (v as HTMLVideoElement).paused),
     )
     .toBe(true);
+  await expect(movie).toHaveAttribute("data-interrupted", "yes");
+  await expect(options).toBeHidden({ timeout: 2000 });
   const archiveFolder =
     await test.step("crear y verificar una copia privada en este equipo", async () => {
       await next.getByText("Guardar una copia privada").click();
@@ -123,7 +163,11 @@ test("crear, revisar, acortar, cerrar y recuperar la revisión exportada", async
     await other
       .getByRole("button", { name: "Recuperar como proyecto nuevo" })
       .click();
-    await other.getByRole("link", { name: "Ver película recuperada" }).click();
+    const openRecovered = other.getByRole("link", {
+      name: "Ver película recuperada",
+    });
+    await expect(openRecovered).toBeVisible();
+    await openRecovered.click();
     expect(new URL(other.url()).pathname).not.toBe(new URL(url).pathname);
     await expect(
       other.getByRole("heading", { name: "Recuerdos · Recuperada" }),
