@@ -1,17 +1,22 @@
 // Preserve FFprobe's stream index through selection, offset calculation and mapping.
-export function chooseAudio(streams: Track[]) {
-  const audio = streams.filter((s) => s.codec_type === "audio");
-  const supported = audio.filter(
+export function chooseAudio(
+  streams: Track[],
+  order: "default" | "legacy" = "default",
+) {
+  const supported = streams.filter(
     (s) =>
+      s.codec_type === "audio" &&
       s.codec_name &&
       s.codec_name !== "unknown" &&
       s.codec_tag_string?.toLowerCase() !== "apac",
   );
-  return (
-    supported.find((s) => s.codec_name === "aac") ??
-    supported.find((s) => s.disposition?.default) ??
-    supported[0]
+  const primary = supported.find((s) => s.disposition?.default);
+  const aac = supported.find((s) => s.codec_name === "aac");
+  if (order === "legacy") return aac ?? primary ?? supported[0];
+  const primaryAac = supported.find(
+    (s) => s.disposition?.default && s.codec_name === "aac",
   );
+  return primaryAac ?? primary ?? aac ?? supported[0];
 }
 
 export type Track = {
@@ -61,7 +66,10 @@ export function execute(
   bin: string,
   args: string[],
   signal?: AbortSignal,
-  onOutput?: (chunk: string) => void,
+  options?: {
+    onOutput?: (chunk: string) => void;
+    classifyFailure?: (stdout: string) => Error | undefined;
+  },
 ) {
   signal?.throwIfAborted();
   const operation = Effect.gen(function* () {
@@ -81,7 +89,7 @@ export function execute(
             () => "",
             (s, buf) => {
               const text = Buffer.from(buf).toString();
-              if (!index) onOutput?.(text);
+              if (!index) options?.onOutput?.(text);
               return (s + text).slice(-262144);
             },
           ),
@@ -101,7 +109,8 @@ export function execute(
           }),
         );
       return yield* Effect.fail(
-        new Error("Error de procesamiento multimedia."),
+        options?.classifyFailure?.(out!) ??
+          new Error("Error de procesamiento multimedia."),
       );
     }
     return { out: out!, err: err! };
@@ -134,7 +143,7 @@ export const ff = (
       ...args,
     ],
     signal,
-    onOutput,
+    { onOutput },
   );
 export async function probe(file: string, signal?: AbortSignal, photo = false) {
   const { out } = await execute(
@@ -177,6 +186,7 @@ export async function probe(file: string, signal?: AbortSignal, photo = false) {
   return {
     hasAudioStream: data.streams.some((s) => s.codec_type === "audio"),
     seconds: Number(video?.duration ?? audio?.duration ?? data.format.duration),
+    streams: data.streams,
     video,
     audio,
     fps: den ? num / den : 0,

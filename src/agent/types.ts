@@ -29,7 +29,7 @@ export type Provider = (typeof providers)[number];
 export const agentModels = {
   local: "En este equipo",
   gemini: "gemini-3.5-flash-lite",
-  openai: "gpt-5-mini",
+  openai: "gpt-6.1-terra",
 } as const;
 export type Action = {
   op: Operation;

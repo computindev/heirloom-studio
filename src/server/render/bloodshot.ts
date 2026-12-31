@@ -16,6 +16,29 @@ import {
 } from "../effect/services";
 import { FfmpegEngineLive } from "./ffmpeg";
 
+const bloodshotFailure = {
+  classifyFailure(stdout: string) {
+    let receipt;
+    try {
+      receipt = JSON.parse(stdout);
+    } catch {
+      return;
+    }
+    if (
+      receipt?.ok === false &&
+      receipt.code === "failed" &&
+      typeof receipt.message === "string" &&
+      /^ffmpeg exited \d+: Error applying option 'reset_sar' to filter 'scale': Option not found(?:\r?\n|$)/.test(
+        receipt.message,
+      )
+    )
+      return new BloodshotRenderError({
+        reason:
+          "Configura FFmpeg 8 o posterior en el PATH del lanzador de Bloodshot.",
+      });
+  },
+};
+
 export function projectJson(plan: RenderPlan, dir: string, p: Project) {
   let at = 0;
   const media = Object.fromEntries(
@@ -149,6 +172,7 @@ export function BloodshotEngineLive(p: Project, tmp: string) {
                 png,
               ],
               signal,
+              bloodshotFailure,
             );
             checkReceipt(shot.out, plan, png, revision, localFrame);
             await ff(
@@ -174,6 +198,7 @@ export function BloodshotEngineLive(p: Project, tmp: string) {
             picture,
           ],
           signal,
+          bloodshotFailure,
         );
         p.run.backend = checkReceipt(receipt.out, plan, picture, revision);
         return picture;
