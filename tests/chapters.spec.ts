@@ -115,7 +115,21 @@ test("revisa, descarta y aprueba capítulos privados sin perder la película de 
   try {
     const [projectId, second, third, unverified] = ids;
     const first = publish(projectId, "Primer verano", "royalblue");
-    const current = publish(projectId, "Primer verano", "orange", 2);
+    // Restoring an earlier cut may reuse its exact movie in a new revision.
+    const repeated = JSON.parse(
+      String(
+        db
+          .prepare("SELECT data FROM published_films WHERE project=? AND rev=1")
+          .get(projectId)!.data,
+      ),
+    );
+    db.prepare("INSERT INTO published_films VALUES(?,?,?,?)").run(
+      projectId,
+      2,
+      first.id,
+      JSON.stringify({ ...repeated, revision: 2 }),
+    );
+    const current = publish(projectId, "Primer verano", "orange", 3);
     const next = publish(second, "Segundo verano", "darkgreen");
     const last = publish(third, "Tercer verano", "maroon");
     publish(unverified, "Sin verificar", "black", 1, false);
@@ -123,7 +137,7 @@ test("revisa, descarta y aprueba capítulos privados sin perder la película de 
     await page.setViewportSize({ width: 375, height: 812 });
     await page.goto("/projects/" + projectId + "/preview");
     const master = page.getByRole("link", {
-      name: "Descargar MP4 del proyecto · Versión 2",
+      name: "Descargar MP4 del proyecto · Versión 3",
     });
     await expect(master).toHaveAttribute(
       "href",
@@ -146,7 +160,7 @@ test("revisa, descarta y aprueba capítulos privados sin perder la película de 
       box.getByRole("button", { name: "Aprobar capítulo" }),
     ).toHaveCount(0);
     const enterSecond = async (credit: string) => {
-      await firstChoice.selectOption({ label: "Versión 1 · Exportación 2" });
+      await firstChoice.selectOption({ label: "Versión 1 · Exportación 3" });
       await box.getByLabel("Título de apertura").fill("El primer viaje");
       await nextChoice.selectOption({ label: "Segundo verano · Versión 1" });
       await box.getByLabel("Título del capítulo").fill("Volvimos al lago");
@@ -254,6 +268,10 @@ test("revisa, descarta y aprueba capítulos privados sin perder la película de 
     await expect(
       playlist.getByRole("button", { name: /Volvimos al lago/ }),
     ).toHaveAttribute("aria-current", "true");
+    const secondVideo = box.getByLabel("Capítulo 2 · Volvimos al lago");
+    await expect
+      .poll(() => secondVideo.evaluate((v: HTMLVideoElement) => v.currentTime))
+      .toBeGreaterThan(0.15);
     await version.selectOption({ label: "Película de apertura" });
     await expect(playlist.getByRole("listitem")).toHaveCount(1);
     await expect(

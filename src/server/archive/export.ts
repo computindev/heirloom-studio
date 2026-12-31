@@ -49,7 +49,7 @@ function snapshots(path: string, id: string, chapterRevision?: number) {
       const prior = db
         .prepare(
           `SELECT rev,data FROM revisions
-        WHERE project=? AND rev>=? AND rev<?
+        WHERE project=? AND rev>=? AND rev<=?
         AND json_extract(data,'$.run.status')='succeeded'
         AND json_extract(data,'$.edl.revision')=rev
         AND json_extract(data,'$.output.revision')=rev

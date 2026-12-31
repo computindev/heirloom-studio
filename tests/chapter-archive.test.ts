@@ -545,6 +545,53 @@ test("a damaged last chapter leaves no partial library and never overwrites a de
   expect(existsSync(join(backup, "inside"))).toBe(false);
 });
 
+test("a same-version re-export can fail or be cancelled without losing the last editable chapter", async () => {
+  const { db, api } = await activeLibrary("re-export");
+  const { projectId } = await api.duplicateStory(
+    backup,
+    (await api.inspectStory(backup)).digest,
+  );
+  const story = readStory(db.root, projectId);
+  const roots = { work: db.root, inputs: db.imports };
+  const dest = join(temp, "after-re-export");
+  const versions = story.chapters.map((c) => db.get(c.projectId));
+  for (const [i, p] of versions.entries()) {
+    const target = { projectId: p.id, expectedRevision: p.revision };
+    const queued = db.command({
+      ...target,
+      action: "render",
+      commandId: "again-" + i,
+    });
+    await expect(api.exportStory(projectId, dest, roots)).rejects.toThrow(
+      /terminada/,
+    );
+    if (i === 0) {
+      const job = db.claim(p.id)!;
+      expect(db.update(job, undefined, true)).toBe(true);
+      job.run.error = "PRIVATE-failed";
+      expect(db.update(job, "failed")).toBe(true);
+    } else {
+      db.command({
+        ...target,
+        action: "cancel",
+        runId: queued.runId,
+        commandId: "cancel-again",
+      });
+    }
+  }
+  const before = db.projects();
+  expect(await api.exportStory(projectId, dest, roots)).toBe(2);
+  expect(db.projects()).toEqual(before);
+  for (const [i, pin] of story.chapters.entries()) {
+    expect(await sha256(join(dest, movie(pin)))).toBe(pin.sha256);
+    const data = text(dest, project(pin) + "/project.json");
+    expect(data).not.toContain("PRIVATE-failed");
+    const last = JSON.parse(data).revisions.at(-1);
+    expect(last.edl).toEqual(versions[i].edl);
+    expect(last.output.id).toEqual(versions[i].output!.id);
+  }
+});
+
 test("failed and cancelled newer edits leave the last complete projects available for the approved story", async () => {
   const restored = join(temp, "prior-success");
   const result = cli("restore", backup, restored);

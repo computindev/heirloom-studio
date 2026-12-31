@@ -370,11 +370,20 @@ function save(p: Project, checkpoint = false) {
   if (checkpoint) {
     rememberFilm(db, p.id, p.output);
     for (const o of p.history ?? []) rememberFilm(db, p.id, o);
-    db.prepare("INSERT OR REPLACE INTO revisions VALUES(?,?,?)").run(
-      p.id,
-      p.revision,
-      JSON.stringify(p),
-    );
+    // The live job can re-render a saved edit without a revision bump.
+    // Keep its last complete edit until another export succeeds. A queued,
+    // failed or cancelled attempt still belongs in projects and runs.
+    const published =
+      p.run.status === "succeeded" &&
+      p.edl?.revision === p.revision &&
+      p.output?.revision === p.revision;
+    db.prepare(
+      `INSERT INTO revisions VALUES(?,?,?)
+       ON CONFLICT(project,rev) DO UPDATE SET data=excluded.data
+       WHERE ? OR json_extract(revisions.data, '$.run.status') IS NOT 'succeeded'
+         OR json_extract(revisions.data, '$.edl.revision') IS NOT revisions.rev
+         OR json_extract(revisions.data, '$.output.revision') IS NOT revisions.rev`,
+    ).run(p.id, p.revision, JSON.stringify(p), Number(published));
     writeProjectViews(p);
   }
 }

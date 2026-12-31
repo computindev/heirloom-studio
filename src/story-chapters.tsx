@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
+import { flushSync } from "react-dom";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Bookmark, Download, Play } from "lucide-react";
 import type {
@@ -249,6 +250,10 @@ function ChapterForm({
   submit: (v: ChapterProposal) => void;
 }) {
   const { story, opening, available } = workspace;
+  // Exporting an unchanged edit can reuse a movie from a different revision.
+  const keyOf = (film: ChapterWorkspace["opening"][number]) =>
+    film.revision + "-" + film.movieId;
+  const current = opening.find((film) => film.current);
   const fresh = story.chapters.length === 0;
   const [next, change] = useState("");
   const [error, say] = useState("");
@@ -260,7 +265,7 @@ function ChapterForm({
       title: field(k),
       ...(field(k + "-credit") ? { credit: field(k + "-credit") } : {}),
     });
-    const first = opening.find((x) => x.movieId === field("first"));
+    const first = opening.find((x) => keyOf(x) === field("first"));
     const item = available.find((x) => x.projectId === next);
     if ((fresh && (!first || !field("start"))) || !item || !field("next")) {
       say("Elige las exportaciones y completa los títulos de los capítulos.");
@@ -297,11 +302,11 @@ function ChapterForm({
             Exportación de apertura
             <select
               name="first"
-              defaultValue={opening.find((x) => x.current)?.movieId}
+              defaultValue={current && keyOf(current)}
               required
             >
               {opening.map((x) => (
-                <option key={x.movieId} value={x.movieId}>
+                <option key={keyOf(x)} value={keyOf(x)}>
                   {x.label}
                 </option>
               ))}
@@ -426,11 +431,11 @@ function ChapterPlayer({
     if (!v) return;
     say("");
     const turn = ++sequence.current;
-    position(index);
-    if (v.getAttribute("src") !== path(index) || v.error) {
-      v.src = path(index);
-      v.load();
-    } else v.currentTime = 0;
+    // Commit the source once, before play(). Writing src again on React's
+    // next render would abort the next chapter at time zero.
+    if (index !== at) flushSync(() => position(index));
+    else if (v.error) v.load();
+    else v.currentTime = 0;
     void v.play().catch(() => {
       if (
         sequence.current === turn &&
