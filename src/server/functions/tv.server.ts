@@ -1,5 +1,7 @@
-import { spawn } from "node:child_process";
-import { get, mediaFile } from "../jobs/db";
+import { fork, spawn } from "node:child_process";
+import { devNull } from "node:os";
+import { activeManager, type Manager } from "../../tv/ports";
+import { get, imports, mediaFile, root } from "../jobs/db";
 import { fingerprint } from "../media/ingest";
 import { local } from "./local.server";
 
@@ -58,4 +60,72 @@ export async function present(request: Request, data: Selection) {
   } catch {
     return "unavailable" as const;
   }
+}
+
+// The launcher resolves the library independently of the versioned code
+// directory. Use those same real roots, even when starting from a checkout.
+// Do not inherit credentials, dotenv settings or a standalone LAN listener.
+export function tvEnvironment() {
+  const { PATH, TMPDIR, FFMPEG_PATH, FFPROBE_PATH, TV_PORT, TV_OWNER_PORT } =
+    process.env;
+  return {
+    PATH,
+    TMPDIR,
+    FFMPEG_PATH,
+    FFPROBE_PATH,
+    TV_PORT,
+    TV_OWNER_PORT,
+    TV_LAN_IPV4: "",
+    DOTENV_CONFIG_PATH: devNull,
+    WORKSPACE_ROOT: root,
+    IMPORT_ROOT: imports,
+  };
+}
+
+async function launch(): Promise<Manager> {
+  const current = await activeManager(root);
+  if (current.state !== "off") return current;
+
+  const tv = fork("scripts/tv.ts", ["--studio"], {
+    execArgv: ["--import", "tsx"],
+    env: tvEnvironment(),
+    stdio: ["ignore", "ignore", "ignore", "ipc"],
+  });
+  const started = await new Promise<boolean>((resolve) => {
+    const timer = setTimeout(() => resolve(false), 30_000);
+    function finish(ready: boolean) {
+      clearTimeout(timer);
+      resolve(ready);
+    }
+    tv.once("message", (message) => finish(message === "ready"));
+    tv.once("error", () => finish(false));
+    tv.once("exit", () => finish(false));
+  });
+  if (started) {
+    const status = await activeManager(root);
+    if (status.state === "ready") {
+      // Let Studio exit naturally. The TV child closes its listeners on EOF.
+      tv.unref();
+      tv.channel?.unref();
+      return status;
+    }
+  }
+  tv.kill();
+  return { state: "failed" };
+}
+
+let startup: Promise<Manager> | undefined;
+
+export function checkManager(request: Request) {
+  local(request);
+  return startup ?? activeManager(root);
+}
+
+export function activateManager(request: Request) {
+  local(request);
+  if (request.method !== "POST" || !request.headers.get("origin"))
+    throw Error("Se requiere una acción en el estudio local.");
+  return (startup ??= launch().finally(() => {
+    startup = undefined;
+  }));
 }

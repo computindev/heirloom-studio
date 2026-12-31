@@ -11,7 +11,7 @@ test("subtítulos locales, navegación, archivo separado y retirada al cambiar l
   const change = await page.evaluateHandle(
     async ({ entry, src }) => {
       const { mount } = await import(entry);
-      return mount(src);
+      return mount(src, "es");
     },
     {
       entry: "/tests/caption-screen.tsx",
@@ -88,4 +88,60 @@ test("subtítulos locales, navegación, archivo separado y retirada al cambiar l
   await change.evaluate((update) => update());
   await expect(controls).toHaveCount(0);
   await expect(video.locator("track")).toHaveCount(0);
+  await page.getByRole("button", { name: "Ver versión 3 en TV" }).click();
+  const dialog = page.getByRole("dialog", { name: "Ver en TV" });
+  await expect(dialog).toContainText("Versión 3");
+  await expect(
+    dialog.getByRole("region", { name: "Gestionar pantallas" }),
+  ).toBeVisible();
+  await expect(
+    dialog.getByText(/Abrir en el Mac|Reproducir a pantalla completa/),
+  ).toHaveCount(0);
 });
+
+for (const language of ["en", undefined] as const) {
+  test(
+    "el idioma de la pista y el del archivo coinciden · " +
+      (language ?? "sin identificar"),
+    async ({ page }) => {
+      const env = JSON.parse(process.env.HS_TEST_ENV!);
+      const media = readFileSync(join(env.IMPORT_ROOT, "Prueba", "B.mp4"));
+      await page.goto("/");
+      await page.evaluate(
+        async ({ entry, src, lang }) => {
+          const { mount } = await import(entry);
+          mount(src, lang);
+        },
+        {
+          entry: "/tests/caption-screen.tsx",
+          src: "data:video/mp4;base64," + media.toString("base64"),
+          lang: language,
+        },
+      );
+      const controls = page.getByRole("region", {
+        name: "Subtítulos y diálogo",
+      });
+      await controls.getByRole("button", { name: "Subtítulos" }).click();
+      const track = page.locator(".summary video track");
+      await expect(track).toHaveCount(1);
+      expect(await track.getAttribute("srclang")).toBe(language ?? null);
+      await controls.getByRole("button", { name: /Diálogo/ }).click();
+      for (const [label, format] of [
+        ["WebVTT", "vtt"],
+        ["SRT", "srt"],
+      ]) {
+        const pending = page.waitForEvent("download");
+        await controls
+          .getByRole("button", { name: "Descargar " + label })
+          .click();
+        const file = await pending;
+        expect(file.suggestedFilename()).toBe(
+          "heirloom-v3." + (language ? language + "." : "") + format,
+        );
+        expect(readFileSync(await file.path(), "utf8")).toContain(
+          language ? "Mum" : "mamá",
+        );
+      }
+    },
+  );
+}

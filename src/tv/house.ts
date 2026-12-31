@@ -1,0 +1,283 @@
+import { createHash, randomBytes, randomInt, randomUUID } from "node:crypto";
+import { DatabaseSync } from "node:sqlite";
+import { lstatSync, mkdirSync, readdirSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import { Schema as S } from "effect";
+import {
+  household,
+  uuid,
+  type Dashboard,
+  type Publication,
+  type Screen,
+  type Session,
+} from "./contract";
+import { sameExport } from "./selection";
+
+export const day = 86400000;
+const minute = 60000;
+export const guestSetupSeconds = 300;
+export const secret = () => randomBytes(32).toString("hex");
+const digest = (value: string) =>
+  createHash("sha256").update(value).digest("hex");
+
+type Challenge = {
+  code: string;
+  nonce: string;
+  expires: number;
+  requested: boolean;
+};
+
+// One local authority per workspace. The exclusive SQLite lock prevents a
+// second service with a stale in-memory permission list from serving copies.
+export class House {
+  private db: DatabaseSync;
+  private screens: readonly Screen[];
+  private pending = new Map<string, Challenge>();
+  private guests = new Map<string, { until: number; awaiting: boolean }>();
+
+  constructor(
+    readonly root: string,
+    private now = Date.now,
+  ) {
+    mkdirSync(root, { recursive: true, mode: 0o700 });
+    if (!lstatSync(root).isDirectory()) throw Error();
+    this.db = new DatabaseSync(join(root, "access.sqlite"));
+    this.db.exec(`
+      PRAGMA locking_mode=EXCLUSIVE;
+      PRAGMA secure_delete=ON;
+      CREATE TABLE IF NOT EXISTS access(id INTEGER PRIMARY KEY, data TEXT NOT NULL);
+      BEGIN EXCLUSIVE;
+      COMMIT;
+    `);
+    const row = this.db.prepare("SELECT data FROM access WHERE id=1").get();
+    this.screens = row
+      ? S.decodeUnknownSync(household, { onExcessProperty: "error" })(
+          JSON.parse(String(row.data)),
+        ).screens
+      : [];
+    this.cleanup();
+    const retained = new Set(
+      this.screens.flatMap((s) => s.grants.map((g) => g.film.id)),
+    );
+    for (const dir of readdirSync(root)) {
+      if (S.is(uuid)(dir) && !retained.has(dir)) this.remove(dir);
+    }
+  }
+
+  close() {
+    this.db.close();
+  }
+
+  private remove(id: string) {
+    rmSync(join(this.root, id), { recursive: true, force: true });
+  }
+
+  private save(screens: readonly Screen[]) {
+    const data = S.decodeUnknownSync(household)({ version: 1, screens });
+    this.db
+      .prepare("INSERT OR REPLACE INTO access VALUES (1, ?)")
+      .run(JSON.stringify(data));
+    const old = this.screens;
+    this.screens = data.screens;
+    const retained = new Set(
+      this.screens.flatMap((s) => s.grants.map((g) => g.film.id)),
+    );
+    for (const s of old)
+      for (const g of s.grants)
+        if (!retained.has(g.film.id)) this.remove(g.film.id);
+  }
+
+  private active(screen: Screen) {
+    return (
+      this.now() < screen.expires &&
+      (!screen.guest || this.now() < (this.guests.get(screen.id)?.until ?? 0))
+    );
+  }
+
+  private available(screen: Screen) {
+    return {
+      ...screen,
+      grants: screen.grants.filter((g) => g.film.expires > this.now()),
+    };
+  }
+
+  cleanup() {
+    for (const [key, c] of this.pending)
+      if (c.expires <= this.now()) this.pending.delete(key);
+    for (const [id, { until }] of this.guests)
+      if (until <= this.now()) this.guests.delete(id);
+    const clean = this.screens
+      .filter((s) => this.active(s))
+      .map((s) => this.available(s));
+    if (
+      clean.length !== this.screens.length ||
+      clean.some((s, i) => s.grants.length !== this.screens[i].grants.length)
+    )
+      this.save(clean);
+  }
+
+  dashboard(): Pick<Dashboard, "screens" | "requests"> {
+    this.cleanup();
+    return {
+      screens: this.screens.map(({ digest: _, ...s }) =>
+        this.guests.get(s.id)?.awaiting ? { ...s, awaitingGuest: true } : s,
+      ),
+      requests: [...this.pending.values()]
+        .filter((c) => c.requested)
+        .map((c) => c.code),
+    };
+  }
+
+  screen(id: string) {
+    const s = this.screens.find((s) => s.id === id);
+    if (!s || !this.active(s)) throw Error();
+    return this.available(s);
+  }
+
+  private paired(token: string) {
+    const key = digest(token);
+    const s = this.screens.find((s) => s.digest === key);
+    return s && this.active(s) ? this.available(s) : undefined;
+  }
+
+  // The manager can prepare a guest copy while the HDMI tab is hidden.
+  // Media and progress require a receiver check-in after approval.
+  authenticate(token: string) {
+    const screen = this.paired(token);
+    return screen && !this.guests.get(screen.id)?.awaiting ? screen : undefined;
+  }
+
+  known(token: string) {
+    return this.pending.has(digest(token)) || !!this.paired(token);
+  }
+
+  session(token: string): Session {
+    const screen = this.paired(token);
+    if (screen) {
+      if (screen.guest)
+        this.guests.set(screen.id, {
+          until: this.now() + 20_000,
+          awaiting: false,
+        });
+      return {
+        state: "ready",
+        name: screen.name,
+        guest: screen.guest,
+        films: screen.grants.map((g) => g.film),
+      };
+    }
+    this.cleanup();
+    const key = digest(token);
+    let challenge = this.pending.get(key);
+    if (!challenge) {
+      if (this.pending.size >= 128) throw Error();
+      const issued = new Set([...this.pending.values()].map((c) => c.code));
+      let code: string;
+      do {
+        code = String(randomInt(1000000)).padStart(6, "0");
+      } while (issued.has(code));
+      challenge = {
+        code,
+        nonce: secret(),
+        expires: this.now() + 5 * minute,
+        requested: false,
+      };
+      this.pending.set(key, challenge);
+    }
+    const { code, nonce, expires, requested } = challenge;
+    return {
+      state: "pair",
+      code,
+      nonce,
+      requested,
+      seconds: Math.ceil((expires - this.now()) / 1000),
+    };
+  }
+
+  request(nonce: string) {
+    this.cleanup();
+    const challenge = [...this.pending.values()].find((c) => c.nonce === nonce);
+    if (!challenge) throw Error();
+    challenge.requested = true;
+    return challenge.code;
+  }
+
+  approve(code: string, name: string, guest: boolean) {
+    this.cleanup();
+    const entry = [...this.pending].find(([, c]) => c.code === code);
+    if (!entry || !name.trim()) throw Error();
+    const id = randomUUID();
+    this.save([
+      ...this.screens,
+      {
+        id,
+        digest: entry[0],
+        name: name.trim(),
+        guest,
+        grants: [],
+        expires: this.now() + (guest ? 2 * 60 * minute : 365 * day),
+      },
+    ]);
+    this.pending.delete(entry[0]);
+    if (guest)
+      this.guests.set(id, {
+        until: this.now() + guestSetupSeconds * 1000,
+        awaiting: true,
+      });
+    return id;
+  }
+
+  revoke(id: string) {
+    this.save(this.screens.filter((s) => s.id !== id));
+    this.guests.delete(id);
+  }
+
+  private update(id: string, grants: readonly Publication[]) {
+    this.save(this.screens.map((s) => (s.id === id ? { ...s, grants } : s)));
+  }
+
+  canPublish(
+    id: string,
+    selection: Pick<
+      Publication,
+      "sha256" | "project" | "revision" | "artifactId"
+    >,
+  ) {
+    const screen = this.screen(id);
+    if (screen.grants.some((g) => sameExport(g, selection))) throw Error();
+    return screen;
+  }
+
+  publish(id: string, grant: Publication) {
+    try {
+      // Preparing an MP4 can take minutes. Merge only into the current grants.
+      const screen = this.canPublish(id, grant);
+      if (grant.film.expires <= this.now()) throw Error();
+      this.update(id, [grant, ...screen.grants]);
+    } catch (error) {
+      this.remove(grant.film.id);
+      throw error;
+    }
+  }
+
+  withdraw(id: string, film: string) {
+    this.update(
+      id,
+      this.screen(id).grants.filter((g) => g.film.id !== film),
+    );
+  }
+
+  progress(id: string, film: string, position: number, order: number) {
+    const { grants } = this.screen(id);
+    const current = grants.find((g) => g.film.id === film)?.film;
+    if (!current || position > current.frames) throw Error();
+    // Late responses and retries must never undo a more recent backwards seek.
+    if (order <= (current.order ?? 0)) return;
+    this.update(
+      id,
+      grants.map((g) =>
+        g.film.id === film ? { ...g, film: { ...g.film, position, order } } : g,
+      ),
+    );
+  }
+}

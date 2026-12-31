@@ -26,6 +26,9 @@ export default defineConfig({
     url: "http://127.0.0.1:3157",
     env: {
       ...env,
+      // Keep Studio's supervised service separate from tests/tv.spec.ts.
+      TV_OWNER_PORT: process.env.STUDIO_TEST_TV_OWNER_PORT ?? "3260",
+      TV_PORT: process.env.STUDIO_TEST_TV_PORT ?? "3261",
       HEIRLOOM_BACKUP_ROOT: dirname(env.WORKSPACE_ROOT),
       GOOGLE_PHOTOS_CLIENT_ID: "test-local",
       GOOGLE_PHOTOS_CLIENT_TYPE: "web",

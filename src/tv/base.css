@@ -1,0 +1,67 @@
+@import "@fontsource-variable/dm-sans";
+@import "@fontsource/instrument-serif/latin-400.css";
+@import "@fontsource/instrument-serif/latin-400-italic.css";
+
+* {
+  box-sizing: border-box;
+}
+body {
+  margin: 0;
+  font-family: "DM Sans Variable", sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+h1,
+h2,
+h3,
+p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+h1,
+h2,
+h3 {
+  font-weight: 600;
+  letter-spacing: -0.035em;
+  line-height: 1.1;
+}
+button,
+input,
+select,
+a {
+  font: inherit;
+  color: inherit;
+}
+button,
+a {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.55em;
+  cursor: pointer;
+}
+button {
+  border: none;
+  font-weight: 600;
+}
+svg {
+  flex-shrink: 0;
+  width: 1.25em;
+  height: 1.25em;
+}
+.brand {
+  display: inline-flex;
+  align-items: center;
+  font-size: 1.48em;
+  font-weight: 740;
+  letter-spacing: -0.055em;
+  line-height: 1;
+}
+.brand svg {
+  color: var(--accent);
+  margin-right: 0.27em;
+}
+.brand i {
+  font: italic 1.18em "Instrument Serif";
+  letter-spacing: -0.02em;
+  margin-left: 0.2em;
+}

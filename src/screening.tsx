@@ -2,7 +2,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Airplay, Maximize2, Tv, X } from "lucide-react";
 import { CaptionControls } from "./caption-controls";
 import { captionsFor } from "./captions";
-import { screenFilm } from "./server/functions/api";
+import { activateTV, screenFilm, tvManager } from "./server/functions/api";
+import type { Manager } from "./tv/ports";
 import type { Project } from "./schemas/commands";
 
 export function Screening({
@@ -20,7 +21,9 @@ export function Screening({
     video = useRef<HTMLVideoElement>(null);
   const [status, say] = useState(""),
     [busy, wait] = useState(false);
-  const ready = output.receipt?.final.passed && output.revision === p.revision;
+  const [showManager, setShowManager] = useState(false);
+  const verified = output.receipt?.final.passed;
+  const ready = verified && output.revision === p.revision;
   useEffect(() => {
     const v = video.current!;
     const stopped = () => {
@@ -108,24 +111,30 @@ export function Screening({
           revision={output.revision}
         />
       )}
-      {ready ? (
+      {verified ? (
         <button
           className="primary tvOpen"
           onClick={() => {
             video.current?.pause();
             say("");
             dialog.current?.showModal();
+            setShowManager(true);
           }}
         >
           <Tv />
-          Ver en TV
+          {ready ? "Ver en TV" : "Ver versión " + output.revision + " en TV"}
         </button>
       ) : (
         <small>
           Exporta la versión actual y verifica el MP4 para verlo en TV.
         </small>
       )}
-      <dialog ref={dialog} aria-label="Ver en TV" className="tvSheet">
+      <dialog
+        ref={dialog}
+        onClose={() => setShowManager(false)}
+        aria-label="Ver en TV"
+        className="tvSheet"
+      >
         <div className="tvHeading">
           <span>HEIRLOOM TV</span>
           <button
@@ -153,13 +162,128 @@ export function Screening({
             <Maximize2 /> Reproducir a pantalla completa
           </button>
         )}
-        <small>
-          Con HDMI, mueve esta ventana a la TV. Para duplicar por AirPlay, usa
-          el Centro de control del Mac. La duplicación muestra todo el
-          escritorio. Cierra otras ventanas y mantén el equipo despierto.
-        </small>
+        {ready ? (
+          <small>
+            Con HDMI, mueve esta ventana a la TV. Para duplicar por AirPlay, usa
+            el Centro de control del Mac. La duplicación muestra todo el
+            escritorio. Cierra otras ventanas y mantén el equipo despierto.
+          </small>
+        ) : (
+          <small>
+            Esta es la última película verificada. Los cambios posteriores no se
+            compartirán.
+          </small>
+        )}
+        {verified && showManager && (
+          <TVManager projectId={p.id} output={output} />
+        )}
         <p role="status">{status}</p>
       </dialog>
     </>
+  );
+}
+
+const tvInstructions = {
+  off: "Heirloom TV funcionará solo en este equipo hasta que salgas de Studio. Se mantienen los permisos que ya diste.",
+  ready:
+    "Vincula una pantalla y elige si quieres compartir esta versión. Abrir el gestor no cambia los permisos.",
+  blocked:
+    "No se pudo confirmar que Heirloom TV use esta biblioteca. Cierra la otra sesión de TV y vuelve a comprobar.",
+  failed:
+    "No se pudo activar Heirloom TV. Comprueba que Studio siga abierto y que no haya otra sesión de TV activa.",
+};
+
+export function TVManager({
+  projectId,
+  output,
+}: {
+  projectId: string;
+  output: NonNullable<Project["output"]>;
+}) {
+  const [manager, setManager] = useState<Manager>({ state: "off" });
+  const [pending, setPending] = useState<"checking" | "starting" | null>(
+    "checking",
+  );
+  const section = useRef<HTMLElement>(null);
+  const requested = useRef(false);
+  async function checkManager(activate = false) {
+    setPending(activate ? "starting" : "checking");
+    try {
+      setManager(await (activate ? activateTV() : tvManager()));
+    } catch {
+      setManager({ state: "failed" });
+    } finally {
+      setPending(null);
+    }
+  }
+  useEffect(() => {
+    void checkManager();
+  }, []);
+  useEffect(() => {
+    if (pending || !requested.current) return;
+    requested.current = false;
+    section.current?.querySelector<HTMLElement>("a,button")?.focus();
+  }, [pending]);
+  return (
+    <section
+      ref={section}
+      className="tvManager"
+      aria-label="Gestionar pantallas"
+      aria-live="polite"
+    >
+      <strong>
+        {manager.state === "ready"
+          ? "Heirloom TV está activo"
+          : "Gestionar pantallas"}
+      </strong>
+      <small>{tvInstructions[manager.state]}</small>
+      {manager.state === "ready" && !pending ? (
+        <>
+          <a
+            className="btn"
+            target="_blank"
+            rel="noreferrer"
+            href={
+              manager.address +
+              "#" +
+              projectId +
+              "/" +
+              output.revision +
+              "/" +
+              output.id
+            }
+          >
+            <Tv /> Gestionar pantallas
+          </a>
+          <button
+            type="button"
+            onClick={() => {
+              requested.current = true;
+              void checkManager();
+            }}
+          >
+            Actualizar enlace
+          </button>
+        </>
+      ) : (
+        <button
+          type="button"
+          disabled={!!pending}
+          onClick={() => {
+            requested.current = true;
+            void checkManager(manager.state !== "blocked");
+          }}
+        >
+          <Tv />{" "}
+          {pending === "starting"
+            ? "Activando Heirloom TV…"
+            : pending === "checking"
+              ? "Buscando Heirloom TV…"
+              : manager.state === "blocked"
+                ? "Volver a comprobar"
+                : "Activar Heirloom TV"}
+        </button>
+      )}
+    </section>
   );
 }

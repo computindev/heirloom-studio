@@ -17,6 +17,20 @@ export const send = createServerFn({ method: "POST" })
     return api.submit(data);
   });
 
+export const tvManager = createServerFn({ method: "GET" }).handler(async () => {
+  const { getRequest } = await import("@tanstack/react-start/server");
+  const { checkManager } = await import("./tv.server");
+  return checkManager(getRequest());
+});
+
+export const activateTV = createServerFn({ method: "POST" }).handler(
+  async () => {
+    const { getRequest } = await import("@tanstack/react-start/server");
+    const { activateManager } = await import("./tv.server");
+    return activateManager(getRequest());
+  },
+);
+
 export const screenFilm = createServerFn({ method: "POST" })
   .validator(
     (data: {

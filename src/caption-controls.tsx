@@ -12,6 +12,7 @@ import {
   searchCaptions,
   type Caption,
 } from "./captions";
+import { captionLabel } from "./caption-language";
 import "./captions.css";
 
 function fileUrl(cues: readonly Caption[], format: "srt" | "vtt") {
@@ -49,12 +50,7 @@ export function CaptionControls({
     if (!player || !enabled) return;
     const track = document.createElement("track");
     track.kind = "captions";
-    track.label =
-      language === "en"
-        ? "English"
-        : language === "es"
-          ? "Español"
-          : "Subtítulos";
+    track.label = captionLabel(language);
     if (language) track.srclang = language;
     track.src = fileUrl(cues, "vtt");
     track.default = true;
@@ -100,7 +96,9 @@ export function CaptionControls({
   function download(format: "vtt" | "srt") {
     const link = document.createElement("a");
     link.href = fileUrl(cues, format);
-    link.download = "heirloom-v" + revision + ".es." + format;
+    link.download = ["heirloom-v" + revision, language, format]
+      .filter(Boolean)
+      .join(".");
     link.click();
     window.setTimeout(() => URL.revokeObjectURL(link.href), 1000);
   }
