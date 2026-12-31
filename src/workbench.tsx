@@ -65,7 +65,7 @@ function Preview({
   const activeTitle =
     pos < Math.min(86, total * 0.42)
       ? finish.title
-      : pos >= total - Math.min(86, total * 0.42)
+      : pos >= total - Math.min(105, total * 0.42)
         ? finish.credit
         : "";
   useEffect(() => {

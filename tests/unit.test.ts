@@ -305,3 +305,21 @@ test("alternativas válidas con duraciones desiguales, incluso sin margen", () =
     ),
   ).toBe(true);
 });
+test("una sonrisa no requiere risa y el audio solicitado se respeta con dos fuentes", () => {
+  const catalog = S.decodeUnknownSync(Catalog)({
+    ...cat,
+    clips: clips.map((c) => ({
+      ...c,
+      moments: [{ kind: "sonrisa", inFrame: 70, outFrame: 75 }],
+    })),
+  });
+  const edl = compile(assemble(catalog), catalog, 1);
+  const small = { catalog, edl } as Project;
+  expect(edl.acts.flat().some((c) => c.keepOriginalAudio)).toBe(true);
+  const picks = ideas(small, "Solo música, sin audio. Termina con una sonrisa");
+  expect(picks[0].missing).toEqual([]);
+  for (const pick of picks) {
+    expect(pick.missing).not.toContain("risa");
+    expect(pick.acts.flat().every((c) => !c.keepOriginalAudio)).toBe(true);
+  }
+});

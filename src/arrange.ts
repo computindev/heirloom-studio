@@ -37,7 +37,7 @@ const eventList = (c: Clip) => [
 const cues: [RegExp, string][] = [
   [/sonri/, "sonrisa"],
   [/abraz/, "abrazo"],
-  [/risa|riendo|reir/, "risa"],
+  [/\brisa|riendo|reir/, "risa"],
   [/habl|convers|voc(?:es)?|voz/, "voz"],
   [/paisaje|panoram/, "paisaje"],
   [/playa/, "playa"],
@@ -157,7 +157,16 @@ export function ideas(p: Project, text = ""): Idea[] {
       }
     // Very short albums reuse disjoint ranges from the existing validated cut.
     if (available.length < 3) {
-      const flat = clean(p.edl!).flat();
+      const flat = clean(p.edl!)
+        .flat()
+        .map((cut) => ({
+          ...cut,
+          keepOriginalAudio:
+            !/sin audio|solo musica/.test(request) &&
+            (cut.keepOriginalAudio ||
+              (/audio original|sonido ambiente/.test(request) &&
+                !!all.find((c) => c.clipId === cut.clipId)?.hasAudio)),
+        }));
       const ordered =
         style === 1
           ? flat.reverse()
@@ -170,7 +179,22 @@ export function ideas(p: Project, text = ""): Idea[] {
           name,
           detail: "Pocas fuentes. Reordena los tramos existentes.",
           acts,
-          missing: roles.flat(),
+          missing: roles.flatMap((words, i) =>
+            words.filter(
+              (word) =>
+                !acts[i].some((cut) => {
+                  const source = all.find((x) => x.clipId === cut.clipId)!;
+                  return ["sonrisa", "risa", "voz", "abrazo"].includes(word)
+                    ? eventList(source).some(
+                        (e) =>
+                          e.kind === word &&
+                          e.inFrame >= cut.inFrame &&
+                          e.outFrame <= cut.outFrame,
+                      )
+                    : matches(source, word);
+                }),
+            ),
+          ),
         },
       ];
     }
@@ -217,7 +241,7 @@ export function ideas(p: Project, text = ""): Idea[] {
         const moment = eventList(c).length > 0;
         const rhythm =
           style === 0
-            ? -all.indexOf(c) / all.length
+            ? -Math.abs(all.indexOf(c) / (all.length - 1) - i / (n - 1))
             : style === 1
               ? (moment ? 2 : 0) +
                 (c.emotionScore ?? 0.5) -

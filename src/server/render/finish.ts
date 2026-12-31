@@ -41,11 +41,11 @@ export function finishFilters(
       .replaceAll("\\", "/")
       .replaceAll("'", "'\\\\\\''")
       .replaceAll(":", "\\:");
-    const length = Math.min(86, Math.floor(total * 0.42));
+    const length = Math.min(i ? 105 : 86, Math.floor(total * 0.42));
     const start = i ? total - length : 0;
     const size = Math.floor(
       Math.min(
-        plan.height * (i ? 0.047 : 0.07),
+        plan.height * (i ? 0.064 : 0.078),
         (plan.width * 0.86) / Math.max(1, Array.from(text).length),
       ),
     );
@@ -54,7 +54,9 @@ export function finishFilters(
     filters.push(
       "drawtext=expansion=none:textfile='" +
         safe +
-        "':font=Serif:fontcolor=white:shadowcolor=black@0.76:shadowx=2:shadowy=2:fontsize=" +
+        "':font=Serif:fontcolor=white:shadowcolor=black@0.82:shadowx=2:shadowy=2:bordercolor=black@0.56:borderw=" +
+        Math.max(1, Math.round(size / 36)) +
+        ":fontsize=" +
         size +
         ":x=(w-text_w)/2:y=h*0.76-text_h/2:alpha='" +
         alpha +
