@@ -1,3 +1,4 @@
+import { moods, type measureAlbum } from "./album";
 import { scoreFor } from "./scores";
 import { Screening } from "./screening";
 import { Workbench } from "./workbench";
@@ -119,6 +120,9 @@ function Create({ data, close }: { data: Library; close: () => void }) {
   const [mode, setMode] = useState<NonNullable<Project["mode"]>>("manual");
   const [style, setStyle] = useState<NonNullable<Project["style"]>>("classic");
   const [transition, setTransition] = useState("cut");
+  const [album, setAlbum] =
+    useState<Awaited<ReturnType<typeof measureAlbum>>>();
+  const durationEdited = useRef(false);
   const [showTitle, toggleTitle] = useState(false);
   const [importing, setImporting] = useState(false);
   const [format, setFormat] = useState<Format>("wide");
@@ -180,27 +184,37 @@ function Create({ data, close }: { data: Library; close: () => void }) {
       >
         <ImportPanel
           onBusy={setImporting}
-          onImported={(folder, music, withPhotos, stillCount) => {
+          onImported={(folder, music, withPhotos, measured) => {
             if (folder) {
               form.setFieldValue("folderId", folder);
               setPhotos(withPhotos);
-              if (stillCount && !form.getFieldMeta("seconds")?.isDirty)
-                form.setFieldValue(
-                  "seconds",
-                  Math.min(form.getFieldValue("seconds"), stillCount * 3),
-                );
-              if (
-                !music &&
-                !form.getFieldMeta("musicId")?.isDirty &&
-                data.music.find((m) => m.id === form.getFieldValue("musicId"))
-                  ?.label === "Prueba · Ambiente.wav"
-              )
+              setAlbum(measured);
+              if (measured && !durationEdited.current)
+                form.setFieldValue("seconds", measured.seconds);
+              if (!music && !form.getFieldMeta("musicId")?.isDirty)
                 form.setFieldValue("musicId", "walzer-tender");
             }
             if (music) form.setFieldValue("musicId", music);
             allow(false);
           }}
         />
+        {album && (
+          <div className="albumHint">
+            <span>
+              {album.photos} {album.photos === 1 ? "foto" : "fotos"} ·{" "}
+              {album.videos} {album.videos === 1 ? "vídeo" : "vídeos"}
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                form.setFieldValue("seconds", album.seconds);
+                durationEdited.current = false;
+              }}
+            >
+              Usar duración sugerida · {album.seconds} s
+            </button>
+          </div>
+        )}
         <form.Field name="name">
           {(f) => (
             <label>
@@ -215,6 +229,46 @@ function Create({ data, close }: { data: Library; close: () => void }) {
             </label>
           )}
         </form.Field>
+        <form.Subscribe selector={(s) => s.values.musicId}>
+          {(id) => (
+            <div className="directions">
+              <b>¿Qué quieres transmitir?</b>
+              <div role="group" aria-label="Estilo y transición">
+                {moods.map((m) => (
+                  <button
+                    type="button"
+                    key={m.style}
+                    aria-pressed={
+                      style === m.style &&
+                      transition === m.transition &&
+                      (!scoreFor(id) || id === m.music)
+                    }
+                    onClick={() => {
+                      setStyle(m.style);
+                      setTransition(m.transition);
+                      if (scoreFor(id) || !id)
+                        form.setFieldValue("musicId", m.music);
+                    }}
+                  >
+                    {m.label}
+                  </button>
+                ))}
+              </div>
+              <small>
+                {moods.find(
+                  (m) =>
+                    style === m.style &&
+                    transition === m.transition &&
+                    (!scoreFor(id) || id === m.music),
+                )?.description ??
+                  "Elige un punto de partida y ajusta cada detalle."}{" "}
+                {scoreFor(id)
+                  ? "La música de Walzer cambia con el estilo."
+                  : "Se conserva tu pista."}
+              </small>
+            </div>
+          )}
+        </form.Subscribe>
         {(["folderId", "musicId"] as const).map((k) => (
           <form.Field key={k} name={k}>
             {(f) => (
@@ -225,6 +279,7 @@ function Create({ data, close }: { data: Library; close: () => void }) {
                   value={f.state.value}
                   onChange={(e) => {
                     f.handleChange(e.target.value);
+                    if (k === "folderId") setAlbum(undefined);
                     allow(false);
                   }}
                 >
@@ -270,6 +325,7 @@ function Create({ data, close }: { data: Library; close: () => void }) {
             checked={photos}
             onChange={(e) => {
               setPhotos(e.target.checked);
+              setAlbum(undefined);
               allow(false);
             }}
           />
@@ -321,7 +377,10 @@ function Create({ data, close }: { data: Library; close: () => void }) {
                 step="0.1"
                 max="600"
                 value={f.state.value || ""}
-                onChange={(e) => f.handleChange(+e.target.value)}
+                onChange={(e) => {
+                  durationEdited.current = true;
+                  f.handleChange(+e.target.value);
+                }}
               />
             </label>
           )}

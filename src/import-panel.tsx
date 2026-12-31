@@ -1,3 +1,4 @@
+import { measureAlbum } from "./album";
 import { useState, useRef } from "react";
 import { GooglePhotos } from "./google-photos";
 import { UploadCloud } from "lucide-react";
@@ -10,7 +11,7 @@ export function ImportPanel({
     folder: string | null,
     track: string | null,
     photos: boolean,
-    stillCount?: number,
+    album?: Awaited<ReturnType<typeof measureAlbum>>,
   ) => void;
   onBusy: (busy: boolean) => void;
 }) {
@@ -50,6 +51,7 @@ export function ImportPanel({
     onBusy(true);
     show("Copiando…");
     try {
+      const measuring = measureAlbum(media).catch(() => undefined);
       const result = await new Promise<{
         folderId: string | null;
         musicId: string | null;
@@ -69,14 +71,11 @@ export function ImportPanel({
         xhr.send(form);
       });
       await q.invalidateQueries({ queryKey: ["library"] });
-      const count = media.filter((f) =>
-        /\.(png|webp|jpe?g)$/i.test(f.name),
-      ).length;
       onImported(
         result.folderId,
         result.musicId,
         result.photos,
-        count === media.length - audio.length ? count : undefined,
+        await measuring,
       );
       show("Importación lista · " + media.length + " archivos");
     } catch {

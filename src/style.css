@@ -1180,3 +1180,233 @@ dialog:has(.drop) form .audition {
 .audition small {
   line-height: 1.5;
 }
+
+.directions,
+.albumHint {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 13px;
+}
+.directions {
+  background: #f7f5ef;
+  padding: 12px;
+  border-radius: 12px;
+}
+.directions [role="group"] {
+  display: flex;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+.directions small {
+  width: 100%;
+  color: #585950;
+  line-height: 1.4;
+}
+.directions button,
+.albumHint button {
+  padding: 6px 10px;
+  height: auto;
+  font-size: 12px;
+}
+.directions button[aria-pressed="true"] {
+  background: #292a23;
+  color: #fff;
+  border-color: #292a23;
+}
+.albumHint {
+  color: #56574f;
+}
+.advice {
+  display: grid;
+  grid-template-columns: 78px 1fr auto;
+  gap: 15px;
+  align-items: center;
+  background: #f7f4ec;
+  border-radius: 12px;
+  margin-top: 18px;
+  padding: 12px 15px;
+}
+.advice img {
+  border-radius: 7px;
+  height: 65px;
+  width: 100%;
+  object-fit: cover;
+}
+.advice span {
+  color: #8d4c2e;
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  font-size: 12px;
+  font-weight: 600;
+}
+.advice b {
+  display: block;
+  font-size: 15px;
+  margin: 2px 0;
+}
+.advice button,
+.precision button {
+  height: auto;
+  padding: 8px 11px;
+  font-size: 13px;
+}
+.advice button:last-child,
+.precision button[aria-pressed="true"] {
+  color: white;
+  background: #2c3028;
+  border-color: #2c3028;
+}
+.advice button:first-child {
+  background: none;
+  border-color: transparent;
+}
+.advice button:hover,
+.precision button:enabled:hover {
+  border-color: #bf6841;
+}
+.tc,
+.sourceReadout span,
+.steps button {
+  font-variant-numeric: tabular-nums;
+}
+.transport {
+  gap: 4px;
+}
+.transport button[aria-pressed="true"] {
+  background: #484139;
+  color: #ffb58c;
+}
+.transport span {
+  padding: 0 4px;
+}
+.precision {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 15px 34px;
+  align-items: center;
+  margin-top: 14px;
+}
+.precision small {
+  width: 100%;
+}
+.precision b {
+  font-size: 13px;
+}
+.sourceReadout {
+  display: grid;
+  gap: 5px;
+  font-size: 13px;
+}
+.steps > div {
+  display: flex;
+  gap: 3px;
+  margin-top: 8px;
+}
+.steps button {
+  gap: 1px;
+  padding: 8px;
+}
+.monitor[data-format="portrait"] {
+  aspect-ratio: 9/16;
+  width: min(100%, 240px);
+  margin: auto;
+}
+.monitor[data-format="portrait"] strong {
+  font-size: 16px;
+}
+.monitor strong {
+  overflow-wrap: anywhere;
+  line-height: 1.05;
+}
+@media (max-width: 760px) {
+  .advice {
+    grid-template-columns: 55px minmax(0, 1fr);
+    gap: 10px;
+  }
+  .advice .actions {
+    grid-column: 1/-1;
+    justify-content: end;
+    flex-wrap: wrap;
+  }
+}
+@media (max-width: 540px) {
+  .transport {
+    display: grid;
+    grid-template-columns: auto auto 1fr auto auto auto auto;
+    gap: 1px;
+  }
+  .transport input {
+    grid-row: 1;
+    grid-column: 1/-1;
+  }
+  .tcEnd {
+    display: none;
+  }
+  .transport button[aria-label="Fotograma anterior"] {
+    grid-column: 4;
+  }
+  .recipes,
+  .desk {
+    min-width: 0;
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .bench .tools,
+  .bench .tools .actions {
+    gap: 5px;
+  }
+}
+.mixControl {
+  display: flex;
+  gap: 14px;
+  align-items: center;
+  flex-wrap: wrap;
+  margin-top: 15px;
+}
+.mixControl label {
+  font-size: 13px;
+}
+.mixControl small {
+  flex: 1 1 230px;
+  max-width: 380px;
+}
+.recovery {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+  padding: 14px;
+  border-radius: 12px;
+  background: #f7f4ec;
+  margin-bottom: 16px;
+  font-size: 14px;
+}
+.recovery > div {
+  margin-right: auto;
+}
+.bench .draftStatus {
+  margin: 0 0 10px;
+  color: #54705f;
+}
+
+.waveRow {
+  width: 100%;
+}
+.waveRow > div {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+.waveRow svg {
+  display: block;
+  width: 100%;
+  height: 53px;
+  border-radius: 7px;
+  background: #f3f4ef;
+  margin: 7px 0;
+}

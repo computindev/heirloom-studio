@@ -1,3 +1,4 @@
+import { attenuation } from "../../mix";
 import { finishFilters } from "./finish";
 import { findRender, sampleHit } from "./cache";
 import { Layer, Effect } from "effect";
@@ -15,7 +16,43 @@ import { ff, probe, isStorageFailure } from "../media/process";
 import { fingerprint } from "../media/ingest";
 import { hash } from "../editorial/bounds";
 
-export const gain = 10 ** (-14 / 20);
+export const gain = attenuation();
+
+// Ramps are sample-based so a half-second cut still keeps its full duration.
+// Preserve a continuous recording across two adjacent editorial regions.
+export function edgeFades(
+  cuts: ReadonlyArray<Edl["acts"][number][number]>,
+  i: number,
+  ambient = false,
+) {
+  const c = cuts[i],
+    before = cuts[i - 1],
+    after = cuts[i + 1];
+  if (!c.keepOriginalAudio) return "";
+  const open =
+    before?.keepOriginalAudio &&
+    before.clipId === c.clipId &&
+    before.outFrame === c.inFrame;
+  const close =
+    after?.keepOriginalAudio &&
+    after.clipId === c.clipId &&
+    after.inFrame === c.outFrame;
+  const samples = (c.outFrame - c.inFrame) * 1600;
+  const attack = ambient ? Math.min(9600, Math.floor(samples / 4)) : 576;
+  const release = ambient
+    ? Math.min(i === cuts.length - 1 ? 28800 : 14400, Math.floor(samples / 3))
+    : 1200;
+  return (
+    (open ? "" : ",afade=t=in:ss=0:ns=" + attack + ":curve=qsin") +
+    (close
+      ? ""
+      : ",afade=t=out:ss=" +
+        (samples - release) +
+        ":ns=" +
+        release +
+        ":curve=qsin")
+  );
+}
 export function ducking(e: Edl, audible: boolean[]) {
   let t = 0;
   const windows: { start: number; end: number }[] = [];
@@ -35,7 +72,82 @@ function metrics(log: string) {
   if (!match) throw Error("No hay medición de audio.");
   return JSON.parse(match[0]) as Record<string, string>;
 }
-const loud = "loudnorm=I=-14:TP=-1.5:LRA=11:print_format=json";
+const loud = "loudnorm=I=-14:TP=-2.1:LRA=11:print_format=json";
+
+// AAC reconstruction can exceed the peak measured on the PCM master. Check
+// the actual encoded audio before muxing, retry from PCM only, never transcode
+// an existing AAC or reduce the acceptance threshold for the final MP4.
+export function mixPasses(integrated: number, peak: number) {
+  return (
+    Number.isFinite(integrated) &&
+    Number.isFinite(peak) &&
+    Math.abs(integrated + 14) <= 1 &&
+    peak <= -1
+  );
+}
+export async function encodeMix(
+  mix: string,
+  dest: string,
+  signal: AbortSignal,
+) {
+  const read = async (file: string, filter: string) =>
+    metrics(
+      (await ff(["-i", file, "-af", filter, "-f", "null", "-"], signal)).err,
+    );
+  let target = -14,
+    ceiling = -2.1;
+  for (let pass = 0; pass < 3; pass++) {
+    const profile =
+      "loudnorm=I=" +
+      target.toFixed(2) +
+      ":TP=" +
+      ceiling.toFixed(2) +
+      ":LRA=11:print_format=json";
+    const m = await read(mix, profile);
+    if (!Number.isFinite(Number(m.input_i)))
+      throw Error("La mezcla está en silencio.");
+    const filter =
+      profile +
+      ":linear=true:measured_I=" +
+      m.input_i +
+      ":measured_TP=" +
+      m.input_tp +
+      ":measured_LRA=" +
+      m.input_lra +
+      ":measured_thresh=" +
+      m.input_thresh +
+      ":offset=" +
+      m.target_offset;
+    await ff(
+      [
+        "-i",
+        mix,
+        "-af",
+        filter,
+        "-ar",
+        "48000",
+        "-ac",
+        "2",
+        "-c:a",
+        "aac",
+        "-b:a",
+        "192k",
+        dest,
+      ],
+      signal,
+    );
+    const report = await read(dest, loud);
+    const integrated = Number(report.input_i),
+      peak = Number(report.input_tp);
+    if (mixPasses(integrated, peak)) return;
+    if (!Number.isFinite(integrated) || !Number.isFinite(peak)) break;
+    if (peak > -1) ceiling = Math.max(-6, ceiling - (peak + 1.65));
+    target = Math.max(-16, Math.min(-12, target - 14 - integrated));
+  }
+  throw Error(
+    "La mezcla AAC no alcanza el nivel de entrega. Revisa la pista y el sonido original.",
+  );
+}
 export function FfmpegEngineLive(p: Project, tmp: string, picture?: string) {
   const file = (id: string) => artifact(p, id);
   async function still(plan: RenderPlan, frame: number, signal: AbortSignal) {
@@ -134,7 +246,9 @@ export function FfmpegEngineLive(p: Project, tmp: string, picture?: string) {
           i +
           ":a]apad,atrim=end_sample=" +
           length * 1600 +
-          ",asetpts=PTS-STARTPTS[a" +
+          ",asetpts=PTS-STARTPTS" +
+          edgeFades(cuts, i, p.finish?.duckDb === 7) +
+          "[a" +
           i +
           "]",
       );
@@ -153,7 +267,12 @@ export function FfmpegEngineLive(p: Project, tmp: string, picture?: string) {
       cuts.map((_, i) => "[" + k + i + "]").join("") +
       "concat=n=" +
       cuts.length;
-    ag.push(concat("a") + ":v=0:a=1[orig]");
+    ag.push(
+      concat("a") +
+        ":v=0:a=1,volume=" +
+        attenuation(p.finish?.sourceReduction ?? 0) +
+        "[orig]",
+    );
     audio.push("-i", file(plan.musicId));
     ag.push(
       "[" +
@@ -161,17 +280,19 @@ export function FfmpegEngineLive(p: Project, tmp: string, picture?: string) {
         ":a]aresample=48000,apad,atrim=end_sample=" +
         total * 1600 +
         ",asetpts=PTS-STARTPTS,asetnsamples=n=240:p=0,volume='1-" +
-        (1 - gain) +
+        (1 - attenuation(p.finish?.duckDb)) +
         "*(" +
         alpha +
-        ")':eval=frame[music]",
+        ")':eval=frame[bed]",
     );
+    // Fade the bed, not the last words of a family member.
+    const tailSamples =
+      p.finish?.dissolve || p.finish?.crossfade ? 21600 : 9600;
     const tail =
-      p.finish?.dissolve || p.finish?.crossfade
-        ? ",afade=t=out:st=" + (total / 30 - 0.45) + ":d=0.45"
-        : "";
+      ",afade=t=out:ss=" + (total * 1600 - tailSamples) + ":ns=" + tailSamples;
     ag.push(
-      "[music][orig]amix=inputs=2:normalize=0:duration=first" + tail + "[mix]",
+      "[bed]afade=t=in:ss=0:ns=960" + tail + "[music]",
+      "[music][orig]amix=inputs=2:normalize=0:duration=first[mix]",
     );
     const mix = join(tmp, "mix.wav");
     await ff(
@@ -189,23 +310,8 @@ export function FfmpegEngineLive(p: Project, tmp: string, picture?: string) {
       ],
       signal,
     );
-    const m = metrics(
-      (await ff(["-i", mix, "-af", loud, "-f", "null", "-"], signal)).err,
-    );
-    if (!Number.isFinite(Number(m.input_i)))
-      throw Error("La mezcla está en silencio.");
-    const filter =
-      loud +
-      ":linear=true:measured_I=" +
-      m.input_i +
-      ":measured_TP=" +
-      m.input_tp +
-      ":measured_LRA=" +
-      m.input_lra +
-      ":measured_thresh=" +
-      m.input_thresh +
-      ":offset=" +
-      m.target_offset;
+    const track = join(tmp, "encoded.m4a");
+    await encodeMix(mix, track, signal);
     const look = finishFilters(p.finish, plan, tmp);
     vg.push(concat("v") + ":v=1:a=0" + (look ? "," + look : "") + "[out]");
     if (picture)
@@ -214,7 +320,7 @@ export function FfmpegEngineLive(p: Project, tmp: string, picture?: string) {
           "-i",
           picture,
           "-i",
-          mix,
+          track,
           "-map",
           "0:v",
           "-map",
@@ -237,16 +343,8 @@ export function FfmpegEngineLive(p: Project, tmp: string, picture?: string) {
                 "yuv420p",
               ]
             : ["-c:v", "copy"]),
-          "-af",
-          filter,
-          "-ar",
-          "48000",
-          "-ac",
-          "2",
           "-c:a",
-          "aac",
-          "-b:a",
-          "192k",
+          "copy",
           "-movflags",
           "+faststart",
           join(tmp, id),
@@ -258,23 +356,15 @@ export function FfmpegEngineLive(p: Project, tmp: string, picture?: string) {
         [
           ...video,
           "-i",
-          mix,
+          track,
           "-filter_complex",
           vg.join(";"),
           "-map",
           "[out]",
           "-map",
           cuts.length + ":a",
-          "-af",
-          filter,
-          "-ar",
-          "48000",
-          "-ac",
-          "2",
           "-c:a",
-          "aac",
-          "-b:a",
-          "192k",
+          "copy",
           "-c:v",
           "libx264",
           "-preset",
@@ -341,8 +431,7 @@ export async function verify(
     height === target.height &&
     Math.abs(frames - expected) <= 1 &&
     Math.abs(Number(audio.duration) - expected / 30) < 0.034 &&
-    Math.abs(lufs + 14) <= 1 &&
-    peakDbtp <= -1;
+    mixPasses(lufs, peakDbtp);
   return {
     sha256: await fingerprint(path, signal),
     frames,

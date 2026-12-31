@@ -1,0 +1,205 @@
+import { useMemo, useState } from "react";
+import {
+  ChevronLeft,
+  ChevronRight,
+  Volume2,
+  VolumeX,
+  Sparkles,
+} from "lucide-react";
+import { lengthOf, type Sequence } from "./arrange";
+import type { Project } from "./schemas/commands";
+import { handles, replaceAt, review, roll, rollLimits, slip } from "./cutting";
+
+type Editor = {
+  p: Project;
+  acts: Sequence;
+  apply: (acts: Sequence, at: number) => void;
+};
+export function Suggestions({ p, acts, apply }: Editor) {
+  const options = useMemo(() => review(p, acts), [p, acts]);
+  const [hidden, hide] = useState<string[]>([]);
+  const pending = options.filter((x) => !hidden.includes(x.key));
+  const option = pending[0];
+  if (!option) return null;
+  const { at, detail, title } = option;
+  const next = option.acts.flat()[at];
+  const clip = p.catalog!.clips.find((x) => x.clipId === next.clipId)!;
+  return (
+    <aside className="advice" aria-label="Sugerencia de montaje">
+      <img alt="" src={"/api/media/" + p.id + "/" + clip.keyframeIds[1]} />
+      <div>
+        <span>
+          <Sparkles size={13} /> Toma {at + 1} ·{" "}
+          {pending.length === 1
+            ? "Una sugerencia"
+            : pending.length + " sugerencias"}
+        </span>
+        <b>{title}</b>
+        <small>{detail}</small>
+      </div>
+      <div className="actions">
+        <button onClick={() => hide([...hidden, option.key])}>Omitir</button>
+        <button onClick={() => apply(option.acts, at)}>
+          Probar en borrador
+        </button>
+      </div>
+    </aside>
+  );
+}
+export const timecode = (f: number) => {
+  const write = (x: number) => String(x).padStart(2, "0");
+  return [Math.floor(f / 1800), Math.floor(f / 30) % 60, f % 30]
+    .map(write)
+    .join(":");
+};
+function Steps({
+  name,
+  min,
+  max,
+  onChange,
+}: {
+  name: string;
+  min: number;
+  max: number;
+  onChange: (d: number) => void;
+}) {
+  return (
+    <div className="steps">
+      <b>{name}</b>
+      <div>
+        {[-5, -1, 1, 5].map((d) => (
+          <button
+            key={d}
+            disabled={d < min || d > max}
+            title={name + " · " + d + " f"}
+            aria-label={name + " " + (d > 0 ? "+" : "") + d + " f"}
+            onClick={() => onChange(d)}
+          >
+            {d < 0 && <ChevronLeft size={13} />}
+            {Math.abs(d)}
+            {d > 0 && <ChevronRight size={13} />}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+export function Trim({ p, acts, at, apply }: { at: number } & Editor) {
+  const cuts = acts.flat(),
+    c = cuts[at],
+    clip = p.catalog!.clips.find((x) => x.clipId === c.clipId)!;
+  const h = handles(cuts, at, clip.frames);
+  const levels = p.evidence?.[c.clipId]?.levels;
+  const bars = useMemo(() => {
+    if (!levels) return [];
+    const stride = Math.max(1, Math.ceil(levels.length / 200));
+    const bins: number[] = [];
+    for (let start = 0; start < levels.length; start += stride) {
+      let peak = 0;
+      for (let i = start; i < Math.min(levels.length, start + stride); i++)
+        peak = Math.max(peak, parseInt(levels[i], 16));
+      bins.push(peak);
+    }
+    return bins;
+  }, [levels]);
+  const limits = rollLimits(cuts, at, clip.frames);
+  return (
+    <div className="precision">
+      {bars.length > 0 && (
+        <div className="waveRow">
+          <div>
+            <b>Nivel de la grabación</b>
+            <small>
+              Fragmento elegido · {timecode(c.inFrame)} – {timecode(c.outFrame)}
+            </small>
+          </div>
+          <svg
+            role="img"
+            aria-label="Nivel del audio original y tramo elegido"
+            viewBox={"0 0 " + bars.length + " 34"}
+            preserveAspectRatio="none"
+          >
+            <rect
+              x={(bars.length * c.inFrame) / clip.frames}
+              y="0"
+              width={(bars.length * lengthOf(c)) / clip.frames}
+              height="34"
+              fill="#ffebdc"
+            />
+            {bars.map((bin, i) => {
+              const position = ((i + 0.5) * clip.frames) / bars.length;
+              return (
+                <rect
+                  key={i}
+                  x={i + 0.08}
+                  y={16.5 - bin}
+                  height={bin * 2 + 1}
+                  width=".84"
+                  fill={
+                    position >= c.inFrame && position < c.outFrame
+                      ? "#c34e27"
+                      : "#abb0a8"
+                  }
+                />
+              );
+            })}
+          </svg>
+        </div>
+      )}
+      <div className="sourceReadout">
+        <b>
+          {clip.photo ? "Foto" : "Vídeo"} · {lengthOf(c)} f
+        </b>
+        <span>
+          {timecode(c.inFrame)} – {timecode(c.outFrame)}
+        </span>
+        {clip.hasAudio && (
+          <button
+            aria-pressed={c.keepOriginalAudio}
+            onClick={() =>
+              apply(
+                replaceAt(acts, at, {
+                  ...c,
+                  keepOriginalAudio: !c.keepOriginalAudio,
+                }),
+                at,
+              )
+            }
+          >
+            {c.keepOriginalAudio ? (
+              <Volume2 size={15} />
+            ) : (
+              <VolumeX size={15} />
+            )}
+            Sonido original {c.keepOriginalAudio ? "activo" : "silenciado"}
+          </button>
+        )}
+      </div>
+      {!clip.photo && (
+        <Steps
+          name="Desplazar fragmento"
+          min={-h.before}
+          max={h.after}
+          onChange={(d) => apply(slip(acts, at, d, clip.frames), at)}
+        />
+      )}
+      {at < cuts.length - 1 && (
+        <Steps
+          name="Mover corte siguiente"
+          {...limits}
+          onChange={(d) => apply(roll(acts, at, d, clip.frames), at)}
+        />
+      )}
+      <small>
+        {clip.photo
+          ? "La foto conserva el encuadre original."
+          : "Desplaza el fragmento para elegir otro instante de la misma toma."}{" "}
+        {at < cuts.length - 1
+          ? "Mover el corte reparte el tiempo entre las dos tomas. "
+          : ""}
+        Cada paso equivale a 1 o 5 fotogramas a 30 fps. La duración total se
+        mantiene.
+      </small>
+    </div>
+  );
+}

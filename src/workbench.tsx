@@ -1,3 +1,6 @@
+import { recover, recoveryKey } from "./draft";
+import { attenuation } from "./mix";
+import { Suggestions, Trim, timecode } from "./trim";
 import { useState, useEffect, useMemo, useRef } from "react";
 import {
   Play,
@@ -9,6 +12,9 @@ import {
   Volume2,
   VolumeX,
   Clapperboard,
+  Repeat1,
+  StepBack,
+  StepForward,
 } from "lucide-react";
 import {
   clean,
@@ -53,7 +59,8 @@ function Preview({
     music = useRef<HTMLAudioElement>(null);
   const [playing, play] = useState(false),
     [frame, seek] = useState(0),
-    [mute, silence] = useState(false);
+    [mute, silence] = useState(false),
+    [loop, repeat] = useState(false);
   const cuts = draft.acts.flat(),
     cut = cuts[at],
     clip = p.catalog!.clips.find((c) => c.clipId === cut.clipId)!;
@@ -72,6 +79,7 @@ function Preview({
   useEffect(() => {
     const v = video.current!,
       a = music.current;
+    v.volume = attenuation(finish.sourceReduction ?? 0);
     const offset = target.current;
     target.current = 0;
     function load() {
@@ -97,7 +105,18 @@ function Preview({
       if (delta >= size || v.ended) {
         v.pause();
         a?.pause();
-        if (at + 1 < cuts.length) jump(at + 1);
+        if (loop) {
+          v.currentTime = cut.inFrame / 30;
+          seek(0);
+          if (a) a.currentTime = start / 30;
+          v.play()
+            .then(() => {
+              if (!stale) tick = requestAnimationFrame(next);
+            })
+            .catch(() => {
+              if (!stale) play(false);
+            });
+        } else if (at + 1 < cuts.length) jump(at + 1);
         else {
           play(false);
           jump(0);
@@ -117,7 +136,8 @@ function Preview({
     if (playing) {
       if (a) {
         a.currentTime = (start + frame) / 30;
-        a.volume = cut.keepOriginalAudio ? 0.18 : 0.8;
+        a.volume =
+          0.8 * (cut.keepOriginalAudio ? attenuation(finish.duckDb) : 1);
       }
       v.play()
         .then(() => {
@@ -133,10 +153,23 @@ function Preview({
       v.pause();
       a?.pause();
     };
-  }, [at, draft, playing]);
+  }, [at, draft, playing, loop]);
+  function locate(n: number) {
+    play(false);
+    let i = 0;
+    while (i < cuts.length - 1 && n >= lengthOf(cuts[i]))
+      n -= lengthOf(cuts[i++]);
+    if (i !== at) {
+      target.current = n;
+      jump(i);
+    } else {
+      video.current!.currentTime = (cut.inFrame + n) / 30;
+      seek(n);
+    }
+  }
   return (
     <div className="rush">
-      <div className="monitor" data-tone={finish.color}>
+      <div className="monitor" data-format={p.format} data-tone={finish.color}>
         <video
           ref={video}
           playsInline
@@ -146,7 +179,9 @@ function Preview({
           aria-label="Prueba de montaje"
         />
         {activeTitle && <strong>{activeTitle}</strong>}
-        <span>Prueba local</span>
+        <span>
+          {loop ? "En bucle" : "Prueba local"} · {at + 1}/{cuts.length}
+        </span>
       </div>
       {p.grid?.musicHash && (
         <audio
@@ -163,29 +198,38 @@ function Preview({
         >
           {playing ? <Pause /> : <Play fill="currentColor" />}
         </button>
-        <span>{seconds(pos)}</span>
+        <span className="tc">{timecode(pos)}</span>
         <input
           type="range"
           aria-label="Posición del montaje"
           min={0}
           max={total - 1}
           value={pos}
-          onChange={(e) => {
-            play(false);
-            let n = Number(e.target.value),
-              i = 0;
-            while (i < cuts.length - 1 && n >= lengthOf(cuts[i]))
-              n -= lengthOf(cuts[i++]);
-            if (i !== at) {
-              target.current = n;
-              jump(i);
-            } else {
-              video.current!.currentTime = (cut.inFrame + n) / 30;
-              seek(n);
-            }
-          }}
+          onChange={(e) => locate(Number(e.target.value))}
         />
-        <span>{seconds(total)}</span>
+        <span className="tcEnd">{seconds(total)}</span>
+        <button
+          aria-label="Fotograma anterior"
+          disabled={pos === 0}
+          onClick={() => locate(pos - 1)}
+        >
+          <StepBack />
+        </button>
+        <button
+          aria-label="Fotograma siguiente"
+          disabled={pos >= total - 1}
+          onClick={() => locate(pos + 1)}
+        >
+          <StepForward />
+        </button>
+        <button
+          aria-label="Repetir toma"
+          title="Repetir toma"
+          aria-pressed={loop}
+          onClick={() => repeat(!loop)}
+        >
+          <Repeat1 />
+        </button>
         <button
           aria-label={mute ? "Activar sonido" : "Silenciar prueba"}
           onClick={() => silence(!mute)}
@@ -240,6 +284,52 @@ export function Workbench({
         ? "Pulsos de la pista marcados en la línea de tiempo."
         : "Arrastra las tomas para probar otro orden.";
   const changed = cursor !== 0;
+  const [saved, offer] = useState<Revision>();
+  const [storageError, setStorageError] = useState(false);
+  const key = recoveryKey(p);
+  const edited = useRef(false);
+  useEffect(() => {
+    try {
+      const raw = sessionStorage.getItem(key);
+      if (raw) {
+        const found = recover(p, raw);
+        if (found) offer(found);
+        else sessionStorage.removeItem(key);
+      }
+    } catch {
+      setStorageError(true);
+    }
+  }, [key]);
+  function discard() {
+    offer(undefined);
+    try {
+      sessionStorage.removeItem(key);
+    } catch {
+      setStorageError(true);
+    }
+  }
+  useEffect(() => {
+    if (!changed) {
+      if (edited.current) discard();
+      return;
+    }
+    edited.current = true;
+    offer(undefined);
+    try {
+      sessionStorage.setItem(
+        key,
+        JSON.stringify({
+          acts: active.acts,
+          finish: active.finish,
+          revision: p.revision,
+          catalogHash: p.edl!.catalogHash,
+        }),
+      );
+      setStorageError(false);
+    } catch {
+      setStorageError(true);
+    }
+  }, [key, active, changed]);
   useEffect(() => {
     dirty(changed);
     if (!changed) return;
@@ -264,11 +354,29 @@ export function Workbench({
     if (acts !== active.acts)
       commit({ ...active, name: "Mi versión", acts }, to);
   }
+  function adjust(acts: Sequence, target: number) {
+    if (acts !== active.acts)
+      commit({ ...active, name: "Mi versión", acts }, target);
+  }
   const total = p.edl!.durationFrames;
   let offset = 0,
     index = 0;
   return (
     <section className="bench">
+      {saved && (
+        <div className="recovery" role="status">
+          <div>
+            <b>Quedó un montaje sin exportar</b>
+            <small>
+              Si empiezas otro borrador, se reemplazará el de esta pestaña.
+            </small>
+          </div>
+          <button onClick={() => discard()}>Descartar borrador</button>
+          <button className="primary" onClick={() => commit(saved)}>
+            Recuperar borrador
+          </button>
+        </div>
+      )}
       <div className="desk">
         <Preview p={p} draft={active} at={at} jump={jump} />
         <div className="recipes">
@@ -327,6 +435,7 @@ export function Workbench({
           </small>
         </div>
       </div>
+      <Suggestions p={p} acts={active.acts} apply={adjust} />
       <div className="row tools">
         <strong>
           {active.name} · {at + 1}/{cuts.length}
@@ -373,6 +482,13 @@ export function Workbench({
           )}
         </div>
       </div>
+      {changed && (
+        <small className="draftStatus" role="status">
+          {storageError
+            ? "El navegador no pudo conservar el borrador. Guarda antes de salir."
+            : "Borrador en esta pestaña · Si recargas, puedes recuperarlo. Guarda antes de cerrarla."}
+        </small>
+      )}
       <div className="ruler">
         {[0, 0.25, 0.5, 0.75, 1].map((x) => (
           <span key={x}>{seconds(total * x)}</span>
@@ -453,6 +569,49 @@ export function Workbench({
           </button>
         </div>
       </div>
+      <details>
+        <summary>Ajuste fino y sonido de la toma</summary>
+        <Trim p={p} acts={active.acts} at={at} apply={adjust} />
+        {clips.some((c) => c.hasAudio) && (
+          <div className="mixControl">
+            <label>
+              Mezcla de la película
+              <select
+                aria-label="Mezcla de la película"
+                value={finish.duckDb ?? 14}
+                onChange={(e) => finishWith({ duckDb: Number(e.target.value) })}
+              >
+                <option value={20}>Priorizar las voces · −20 dB</option>
+                <option value={14}>Equilibrada · −14 dB</option>
+                <option value={7}>Ambiente y música · −7 dB</option>
+                <option value={0}>Música constante · 0 dB</option>
+              </select>
+            </label>
+            <label>
+              Volumen de las grabaciones
+              <select
+                value={finish.sourceReduction ?? 0}
+                onChange={(e) =>
+                  finishWith({
+                    sourceReduction: Number(
+                      e.target.value,
+                    ) as Finish["sourceReduction"],
+                  })
+                }
+              >
+                <option value={0}>Completo · 0 dB</option>
+                <option value={6}>Suave · −6 dB</option>
+                <option value={12}>De fondo · −12 dB</option>
+                <option value={18}>Lejano · −18 dB</option>
+              </select>
+            </label>
+            <small>
+              La música baja solo donde conserves sonido original audible. La
+              exportación suaviza los cambios entre grabaciones.
+            </small>
+          </div>
+        )}
+      </details>
       <details>
         <summary>Color, fundidos y títulos</summary>
         <div className="finishing">

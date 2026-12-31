@@ -1,3 +1,4 @@
+import { similar } from "../../arrange";
 import { paceWeights, shotLength } from "../../pacing";
 import type { Catalog, Edl } from "../../schemas/contracts";
 import { assemble, validate } from "./bounds";
@@ -55,15 +56,16 @@ export function storyDraft(cat: Catalog, style: Project["style"]) {
   const mixed =
     cat.clips.some((c) => c.photo) && cat.clips.some((c) => !c.photo);
   const chronological = !style || style === "classic";
-  if (chronological && !cat.clips.some((c) => c.photo)) return assemble(cat);
+  if (
+    (!style || (chronological && cat.clips.length <= 2)) &&
+    !cat.clips.some((c) => c.photo)
+  )
+    return assemble(cat);
   // Use each visual group once unless capacity would be insufficient.
   const unique: Clip[] = [],
     spare: Clip[] = [];
   for (const c of cat.clips)
-    (c.signature && unique.some((x) => x.signature === c.signature)
-      ? spare
-      : unique
-    ).push(c);
+    (unique.some((x) => similar(x, c)) ? spare : unique).push(c);
   let count = Math.min(
     unique.length,
     Math.max(3, Math.round(cat.targetFrames / (style === "lively" ? 45 : 90))),
@@ -83,9 +85,10 @@ export function storyDraft(cat: Catalog, style: Project["style"]) {
     const ranked = pool.filter((c) => unique.includes(c));
     const options = ranked.length ? ranked : pool;
     // Give photos a beat to breathe, while letting live footage carry the arc.
-    const desired = mixed
-      ? options.filter((c) => !!c.photo === (selected.length % 3 === 1))
-      : [];
+    const desired =
+      mixed && !chronological
+        ? options.filter((c) => !!c.photo === (selected.length % 3 === 1))
+        : [];
     // Cover the full album instead of filling a chronicle with its first photos.
     const position = Math.min(1, selected.length / Math.max(1, count - 1));
     const rank = (item: Clip) =>
@@ -95,9 +98,20 @@ export function storyDraft(cat: Catalog, style: Project["style"]) {
               position,
           )
         : arcScore(item, act, style);
-    const c = (desired.length ? desired : options).sort(
-      (a, b) => rank(b) - rank(a),
-    )[0];
+    // In a chronological edit, keep the bookends. If the selected
+    // interval would otherwise skip all photos or all video, reserve a
+    // middle slot for the missing medium without moving the ending.
+    const last = cat.clips.at(-1)!;
+    const bridge =
+      chronological &&
+      mixed &&
+      selected.length === count - 2 &&
+      selected.every((x) => !!x.photo === !!last.photo)
+        ? options.filter((x) => !!x.photo !== !!last.photo)
+        : [];
+    const c = (
+      bridge.length ? bridge : desired.length ? desired : options
+    ).sort((a, b) => rank(b) - rank(a))[0];
     selected.push(c);
     capacity += c.frames;
     pool.splice(pool.indexOf(c), 1);

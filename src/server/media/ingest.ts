@@ -1,3 +1,4 @@
+import { envelope } from "./envelope";
 import { indexPhoto } from "./photo";
 import { formats } from "../../schemas/formats";
 import { colorFilter, cpu, normalize, framing } from "./normalize";
@@ -212,6 +213,19 @@ export function MediaProbeLive(p: Project, dir: string, tmp: string) {
         "-q:v",
         "3",
         temp(framePattern),
+        ...(wavId
+          ? [
+              "-map",
+              "1:a:0",
+              "-ac",
+              "1",
+              "-ar",
+              "6000",
+              "-f",
+              "s16le",
+              temp("levels.pcm"),
+            ]
+          : []),
       ],
       signal,
     );
@@ -229,6 +243,7 @@ export function MediaProbeLive(p: Project, dir: string, tmp: string) {
       encoder,
       transfer: tone ? video.color_transfer : undefined,
       audioStream: audio?.index,
+      levels: wavId ? envelope(readFileSync(temp("levels.pcm"))) : undefined,
       sampleFrames: positions,
       audioOffsetSamples: offset,
       clipId,
