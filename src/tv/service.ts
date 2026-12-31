@@ -14,6 +14,7 @@ import { bundle } from "./assets";
 import { ownerAction, remoteAction, type Dashboard } from "./contract";
 import { day, House, secret } from "./house";
 import { candidates, prepare, preview } from "./library";
+import { ownerAddress, port } from "./ports";
 import { Streams } from "./stream";
 
 const decodeOwner = S.decodeUnknownSync(ownerAction, {
@@ -25,11 +26,6 @@ const decodeRemote = S.decodeUnknownSync(remoteAction, {
 
 export function privateAddress(ip: string) {
   return isIPv4(ip) && /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(ip);
-}
-function port(value: string | undefined, fallback: number) {
-  const n = value === undefined ? fallback : Number(value);
-  if (!Number.isSafeInteger(n) || n < 1024 || n > 65535) throw Error();
-  return n;
 }
 async function payload(req: IncomingMessage, origin: string): Promise<unknown> {
   if (
@@ -53,7 +49,8 @@ function json(res: ServerResponse, data: unknown) {
 }
 
 export async function start() {
-  const ownerPort = port(process.env.TV_OWNER_PORT, 3220),
+  const manager = ownerAddress(),
+    ownerPort = Number(new URL(manager).port),
     receiverPort = port(process.env.TV_PORT, 3221);
   const lan = process.env.TV_LAN_IPV4;
   if (lan && !privateAddress(lan)) throw Error();
@@ -65,7 +62,6 @@ export async function start() {
     : null;
   const address =
     (lan ? "https://" + lan : "http://localhost") + ":" + receiverPort;
-  const manager = "http://127.0.0.1:" + ownerPort;
   const owner = await bundle("owner"),
     receiver = await bundle("receiver");
   const house = new House(join(root, ".television")),
@@ -106,7 +102,7 @@ export async function start() {
               await preview(house.root, input, controller.signal),
             );
           const expires = Math.min(
-            house.screen(input.screen).expires,
+            house.canPublish(input.screen, input).expires,
             Date.now() + input.days * day,
           );
           const grant = await prepare(
@@ -160,12 +156,15 @@ export async function start() {
       return json(res, data);
     }
     const screen = house.authenticate(token);
-    if (!screen) throw Error();
-    if (input.action === "progress")
-      house.progress(screen.id, input.film, input.position);
-    if (input.action === "forget") {
-      house.revoke(screen.id);
-      streams.interrupt();
+    if (input.action === "progress") {
+      if (!screen) throw Error();
+      house.progress(screen.id, input.film, input.position, input.order);
+    } else {
+      // Retrying after a lost acknowledgement or an expired lease is safe.
+      if (screen) {
+        house.revoke(screen.id);
+        streams.interrupt();
+      }
       cookie("", 0);
     }
     json(res, {});
@@ -192,6 +191,8 @@ export async function start() {
         if (!local && lan && !privateAddress(req.socket.remoteAddress ?? ""))
           throw Error();
         if (req.url === "/favicon.ico") return res.writeHead(204).end();
+        if (local && req.method === "HEAD" && req.url === "/")
+          return res.writeHead(204, { "X-Heirloom-TV": "owner" }).end();
         const asset = assets.get(req.url);
         if (req.method === "GET" && asset)
           return res

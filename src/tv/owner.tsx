@@ -6,6 +6,8 @@ import {
   useMutation,
   useQuery,
   useIsFetching,
+  useIsMutating,
+  useQueryClient,
 } from "@tanstack/react-query";
 import {
   ArrowUpRight,
@@ -20,7 +22,11 @@ import { Brand, clock, post } from "./client";
 import "./owner.css";
 
 type Device = Dashboard["screens"][number];
-type Send = (input: OwnerAction) => void;
+type Access = Extract<
+  OwnerAction,
+  { action: "approve" | "withdraw" | "revoke" }
+>;
+type Send = (input: Access) => void;
 const localDate = (t: number) =>
   new Date(t).toLocaleString("es", {
     year: "numeric",
@@ -29,7 +35,10 @@ const localDate = (t: number) =>
     hour: "2-digit",
     minute: "2-digit",
   });
-const project = location.hash.slice(1);
+const [project, revision] = location.hash.slice(1).split("/");
+const fromStudio = (c: Candidate) =>
+  c.project === project &&
+  (revision === undefined || String(c.revision) === revision);
 
 function Pair({ data, send }: { data: Dashboard; send: Send }) {
   const [code, setCode] = useState("");
@@ -176,18 +185,23 @@ function Cover({ c }: { c: Candidate }) {
 function Share({
   screen,
   candidates,
-  send,
 }: {
   screen: Device;
   candidates: Candidate[];
-  send: Send;
 }) {
   const key = (item: Candidate) =>
     item.project + "-" + item.revision + "-" + item.sha256;
   const [chosen, choose] = useState(() => {
-    const initial = candidates.find((c) => c.project === project);
+    const initial = candidates.find(fromStudio);
     return initial ? key(initial) : "";
   });
+  const client = useQueryClient();
+  const publication = useMutation({
+    mutationKey: ["publish"],
+    mutationFn: (input: Publish) => post("/manage", input),
+    onSuccess: () => client.invalidateQueries({ queryKey: ["house"] }),
+  });
+  const publishing = useIsMutating({ mutationKey: ["publish"] }) > 0;
   const pending = useIsFetching({ queryKey: ["cover"] });
   const c = candidates.find((c) => key(c) === chosen);
   if (!candidates.length)
@@ -202,9 +216,9 @@ function Share({
       onSubmit={(event) => {
         event.preventDefault();
         const fields = new FormData(event.currentTarget);
-        if (!c || pending) return;
+        if (!c || pending || publishing) return;
         const text = (key: string) => String(fields.get(key)).trim();
-        send({
+        publication.mutate({
           action: "publish",
           screen: screen.id,
           project: c.project,
@@ -218,65 +232,81 @@ function Share({
         });
       }}
     >
-      <h3>Mostrar en esta pantalla</h3>
-      <label>
-        Exportación de Studio
-        <select
-          value={c ? key(c) : ""}
-          onChange={(e) => choose(e.target.value)}
-          required
-        >
-          <option disabled value="">
-            Elige una película y su versión
-          </option>
-          {candidates.map((o) => (
-            <option value={key(o)} key={key(o)}>
-              {o.title} · v{o.revision} · {clock(o.frames / 30)}
+      {publication.isError && (
+        <p role="alert">
+          No se pudo compartir. Comprueba la versión, el permiso y el espacio en
+          disco.
+        </p>
+      )}
+      {publishing && (
+        <p role="status">Verificando la copia y preparando la portada…</p>
+      )}
+      <fieldset
+        disabled={publishing}
+        onChange={() => {
+          if (publication.isError) publication.reset();
+        }}
+      >
+        <h3>Mostrar en esta pantalla</h3>
+        <label>
+          Exportación de Studio
+          <select
+            value={c ? key(c) : ""}
+            onChange={(e) => choose(e.target.value)}
+            required
+          >
+            <option disabled value="">
+              Elige una película y su versión
             </option>
-          ))}
-        </select>
-      </label>
-      {c && (
-        <>
-          <section key={key(c)}>
-            <label>
-              Título en la TV
-              <input
-                required
-                name="title"
-                defaultValue={c.title}
-                maxLength={64}
-              />
-            </label>
-            <Cover c={c} />
-            {c.subtitles && (
-              <label className="check">
-                <input type="checkbox" name="cc" /> Incluir los subtítulos de
-                Studio
+            {candidates.map((o) => (
+              <option value={key(o)} key={key(o)}>
+                {o.title} · v{o.revision} · {clock(o.frames / 30)}
+              </option>
+            ))}
+          </select>
+        </label>
+        {c && (
+          <>
+            <section key={key(c)}>
+              <label>
+                Título en la TV
+                <input
+                  required
+                  name="title"
+                  defaultValue={c.title}
+                  maxLength={64}
+                />
+              </label>
+              <Cover c={c} />
+              {c.subtitles && (
+                <label className="check">
+                  <input type="checkbox" name="cc" /> Incluir los subtítulos de
+                  Studio
+                </label>
+              )}
+            </section>
+            {!screen.guest && (
+              <label>
+                Permiso para esta versión
+                <select name="days" defaultValue="7">
+                  <option value="1">24 horas</option>
+                  <option value="7">7 días</option>
+                  <option value="30">30 días</option>
+                </select>
               </label>
             )}
-          </section>
-          {!screen.guest && (
-            <label>
-              Permiso para esta versión
-              <select name="days" defaultValue="7">
-                <option value="1">24 horas</option>
-                <option value="7">7 días</option>
-                <option value="30">30 días</option>
-              </select>
-            </label>
-          )}
-          <p>
-            Se guardará una copia local de esta versión. Los cambios futuros
-            requieren tu aprobación. El permiso termina como máximo cuando se
-            desvincule la pantalla.
-          </p>
-          <button className="primary" disabled={!!pending}>
-            <Tv />
-            Compartir con {screen.name}
-          </button>
-        </>
-      )}
+            <p>
+              Se guardará una copia local de esta versión. Los cambios futuros
+              requieren tu aprobación. El permiso termina como máximo cuando se
+              desvincule la pantalla.
+            </p>
+            <button className="primary" disabled={!!pending}>
+              <Tv />
+              Compartir con {screen.name}
+            </button>
+          </>
+        )}
+      </fieldset>
     </form>
   );
 }
@@ -330,7 +360,7 @@ function Profile({
         ))
       )}
       <hr />
-      <Share screen={screen} candidates={remaining} send={send} />
+      <Share screen={screen} candidates={remaining} />
       <hr />
       <p>
         Al retirar el permiso se eliminan la copia para esta pantalla y su
@@ -364,7 +394,7 @@ function Manager() {
     retry: false,
   });
   const mutation = useMutation({
-    mutationFn: (input: OwnerAction) => post<{ id?: string }>("/manage", input),
+    mutationFn: (input: Access) => post<{ id?: string }>("/manage", input),
     onSuccess: async ({ id }, input) => {
       await refetch();
       if (id || input.action === "revoke") select(id);
@@ -378,6 +408,7 @@ function Manager() {
     select(id);
   }
   const failedPair = mutation.variables?.action === "approve";
+  const requested = data?.candidates.find(fromStudio);
   return (
     <>
       <header>
@@ -392,6 +423,18 @@ function Manager() {
           Elige qué puede ver cada TV. Mantén el equipo encendido y Heirloom TV
           en marcha.
         </p>
+        {project && data && (
+          <p>
+            {requested ? (
+              <>
+                Desde Studio · <strong>{requested.title}</strong> · Versión{" "}
+                {requested.revision}
+              </>
+            ) : (
+              "No se encontró la versión solicitada. Comprueba la exportación y el espacio de trabajo de Studio."
+            )}
+          </p>
+        )}
         {isError && (
           <p role="alert">
             Conexión interrumpida. Estamos intentando reconectar.
@@ -432,15 +475,9 @@ function Manager() {
                     : "No se pudo completar el cambio. Comprueba la versión, el permiso y el espacio en disco."}
                 </p>
               )}
-              {mutation.isPending && (
-                <p role="status">
-                  {mutation.variables?.action === "publish"
-                    ? "Verificando la copia y preparando la portada…"
-                    : "Guardando…"}
-                </p>
-              )}
+              {mutation.isPending && <p role="status">Guardando…</p>}
               <fieldset
-                disabled={mutation.isPending || isError}
+                disabled={mutation.isPending}
                 onChange={() => {
                   if (mutation.isError) mutation.reset();
                 }}

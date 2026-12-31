@@ -7,9 +7,10 @@ import {
   Play,
   Rewind,
 } from "lucide-react";
+import { flushSync } from "react-dom";
 import { clock } from "./client";
 import type { Film } from "./contract";
-import { ok, remote } from "./remote";
+import { ok, progress } from "./remote";
 
 export function Player({
   film,
@@ -18,7 +19,6 @@ export function Player({
   end,
   cc,
   toggle,
-  save,
 }: {
   film: Film;
   start: number;
@@ -26,9 +26,9 @@ export function Player({
   end: () => void;
   cc: boolean;
   toggle: () => void;
-  save: (frame: number) => void;
 }) {
   const video = useRef<HTMLVideoElement>(null);
+  const overlay = useRef<HTMLDivElement>(null);
   const [paused, pause] = useState(true);
   const [shown, show] = useState(true);
   const [position, seek] = useState(start / 30);
@@ -40,7 +40,9 @@ export function Player({
   function reveal() {
     clearTimeout(hide.current);
     show(true);
-    hide.current = window.setTimeout(() => show(false), 3000);
+    hide.current = window.setTimeout(() => {
+      if (!overlay.current?.contains(document.activeElement)) show(false);
+    }, 3000);
   }
   function jump(by: number) {
     const v = video.current!;
@@ -73,41 +75,40 @@ export function Player({
     const v = video.current!;
     let last = -1,
       finished = false;
-    function record() {
+    function record(flush = false) {
       if (finished || !v.readyState || v.error) return;
-      const frame = v.ended ? 0 : Math.round(v.currentTime * 30);
-      if (last === frame) return;
+      const frame = v.ended
+        ? 0
+        : Math.min(film.frames - 1, Math.round(v.currentTime * 30));
       last = frame;
-      save(frame);
-      void remote(
-        { action: "progress", film: film.id, position: frame },
-        { keepalive: true },
-      ).catch(() => {});
+      progress.record(film.id, frame, flush);
     }
+    const checkpoint = () => record(true);
+    const sought = () => record();
     function time() {
       seek(v.currentTime);
       if (Math.abs(v.currentTime * 30 - last) >= 20) record();
     }
     function done() {
-      record();
+      checkpoint();
       finished = true;
       end();
     }
-    v.addEventListener("pause", record);
-    v.addEventListener("seeked", record);
+    v.addEventListener("pause", checkpoint);
+    v.addEventListener("seeked", sought);
     v.addEventListener("timeupdate", time);
     v.addEventListener("ended", done);
-    window.addEventListener("pagehide", record);
+    window.addEventListener("pagehide", checkpoint);
     v.currentTime = start / 30;
     play();
     return () => {
       clearTimeout(hide.current);
-      record();
-      v.removeEventListener("pause", record);
-      v.removeEventListener("seeked", record);
+      checkpoint();
+      v.removeEventListener("pause", checkpoint);
+      v.removeEventListener("seeked", sought);
       v.removeEventListener("timeupdate", time);
       v.removeEventListener("ended", done);
-      window.removeEventListener("pagehide", record);
+      window.removeEventListener("pagehide", checkpoint);
       v.pause();
       v.removeAttribute("src");
       v.load();
@@ -115,11 +116,23 @@ export function Player({
   }, []);
   useEffect(() => {
     function press(e: KeyboardEvent) {
+      if (e.altKey || e.ctrlKey || e.metaKey) return;
+      const focused = document.activeElement;
       if (e.key === "Tab") {
-        reveal();
+        // Mount before the browser decides whether to leave the document.
+        if (!overlay.current?.contains(focused)) {
+          e.preventDefault();
+          flushSync(reveal);
+          const buttons = overlay.current?.querySelectorAll("button");
+          if (buttons) buttons[e.shiftKey ? buttons.length - 1 : 0]?.focus();
+        }
         return;
       }
-      if (ok(e) && document.activeElement instanceof HTMLButtonElement) return;
+      if (ok(e) && focused instanceof HTMLButtonElement) {
+        e.preventDefault();
+        if (!e.repeat) focused.click();
+        return;
+      }
       if (ok(e) || e.key === "MediaPlayPause") {
         if (!e.repeat) {
           if (failed) leave();
@@ -175,7 +188,7 @@ export function Player({
         )}
       </video>
       {controls && (
-        <div className="overlay">
+        <div className="overlay" ref={overlay} onBlur={reveal}>
           <button className="back" onClick={leave}>
             <ArrowLeft /> Volver
           </button>
@@ -192,7 +205,10 @@ export function Player({
               <span>{clock(duration)}</span>
             </div>
             <div>
-              <button onClick={() => jump(-10)}>
+              <button
+                aria-label="Retroceder 10 segundos"
+                onClick={() => jump(-10)}
+              >
                 <Rewind />
                 10 s
               </button>
@@ -200,7 +216,7 @@ export function Player({
                 {paused ? <Play /> : <Pause />} OK ·{" "}
                 {paused ? "Continuar" : "Pausa"}
               </button>
-              <button onClick={() => jump(10)}>
+              <button aria-label="Avanzar 10 segundos" onClick={() => jump(10)}>
                 10 s <FastForward />
               </button>
               {film.subtitles && (

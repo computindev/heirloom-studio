@@ -2,6 +2,8 @@
 
 **Propuesta para validar con familias.** La prueba de producto es que alguien que jamás abrió Studio pueda encontrar su momento favorito y volver a verlo con el mando. El primer caso será «La cosecha». Los títulos de escenas aquí son ilustrativos.
 
+**Prueba local en el navegador.** Con un MP4 verificado, abre **Vista previa → Ver en TV → Gestionar pantallas**. Si el servicio está apagado, ejecuta `pnpm tv` en otra terminal de Studio con el mismo espacio de trabajo y pulsa **Volver a comprobar**. El enlace selecciona el proyecto y la versión. Solo se comparte cuando eliges la pantalla y confirmas la publicación. Consulta la [guía de instalación y permisos](architecture/television.md) para usar HDMI o una TV de tu red.
+
 ## Un domingo en el salón
 
 1. En el Mac, quien edita revisa «La cosecha», elige una portada y pulsa **Mostrar en la sala**. Ve la tele de destino, la versión y cuánto tiempo estará disponible. Solo se publica ese montaje aprobado.

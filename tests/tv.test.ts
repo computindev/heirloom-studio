@@ -1,4 +1,4 @@
-import { test, expect, onTestFinished } from "vitest";
+import { test, expect, onTestFinished, vi } from "vitest";
 import { createServer, get, type ServerResponse } from "node:http";
 import { once } from "node:events";
 import { randomUUID } from "node:crypto";
@@ -14,6 +14,8 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { House, secret, day } from "../src/tv/house";
 import { range, Streams } from "../src/tv/stream";
+import { Progress } from "../src/tv/progress";
+import { ownerAddress } from "../src/tv/ports";
 import type { Publication } from "../src/tv/contract";
 
 function studio() {
@@ -32,7 +34,7 @@ function studio() {
     const id = house.approve(c.code, "Sala", guest);
     return { token, id };
   }
-  function share(screen: string) {
+  function prepare() {
     const id = randomUUID();
     const grant: Publication = {
       project: randomUUID(),
@@ -55,10 +57,15 @@ function studio() {
       },
     };
     mkdirSync(join(root, id));
+    return grant;
+  }
+  function share(screen: string) {
+    const grant = prepare();
     house.publish(screen, grant);
-    return id;
+    return grant.film.id;
   }
   return {
+    prepare,
     get house() {
       return house;
     },
@@ -97,9 +104,9 @@ test("progress survives restart and expiry removes only the permitted copy", () 
     a = s.pair(),
     b = s.pair();
   const f = s.share(a.id);
-  s.house.progress(a.id, f, 68);
-  expect(() => s.house.progress(b.id, f, 20)).toThrow();
-  expect(() => s.house.progress(a.id, f, 91)).toThrow();
+  s.house.progress(a.id, f, 68, 1);
+  expect(() => s.house.progress(b.id, f, 20, 2)).toThrow();
+  expect(() => s.house.progress(a.id, f, 91, 2)).toThrow();
   s.restart();
   expect(s.house.session(a.token)).toMatchObject({ films: [{ position: 68 }] });
   expect(s.house.session(b.token)).toMatchObject({ films: [] });
@@ -173,4 +180,109 @@ test("withdrawing stops an existing open range, not just the next request", asyn
   expect(outgoing?.destroyed).toBe(true);
   expect(existsSync(path)).toBe(false);
   request.destroy();
+});
+
+test("loopback links accept the configured manager port only", () => {
+  expect(ownerAddress("42000")).toBe("http://127.0.0.1:42000");
+  for (const value of ["", "1", "42000/", "69000", "4400.2"])
+    expect(() => ownerAddress(value)).toThrow();
+});
+
+test("a prepared copy respects withdrawals and device revocation at commit time", () => {
+  const s = studio();
+  const { id } = s.pair();
+  const old = s.share(id);
+  const pending = s.prepare();
+  expect(() => s.house.canPublish(id, s.house.screen(id).grants[0])).toThrow();
+  s.house.canPublish(id, pending);
+  s.house.withdraw(id, old);
+  s.house.publish(id, pending);
+  expect(s.house.screen(id).grants.map((g) => g.film.id)).toEqual([
+    pending.film.id,
+  ]);
+  const late = s.prepare();
+  s.house.canPublish(id, late);
+  s.house.revoke(id);
+  expect(() => s.house.publish(id, late)).toThrow();
+  for (const film of [old, pending.film.id, late.film.id])
+    expect(existsSync(join(s.root, film))).toBe(false);
+});
+
+test("an older update or duplicate retry cannot undo a backwards seek after restart", () => {
+  const s = studio();
+  const { id } = s.pair();
+  const film = s.share(id);
+  s.house.progress(id, film, 64, 1);
+  s.house.progress(id, film, 12, 3);
+  s.restart();
+  s.house.progress(id, film, 80, 2);
+  s.house.progress(id, film, 40, 3);
+  expect(s.house.screen(id).grants[0].film.position).toBe(12);
+});
+
+test("coalesce rapid seeks, retry the latest position and stop retries on withdrawal", async () => {
+  vi.useFakeTimers();
+  try {
+    const s = studio();
+    const { id, token } = s.pair();
+    const film = s.share(id);
+    const attempts: number[] = [];
+    let fail = true;
+    const progress = new Progress(async (f, frame, order) => {
+      attempts.push(frame);
+      if (fail) throw Error();
+      s.house.progress(id, f, frame, order);
+    });
+    progress.sync(s.house.session(token));
+    for (let i = 1; i <= 60; i++) progress.record(film, i, false);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(attempts).toEqual([60]);
+    progress.record(film, 15, true);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(attempts).toEqual([60, 15]);
+    fail = false;
+    await vi.advanceTimersByTimeAsync(2500);
+    expect(attempts).toEqual([60, 15, 15]);
+    expect(s.house.screen(id).grants[0].film.position).toBe(15);
+    progress.sync(s.house.session(token));
+    progress.record(film, 0, true);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(s.house.screen(id).grants[0].film.position).toBe(0);
+    fail = true;
+    progress.record(film, 10, true);
+    await vi.advanceTimersByTimeAsync(100);
+    s.house.withdraw(id, film);
+    progress.sync(s.house.session(token));
+    progress.record(film, 12, true);
+    await vi.advanceTimersByTimeAsync(30000);
+    expect(attempts).toEqual([60, 15, 15, 0, 10]);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("a stalled final write is retried even if the frame never changes again", async () => {
+  vi.useFakeTimers();
+  try {
+    const s = studio();
+    const { id, token } = s.pair();
+    const film = s.share(id);
+    let attempts = 0;
+    const progress = new Progress(async (f, frame, order, signal) => {
+      if (++attempts === 1) {
+        await new Promise<void>((_, reject) =>
+          signal.addEventListener("abort", () => reject(Error())),
+        );
+      }
+      s.house.progress(id, f, frame, order);
+    });
+    progress.sync(s.house.session(token));
+    progress.record(film, 45, true);
+    await vi.advanceTimersByTimeAsync(3500);
+    expect(s.house.screen(id).grants[0].film.position).toBe(45);
+    await vi.advanceTimersByTimeAsync(30000);
+    expect(attempts).toBe(2);
+  } finally {
+    vi.useRealTimers();
+  }
 });

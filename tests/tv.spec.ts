@@ -3,12 +3,21 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
 import { join } from "node:path";
 
-const manager = "http://127.0.0.1:3240";
-const receiver = "http://localhost:3241";
+import type { Dashboard } from "../src/tv/contract";
+import { activeManager, ownerAddress, port } from "../src/tv/ports";
+
+const ownerPort = process.env.TV_TEST_OWNER_PORT ?? "3240";
+const receiverPort = port(process.env.TV_TEST_PORT, 3241);
+const manager = ownerAddress(ownerPort);
+const receiver = "http://localhost:" + receiverPort;
 let host: ChildProcess;
 test.beforeAll(async () => {
   host = spawn(process.execPath, ["--import", "tsx", "tests/tv.fixture.ts"], {
-    env: { ...process.env, TV_OWNER_PORT: "3240", TV_PORT: "3241" },
+    env: {
+      ...process.env,
+      TV_OWNER_PORT: ownerPort,
+      TV_PORT: String(receiverPort),
+    },
     stdio: ["ignore", "pipe", "inherit"],
   });
   await new Promise<void>((resolve, reject) => {
@@ -260,4 +269,247 @@ test("approve once, play, resume, interrupt, add a historical cut, withdraw, rev
   console.log({ revokeMs: Date.now() - revoke });
   expect(errors).toEqual([]);
   for (const page of [tv, guest, phone, owner]) await page.close();
+});
+
+function gate() {
+  let release!: () => void;
+  const wait = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  return { wait, release };
+}
+
+async function dashboard(page: Page): Promise<Dashboard> {
+  const response = await page.request.post(manager + "/manage", {
+    headers: { Origin: manager },
+    data: { action: "list" },
+  });
+  expect(response.ok()).toBe(true);
+  return response.json();
+}
+
+async function screening(tv: Page, name: string, guest = false) {
+  const owner = await tv.context().newPage();
+  const { candidates } = await dashboard(owner);
+  const film = candidates.find((item) => item.title === "Al caer la tarde")!;
+  await owner.goto(manager + "/#" + film.project + "/" + film.revision);
+  await expect(owner.getByText(/Desde Studio/)).toContainText(film.title);
+  await tv.goto(receiver);
+  const code = (await tv.locator(".code").innerText()).replaceAll(" ", "");
+  await button(owner, "Vincular TV").click();
+  await owner.getByLabel("Código de la TV").fill(code);
+  await owner.getByLabel("Nombre de la pantalla").fill(name);
+  if (guest) await owner.getByLabel("Sesión de invitados").check();
+  await button(owner, "Autorizar pantalla").click();
+  await expect(owner.getByLabel("Título en la TV")).toHaveValue(film.title);
+  await owner.getByLabel(/Incluir los subtítulos/).check();
+  await button(owner, "Compartir con " + name).click();
+  await expect(button(tv, "Ver juntos")).toBeFocused();
+  return owner;
+}
+
+test("withdraw and revoke remain available during a delayed publication", async ({
+  page: tv,
+}) => {
+  expect(await activeManager(ownerPort)).toBe(manager);
+  const owner = await screening(tv, "Sala A");
+  let delay = gate();
+  await owner.route("**/manage", async (route) => {
+    if (route.request().postDataJSON().action === "publish") await delay.wait;
+    await route.continue();
+  });
+  const publish = async (label: string) => {
+    await owner.getByLabel("Exportación de Studio").selectOption({ label });
+    const started = owner.waitForRequest(
+      (req) =>
+        req.url().endsWith("/manage") &&
+        req.postDataJSON().action === "publish",
+    );
+    await button(owner, "Compartir con Sala A").click();
+    await started;
+    await expect(button(owner, "Compartir con Sala A")).toBeDisabled();
+    await expect(button(owner, "Retirar")).toBeEnabled();
+    await expect(button(owner, "Desvincular pantalla")).toBeEnabled();
+  };
+  await publish("Paseo al río · v3 · 0:15");
+  await button(owner, "Retirar").click();
+  await expect(tv.getByText(/Todo listo/)).toBeVisible();
+  delay.release();
+  await expect(tv.getByRole("heading", { name: "Paseo al río" })).toBeVisible();
+  await expect(owner.locator(".grant")).toHaveCount(1);
+  await expect(owner.locator(".grant")).toContainText("Paseo al río");
+  delay = gate();
+  await publish("Solo en Studio · v3 · 0:15");
+  await button(owner, "Desvincular pantalla").click();
+  await button(owner, "Confirmar desvinculación").click();
+  await expect(tv.locator(".code")).toBeVisible();
+  const rejected = owner.waitForResponse(
+    (res) =>
+      res.url().endsWith("/manage") &&
+      res.request().postDataJSON().action === "publish",
+  );
+  delay.release();
+  expect((await rejected).status()).toBe(404);
+  expect(
+    (await dashboard(owner)).screens.some((s) => s.name === "Sala A"),
+  ).toBe(false);
+  await expect(tv.locator("video,img")).toHaveCount(0);
+});
+
+const select = (page: Page) =>
+  page.evaluate(() =>
+    document.activeElement!.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: "Select",
+        bubbles: true,
+        cancelable: true,
+      }),
+    ),
+  );
+
+test("Tab reveals controls, focus stays visible and Select activates the focused control", async ({
+  page: tv,
+}) => {
+  await screening(tv, "Sala B");
+  await tv.keyboard.press("Enter");
+  await expect(tv.locator("video")).toBeVisible();
+  await expect(tv.locator(".overlay")).toHaveCount(0);
+  await tv.keyboard.press("Tab");
+  await expect(button(tv, "Volver")).toBeFocused();
+  const start = (await state(tv)).time;
+  await expect
+    .poll(async () => (await state(tv)).time)
+    .toBeGreaterThan(start + 3.2);
+  await expect(button(tv, "Volver")).toBeFocused();
+  await tv.keyboard.press("Tab");
+  await expect(button(tv, "Retroceder 10 segundos")).toBeFocused();
+  await tv.keyboard.press("Tab");
+  await expect(button(tv, "OK · Pausa")).toBeFocused();
+  await select(tv);
+  await expect(button(tv, "OK · Continuar")).toBeFocused();
+  await tv.keyboard.press("Space");
+  await expect(button(tv, "OK · Pausa")).toBeFocused();
+  await tv.keyboard.press("Enter");
+  await expect(button(tv, "OK · Continuar")).toBeFocused();
+  await tv.keyboard.press("Shift+Tab");
+  await select(tv);
+  await expect.poll(async () => (await state(tv)).time).toBeLessThan(2);
+  await tv.goBack();
+  await expect(tv.locator("video")).toHaveCount(0);
+  await select(tv);
+  await expect(tv.locator("video")).toBeVisible();
+  await expect(tv.locator(".overlay")).toHaveCount(0);
+  await tv.keyboard.press("Shift+Tab");
+  await expect(tv.locator("[aria-pressed]")).toBeFocused();
+  await select(tv);
+  await expect(tv.locator("[aria-pressed]")).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  await tv.keyboard.press("ArrowDown");
+  await expect(button(tv, "Continuar")).toBeFocused();
+  await tv.keyboard.press("Escape");
+  const resume = button(tv, "Volver a Heirloom");
+  await expect(resume).toBeFocused();
+  await tv.context().setOffline(true);
+  await tv.context().setOffline(false);
+  await tv.evaluate(() => {
+    for (const hidden of [true, false]) {
+      Object.defineProperty(document, "hidden", {
+        configurable: true,
+        value: hidden,
+      });
+      document.dispatchEvent(new Event("visibilitychange"));
+    }
+    Reflect.deleteProperty(document, "hidden");
+  });
+  await expect(resume).toBeFocused();
+  await expect(tv.locator("video,img")).toHaveCount(0);
+  await tv.reload();
+  await expect(resume).toBeFocused();
+  await select(tv);
+  await expect(button(tv, "Continuar")).toBeFocused();
+});
+
+test("exiting a guest blanks immediately and recovers from a lost unlink acknowledgement", async ({
+  page: tv,
+}) => {
+  await screening(tv, "Sala C", true);
+  const delay = gate();
+  let failed = false;
+  await tv.route("**/watch/remote", async (route) => {
+    if (!failed && route.request().postDataJSON().action === "forget") {
+      failed = true;
+      await delay.wait;
+      await route.fetch();
+      await route.abort();
+    } else await route.continue();
+  });
+  await button(tv, "Salir").click();
+  await expect(tv.getByText("Desvinculando…")).toBeVisible();
+  await expect(tv.locator("img,video")).toHaveCount(0);
+  await expect(tv.locator("body")).not.toContainText("Al caer la tarde");
+  delay.release();
+  await expect(tv.getByRole("alert")).toContainText("confirmar");
+  await expect(button(tv, "Reintentar")).toBeFocused();
+  await tv.keyboard.press("Enter");
+  await expect(tv.locator(".code")).toBeVisible();
+});
+
+test("retry a failed final checkpoint after Back, ignoring a delayed pre-seek position", async ({
+  page: tv,
+}) => {
+  const owner = await screening(tv, "Sala D");
+  const delay = gate();
+  let stalled = false,
+    failed = false,
+    writes = 0;
+  const received = gate();
+  await tv.route("**/watch/remote", async (route) => {
+    const { action, position } = route.request().postDataJSON();
+    if (action === "progress") {
+      writes++;
+      if (position >= 300 && !stalled) {
+        stalled = true;
+        await delay.wait;
+      } else if (stalled && position < 300) {
+        if (!failed) {
+          failed = true;
+          return route.abort();
+        }
+        received.release();
+      }
+    }
+    await route.continue();
+  });
+  await tv.keyboard.press("Enter");
+  await expect.poll(async () => (await state(tv)).time).toBeGreaterThan(0.3);
+  await tv.keyboard.press("Enter");
+  await expect.poll(async () => (await state(tv)).paused).toBe(true);
+  const before = (await state(tv)).time;
+  await tv.keyboard.press("ArrowRight");
+  await expect.poll(() => stalled).toBe(true);
+  await tv.keyboard.press("ArrowLeft");
+  await expect.poll(async () => (await state(tv)).time).toBeCloseTo(before, 1);
+  await tv.keyboard.press("Escape");
+  await expect(button(tv, "Continuar")).toBeFocused();
+  await received.wait;
+  const position = async () =>
+    (await dashboard(owner)).screens.find((s) => s.name === "Sala D")!.grants[0]
+      .film.position;
+  await expect.poll(position).toBe(Math.round(before * 30));
+  const late = tv.waitForResponse(
+    (res) =>
+      res.url().endsWith("/watch/remote") &&
+      res.request().postDataJSON().position >= 300,
+  );
+  delay.release();
+  expect((await late).ok()).toBe(true);
+  expect(await position()).toBe(Math.round(before * 30));
+  expect(writes).toBeLessThan(10);
+  await tv.reload();
+  await expect(button(tv, "Continuar")).toBeFocused();
+  await tv.keyboard.press("Enter");
+  await expect.poll(async () => (await state(tv)).paused).toBe(false);
+  expect(Math.abs((await state(tv)).time - before)).toBeLessThan(1);
 });

@@ -23,6 +23,7 @@ const film = S.Struct({
   subtitles: S.Boolean,
   expires: S.Natural,
   position: S.Natural,
+  order: S.optional(S.Natural),
 });
 const publication = S.Struct({ ...selection, film });
 const screen = S.Struct({
@@ -63,7 +64,12 @@ export const ownerAction = S.Union([
 export const remoteAction = S.Union([
   S.Struct({ action: S.Literal("session") }),
   S.Struct({ action: S.Literal("request"), nonce: digest }),
-  S.Struct({ action: S.Literal("progress"), film: uuid, position: S.Natural }),
+  S.Struct({
+    action: S.Literal("progress"),
+    film: uuid,
+    position: S.Natural,
+    order: S.Natural,
+  }),
   S.Struct({ action: S.Literal("forget") }),
 ]);
 

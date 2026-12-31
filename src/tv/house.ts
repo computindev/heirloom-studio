@@ -216,19 +216,28 @@ export class House {
     this.save(this.screens.map((s) => (s.id === id ? { ...s, grants } : s)));
   }
 
+  canPublish(
+    id: string,
+    selection: Pick<Publication, "sha256" | "project" | "revision">,
+  ) {
+    const screen = this.screen(id);
+    if (
+      screen.grants.some(
+        (g) =>
+          g.sha256 === selection.sha256 &&
+          g.project === selection.project &&
+          g.revision === selection.revision,
+      )
+    )
+      throw Error();
+    return screen;
+  }
+
   publish(id: string, grant: Publication) {
     try {
-      const screen = this.screen(id);
-      if (
-        grant.film.expires <= this.now() ||
-        screen.grants.some(
-          (g) =>
-            g.sha256 === grant.sha256 &&
-            g.project === grant.project &&
-            g.revision === grant.revision,
-        )
-      )
-        throw Error();
+      // Preparing an MP4 can take minutes. Merge only into the current grants.
+      const screen = this.canPublish(id, grant);
+      if (grant.film.expires <= this.now()) throw Error();
       this.update(id, [grant, ...screen.grants]);
     } catch (error) {
       this.remove(grant.film.id);
@@ -243,14 +252,16 @@ export class House {
     );
   }
 
-  progress(id: string, film: string, position: number) {
+  progress(id: string, film: string, position: number, order: number) {
     const { grants } = this.screen(id);
-    if (!grants.some((g) => g.film.id === film && position <= g.film.frames))
-      throw Error();
+    const current = grants.find((g) => g.film.id === film)?.film;
+    if (!current || position > current.frames) throw Error();
+    // Late responses and retries must never undo a more recent backwards seek.
+    if (order <= (current.order ?? 0)) return;
     this.update(
       id,
       grants.map((g) =>
-        g.film.id === film ? { ...g, film: { ...g.film, position } } : g,
+        g.film.id === film ? { ...g, film: { ...g.film, position, order } } : g,
       ),
     );
   }

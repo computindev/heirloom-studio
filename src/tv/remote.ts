@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { RemoteAction, Session } from "./contract";
+import { Progress } from "./progress";
 import { post } from "./client";
 
 export const remote = <T = unknown>(
@@ -7,10 +8,21 @@ export const remote = <T = unknown>(
   options?: RequestInit,
 ) => post<T>("/watch/remote", body, options);
 
-export function useSession() {
+export const progress = new Progress((film, position, order, signal) =>
+  remote(
+    { action: "progress", film, position, order },
+    { signal, keepalive: true },
+  ),
+);
+
+export function useSession(enabled: boolean) {
   const [session, set] = useState<Session | "waiting" | "offline">("waiting");
   const [attempt, refresh] = useState(0);
   useEffect(() => {
+    if (!enabled) {
+      set("waiting");
+      return;
+    }
     let timer: number;
     let active: AbortController | undefined;
     let guest = false;
@@ -32,6 +44,7 @@ export function useSession() {
         );
         if (pending !== active || pending.signal.aborted) return;
         guest = data.state === "ready" && data.guest;
+        progress.sync(data);
         set(data);
       } catch {
         if (pending === active) set("offline");
@@ -77,7 +90,7 @@ export function useSession() {
       active?.abort();
       active = undefined;
     };
-  }, [attempt]);
+  }, [attempt, enabled]);
   return {
     session,
     retry: () => {

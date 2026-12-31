@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Airplay, Maximize2, Tv, X } from "lucide-react";
 import { CaptionControls } from "./caption-controls";
 import { captionsFor } from "./captions";
-import { screenFilm } from "./server/functions/api";
+import { screenFilm, tvManager } from "./server/functions/api";
 import type { Project } from "./schemas/commands";
 
 export function Screening({
@@ -20,6 +20,15 @@ export function Screening({
     video = useRef<HTMLVideoElement>(null);
   const [status, say] = useState(""),
     [busy, wait] = useState(false);
+  const [manager, setManager] = useState<string | null>();
+  async function checkManager() {
+    setManager(undefined);
+    try {
+      setManager(await tvManager());
+    } catch {
+      setManager(null);
+    }
+  }
   const ready = output.receipt?.final.passed && output.revision === p.revision;
   useEffect(() => {
     const v = video.current!;
@@ -115,6 +124,7 @@ export function Screening({
             video.current?.pause();
             say("");
             dialog.current?.showModal();
+            void checkManager();
           }}
         >
           <Tv />
@@ -158,6 +168,38 @@ export function Screening({
           el Centro de control del Mac. La duplicación muestra todo el
           escritorio. Cierra otras ventanas y mantén el equipo despierto.
         </small>
+        {ready && (
+          <section className="tvManager" aria-label="Gestionar pantallas">
+            {manager ? (
+              <>
+                <a
+                  target="_blank"
+                  rel="noreferrer"
+                  href={manager + "/#" + p.id + "/" + output.revision}
+                >
+                  <Tv /> Gestionar pantallas
+                </a>
+                <small>
+                  Vincula una TV y elige si quieres compartir esta versión.
+                  Abrir el enlace no concede acceso.
+                </small>
+              </>
+            ) : manager === null ? (
+              <>
+                <strong>Gestionar pantallas</strong>
+                <small>
+                  Heirloom TV no responde. Para vincular una TV, ejecuta{" "}
+                  <code>pnpm tv</code> en la carpeta de Studio con el mismo
+                  espacio de trabajo y puerto <code>TV_OWNER_PORT</code>. Mantén
+                  esa terminal abierta.
+                </small>
+                <button onClick={checkManager}>Volver a comprobar</button>
+              </>
+            ) : (
+              <small>Buscando Heirloom TV en este equipo…</small>
+            )}
+          </section>
+        )}
         <p role="status">{status}</p>
       </dialog>
     </>

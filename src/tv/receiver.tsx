@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
   ArrowLeft,
@@ -16,7 +16,7 @@ import { QRCodeSVG } from "qrcode.react";
 import type { Session } from "./contract";
 import { Brand, clock } from "./client";
 import { Player } from "./player";
-import { remote, useRemote, useSession } from "./remote";
+import { progress, remote, useRemote, useSession } from "./remote";
 import "./receiver.css";
 
 type Ready = Extract<Session, { state: "ready" }>;
@@ -146,27 +146,25 @@ function Request({ nonce }: { nonce: string }) {
   );
 }
 
-type View = "home" | "shelf" | "player" | "finished" | "forget" | "rest";
-function Cinema({ data, retry }: { data: Ready; retry: () => void }) {
+type View = "home" | "shelf" | "player" | "finished" | "forget";
+function Cinema({
+  data,
+  exit,
+}: {
+  data: Ready;
+  exit: (forget: boolean) => void;
+}) {
   const [selected, select] = useState<string>();
   const [view, set] = useState<View>("home");
   const [start, from] = useState(0);
   const [cc, toggle] = useState(false);
-  const [error, fail] = useState(false);
-  const latest = useRef<{ id: string; position: number }>(undefined);
   const film = data.films.find((f) => f.id === selected) ?? data.films[0];
   const removed = !!selected && selected !== film?.id;
   const screen = removed ? "home" : view;
-  const position =
-    latest.current?.id === film?.id
-      ? (latest.current?.position ?? 0)
-      : (film?.position ?? 0);
+  const position = film ? progress.position(film) : 0;
   const resume = film && position > 0 && position < film.frames;
   useEffect(() => {
-    if (removed) {
-      set("home");
-      latest.current = undefined;
-    }
+    if (removed) set("home");
     select(film?.id);
   }, [film?.id, removed]);
 
@@ -183,7 +181,6 @@ function Cinema({ data, retry }: { data: Ready; retry: () => void }) {
   useEffect(() => {
     if (!history.state?.cinema) history.pushState({ cinema: true }, "", "/");
     function pop() {
-      if (screen === "rest") return;
       history.pushState({ cinema: true }, "", "/");
       back();
     }
@@ -191,17 +188,11 @@ function Cinema({ data, retry }: { data: Ready; retry: () => void }) {
     return () => window.removeEventListener("popstate", pop);
   }, [screen]);
 
-  async function forget() {
-    try {
-      await remote({ action: "forget" });
-      retry();
-    } catch {
-      fail(true);
-    }
-  }
   function finish() {
-    if (data.guest) void forget();
-    else set("rest");
+    exit(data.guest);
+  }
+  function forget() {
+    exit(true);
   }
 
   if (screen === "player" && film)
@@ -213,23 +204,7 @@ function Cinema({ data, retry }: { data: Ready; retry: () => void }) {
         end={() => set("finished")}
         cc={cc}
         toggle={() => toggle(!cc)}
-        save={(frame) => {
-          latest.current = { id: film.id, position: frame };
-        }}
       />
-    );
-  if (screen === "rest")
-    return (
-      <main className="neutral">
-        <Night />
-        <Brand />
-        <div data-row>
-          <button data-start onClick={() => set("home")}>
-            Volver a Heirloom
-          </button>
-          {data.guest && <button onClick={forget}>Salir</button>}
-        </div>
-      </main>
     );
   if (screen === "forget")
     return (
@@ -243,9 +218,6 @@ function Cinema({ data, retry }: { data: Ready; retry: () => void }) {
           </button>
           <button onClick={forget}>Desvincular</button>
         </div>
-        {error && (
-          <p role="alert">No se pudo desvincular. Vuelve a intentarlo.</p>
-        )}
       </main>
     );
   if (screen === "shelf")
@@ -387,8 +359,82 @@ function Cinema({ data, retry }: { data: Ready; retry: () => void }) {
   );
 }
 
+type Mode = "active" | "rest" | "leaving" | "unconfirmed";
+
+function Neutral({
+  mode,
+  resume,
+}: {
+  mode: Exclude<Mode, "active">;
+  resume: () => void;
+}) {
+  useRemote(mode, () => {});
+  return (
+    <main className="neutral">
+      <Night />
+      <Brand />
+      {mode === "leaving" ? (
+        <p role="status">Desvinculando…</p>
+      ) : (
+        <>
+          {mode === "unconfirmed" && (
+            <p role="alert">
+              No se pudo confirmar la desvinculación. Comprueba la conexión o
+              retira el acceso desde Studio.
+            </p>
+          )}
+          <div data-row>
+            <button data-start onClick={resume}>
+              {mode === "rest" ? "Volver a Heirloom" : "Reintentar"}
+            </button>
+          </div>
+        </>
+      )}
+    </main>
+  );
+}
+
 function Receiver() {
-  const { session, retry } = useSession();
+  // A reconnect can remount Cinema. Keep a deliberate exit above that boundary,
+  // and stop renewing a guest lease as soon as the viewer chooses to leave.
+  const [mode, setMode] = useState<Mode>(() =>
+    history.state?.unlink
+      ? "unconfirmed"
+      : history.state?.rest
+        ? "rest"
+        : "active",
+  );
+  const { session, retry } = useSession(mode === "active");
+  function resume() {
+    retry();
+    history.replaceState({ cinema: true }, "", "/");
+    setMode("active");
+  }
+  async function exit(forget: boolean) {
+    history.replaceState(forget ? { unlink: true } : { rest: true }, "", "/");
+    if (!forget) return setMode("rest");
+    setMode("leaving");
+    const request = new AbortController();
+    const timeout = setTimeout(() => request.abort(), 4500);
+    try {
+      await remote(
+        { action: "forget" },
+        { signal: request.signal, keepalive: true },
+      );
+      resume();
+    } catch {
+      setMode("unconfirmed");
+    } finally {
+      clearTimeout(timeout);
+    }
+  }
+  if (mode !== "active")
+    return (
+      <Neutral
+        mode={mode}
+        resume={mode === "rest" ? resume : () => void exit(true)}
+      />
+    );
   if (session === "waiting" || session === "offline")
     return (
       <main className="neutral">
@@ -411,7 +457,7 @@ function Receiver() {
       </main>
     );
   if (session.state === "pair") return <Pair data={session} />;
-  return <Cinema data={session} retry={retry} />;
+  return <Cinema data={session} exit={exit} />;
 }
 const nonce = location.hash.match(/^#enlace=([a-f0-9]{64})$/)?.[1];
 createRoot(document.getElementById("app")!).render(
