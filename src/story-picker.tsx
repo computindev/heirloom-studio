@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { Clapperboard, Volume2, Check } from "lucide-react";
 import { clean } from "./arrange";
 import { exchanges } from "./dialogue";
@@ -17,6 +17,7 @@ export function StoryPicker({
 }) {
   const [selected, select] = useState(0);
   const [at, jump] = useState(0);
+  const audition = useRef<((shot: number) => void) | null>(null);
   const ideas = p.stories!;
   const story = ideas[selected];
   const lookup = useMemo(
@@ -43,6 +44,14 @@ export function StoryPicker({
       (v) => v.inFrame < c.outFrame && v.outFrame > c.inFrame,
     );
   const spoken = story.kind === "voice" ? 1 : cuts.findIndex(recorded);
+  const continuous =
+    story.kind === "voice" &&
+    lookup.size === 1 &&
+    cuts.every(
+      (x, i) =>
+        !i ||
+        (x.clipId === cuts[i - 1].clipId && x.inFrame === cuts[i - 1].outFrame),
+    );
   const duration = story.edl.durationFrames / 30;
   return (
     <section className="storyPicker" aria-label="Historias del álbum">
@@ -53,8 +62,11 @@ export function StoryPicker({
             : "Tu historia, antes de exportar"}
         </h2>
         <p>
-          {p.catalog!.clips.length} archivos distintos ·{" "}
-          {duration.toLocaleString("es", { maximumFractionDigits: 1 })} s ·
+          {p.catalog!.clips.length}{" "}
+          {p.catalog!.clips.length === 1
+            ? "archivo distinto"
+            : "archivos distintos"}{" "}
+          · {duration.toLocaleString("es", { maximumFractionDigits: 1 })} s ·
           Prueba local
         </p>
         {p.catalog!.clips.filter((c) => c.photo).length >= 2 && (
@@ -84,7 +96,19 @@ export function StoryPicker({
                       (c) => c.clipId !== ideas[0].edl.acts[0][0].clipId,
                     )
                   : shots[0];
-          const img = lookup.get((hero ?? shots[0]).clipId)!;
+          const shot = hero ?? shots[0];
+          const img = lookup.get(shot.clipId)!;
+          const thumbnail =
+            s.kind === "voice" && lookup.size === 1
+              ? img.keyframeIds.find((_, i) => {
+                  const frame = p.evidence?.[img.clipId]?.sampleFrames?.[i];
+                  return (
+                    frame != null &&
+                    frame >= shot.inFrame &&
+                    frame < shot.outFrame
+                  );
+                })
+              : img.keyframeIds[1];
           return (
             <button
               key={s.id}
@@ -97,10 +121,9 @@ export function StoryPicker({
                 }
               }}
             >
-              <img
-                alt=""
-                src={"/api/media/" + p.id + "/" + img.keyframeIds[1]}
-              />
+              {thumbnail && (
+                <img alt="" src={"/api/media/" + p.id + "/" + thumbnail} />
+              )}
               <span>{s.title}</span>
               {i === selected && <Check size={17} />}
             </button>
@@ -108,18 +131,31 @@ export function StoryPicker({
         })}
       </div>
       <div className="storyScreen">
-        <Preview key={story.id} p={p} draft={draft} at={at} jump={jump} />
+        <Preview
+          key={story.id}
+          p={p}
+          draft={draft}
+          at={at}
+          jump={jump}
+          auditionRef={audition}
+        />
         <div className="storyNote" aria-live="polite">
           <h3>{story.title}</h3>
           <p>{story.detail}</p>
           <small>
-            {imageCount} {imageCount === 1 ? "foto" : "fotos"} ·{" "}
-            {cuts.length - imageCount}{" "}
-            {cuts.length - imageCount === 1
-              ? "plano de vídeo"
-              : "planos de vídeo"}
+            {continuous ? (
+              "1 tramo continuo de vídeo"
+            ) : (
+              <>
+                {imageCount} {imageCount === 1 ? "foto" : "fotos"} ·{" "}
+                {cuts.length - imageCount}{" "}
+                {cuts.length - imageCount === 1
+                  ? "plano de vídeo"
+                  : "planos de vídeo"}
+              </>
+            )}
           </small>
-          {cuts[1] && (
+          {cuts[1] && !continuous && (
             <small>
               Segunda toma ·{" "}
               {recorded(cuts[1])
@@ -132,7 +168,14 @@ export function StoryPicker({
             </small>
           )}
           {spoken !== -1 && (
-            <button type="button" onClick={() => jump(spoken)}>
+            <button
+              type="button"
+              onClick={() => {
+                if (story.kind === "voice" && lookup.size === 1)
+                  audition.current?.(spoken);
+                else jump(spoken);
+              }}
+            >
               <Volume2 size={18} /> Ir a la voz
             </button>
           )}
