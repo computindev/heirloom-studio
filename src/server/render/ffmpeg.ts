@@ -13,7 +13,7 @@ import {
   StorageError,
 } from "../effect/services";
 import { artifact } from "../jobs/db";
-import { ff, probe, isStorageFailure } from "../media/process";
+import { ff, probe, isStorageFailure, frameProgress } from "../media/process";
 import { fingerprint } from "../media/ingest";
 import { hash } from "../editorial/bounds";
 
@@ -409,6 +409,10 @@ export function FfmpegEngineLive(p: Project, tmp: string, picture?: string) {
     await encodeMix(mix, track, total, signal);
     const look = finishFilters(p.finish, plan, tmp);
     vg.push(concat("v") + ":v=1:a=0" + (look ? "," + look : "") + "[out]");
+    const onFrame = frameProgress(total, (done) => {
+      p.run.frameProgress = { done, total };
+      p.run.progress = 70 + Math.floor((21 * done) / total);
+    });
     if (picture)
       await ff(
         [
@@ -445,6 +449,7 @@ export function FfmpegEngineLive(p: Project, tmp: string, picture?: string) {
           join(tmp, id),
         ],
         signal,
+        onFrame,
       );
     else
       await ff(
@@ -477,6 +482,7 @@ export function FfmpegEngineLive(p: Project, tmp: string, picture?: string) {
           join(tmp, id),
         ],
         signal,
+        onFrame,
       );
     renameSync(join(tmp, id), file(id));
     return id;
@@ -501,12 +507,18 @@ export async function verify(
   expected: number,
   signal?: AbortSignal,
   target: { width: number; height: number } = { width: 1920, height: 1080 },
+  notify?: (frame: number) => void,
 ) {
   const { video, audio, fps } = await probe(path, signal);
   if (!video) throw Error("No se encontró imagen.");
   const m = metrics(
-    (await ff(["-xerror", "-i", path, "-af", loud, "-f", "null", "-"], signal))
-      .err,
+    (
+      await ff(
+        ["-xerror", "-i", path, "-af", loud, "-f", "null", "-"],
+        signal,
+        notify ? frameProgress(expected, notify) : undefined,
+      )
+    ).err,
   );
   const lufs = Number(m.input_i),
     peakDbtp = Number(m.input_tp),

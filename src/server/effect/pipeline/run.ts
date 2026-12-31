@@ -68,10 +68,7 @@ export async function processJob(p: Project, stop = new AbortController()) {
     measure();
     p.run.stage = name;
     p.run.progress = progress;
-    if (progress >= 10 && progress < 100)
-      p.run.eta = Math.round(
-        ((Date.now() - start) * (100 - progress)) / progress / 1000,
-      );
+    p.run.frameProgress = undefined;
     if (!update(p, undefined, checkpoint)) stop.abort();
     stop.signal.throwIfAborted();
   };
@@ -502,14 +499,20 @@ export async function processJob(p: Project, stop = new AbortController()) {
               (frame) => ({ cutId: cut.cutId, frame }),
             );
           });
+          let checked = 0;
           const sample = ({ cutId, frame }: (typeof samples)[number]) =>
             Effect.gen(function* () {
               const stillId = yield* engine.still(plan, frame);
+              const assessment = yield* Effect.promise((s) =>
+                assess(p, stillId, s),
+              );
+              p.run.frameProgress = { done: ++checked, total: samples.length };
+              p.run.progress = 45 + Math.floor((24 * checked) / samples.length);
               return {
                 cutId,
                 frame,
                 stillId,
-                ...(yield* Effect.promise((s) => assess(p, stillId, s))),
+                ...assessment,
               };
             });
           // Validate each new Bloodshot document once before concurrent reads.
@@ -630,7 +633,10 @@ export async function processJob(p: Project, stop = new AbortController()) {
       return yield* (yield* WorkspaceStorage).localFile(id);
     }).pipe(Effect.provide(WorkspaceStorageLive(p)));
     const final = yield* Effect.promise((s) =>
-      verify(path, edl.durationFrames, s, plan),
+      verify(path, edl.durationFrames, s, plan, (done) => {
+        p.run.frameProgress = { done, total: edl.durationFrames };
+        p.run.progress = 92 + Math.floor((7 * done) / edl.durationFrames);
+      }),
     );
     p.qa = S.decodeUnknownSync(QaReport)({ ...p.qa, final });
     if (!final.passed)
@@ -671,6 +677,7 @@ export async function processJob(p: Project, stop = new AbortController()) {
     p.run.elapsed = Date.now() - start;
     p.run.stage = p.stories?.length ? "Elige una historia" : "Listo";
     p.run.progress = 100;
+    p.run.frameProgress = undefined;
     update(p, "succeeded");
   } catch (e) {
     if (process.env.DEBUG_MEDIA) console.error(e);

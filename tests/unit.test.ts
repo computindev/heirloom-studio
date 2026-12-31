@@ -1341,3 +1341,13 @@ test("el fundido del ambiente deja intactas la conversación y una risa en el bo
   expect(edgeFades([scene], 0, true)).toContain("ns=9600");
   expect(edgeFades([scene], 0, false)).toContain("ns=576");
 });
+
+test("la exportación muestra solo fotogramas completos, incluso con datos parciales", async () => {
+  const { frameProgress } = await import("../src/server/media/process");
+  const steps: number[] = [];
+  const read = frameProgress(300, (n) => steps.push(n));
+  read("fra");
+  read("me=   12\nfps=30\nstream_0_0_q=22.0\nframe=7\nframe=12\nfr");
+  read("ame=33\r\nframe=1e6\nframe=300\nprogress=end\n");
+  expect(steps).toEqual([12, 33, 300]);
+});

@@ -141,7 +141,7 @@ export type Run = {
   error?: string;
   elapsed?: number;
   started?: number;
-  eta?: number;
+  frameProgress?: { done: number; total: number };
   reuse?: boolean;
   stillHits?: number;
   stillCount?: number;

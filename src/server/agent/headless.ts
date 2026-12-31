@@ -192,6 +192,7 @@ function summary(p: Project, permissions: Permissions) {
     operation: run.operation ?? "create",
     stage: text(run.stage.split(" · ")[0]),
     progress: run.progress,
+    frameProgress: run.frameProgress,
     completedClips: run.completedClips,
     totalClips: run.totalClips,
     stories: p.stories?.map((s) => ({ id: s.id, kind: s.kind })),

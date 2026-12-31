@@ -1092,8 +1092,18 @@ export function ProjectView({ id, view }: { id: string; view: string }) {
               </span>
             )}{" "}
             · {p.run.progress}%{" "}
-            {p.run.eta ? " · aprox. " + p.run.eta + " s restantes" : ""}
-            <progress value={p.run.progress} max="100" />
+            {p.run.frameProgress && (
+              <span>
+                {" "}
+                · {p.run.frameProgress.done} de {p.run.frameProgress.total}{" "}
+                fotogramas
+              </span>
+            )}
+            <progress
+              aria-label="Progreso de la película"
+              value={p.run.progress}
+              max="100"
+            />
           </div>
           <button disabled={busy} onClick={() => run("cancel")}>
             Cancelar
