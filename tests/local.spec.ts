@@ -69,6 +69,19 @@ test("crear, revisar, acortar, cerrar y recuperar la revisión exportada", async
       next.locator("video").evaluate((v) => (v as HTMLVideoElement).paused),
     )
     .toBe(true);
+  await next.getByText("Guardar una copia privada").click();
+  const backup = next.getByRole("region", { name: "Copia privada" });
+  const originals = backup.getByLabel("Incluir los archivos importados");
+  await expect(originals).not.toBeChecked();
+  await expect(backup.getByLabel(/Incluir subtítulos/)).not.toBeChecked();
+  await originals.check();
+  await backup.getByRole("button", { name: "Crear copia en este equipo" }).click();
+  await expect(backup.getByText("Copia verificada")).toBeVisible();
+  await expect(backup).toContainText(/2 versiones · [0-9]+ archivos comprobados/);
+  await expect(backup.locator("code")).toContainText(/Heirloom-\d{4}-\d{2}-\d{2}-v2-/);
+  await next.setViewportSize({width:375,height:812});
+  expect(await next.evaluate(() => document.documentElement.scrollWidth)).toBe(375);
+  await next.setViewportSize({width:1280,height:720});
   const selector = next.getByLabel("Motor de exportación");
   if (process.env.BLOODSHOT_ENABLED === "true") {
     await selector.selectOption("bloodshot");

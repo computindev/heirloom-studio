@@ -1,3 +1,5 @@
+import { matchesMovie } from "../render/identity";
+import { selectionFiles } from "./selection";
 import { scores, scoreFor } from "../../scores";
 import { readyForAssembly } from "../../assembly";
 import "dotenv/config";
@@ -91,10 +93,18 @@ export const artifact = (p: Project, name: string) =>
 export function mediaFile(p: Project, id: string) {
   if (/^[a-f0-9]{64}\.(wav|mp3)$/.test(id) && id === p.grid?.musicHash)
     return inside(root, artifact(p, id));
+  if (/^r[0-9]+-[a-f0-9]{64}\.(srt|vtt)$/.test(id)) {
+    if (p.archive?.films.some((o) =>
+      p.archive?.captionRevisions.includes(o.revision) &&
+      id.replace(/\.(srt|vtt)$/, ".mp4") === "r" + o.revision + "-" + o.id))
+      return inside(root, artifact(p, id));
+    return;
+  }
   if (!/^[a-f0-9-]+\.(mp4|jpg)$/.test(id)) return;
   const allowed = [
     p.output?.id,
     ...(p.history ?? []).map((o) => o.id),
+    ...(p.archive?.films ?? []).map((o) => o.id),
     ...(p.catalog?.clips.flatMap((x) => [x.proxyId, ...x.keyframeIds]) ?? []),
     ...(p.qa?.checks.map((x) => x.stillId) ?? []),
   ];
@@ -185,8 +195,7 @@ function previousEdit(p: Project, revision: number, data: unknown) {
       !saved.grid ||
       output.receipt.mixId !== hash([saved.grid.musicHash, edl.acts]) ||
       (output.receipt.renderKey &&
-        output.id !==
-          hash([output.receipt.renderKey, output.receipt.backend]) + ".mp4") ||
+        !matchesMovie(output.id, output.receipt.renderKey, output.receipt.backend, output.receipt.final.sha256)) ||
       !/^[a-f0-9]{64}\.mp4$/.test(output.id)
     )
       return;
@@ -508,6 +517,14 @@ export function command(raw: unknown) {
           p.grid = undefined;
           p.qa = undefined;
           if (p.edl) p.edl = { ...p.edl, revision: p.revision };
+        }
+        if (a.action === "ingest" || a.action === "index") {
+          const names = selectionFiles(sourceDirectory(p), p.photos);
+          if (p.archive && p.catalog) {
+            const found = new Set(names.map((n) => n.split(".")[0]));
+            if (!p.archive.originals || p.catalog.clips.some((c) => !found.has(c.sourceHash)))
+              throw Error("Faltan las fuentes de esta copia. Puedes seguir editando y exportando el montaje.");
+          }
         }
         if (a.action === "ingest") {
           p.revision++;

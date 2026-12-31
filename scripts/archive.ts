@@ -8,7 +8,7 @@ const help = [
   "pnpm archive verify CARPETA",
   "pnpm archive restore CARPETA RECUPERACION_NUEVA",
   "--include-transcripts incluye el texto privado completo de los clips con voz seleccionada y los subtítulos disponibles.",
-  "--include-originals añade originales verificados de las carpetas de origen de este proyecto.",
+  "--include-originals incluye los archivos importados, que pueden ser conversiones de Fotos.",
 ].join("\n");
 async function main() {
   const [command, ...args] = process.argv.slice(2);

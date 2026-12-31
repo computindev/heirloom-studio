@@ -10,7 +10,12 @@ export function stream(req: Request, projectId: string, id: string) {
     const size = statSync(path).size,
       range = req.headers.get("range");
     const headers = new Headers({
-      "Content-Type": id.endsWith(".wav")
+      "X-Content-Type-Options": "nosniff",
+      "Content-Type": id.endsWith(".vtt")
+        ? "text/vtt; charset=utf-8"
+        : id.endsWith(".srt")
+          ? "application/x-subrip"
+          : id.endsWith(".wav")
         ? "audio/wav"
         : id.endsWith(".mp3")
           ? "audio/mpeg"

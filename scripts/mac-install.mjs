@@ -116,6 +116,8 @@ try {
       "public",
       "mac/locations.mjs",
       "scripts/agent.ts",
+      "scripts/archive.ts",
+      "docs/portability.md",
       "docs/agentes-cli.md",
       "docs/director.md",
       "package.json",

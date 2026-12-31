@@ -115,7 +115,27 @@ async function install(m: Manifest, work: string, inputs: string) {
     const versions = m.revisions.map((r) => recovered(m, r));
     const last = versions.at(-1)!;
     last.history = [...m.playbackHistory];
+    const films = new Map(
+      [...m.playbackHistory, ...m.revisions.map((r) => r.output)]
+        .map((o) => [o.revision + "-" + o.id, o]),
+    );
+    last.archive = {
+      films: [...films.values()].sort((a, b) => b.revision - a.revision),
+      originals: m.originals !== null,
+      captionRevisions: [...m.captionRevisions],
+    };
 
+    // Seed the optional render lookup only after validating the copy. The
+    // normal worker fingerprints and decodes a hit before a new publication.
+    for (const output of last.archive.films) {
+      const r = output.receipt;
+      if (r?.renderKey)
+        db.atomic(db.artifact(last, r.renderKey + ".export.json"), {
+          id: output.id,
+          backend: r.backend,
+          sha256: r.final.sha256,
+        });
+    }
     for (const p of versions) {
       revis.run(p.id, p.revision, JSON.stringify(p));
       runs.run(p.run.id, JSON.stringify(p.run));
@@ -151,6 +171,12 @@ export async function restoreProject(directory: string, destination: string) {
         path,
         join(artifacts, item.artifact),
       ]),
+      ...m.revisions.filter((r) => m.captionRevisions.includes(r.edl.revision)).flatMap((r) =>
+        ["srt", "vtt"].map((ext) => [
+          filmPath(r.output).replace(/\.mp4$/, "." + ext),
+          join(artifacts, "r" + r.edl.revision + "-" + r.output.id.replace(/\.mp4$/, "." + ext)),
+        ]),
+      ),
       ...(m.originals ?? []).map((n) => ["originals/" + n, join(sources, n)]),
     ]) {
       const source = await regular(dir, path);

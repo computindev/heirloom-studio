@@ -1,4 +1,4 @@
-import { albumLimit } from "../../../album";
+import { selectionFiles } from "../../jobs/selection";
 import { suggestedScore } from "../../../dialogue";
 import { readyForAssembly } from "../../../assembly";
 import { transcribe } from "../../media/transcribe";
@@ -13,7 +13,6 @@ import { publishRender } from "../../render/cache";
 import {
   mkdirSync,
   mkdtempSync,
-  readdirSync,
   rmSync,
   copyFileSync,
   renameSync,
@@ -184,25 +183,7 @@ export async function processJob(p: Project, stop = new AbortController()) {
         evidence = p.evidence ?? {};
       } else {
         stage("Preparando clips", 5);
-        const files = readdirSync(dir, { withFileTypes: true })
-          .filter(
-            (x) =>
-              x.isFile() &&
-              (/\.(mp4|m4v|mov|webm|mkv)$/i.test(x.name) ||
-                (p.photos && /\.(jpe?g|png|webp)$/i.test(x.name))),
-          )
-          .map((x) => x.name)
-          .sort();
-        const includesPhotos = files.some((file) =>
-          /\.(jpe?g|png|webp)$/i.test(file),
-        );
-        const maxItems = albumLimit(includesPhotos);
-        if (!files.length || files.length > maxItems)
-          throw Error(
-            includesPhotos
-              ? `Elige entre 1 y ${maxItems} archivos.`
-              : `Elige una carpeta con 1 a ${maxItems} vídeos.`,
-          );
+        const files = selectionFiles(dir, p.photos);
         p.excluded = [];
         let done = 0;
         p.run.totalClips = files.length;

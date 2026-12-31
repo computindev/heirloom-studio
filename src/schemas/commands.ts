@@ -172,6 +172,11 @@ export type Project = {
   photos?: boolean;
   format?: import("./formats").Format;
   history?: NonNullable<Project["output"]>[];
+  archive?: {
+    originals: boolean;
+    films: NonNullable<Project["output"]>[];
+    captionRevisions: number[];
+  };
   indexErrors?: Record<string, string>;
   evidence?: Record<
     string,

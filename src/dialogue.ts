@@ -10,7 +10,7 @@ const overlap = (a: Span, b: Span) =>
 export function exchanges(clip: Clip) {
   if (!clip.hasAudio) return [];
   const groups: Span[] = [];
-  for (const e of [...(clip.voice ?? []), ...(clip.transcript ?? [])].sort(
+  for (const e of [...(clip.voice ?? []), ...(clip.transcript ?? []), ...(clip.reservedVoice ?? [])].sort(
     (a, b) => a.inFrame - b.inFrame,
   )) {
     if (e.inFrame >= e.outFrame || e.outFrame > clip.frames) continue;
@@ -147,6 +147,16 @@ export function interpretSpanish(raw: string, hints: Tone[] = []): Tone {
   return "unknown";
 }
 export function reading(clip: Clip, window: Span) {
+  if (clip.hasAudio && clip.reservedVoice?.some((v) => overlap(v, window)))
+    return {
+      ...directions.delicate,
+      label: "Voz reservada",
+      tone: "delicate" as const,
+      reason: "La copia omite el texto de esta voz. Escúchala antes de activarla.",
+      quote: "",
+      inFrame: window.inFrame,
+      outFrame: window.outFrame,
+    };
   const lines = clip.transcript?.filter((t) => overlap(t, window)) ?? [];
   if (!clip.hasAudio || !lines.some((t) => t.intent !== undefined)) return;
   const quote = lines.map((t) => t.text.trim()).join(" ");

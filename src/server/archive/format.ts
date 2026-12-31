@@ -1,4 +1,5 @@
 import { Schema as S } from "effect";
+import { matchesMovie } from "../render/identity";
 import { captionsFor, captionFile } from "../../captions";
 import { Finish, type Project } from "../../schemas/commands";
 import { BeatGrid, Catalog, Edl, QaReport } from "../../schemas/contracts";
@@ -91,7 +92,7 @@ function checkOutput(o: Output) {
       (!r.backend || /^[A-Za-z0-9._+ -]+$/.test(r.backend)) &&
       (!r.renderKey ||
         (digestPattern.test(r.renderKey) &&
-          o.id === hash([r.renderKey, r.backend]) + ".mp4")),
+          matchesMovie(o.id, r.renderKey, r.backend, r.final.sha256))),
     "La película carece de una verificación compatible.",
   );
 }
@@ -202,21 +203,23 @@ export function captureRevision(
   validate(p.edl, raw);
   const catalog = S.decodeUnknownSync(Catalog)({
     ...raw,
-    clips: raw.clips.map((clip, i) => ({
+    clips: raw.clips.map((clip, i) => {
+      const include = selectedTranscripts.has(clip.clipId) && p.mode !== 'fixture' && p.evidence?.[clip.clipId]?.provider !== 'fixture' && !p.indexErrors?.[clip.clipId];
+      return {
       ...clip,
       // Local labels may be import filenames. Use stable, path-free identifiers.
       description:
-        sourceExtension.test(clip.description) || /[/\\]/.test(clip.description)
+        !include || sourceExtension.test(clip.description) || /[/\\]/.test(clip.description)
           ? "Fuente " + (i + 1)
           : clip.description,
-      transcript:
-        selectedTranscripts.has(clip.clipId) &&
-        p.mode !== "fixture" &&
-        p.evidence?.[clip.clipId]?.provider !== "fixture" &&
-        !p.indexErrors?.[clip.clipId]
-          ? clip.transcript
-          : null,
-    })),
+      transcript: include ? clip.transcript : null,
+      ...(!include && clip.transcript?.length ? {
+        reservedVoice: [
+          ...(clip.reservedVoice ?? []),
+          ...clip.transcript.map(({ inFrame,outFrame })=>({inFrame,outFrame})),
+        ],
+      } : {}),
+    }}),
   });
   const evidence: NonNullable<Project["evidence"]> = {};
   for (const clip of catalog.clips) {
@@ -294,7 +297,7 @@ export function texts(m: Manifest) {
       "Las películas anteriores están en films/. Los subtítulos disponibles están junto al MP4.",
       "project.json contiene los montajes a 30 fotogramas por segundo, los créditos, el catálogo y las referencias SHA-256 de las fuentes y de la música.",
       m.originals
-        ? "originals/ contiene los originales por su huella SHA-256."
+        ? "originals/ contiene los archivos que Heirloom importó por su huella SHA-256. Fotos o Google Fotos pueden haber entregado una conversión."
         : "Conserva tus originales por separado. media/ contiene las copias de montaje.",
       m.includeTranscripts
         ? "Esta copia puede contener conversaciones privadas completas de los clips con voz seleccionada."

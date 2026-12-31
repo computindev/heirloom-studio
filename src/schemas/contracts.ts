@@ -44,6 +44,8 @@ const Clip = S.Struct({
   photo: S.optional(S.Boolean),
   transcript: S.NullOr(S.Array(Segment)),
   voice: Events,
+  // Text-free speech windows in a portable copy. Never open them automatically.
+  reservedVoice: S.optionalKey(Events),
   laughter: Events,
   emotionScore: S.NullOr(Score),
   visualQuality: S.NullOr(Score),

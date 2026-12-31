@@ -70,6 +70,9 @@ jobs:
           tar -xzf "$app/Contents/Resources/studio.tar.gz" -C "$RUNNER_TEMP/portable"
           cd "$RUNNER_TEMP/portable"
           test ! -e imports && test ! -e workspace && test ! -e .env
+          node --import tsx scripts/archive.ts --help
+          test -s docs/portability.md
+          test ! -e imports && test ! -e workspace
           node mac/locations.mjs "$RUNNER_TEMP/clean"
           node node_modules/vite/bin/vite.js --version
           node --import tsx --input-type=module -e 'await import("./src/server/jobs/db.ts")'

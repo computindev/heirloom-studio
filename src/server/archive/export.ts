@@ -95,12 +95,17 @@ export async function exportProject(
     inputs: string;
     transcripts: boolean;
     originals: boolean;
+    expected?: {revision:number; outputId:string};
   },
 ) {
   projectId(id);
   const work = await realpath(options.work);
   const data = snapshots(await regular(work, "jobs.sqlite"), id);
   const current = data.at(-1)!;
+  if (options.expected)
+    requireArchive(current.revision === options.expected.revision &&
+      current.output?.id === options.expected.outputId,
+      "La edición cambió. Revisa la película y vuelve a intentarlo.");
   const selected = new Set<string>();
   if (options.transcripts)
     for (const p of data)
@@ -122,7 +127,11 @@ export async function exportProject(
       : [],
     originals: null,
     revisions: data.map((p) => captureRevision(p, selected)),
-    playbackHistory: (current.history ?? []).map(portableOutput),
+    playbackHistory: [...new Map(
+      [...(current.history ?? []), ...(current.archive?.films ?? [])]
+      .filter((o) => o.id !== current.output?.id)
+      .map((o) => [o.id, portableOutput(o)]),
+    ).values()],
   });
   const originals = options.originals
     ? await findOriginals(
