@@ -159,7 +159,7 @@ export function useClipExplorer(p: Project, open: Open, listen: boolean) {
         >
           <option value="all">Momentos</option>
           <option value="voice">Voz</option>
-          <option value="listen">Audio sin transcripción</option>
+          <option value="listen">Audio sin texto</option>
           <option value="transcript">Frases</option>
           <option value="laughter">Risas</option>
           <option value="gestures">Gestos</option>
