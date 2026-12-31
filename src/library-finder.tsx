@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { ChevronDown, Play, Search } from "lucide-react";
 import {
+  clipForCue,
   finderInput,
   finderLimits,
   type FinderResult,
@@ -10,6 +11,9 @@ import {
 } from "./library-finder-contract";
 import { sendMemoryCue, takeMemoryCue } from "./library-finder-handoff";
 import { searchLibrary } from "./server/functions/finder";
+import { ClipPreview } from "./clip-explorer";
+import { previewNeedsReview } from "./clip-search";
+import type { Project } from "./schemas/commands";
 import "./library-finder.css";
 
 const reasons: Record<MemoryReason, string> = {
@@ -27,7 +31,9 @@ function cueTime(frame: number) {
   return `${Math.floor(seconds / 60)}:${(seconds % 60).toFixed(2).padStart(5, "0").replace(".", ",")}`;
 }
 
-export function LibraryFinder() {
+type LibraryProps = { projects: readonly Project[] };
+
+export function LibraryFinder({ projects }: LibraryProps) {
   const [open, setOpen] = useState(false);
   return (
     <section
@@ -46,13 +52,14 @@ export function LibraryFinder() {
         <ChevronDown aria-hidden className="memoryFinderChevron" />
       </button>
       <div id="memory-finder-form" hidden={!open}>
-        {open && <FinderForm />}
+        {open && <FinderForm projects={projects} />}
       </div>
     </section>
   );
 }
 
-function FinderForm() {
+function FinderForm({ projects }: LibraryProps) {
+  const [preview, setPreview] = useState<MemoryMatch>();
   const [query, setQuery] = useState("");
   const [includeYearNotes, setIncludeYearNotes] = useState(false);
   const [result, setResult] = useState<FinderResult>();
@@ -67,6 +74,7 @@ function FinderForm() {
   function resetResult() {
     request.current?.abort();
     request.current = null;
+    setPreview(undefined);
     setResult(undefined);
     setError("");
     setBusy(false);
@@ -99,11 +107,19 @@ function FinderForm() {
     }
   }
 
-  function openMatch({ projectId, clipId, inFrame, outFrame }: MemoryMatch) {
-    sendMemoryCue({ projectId, clipId, inFrame, outFrame });
+  function openMatch({
+    projectId,
+    clipId,
+    inFrame,
+    outFrame,
+    reviewAudio,
+  }: MemoryMatch) {
+    setPreview(undefined);
+    sendMemoryCue({ projectId, clipId, inFrame, outFrame, reviewAudio });
     void navigate({
       to: "/projects/$projectId/catalog",
       params: { projectId },
+      search: { escuchar: undefined },
     }).catch(() => {
       takeMemoryCue(projectId);
       setError("No se pudo abrir el clip. Prueba de nuevo.");
@@ -193,7 +209,7 @@ function FinderForm() {
             const cue =
               hit.outFrame === undefined ? "" : ` · ${cueTime(hit.inFrame)}`;
             const action =
-              hit.hasAudio && hit.outFrame !== undefined
+              !hit.reviewAudio && hit.hasAudio && hit.outFrame !== undefined
                 ? "Escuchar en Clips"
                 : "Abrir en Clips";
             return (
@@ -209,19 +225,84 @@ function FinderForm() {
                   <p>
                     {hit.reasons.map((reason) => reasons[reason]).join(" · ")}
                   </p>
+                  {hit.reviewAudio && (
+                    <small>
+                      Audio reservado o delicado. Tú decides si reproducirlo en
+                      Clips.
+                    </small>
+                  )}
                 </div>
-                <button
-                  type="button"
-                  aria-label={`${action}: ${hit.projectName}, ${source}${cue}`}
-                  onClick={() => openMatch(hit)}
-                >
-                  <Play aria-hidden /> {action}
-                </button>
+                <div className="actions">
+                  {result.matches.length > 1 && !hit.reviewAudio && (
+                    <button
+                      type="button"
+                      aria-expanded={preview === hit}
+                      onClick={() => setPreview(hit)}
+                    >
+                      {hit.hasAudio ? "Escuchar aquí" : "Ver aquí"}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    aria-label={`${action}: ${hit.projectName}, ${source}${cue}`}
+                    onClick={() => openMatch(hit)}
+                  >
+                    <Play aria-hidden /> {action}
+                  </button>
+                </div>
+                {preview === hit && (
+                  <section
+                    className="memoryPreview"
+                    aria-label="Vista previa del recuerdo"
+                  >
+                    <strong>
+                      {hit.projectName} · {source}
+                      {cue}
+                    </strong>
+                    <InlinePreview
+                      project={projects.find((p) => p.id === hit.projectId)}
+                      hit={hit}
+                    />
+                    <button type="button" onClick={() => setPreview(undefined)}>
+                      Cerrar vista previa
+                    </button>
+                  </section>
+                )}
               </li>
             );
           })}
         </ul>
       )}
     </div>
+  );
+}
+
+function InlinePreview({
+  project,
+  hit,
+}: {
+  project?: Project;
+  hit: MemoryMatch;
+}) {
+  const clip = clipForCue(project, hit);
+  if (!clip)
+    return (
+      <p role="alert">Este momento ya no está disponible. Vuelve a buscarlo.</p>
+    );
+  if (previewNeedsReview(clip, hit.inFrame, hit.outFrame))
+    return (
+      <p>
+        Este fragmento contiene audio reservado o delicado. Ábrelo en Clips para
+        revisarlo.
+      </p>
+    );
+  return (
+    <ClipPreview
+      clip={clip}
+      src={`/api/media/${hit.projectId}/${clip.proxyId}`}
+      frame={hit.inFrame}
+      outFrame={hit.outFrame}
+      excerptOnly
+    />
   );
 }

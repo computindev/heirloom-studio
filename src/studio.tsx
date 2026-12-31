@@ -18,6 +18,7 @@ import { CompareEdits } from "./compare";
 import { clean } from "./arrange";
 import { laughterEvents } from "./dialogue";
 import { ImportPanel } from "./import-panel";
+import { clipForCue } from "./library-finder-contract";
 import { LibraryFinder } from "./library-finder";
 import { takeMemoryCue } from "./library-finder-handoff";
 import { formats, type Format } from "./schemas/formats";
@@ -821,7 +822,7 @@ export function Home() {
           </button>
         </div>
       </div>
-      {p && <LibraryFinder />}
+      {p && <LibraryFinder projects={data.projects} />}
       {p ? (
         <section className="hero">
           {poster(p) && <img src={poster(p)} alt="" />}
@@ -1610,6 +1611,7 @@ function ClipTable({ p, listen }: { p: Project; listen: boolean }) {
     clip: Clip;
     frame: number;
     outFrame?: number;
+    reviewAudio?: boolean;
   }>();
   const { submit, busy, error } = useCommand();
   const open = (clip: Clip, frame = 0, outFrame?: number) =>
@@ -1714,21 +1716,17 @@ function ClipTable({ p, listen }: { p: Project; listen: boolean }) {
   useEffect(() => {
     const cue = takeMemoryCue(p.id);
     if (!cue) return;
-    const clip = p.catalog?.clips.find(
-      (candidate) => candidate.clipId === cue.clipId,
-    );
-    const { inFrame, outFrame } = cue;
-    if (
-      !clip ||
-      inFrame < 0 ||
-      inFrame >= clip.frames ||
-      (outFrame !== undefined &&
-        (outFrame <= inFrame || outFrame > clip.frames))
-    ) {
+    const clip = clipForCue(p, cue);
+    if (!clip) {
       setUnavailableCue(true);
       return;
     }
-    set({ clip, frame: inFrame, outFrame });
+    set({
+      clip,
+      frame: cue.inFrame,
+      outFrame: cue.outFrame,
+      reviewAudio: cue.reviewAudio,
+    });
   }, [p]);
   return (
     <>

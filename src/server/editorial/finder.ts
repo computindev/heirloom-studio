@@ -1,4 +1,8 @@
-import { foldClipText, searchClips } from "../../clip-search";
+import {
+  foldClipText,
+  previewNeedsReview,
+  searchClips,
+} from "../../clip-search";
 import {
   finderInput,
   finderLimits,
@@ -121,7 +125,23 @@ export function findMemories<A extends SavedProject>(
   const yearMatches = year
     ? textMatcher([...words, String(year)])
     : topicMatches;
-  const ranked: [MemoryMatch[], MemoryMatch[], MemoryMatch[]] = [[], [], []];
+  // Reserve space for distinct sources before repeats. Present the selected
+  // page in evidence order, alternating projects within each tier.
+  type Ranked = {
+    match: MemoryMatch;
+    tier: number;
+    occurrence: number;
+    source: number;
+  };
+  const page: Ranked[] = [];
+  const order = (a: Ranked, b: Ranked) =>
+    a.tier - b.tier || a.occurrence - b.occurrence || a.source - b.source;
+  const priority = (a: Ranked, b: Ranked) =>
+    Number(a.occurrence > 0) - Number(b.occurrence > 0) || order(a, b);
+  const exact =
+    moment && (hasTopic || year)
+      ? textMatcher([], foldClipText(input.query))
+      : undefined;
   let scanned = 0;
   for (const project of projects.slice(0, finderLimits.projects)) {
     const { id, catalog } = project;
@@ -140,6 +160,7 @@ export function findMemories<A extends SavedProject>(
         response.notesUnavailable = true;
       }
     }
+    const sourcesPerTier = [0, 0, 0, 0];
     for (const [index, saved] of catalog.clips.slice(0, remaining).entries()) {
       scanned++;
       if (
@@ -152,8 +173,21 @@ export function findMemories<A extends SavedProject>(
         catalog: { ...catalog, clips: [clip] as const },
         evidence: project.evidence,
       };
-      const cueHits = moment ? searchClips(source, { moment }).hits : [];
-      if (moment && !cueHits.length) continue;
+      const literal = exact
+        ? searchClips(source, {}, exact).hits.filter(
+            (hit) => hit.kind === "transcript",
+          )
+        : [];
+      // Preserve the full exchange when evaluating sensitive laughter evidence.
+      const eventSource =
+        moment === "laughter" && clip !== saved
+          ? { ...source, catalog: { ...catalog, clips: [saved] as const } }
+          : source;
+      const cueHits =
+        moment && !literal.length
+          ? searchClips(eventSource, { moment }).hits
+          : [];
+      if (moment && !cueHits.length && !literal.length) continue;
       const note = notes.get(clip.sourceHash);
       const byYear = !!(year && note?.year === year);
       const byNote = !!(
@@ -163,8 +197,9 @@ export function findMemories<A extends SavedProject>(
           ? topicMatches(`${note.event ?? ""} ${note.subject ?? ""}`)
           : byYear)
       );
-      const byText =
-        hasTopic || (year && !byYear)
+      const byText = literal.length
+        ? literal
+        : hasTopic || (year && !byYear)
           ? searchClips(source, {}, byYear ? topicMatches : yearMatches).hits
           : [];
       const textHit = byText[0];
@@ -178,44 +213,54 @@ export function findMemories<A extends SavedProject>(
         evidence.push(
           textHit.kind === "transcript" ? "transcript" : "description",
         );
-      if (byNote || byYear) evidence.push("note");
-      const windows = moment
+      if (!literal.length && (byNote || byYear)) evidence.push("note");
+      const windows = cueHits.length
         ? cueHits
         : byText.length
           ? byText
           : [{ inFrame: 0, outFrame: undefined }];
-      const rank =
-        moment || evidence.includes("transcript")
-          ? 0
+      const tier = literal.length
+        ? 0
+        : cueHits.length || evidence.includes("transcript")
+          ? 1
           : evidence.includes("description")
-            ? 1
-            : 2;
-      const group = ranked[rank];
+            ? 2
+            : 3;
+      const sourceOrder = sourcesPerTier[tier]++;
       const seen = new Set<string>();
       for (const { inFrame, outFrame } of windows) {
         const key = `${inFrame}:${outFrame}`;
         if (seen.has(key)) continue;
-        if (group.length >= finderLimits.results) {
+        const entry: Ranked = {
+          tier,
+          source: sourceOrder,
+          occurrence: seen.size,
+          match: {
+            projectId: id,
+            projectName: project.name,
+            clipId: clip.clipId,
+            clipNumber: index + 1,
+            photo: !!clip.photo,
+            hasAudio: clip.hasAudio,
+            inFrame,
+            ...(outFrame !== undefined && { outFrame }),
+            reasons:
+              cueHits.length && moment ? [moment, ...evidence] : evidence,
+          },
+        };
+        if (page.length === finderLimits.results) {
           response.resultLimit = true;
-          break;
+          if (priority(entry, page[page.length - 1]) >= 0) break;
+          page.pop();
         }
+        if (previewNeedsReview(saved, inFrame, outFrame))
+          entry.match.reviewAudio = true;
         seen.add(key);
-        group.push({
-          projectId: id,
-          projectName: project.name,
-          clipId: clip.clipId,
-          clipNumber: index + 1,
-          photo: !!clip.photo,
-          hasAudio: clip.hasAudio,
-          inFrame,
-          ...(outFrame !== undefined && { outFrame }),
-          reasons: moment ? [moment, ...evidence] : evidence,
-        });
+        page.push(entry);
+        page.sort(priority);
       }
     }
   }
-  const matches = ranked.flat();
-  response.resultLimit ||= matches.length > finderLimits.results;
-  response.matches = matches.slice(0, finderLimits.results);
+  response.matches = page.sort(order).map((entry) => entry.match);
   return response;
 }

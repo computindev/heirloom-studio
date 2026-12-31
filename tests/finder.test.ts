@@ -245,3 +245,126 @@ test("catalog checks stop at the clip budget", () => {
   expect(result.matches).toEqual([]);
   expect(open).not.toHaveBeenCalled();
 });
+
+test("an unquoted remembered sentence can contain a cue name", () => {
+  const sentence = "Mi risa se escucha en el pasillo";
+  const spoken = {
+    inFrame: 30,
+    outFrame: 60,
+    text: "¡Mi risa se escucha, en el pasillo!",
+  };
+  const concept = project("evento", {
+    ...base,
+    description: "Se escucha gente en el pasillo",
+    transcript: null,
+  });
+  for (const laughter of [null, base.laughter]) {
+    const recording = project("frase", {
+      ...base,
+      transcript: [spoken],
+      laughter,
+    });
+    for (const query of [sentence, "«" + sentence + "»"]) {
+      expect(
+        findMemories([concept, recording], input(query)).matches[0],
+      ).toMatchObject({
+        projectId: "frase",
+        inFrame: 30,
+        outFrame: 60,
+        reasons: ["transcript"],
+      });
+    }
+  }
+  expect(findMemories([concept], input(sentence)).matches).toMatchObject([
+    {
+      projectId: "evento",
+      inFrame: 90,
+      outFrame: 110,
+      reasons: ["laughter", "description"],
+    },
+  ]);
+});
+
+test("laughter requires timed evidence and respects the original sensitive exchange", () => {
+  const annotation = { inFrame: 70, outFrame: 85, text: "[Risas]" };
+  const recording = { ...base, transcript: [annotation], laughter: null };
+  expect(
+    findMemories([project("marker", recording)], input("risas")).matches,
+  ).toMatchObject([{ inFrame: 70, outFrame: 85, reasons: ["laughter"] }]);
+  for (const clip of [
+    {
+      ...recording,
+      transcript: [{ ...annotation, text: "Hubo muchas risas" }],
+    },
+    {
+      ...recording,
+      transcript: [
+        { inFrame: 5, outFrame: 40, text: "No me grabes" },
+        annotation,
+      ],
+    },
+    {
+      ...recording,
+      transcript: [
+        { inFrame: 5, outFrame: 40, text: "No me grabes" },
+        annotation,
+      ],
+      reservedVoice: [{ inFrame: 0, outFrame: 10 }],
+    },
+  ])
+    expect(
+      findMemories([project("silencio", clip)], input("risas")).matches,
+    ).toEqual([]);
+});
+
+test("first results give matching projects and sources a turn before repeat hits", () => {
+  const long = {
+    ...base,
+    transcript: null,
+    voice: Array.from({ length: 13 }, (_, i) => ({
+      inFrame: 10 * i,
+      outFrame: 10 * i + 8,
+    })),
+  };
+  const sparse = {
+    ...long,
+    clipId: "short",
+    voice: [{ inFrame: 100, outFrame: 135 }],
+  };
+  const recent = project("nuevo", long, sparse);
+  const earlier = project("viejo", { ...sparse, clipId: "earlier" });
+  const result = findMemories([recent, earlier], input("voz"));
+  expect(result.resultLimit).toBe(true);
+  expect(result.matches).toHaveLength(12);
+  expect(result.matches.slice(0, 3).map(({ clipId }) => clipId)).toEqual([
+    "lake",
+    "earlier",
+    "short",
+  ]);
+});
+
+test("a description from a second source survives a page of repeated phrases", () => {
+  const dense = {
+    ...base,
+    transcript: Array.from({ length: 13 }, (_, i) => ({
+      inFrame: i * 10,
+      outFrame: i * 10 + 6,
+      text: "Luz violeta",
+    })),
+  };
+  const location = {
+    ...base,
+    transcript: null,
+    description: "Luz violeta",
+    clipId: "calle",
+  };
+  const result = findMemories(
+    [project("reciente", dense), project("anterior", location)],
+    input("Luz violeta"),
+  );
+  expect(result.matches).toHaveLength(12);
+  expect(result.matches).toContainEqual(
+    expect.objectContaining({ clipId: "calle", reasons: ["description"] }),
+  );
+  expect(result.matches[0].reasons).toEqual(["transcript"]);
+});

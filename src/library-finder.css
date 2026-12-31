@@ -89,3 +89,11 @@
 .memoryFinderResults button {
   min-height: 44px;
 }
+
+.memoryPreview {
+  flex-basis: 100%;
+  min-width: 0;
+}
+.memoryPreview video {
+  max-height: 32vh;
+}

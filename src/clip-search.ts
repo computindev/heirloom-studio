@@ -1,6 +1,6 @@
 import type { Project } from "./schemas/commands";
 import type { Catalog } from "./schemas/contracts";
-import { laughterEvents } from "./dialogue";
+import { laughterEvents, sensitiveAudio } from "./dialogue";
 
 type Clip = Catalog["clips"][number];
 type Source = Pick<Project, "catalog" | "edl" | "indexErrors" | "evidence">;
@@ -214,4 +214,12 @@ export function previewRange(
       outFrame: Math.min(clip.frames, end + 30),
     };
   return { inFrame: start, outFrame: end };
+}
+
+export function previewNeedsReview(
+  clip: Clip,
+  frame: number,
+  outFrame?: number,
+) {
+  return sensitiveAudio(clip, previewRange(clip, frame, outFrame));
 }

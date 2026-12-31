@@ -1,3 +1,5 @@
+import type { Project } from "./schemas/commands";
+
 export const finderLimits = {
   query: 140,
   projects: 48,
@@ -20,6 +22,7 @@ export type MemoryCue = {
   clipId: string;
   inFrame: number;
   outFrame?: number;
+  reviewAudio?: true;
 };
 export type MemoryMatch = MemoryCue & {
   projectName: string;
@@ -55,4 +58,28 @@ export function finderInput(input: unknown): FinderInput | undefined {
   const query = input.query.trim();
   if (/[\p{L}\p{N}]/u.test(query))
     return { query, includeYearNotes: input.includeYearNotes };
+}
+
+export function clipForCue(project: Project | undefined, cue: MemoryCue) {
+  if (
+    !project ||
+    project.id !== cue.projectId ||
+    project.catalog?.projectId !== cue.projectId ||
+    project.mode === "fixture" ||
+    project.evidence?.[cue.clipId]?.provider === "fixture" ||
+    Object.hasOwn(project.indexErrors ?? {}, cue.clipId)
+  )
+    return;
+  const clip = project.catalog?.clips.find((c) => c.clipId === cue.clipId);
+  if (
+    clip &&
+    Number.isSafeInteger(cue.inFrame) &&
+    cue.inFrame >= 0 &&
+    cue.inFrame < clip.frames &&
+    (cue.outFrame === undefined ||
+      (Number.isSafeInteger(cue.outFrame) &&
+        cue.outFrame > cue.inFrame &&
+        cue.outFrame <= clip.frames))
+  )
+    return clip;
 }
