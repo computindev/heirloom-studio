@@ -120,6 +120,23 @@ class CostModelTests(unittest.TestCase):
         self.assertTrue(large["r2_peak_exceeds_published_default"])
         self.assertEqual(large["d1_min_databases_by_capacity"], 200)
 
+    def test_limit_each_household_before_combining_library_ages(self):
+        settings = scenario_settings(self.config, "base")
+        settings["library_age_months"] = {"6": D(".5"), "60": D(".5")}
+        settings["caps"] = {"retained_minutes": D(240)}
+        capped = family_usage(self.config, settings, "light")
+        self.assertEqual(capped["approved_minutes"], 165)
+        self.assertEqual(capped["approved_gb"], D("2.7225"))
+        # At 2 Mbps with overhead, 3.30 GB fits 200 minutes per family.
+        settings["caps"]["retained_gb"] = D("3.30")
+        limited = family_usage(self.config, settings, "light")
+        self.assertEqual(limited["approved_minutes"], 145)
+        self.assertEqual(limited["approved_gb"], D("2.3925"))
+        settings["retained_versions_per_film"] = D(2)
+        doubled = family_usage(self.config, settings, "light")
+        self.assertEqual(doubled["approved_minutes"], 190)
+        self.assertEqual(doubled["approved_gb"], D("3.135"))
+
     def test_break_even_reports_exact_crossing(self):
         row = next(row for row in break_even_rows(self.config)
                    if row["scenario"] == "base" and row["fixed_scope"] == "lean" and row["channel"] == "web")

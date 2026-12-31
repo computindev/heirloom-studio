@@ -199,13 +199,18 @@ def family_usage(config, settings, persona):
                       / gb_per_ingest_minute)
     ingress_gb = new_minutes * gb_per_ingest_minute
 
+    def retained_for_family(minutes):
+        # Both limits belong to each household. Newer families cannot lend
+        # their unused storage allowance to a household with a large archive.
+        minutes = capped("retained_minutes", minutes * settings["retained_versions_per_film"])
+        return min(minutes, capped("retained_gb", minutes * gb_per_minute) / gb_per_minute)
+
     ages = settings["library_age_months"]
-    retained = p["retained_output_minutes"]
     if ages:
-        retained = new_minutes * sum(D(age) * share for age, share in ages.items())
-    retained *= settings["retained_versions_per_film"]
-    retained = capped("retained_minutes", retained)
-    retained = min(retained, capped("retained_gb", retained * gb_per_minute) / gb_per_minute)
+        retained = sum(retained_for_family(new_minutes * D(age)) * share
+                       for age, share in ages.items())
+    else:
+        retained = retained_for_family(p["retained_output_minutes"])
     approved_gb = retained * gb_per_minute
     billed_view = capped("billed_watch_minutes", p["aggregate_watch_minutes_month"]
                          * settings["delivery_overhead_factor"])
