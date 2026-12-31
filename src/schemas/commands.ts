@@ -62,6 +62,13 @@ export const Command = S.Union([
   S.Struct({ ...base, action: S.Literal("music"), musicId: Id }),
   S.Struct({
     ...base,
+    action: S.Literal("propose"),
+    draft: Draft,
+    finish: S.optional(Finish),
+    expectedCatalogHash: Id,
+  }),
+  S.Struct({
+    ...base,
     action: S.Literal("save"),
     draft: Draft,
     finish: S.optional(Finish),

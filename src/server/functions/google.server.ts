@@ -19,9 +19,16 @@ export async function manageGoogle(req: Request, action: GoogleAction) {
     }
     if (
       !macKeychain() ||
-      !["setPhotos", "setGemini", "removePhotos", "removeGemini"].includes(
-        action,
-      )
+      ![
+        "setPhotos",
+        "setGemini",
+        "removePhotos",
+        "removeGemini",
+        "setAgentGoogle",
+        "setAgentOpenAI",
+        "removeAgentGoogle",
+        "removeAgentOpenAI",
+      ].includes(action)
     )
       throw new SetupError("Configura las credenciales locales desde tu Mac.");
     return { ok: true, message: await editGoogle(action, photosRedirect(req)) };

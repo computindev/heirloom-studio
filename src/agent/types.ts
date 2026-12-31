@@ -1,0 +1,63 @@
+import type { Project } from "../schemas/commands";
+import type { Sequence } from "../arrange";
+
+export const operations = [
+  "status",
+  "review",
+  "title",
+  "credit",
+  "color",
+  "transition",
+  "duck",
+  "gain",
+  "scene",
+  "move",
+  "shorten",
+  "slip",
+  "roll",
+  "arrange",
+  "fix",
+] as const;
+export type Operation = (typeof operations)[number];
+export const providers = ["local", "gemini", "openai"] as const;
+export type Provider = (typeof providers)[number];
+export const agentModels = {
+  local: "En este equipo",
+  gemini: "gemini-3.5-flash-lite",
+  openai: "gpt-5-mini",
+} as const;
+export type Action = {
+  op: Operation;
+  shot: number;
+  amount: number;
+  text: string;
+};
+export type Plan = { reply: string; actions: Action[] };
+export type Look = NonNullable<Project["finish"]>;
+export const plainLook: Look = {
+  title: "",
+  credit: "",
+  color: "natural",
+  dissolve: false,
+};
+export type Candidate = { acts: Sequence; finish: Look };
+export type Turn = {
+  projectId: string;
+  expectedRevision: number;
+  expectedCatalogHash: string;
+  provider: Provider;
+  message: string;
+  shot: number;
+  previous?: Candidate;
+  // Only text that was sent to this same provider in this session.
+  context: string[];
+  remote: boolean;
+  useAnalysisKey: boolean;
+};
+export type AssistantReply = {
+  answer: string;
+  changes: string[];
+  candidate?: Candidate;
+  tokens?: number;
+  error?: boolean;
+};
