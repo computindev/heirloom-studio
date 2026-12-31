@@ -185,6 +185,7 @@ function Create({
   const [album, setAlbum] =
     useState<Awaited<ReturnType<typeof measureAlbum>>>();
   const durationEdited = useRef(false);
+  const durationFocused = useRef(false);
   const [showTitle, toggleTitle] = useState(false);
   const [importing, setImporting] = useState(false);
   const [format, setFormat] = useState<Format>("wide");
@@ -267,8 +268,10 @@ function Create({
     track ?? Infinity,
   );
   const tooLong = track != null && seconds > track;
+  // A track probe can finish between selecting the old value and typing
+  // the first digit. Replacing a focused number also clears its selection.
   useEffect(() => {
-    if (!durationEdited.current && suggested >= 1.5)
+    if (!durationEdited.current && !durationFocused.current && suggested >= 1.5)
       form.setFieldValue("seconds", suggested);
   }, [suggested, form]);
   useEffect(() => {
@@ -498,6 +501,14 @@ function Create({
                 step="0.1"
                 max="600"
                 value={f.state.value || ""}
+                onFocus={() => {
+                  durationFocused.current = true;
+                }}
+                onBlur={() => {
+                  durationFocused.current = false;
+                  if (!durationEdited.current && suggested >= 1.5)
+                    form.setFieldValue("seconds", suggested);
+                }}
                 onChange={(e) => {
                   durationEdited.current = true;
                   f.handleChange(+e.target.value);
