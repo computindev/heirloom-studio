@@ -16,6 +16,8 @@ import { VersionHistory } from "./version-history";
 import { CompareEdits } from "./compare";
 import { clean } from "./arrange";
 import { ImportPanel } from "./import-panel";
+import { LibraryFinder } from "./library-finder";
+import { takeMemoryCue } from "./library-finder-handoff";
 import { formats, type Format } from "./schemas/formats";
 import { useState, useRef, useEffect, type ReactNode } from "react";
 import { useClipExplorer, ClipPreview } from "./clip-explorer";
@@ -817,6 +819,7 @@ export function Home() {
           </button>
         </div>
       </div>
+      {p && <LibraryFinder />}
       {p ? (
         <section className="hero">
           {poster(p) && <img src={poster(p)} alt="" />}
@@ -1676,9 +1679,35 @@ function ClipTable({ p }: { p: Project }) {
     columns,
     getCoreRowModel: getCoreRowModel(),
   });
+  const [unavailableCue, setUnavailableCue] = useState(false);
+  useEffect(() => {
+    const cue = takeMemoryCue(p.id);
+    if (!cue) return;
+    const clip = p.catalog?.clips.find(
+      (candidate) => candidate.clipId === cue.clipId,
+    );
+    const { inFrame, outFrame } = cue;
+    if (
+      !clip ||
+      inFrame < 0 ||
+      inFrame >= clip.frames ||
+      (outFrame !== undefined &&
+        (outFrame <= inFrame || outFrame > clip.frames))
+    ) {
+      setUnavailableCue(true);
+      return;
+    }
+    set({ clip, frame: inFrame, outFrame });
+  }, [p]);
   return (
     <>
       <ProjectYears key={p.id} p={p} />
+      {unavailableCue && (
+        <p className="notice" role="status">
+          Este momento ya no está disponible. Vuelve a buscarlo en Mis
+          proyectos.
+        </p>
+      )}
       {controls}
       <div className="scroll">
         {error && <p role="alert">{error}</p>}

@@ -1,0 +1,91 @@
+.memoryFinder {
+  margin-block: 0 18px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: #fff;
+}
+.memoryFinderToggle {
+  width: 100%;
+  min-height: 48px;
+  justify-content: flex-start;
+  text-align: left;
+  border: 0;
+  background: transparent;
+  font-size: 15px;
+}
+.memoryFinderToggle:hover {
+  background: #f5f3ee;
+  filter: none;
+  transform: none;
+}
+.memoryFinderToggle svg,
+.memoryFinderResults button svg {
+  flex: none;
+  color: #aa4026;
+}
+.memoryFinderChevron {
+  margin-left: auto;
+}
+.memoryFinderToggle[aria-expanded="true"] .memoryFinderChevron {
+  transform: rotate(180deg);
+}
+.memoryFinderBody {
+  padding: 5px 16px 16px;
+}
+.memoryFinderBody p {
+  color: #51544a;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.memoryFinderFields {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 8px;
+  margin-top: 10px;
+}
+.memoryFinderFields input {
+  font-size: 16px;
+}
+.memoryFinderOptIn {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  margin-block: 3px 0;
+}
+.memoryFinderOptIn input {
+  width: 17px;
+  height: 17px;
+  flex: none;
+  accent-color: #a23c23;
+}
+.memoryFinder :is(button, input):focus-visible {
+  outline: 2px solid #994023;
+  outline-offset: 2px;
+}
+.memoryFinderResults {
+  margin: 10px 0 0;
+  list-style: none;
+  border-top: 1px solid var(--line);
+}
+.memoryFinderResults li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-block: 9px;
+  border-bottom: 1px solid var(--line);
+  font-variant-numeric: tabular-nums;
+}
+.memoryFinderResults li:last-child {
+  border-bottom: 0;
+  padding-bottom: 0;
+}
+.memoryFinderResults strong {
+  display: block;
+  margin-bottom: 3px;
+}
+.memoryFinderResults button {
+  min-height: 44px;
+}

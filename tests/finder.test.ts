@@ -1,0 +1,247 @@
+import { expect, test, vi } from "vitest";
+import type { Catalog } from "../src/schemas/contracts";
+import type { YearNote } from "../src/server/editorial/years";
+import { finderInput, finderLimits } from "../src/library-finder-contract";
+import { findMemories } from "../src/server/editorial/finder";
+
+type Clip = Catalog["clips"][number];
+const base: Clip = {
+  clipId: "lake",
+  sourceHash: "lake-original",
+  frames: 180,
+  hasAudio: true,
+  keyframeIds: ["a", "b", "c"],
+  proxyId: "lake.mp4",
+  description: "Niñas jugando bajo la lluvia en el lago",
+  transcript: [
+    {
+      inFrame: 12,
+      outFrame: 39,
+      text: "¿Dónde está el café? Palabras de prueba",
+    },
+    { inFrame: 64, outFrame: 83, text: "¿Dónde está el café?" },
+  ],
+  voice: null,
+  laughter: [{ inFrame: 90, outFrame: 110 }],
+  moments: [{ kind: "abrazo", inFrame: 110, outFrame: 111 }],
+  emotionScore: null,
+  visualQuality: null,
+};
+const project = (id: string, ...clips: [Clip, ...Clip[]]) => ({
+  id,
+  name: `Álbum ${id}`,
+  catalog: {
+    version: 1,
+    projectId: id,
+    fps: 30,
+    targetFrames: 45,
+    clips,
+  } as Catalog,
+});
+const old = project("antiguo", {
+  ...base,
+  description: "Café del barrio",
+  laughter: null,
+  transcript: null,
+});
+const newer = project("reciente", base);
+const input = (query: string, includeYearNotes = false) => ({
+  query,
+  includeYearNotes,
+});
+
+test("accented words find saved fragments across projects, with no source text in results", () => {
+  const result = findMemories([newer, old], input("Café"));
+  expect(
+    result.matches.map(({ projectId, inFrame, outFrame, reasons }) => [
+      projectId,
+      inFrame,
+      outFrame,
+      reasons,
+    ]),
+  ).toEqual([
+    ["reciente", 12, 39, ["transcript"]],
+    ["reciente", 64, 83, ["transcript"]],
+    ["antiguo", 0, undefined, ["description"]],
+  ]);
+  expect(JSON.stringify(result)).not.toMatch(
+    /palabras de prueba|dónde|barrio|jugando/i,
+  );
+  expect(
+    findMemories([newer], input("«DONDE ESTA EL CAFE»")).matches,
+  ).toHaveLength(2);
+  expect(findMemories([newer], input("cafetería")).matches).toEqual([]);
+});
+
+test("event cues require a saved interval and match text only in the same clip", () => {
+  const other = {
+    ...base,
+    clipId: "other",
+    description: "Estación",
+    laughter: null,
+  };
+  const source = project("reciente", other, base);
+  const result = findMemories(
+    [old, source],
+    input("El vídeo del lago donde alguien se puso a reír"),
+  );
+  expect(result.matches).toMatchObject([
+    {
+      projectId: "reciente",
+      clipId: "lake",
+      inFrame: 90,
+      outFrame: 110,
+      reasons: ["laughter", "description"],
+    },
+  ]);
+  expect(findMemories([source], input("risas en la estación")).matches).toEqual(
+    [],
+  );
+  expect(findMemories([source], input("risas en el río")).matches).toEqual([]);
+  expect(
+    findMemories([source], input("abrazo")).matches.map((r) => r.inFrame),
+  ).toEqual([110, 110]);
+  expect(findMemories([source], input("lago estación")).matches).toEqual([]);
+});
+
+test("explicitly opted-in notes can narrow a saved cue by documented year or find a topic", () => {
+  const note: YearNote = {
+    sourceHash: base.sourceHash,
+    year: 1998,
+    event: "Fiesta de San Juan",
+    subject: "Familia",
+    evidence: "Confirmación de prueba, reservada",
+  };
+  const load = vi.fn((id: string) =>
+    id === "reciente" ? [note] : [{ ...note, exclude: true }],
+  );
+  expect(findMemories([newer, old], input("1998"), load).matches).toEqual([]);
+  expect(load).not.toHaveBeenCalled();
+  expect(
+    findMemories([newer, old], input("San Juan en 1998 con risas", true), load)
+      .matches,
+  ).toMatchObject([
+    {
+      projectId: "reciente",
+      inFrame: 90,
+      outFrame: 110,
+      reasons: ["laughter", "note"],
+    },
+  ]);
+  const result = findMemories([newer, old], input("Familia", true), load);
+  expect(result.matches).toMatchObject([
+    { projectId: "reciente", inFrame: 0, reasons: ["note"] },
+  ]);
+  expect(JSON.stringify(result)).not.toMatch(
+    /Familia|San Juan|1998|Confirmación/,
+  );
+  expect(
+    findMemories([newer], input("1998", true), () => [
+      { ...note, approximate: true },
+    ]).matches,
+  ).toEqual([]);
+  expect(
+    findMemories([newer], input("1998", true), () => [
+      { ...note, sourceHash: "other-original" },
+    ]).matches,
+  ).toEqual([]);
+  expect(
+    findMemories([newer], input("confirmación", true), () => [note]).matches,
+  ).toEqual([]);
+});
+
+test("words and intervals reserved in a portable copy and synthetic evidence cannot match", () => {
+  const archived = project("archivado", {
+    ...base,
+    reservedVoice: [
+      { inFrame: 0, outFrame: 63 },
+      { inFrame: 90, outFrame: 112 },
+    ],
+  });
+  const failed = { ...newer, indexErrors: { lake: "Falta el análisis" } };
+  const fixture = { ...newer, mode: "fixture" as const };
+  const synthetic = {
+    ...newer,
+    evidence: {
+      lake: {
+        provider: "fixture" as const,
+        sampleFrames: [],
+        sampling: "fixture",
+        audioOffsetSamples: 0,
+      },
+    },
+  };
+  expect(
+    findMemories([archived, failed, fixture, synthetic], input("café")).matches,
+  ).toMatchObject([{ projectId: "archivado", inFrame: 64, outFrame: 83 }]);
+  expect(
+    findMemories([archived, failed, fixture, synthetic], input("risas"))
+      .matches,
+  ).toEqual([]);
+});
+
+test("rejects empty and malformed requests, and bounds catalog and response work", () => {
+  for (const invalid of [
+    undefined,
+    {},
+    input("… ?"),
+    input("   "),
+    input("x".repeat(finderLimits.query + 1)),
+    { query: "lago", includeYearNotes: "true" },
+  ])
+    expect(finderInput(invalid)).toBeUndefined();
+  expect(finderInput(input("  café  "))).toEqual(input("café"));
+  const load = vi.fn(() => []);
+  expect(findMemories([newer], input("¿De la…?", true), load).matches).toEqual(
+    [],
+  );
+  expect(load).not.toHaveBeenCalled();
+  const many = Array.from({ length: finderLimits.projects + 1 }, (_, i) =>
+    project(String(i), base),
+  );
+  const result = findMemories(many, input("café", true), load);
+  expect(result.matches).toHaveLength(finderLimits.results);
+  expect(result.resultLimit).toBe(true);
+  expect(result.scanLimit).toBe(true);
+  expect(load).toHaveBeenCalledTimes(finderLimits.projects);
+});
+
+test("a damaged notebook marks the search partial while other local matches remain", () => {
+  const result = findMemories([newer, old], input("café", true), (id) => {
+    if (id === newer.id) throw Error("private internal detail");
+    return [];
+  });
+  expect(result.notesUnavailable).toBe(true);
+  expect(result.matches).toHaveLength(3);
+  expect(JSON.stringify(result)).not.toContain("private internal detail");
+});
+
+test("keeps unavailable sources out of usable results and reports partial coverage", () => {
+  const open = vi.fn((p: { id: string }) => p.id !== "reciente");
+  const result = findMemories([newer, old], input("café"), undefined, open);
+  expect(result.matches).toMatchObject([{ projectId: "antiguo", inFrame: 0 }]);
+  expect(result.mediaUnavailable).toBe(true);
+  expect(open).toHaveBeenCalledTimes(2);
+  expect(
+    findMemories([old], input("sin coincidencias"), undefined, open)
+      .mediaUnavailable,
+  ).toBe(false);
+});
+
+test("catalog checks stop at the clip budget", () => {
+  const failing = { ...base, clipId: "pending" };
+  const clips: [Clip, ...Clip[]] = [
+    failing,
+    ...Array<Clip>(finderLimits.clips - 1).fill(failing),
+    base,
+  ];
+  const padded = {
+    ...project("padded", ...clips),
+    indexErrors: { pending: "Pendiente" },
+  };
+  const open = vi.fn(() => true);
+  const result = findMemories([padded, old], input("café"), undefined, open);
+  expect(result.scanLimit).toBe(true);
+  expect(result.matches).toEqual([]);
+  expect(open).not.toHaveBeenCalled();
+});
