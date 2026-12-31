@@ -145,15 +145,14 @@ function ChapterWorkspacePanel({ projectId, title }: Props) {
       {workspace && story && (
         <>
           {draft && (
-            <div className="chapterReview">
-              <ReviewHeading key={draft.id} />
+            <div className="chapterReview" key={draft.id}>
+              <ReviewHeading />
               <p>
                 Escucha la continuación junto a las películas anteriores. Solo
                 tú puedes verla aquí. Aprobarla fija estas versiones y sus
                 créditos en la historia.
               </p>
               <ChapterPlayer
-                key={draft.id}
                 projectId={projectId}
                 proposalId={draft.id}
                 entries={[

@@ -16,6 +16,11 @@ test("revisa, descarta y aprueba capítulos privados sin perder la película de 
   page,
   request,
 }) => {
+  const duplicateKeys: string[] = [];
+  page.on("console", (message) => {
+    if (message.type() === "error" && message.text().includes("same key"))
+      duplicateKeys.push(message.text());
+  });
   const work: string = JSON.parse(process.env.HS_TEST_ENV!).WORKSPACE_ROOT;
   mkdirSync(work, { recursive: true });
   const db = new DatabaseSync(join(work, "jobs.sqlite"));
@@ -176,6 +181,7 @@ test("revisa, descarta y aprueba capítulos privados sin perder la película de 
     await expect(
       box.getByRole("heading", { name: "Vista previa del capítulo" }),
     ).toBeFocused();
+    expect(duplicateKeys).toEqual([]);
     const video = box.locator("video");
     const abandoned = (await video.getAttribute("src"))!;
     expect(abandoned).toMatch(/\/1\?propuesta=[a-f0-9]{64}$/);
