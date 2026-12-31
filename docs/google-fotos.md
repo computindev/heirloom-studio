@@ -59,6 +59,17 @@ Con otro puerto copia la dirección que muestra **Conexiones → Retorno para cl
 
 El uso de datos recibidos de Google Fotos se ajustará a la [política de datos de usuario de Google](https://developers.google.com/terms/api-services-user-data-policy), incluidos los requisitos de uso limitado y las [políticas de Fotos](https://developers.google.com/photos/support/api-policy). Este piloto usa credenciales propias por instalación. La distribución a otras familias requiere completar las verificaciones aplicables y publicar las políticas correspondientes.
 
+## Recuperar un montaje de Gemini
+
+Si la primera versión falla después de analizar todos los clips, abre el proyecto en **Clips** o **Resumen**. Conserva la carpeta importada y la biblioteca de trabajo. **Reimportar** sustituye la selección y **Actualizar catálogo** puede volver a enviar muestras.
+
+- **Montar en local** crea una edición en tres actos con los análisis guardados, el estilo y la duración elegidos. Respeta las opciones de voz y música del proyecto y exporta con el motor configurado. Funciona sin clave y sin nuevas solicitudes a Gemini. En **Clips** pulsa **Ver película** al terminar.
+- **Reintentar con Gemini** pide una nueva selección de cortes con el catálogo guardado y los pulsos. Puede consumir cuota. Si quieres comparar después de montar en local, usa **Resumen → Proponer otro montaje**. La propuesta se revisa antes de sustituir la edición.
+
+Estas opciones aparecen cuando el catálogo está completo, hay metraje y música suficientes y todavía no existe una edición. Si ves **Reintentar pendientes**, revisa primero los clips con errores. Si la duración supera el material disponible, usa la opción de ajuste que muestra el proyecto.
+
+Que los tres controles de **Probar Gemini** hayan pasado confirma que los modelos respondieron al ejemplo. Un proyecto puede fallar si el modelo propone intervalos solapados, una pista de voz inexistente o cortes que no cubren la duración. El editor valida los tiempos antes de exportar y distingue estos casos de una respuesta truncada o un problema de acceso.
+
 ## Si algo falla
 
 | Señal | Qué revisar |
@@ -85,6 +96,13 @@ Las variables se leen en el servidor y en el worker. Usa el `.env` de tu clon o 
 | `GOOGLE_GENERATIVE_AI_API_KEY` | Clave de AI Studio. También se acepta `GEMINI_API_KEY` si la primera está vacía. |
 | `VISION_MODEL`, `TRANSCRIPTION_MODEL`, `DIRECTOR_MODEL` | Por defecto, `gemini-3.5-flash-lite` para visión y audio y `gemini-3.8-flash` para montaje. Si no especificas audio, hereda el modelo de visión. |
 
-Se respetan los modelos configurados explícitamente. Si tu archivo procede de una instalación con Gemini 2.5, consulta las [sustituciones anunciadas por Google](https://ai.google.dev/gemini-api/docs/deprecations). Puedes quitar solo las tres líneas de modelos para adoptar los valores actuales y reiniciar ambos procesos.
+Desde el 1 de diciembre de 2026 [Google redirige dos modelos retirados](https://ai.google.dev/gemini-api/docs/deprecations). Al reiniciar, tanto el servidor como el proceso de edición usan directamente sus sustitutos. Heirloom conserva tu archivo `.env`.
+
+| Identificador antiguo | Modelo efectivo |
+| --- | --- |
+| `gemini-2.5-flash` | `gemini-3.5-flash-lite` |
+| `gemini-2.5-pro` | `gemini-3.8-flash` |
+
+Los demás valores personalizados se respetan, incluido `gemini-2.5-flash-lite`. Revisa los valores actuales en **Conexiones → Modelos y privacidad**. El historial conserva los nombres registrados en solicitudes anteriores. Si configuras `PRICES_PER_MILLION`, usa los identificadores efectivos y los precios de tu cuenta.
 
 Para una prueba opcional de edición completa con una clave real, desde el repositorio ejecuta `HS_ALLOW_LIVE_GEMINI=true pnpm test:gemini`. Genera diez vídeos sintéticos en una biblioteca temporal. Puede consumir bastante más cuota que el botón de prueba. Las pruebas habituales y el CI usan respuestas de Google simuladas y credenciales ficticias.

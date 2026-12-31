@@ -1,7 +1,13 @@
 import { Schema as S } from "effect";
-import { Draft } from "../../schemas/contracts";
 import { geminiModels, geminiSetting, SetupError } from "./credentials";
-import { Audio, Vision, geminiFailure, requestObject } from "./gemini";
+import {
+  Audio,
+  Vision,
+  directorContract,
+  finishIssue,
+  geminiFailure,
+  requestObject,
+} from "./gemini";
 
 // Synthetic red PNG (64 × 64) and one second of mono PCM silence (16 kHz).
 // No filesystem access, project, media IDs, model-provided prompts or caching.
@@ -36,14 +42,16 @@ export async function checkGemini(signal: AbortSignal) {
     content: Parameters<typeof requestObject>[3],
   ) {
     signal.throwIfAborted();
-    const { object } = await requestObject(
+    const { object, finishReason } = await requestObject(
       key!,
       model,
       schema,
       content,
       AbortSignal.any([signal, AbortSignal.timeout(45000)]),
-      2048,
+      "probe",
     );
+    const issue = finishIssue(finishReason);
+    if (issue) throw new SetupError(issue);
     return S.decodeUnknownSync(schema, { onExcessProperty: "error" })(
       object,
     ) as T["Type"];
@@ -60,7 +68,8 @@ export async function checkGemini(signal: AbortSignal) {
         mediaType: "image/png",
       },
     ]);
-    if (!vision.description.trim()) throw Error();
+    if (!vision.description.trim())
+      throw new SetupError("La descripción llegó vacía.");
     stage = "Audio";
     await probe(models.audio, Audio, [
       {
@@ -70,12 +79,15 @@ export async function checkGemini(signal: AbortSignal) {
       { type: "file", mediaType: "audio/wav", data: silence() },
     ]);
     stage = "Montaje";
-    const draft = await probe(models.director, Draft, [
-      {
-        type: "text",
-        text: 'Crea tres actos de un corte cada uno. El único clip se llama "demo". Usa los intervalos de frames [0,30), [30,60) y [60,90), en orden. Sin audio original. Omite muteMusic.',
-      },
-    ]);
+    const plan = directorContract(["demo"]);
+    const draft = plan.draft(
+      await probe(models.director, plan.schema, [
+        {
+          type: "text",
+          text: 'Crea tres actos de un corte cada uno. El único clip se llama "c1". Usa los intervalos de frames [0,30) en opening, [30,60) en middle y [60,90) en closing. Sin audio original.',
+        },
+      ]),
+    );
     if (
       draft.acts.some(
         (act, i) =>
@@ -86,9 +98,13 @@ export async function checkGemini(signal: AbortSignal) {
           act[0].keepOriginalAudio,
       )
     )
-      throw Error();
+      throw new SetupError("El modelo no respetó los tres cortes de prueba.");
     return "Gemini respondió a las tres pruebas de imagen, audio y montaje.";
   } catch (error) {
-    throw new SetupError(stage + " · " + geminiFailure(error));
+    throw new SetupError(
+      stage +
+        " · " +
+        (error instanceof SetupError ? error.message : geminiFailure(error)),
+    );
   }
 }

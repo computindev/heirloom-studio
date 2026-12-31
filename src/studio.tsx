@@ -1,4 +1,5 @@
 import { GoogleConnections } from "./google-connections";
+import { readyForAssembly } from "./assembly";
 import { configured, type GoogleAction } from "./schemas/google";
 import { moods, type measureAlbum } from "./album";
 import { scoreFor } from "./scores";
@@ -807,11 +808,12 @@ export function ProjectView({ id, view }: { id: string; view: string }) {
   const { data, isError } = useLibrary();
   const p = data?.projects.find((x) => x.id === id);
   const { submit, error, busy } = useCommand();
-  if (!p)
+  if (!data || !p)
     return <p>{data || isError ? "Proyecto no disponible." : "Cargando…"}</p>;
   const receipt = p.output?.receipt;
   const sameRevision = p.output && p.output.revision === p.revision;
   const legacyQa = sameRevision && p.qa?.final?.passed ? p.qa : undefined;
+  const canRecover = readyForAssembly(p);
   const final = receipt?.final ?? legacyQa?.final;
   const available = Math.min(
     p.musicFrames ?? p.targetFrames,
@@ -824,6 +826,7 @@ export function ProjectView({ id, view }: { id: string; view: string }) {
       | "cancel"
       | "retry"
       | "index"
+      | "localAssembly"
       | "direct"
       | "qa"
       | "accept"
@@ -842,14 +845,16 @@ export function ProjectView({ id, view }: { id: string; view: string }) {
       <a className="back" href="/">
         <ArrowLeft size={16} /> Mis proyectos
       </a>
-      <div className="row">
+      <div className="row projectTitle">
         <h1>{p.name}</h1>
         <span className="badge">
           {p.mode === "fixture"
             ? "IA simulada · "
-            : p.mode === "automatic"
-              ? "Gemini · "
-              : ""}
+            : p.localAssembly
+              ? "Análisis Gemini · Montaje local · "
+              : p.mode === "automatic"
+                ? "Gemini · "
+                : ""}
           Versión {p.revision}
         </span>
       </div>
@@ -881,15 +886,67 @@ export function ProjectView({ id, view }: { id: string; view: string }) {
         </div>
       )}
       {["failed", "cancelled"].includes(p.run.status) && (
-        <div className="notice row">
-          <span role="alert">{p.run.error || "Trabajo cancelado"}</span>
-          <button disabled={busy} onClick={() => run("retry")}>
-            {Object.keys(p.indexErrors ?? {}).length
-              ? "Reintentar pendientes"
-              : "Reintentar"}
-          </button>
+        <div className={canRecover ? "notice stack" : "notice row"}>
+          <span role="alert">
+            {canRecover &&
+            p.run.error?.startsWith(
+              "Gemini no devolvió el formato esperado para el montaje.",
+            )
+              ? "No se pudo completar el montaje de Gemini."
+              : p.run.error || "Trabajo cancelado"}
+          </span>
+          {canRecover && (
+            <span>
+              El análisis de los clips está guardado. Puedes montar en este
+              equipo sin gastar más cuota de Gemini.
+            </span>
+          )}
+          <div className="actions">
+            {canRecover && (
+              <button
+                className="primary"
+                disabled={busy}
+                onClick={() => run("localAssembly")}
+              >
+                <Clapperboard /> Montar en local
+              </button>
+            )}
+            {canRecover && !configured(data.google.gemini) ? (
+              <small>
+                Para reintentar con Gemini, configura la clave en Conexiones.
+              </small>
+            ) : (
+              <button
+                disabled={busy}
+                onClick={() =>
+                  run(
+                    canRecover && p.run.operation === "localAssembly"
+                      ? "direct"
+                      : "retry",
+                  )
+                }
+              >
+                {canRecover
+                  ? "Reintentar con Gemini"
+                  : Object.keys(p.indexErrors ?? {}).length
+                    ? "Reintentar pendientes"
+                    : "Reintentar"}
+              </button>
+            )}
+          </div>
         </div>
       )}
+      {view === "catalog" &&
+        p.localAssembly &&
+        sameRevision &&
+        p.run.status === "succeeded" && (
+          <div className="notice actions" role="status">
+            <span>Montaje local listo.</span>
+            <a className="btn primary" href={url(p, "preview")}>
+              <Play /> Ver película
+            </a>
+          </div>
+        )}
       {p.run.status === "failed" &&
         !p.edl &&
         available >= 45 &&

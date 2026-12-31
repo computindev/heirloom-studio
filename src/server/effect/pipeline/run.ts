@@ -1,4 +1,5 @@
 import { suggestedScore } from "../../../dialogue";
+import { readyForAssembly } from "../../../assembly";
 import { transcribe } from "../../media/transcribe";
 import { phrase } from "../../../phrasing";
 import { localVoices } from "../../media/speech";
@@ -128,6 +129,9 @@ export async function processJob(p: Project, stop = new AbortController()) {
           " s. Reduce la duración.",
       );
     const automatic = p.mode === "fixture" || p.mode === "automatic";
+    const localAssembly = operation === "localAssembly";
+    if (localAssembly && (!p.catalog || (!p.edl && !readyForAssembly(p))))
+      throw Error("El catálogo guardado no está listo para montar en local.");
     if (!p.grid || p.grid.musicHash !== musicId) {
       p.grid = yield* Effect.promise((s) =>
         analyze(
@@ -148,6 +152,7 @@ export async function processJob(p: Project, stop = new AbortController()) {
     const willIndex = !p.catalog || operation === "index" || retryIndex;
     if (
       p.mode === "automatic" &&
+      !localAssembly &&
       !p.limitedUse &&
       fromGoogle(dir) &&
       (willIndex || !p.edl || operation === "direct")
@@ -332,18 +337,20 @@ export async function processJob(p: Project, stop = new AbortController()) {
             (available / 30).toFixed(1) +
             " s de vídeo. Reduce la duración.",
         );
-      stage("Planificando tres actos", 43, true);
-      let grid = p.grid;
-      const draft = automatic
-        ? yield* Effect.gen(function* () {
-            return yield* (yield* AiService).direct(cat, grid);
-          }).pipe(Effect.provide(AiServiceLive(p)))
-        : storyDraft(cat, p.style, p.protectVoices);
-      const raw = fit(
-        draft,
-        cat,
-        operation === "direct" ? p.revision + 1 : p.revision,
+      const proposal = operation === "direct" && !!p.edl;
+      stage(
+        localAssembly ? "Montando en local" : "Planificando tres actos",
+        43,
+        true,
       );
+      let grid = p.grid;
+      const draft =
+        automatic && !localAssembly
+          ? yield* Effect.gen(function* () {
+              return yield* (yield* AiService).direct(cat, grid);
+            }).pipe(Effect.provide(AiServiceLive(p)))
+          : storyDraft(cat, p.style, p.protectVoices);
+      const raw = fit(draft, cat, proposal ? p.revision + 1 : p.revision);
       const assembly = automatic ? protectSound(raw, cat) : raw;
       const framed = p.protectVoices
         ? validate(
@@ -384,12 +391,13 @@ export async function processJob(p: Project, stop = new AbortController()) {
         p.musicId = choice;
       }
       const adjusted = snapToBeat(framed, grid, cat);
-      if (operation === "direct") {
+      if (proposal) {
         p.proposal = adjusted.edl;
         p.proposalChanges = adjusted.changes;
         return;
       }
       p.edl = adjusted.edl;
+      p.localAssembly = localAssembly || undefined;
       p.changes = adjusted.changes;
     }
     if (operation === "music") {
@@ -479,6 +487,7 @@ export async function processJob(p: Project, stop = new AbortController()) {
               "ingest",
               "retryClip",
               "retryIndex",
+              "localAssembly",
               "accept",
               "shorterTarget",
             ].includes(operation ?? "create")

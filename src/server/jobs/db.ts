@@ -1,4 +1,5 @@
 import { scores, scoreFor } from "../../scores";
+import { readyForAssembly } from "../../assembly";
 import "dotenv/config";
 import { geminiSetting } from "../google/credentials";
 import { suggestScene } from "../editorial/story";
@@ -273,6 +274,14 @@ export function command(raw: unknown) {
           p.changes = undefined;
           p.proposal = undefined;
         } else if (pending(p)) throw Error("Ya hay un trabajo en curso.");
+        if (
+          a.action === "localAssembly" &&
+          (!["failed", "cancelled"].includes(p.run.status) ||
+            !readyForAssembly(p))
+        )
+          throw Error(
+            "El montaje local requiere el análisis completo y una primera edición pendiente.",
+          );
         if (a.action === "scene") {
           if (!p.edl || !p.catalog) throw Error("Falta el montaje.");
           p.proposal = suggestScene(p.edl, p.catalog, a.cutId, a.instruction);
@@ -314,6 +323,7 @@ export function command(raw: unknown) {
           p.revision++;
           p.grid = undefined;
           p.catalog = undefined;
+          p.localAssembly = undefined;
           p.indexErrors = undefined;
           p.evidence = undefined;
           p.edl = undefined;
@@ -324,6 +334,7 @@ export function command(raw: unknown) {
           if (!p.proposal || p.proposal.revision !== p.revision + 1)
             throw Error("No hay propuesta vigente.");
           p.edl = p.proposal;
+          p.localAssembly = undefined;
           p.changes = p.proposalChanges;
           p.revision++;
           p.proposal = undefined;
@@ -336,12 +347,16 @@ export function command(raw: unknown) {
           saveRun(p.run);
         }
         if (a.action !== "discard" && a.action !== "scene") {
-          const operation =
-            a.action === "retry"
-              ? Object.keys(p.indexErrors ?? {}).length
-                ? "retryIndex"
-                : p.run.operation
-              : a.action;
+          let operation: string | undefined = a.action;
+          if (a.action === "retry") {
+            operation = p.run.operation;
+            if (Object.keys(p.indexErrors ?? {}).length)
+              operation = "retryIndex";
+            // A completed index can be followed by a failed direction request.
+            // Resuming it must not submit all the clips a second time.
+            else if (readyForAssembly(p) && operation !== "localAssembly")
+              operation = undefined;
+          }
           p.run = {
             ...queued(),
             operation,

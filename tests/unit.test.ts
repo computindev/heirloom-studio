@@ -977,3 +977,22 @@ test.each([400, 205])(
     expect(suggestedScore(next, album)).toBe("walzer-play");
   },
 );
+
+import { fit as fitDraft } from "../src/server/editorial/direct";
+test("completa una selección al final de los clips con el margen anterior disponible y sin solapes", () => {
+  const selected = structuredClone(draft);
+  Object.assign(selected.acts[0][0], { inFrame: 90, outFrame: 120 });
+  Object.assign(selected.acts[1][0], { inFrame: 90, outFrame: 120 });
+  Object.assign(selected.acts[2][0], { inFrame: 60, outFrame: 90 });
+  const fitted = fitDraft(selected, cat, 1);
+  expect(fitted.durationFrames).toBe(180);
+  expect(fitted.acts.flat().map((c) => [c.inFrame, c.outFrame])).toEqual([
+    [90, 120],
+    [45, 120],
+    [15, 90],
+  ]);
+  expect(selected.acts[1][0].inFrame).toBe(90);
+  expect(() => fitDraft(selected, { ...cat, targetFrames: 241 }, 1)).toThrow();
+  Object.assign(selected.acts[0][0], { inFrame: 85 });
+  expect(() => fitDraft(selected, cat, 1)).toThrow();
+});
