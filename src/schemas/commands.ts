@@ -120,6 +120,7 @@ export type Run = {
   lease?: number;
 };
 export type Project = {
+  fromGooglePhotos?: boolean;
   localAssembly?: boolean;
   protectVoices?: boolean;
   interpretDialogue?: boolean;

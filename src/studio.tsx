@@ -9,7 +9,7 @@ import { ImportPanel } from "./import-panel";
 import { formats, type Format } from "./schemas/formats";
 import { useMemo, useState, useRef, useEffect, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useForm } from "@tanstack/react-form";
+import { useForm, useStore } from "@tanstack/react-form";
 import {
   getCoreRowModel,
   useReactTable,
@@ -39,7 +39,7 @@ import {
   ArrowDown,
   Search,
 } from "lucide-react";
-import { library, send } from "./server/functions/api";
+import { library, send, trackDuration } from "./server/functions/api";
 import type { Command, Library, Project } from "./schemas/commands";
 import type { Catalog, Edl } from "./schemas/contracts";
 const media = (p: Project, id: string) => "/api/media/" + p.id + "/" + id;
@@ -164,14 +164,18 @@ function Create({
   }
   const [bpm, setBpm] = useState(""),
     [first, setFirst] = useState("0");
+  // A background Query refresh can insert a new first folder before the
+  // person starts typing. The form and consent belong to this selection.
+  const [defaults] = useState(() => ({
+    name: "",
+    folderId: data.folders[0]?.id || "",
+    musicId: data.music[0]?.id || "",
+    seconds: data.music[0]?.label === "Prueba · Ambiente.wav" ? 6 : 30,
+  }));
   const form = useForm({
-    defaultValues: {
-      name: "",
-      folderId: data.folders[0]?.id || "",
-      musicId: data.music[0]?.id || "",
-      seconds: data.music[0]?.label === "Prueba · Ambiente.wav" ? 6 : 30,
-    },
+    defaultValues: defaults,
     onSubmit: async ({ value: v }) => {
+      if (unavailable || importing || busy || tooLong || measuring) return;
       const r = await submit({
         action: "create",
         commandId: crypto.randomUUID(),
@@ -206,6 +210,33 @@ function Create({
       if (r) location.assign("/projects/" + r.projectId);
     },
   });
+  const { folderId, musicId, seconds } = useStore(form.store, (s) => s.values);
+  const unavailable =
+    !data.folders.some((x) => x.id === folderId) ||
+    !data.music.some((x) => x.id === musicId);
+  const ownTrack = !!musicId && !scoreFor(musicId);
+  const { data: track, isFetching: measuring } = useQuery({
+    queryKey: ["trackDuration", musicId],
+    enabled: ownTrack,
+    queryFn: () => trackDuration({ data: musicId }),
+    retry: false,
+  });
+  const suggested = Math.min(
+    album?.seconds ?? defaults.seconds,
+    track ?? Infinity,
+  );
+  const tooLong = track != null && seconds > track;
+  useEffect(() => {
+    if (!durationEdited.current && suggested >= 1.5)
+      form.setFieldValue("seconds", suggested);
+  }, [suggested, form]);
+  useEffect(() => {
+    setBpm("");
+    setFirst("0");
+  }, [musicId]);
+  useEffect(() => {
+    if (unavailable) resetConsent();
+  }, [unavailable]);
   return (
     <Modal
       close={() => {
@@ -229,8 +260,6 @@ function Create({
               form.setFieldValue("folderId", folder);
               setPhotos(withPhotos);
               setAlbum(measured);
-              if (measured && !durationEdited.current)
-                form.setFieldValue("seconds", measured.seconds);
               if (!music && !form.getFieldMeta("musicId")?.isDirty)
                 form.setFieldValue("musicId", "walzer-tender");
             }
@@ -246,12 +275,13 @@ function Create({
             </span>
             <button
               type="button"
+              disabled={measuring || suggested < 1.5}
               onClick={() => {
-                form.setFieldValue("seconds", album.seconds);
+                form.setFieldValue("seconds", suggested);
                 durationEdited.current = false;
               }}
             >
-              Usar duración sugerida · {album.seconds} s
+              Usar duración sugerida · {suggested} s
             </button>
           </div>
         )}
@@ -317,12 +347,22 @@ function Create({
                 <select
                   required
                   value={f.state.value}
+                  disabled={importing}
                   onChange={(e) => {
                     f.handleChange(e.target.value);
                     if (k === "folderId") setAlbum(undefined);
                     resetConsent();
                   }}
                 >
+                  {!(k === "folderId" ? data.folders : data.music).some(
+                    (x) => x.id === f.state.value,
+                  ) && (
+                    <option value={f.state.value} disabled>
+                      {k === "folderId"
+                        ? "Elige una carpeta"
+                        : "Elige una pista"}
+                    </option>
+                  )}
                   {(k === "folderId" ? data.folders : data.music).map((x) => (
                     <option key={x.id} value={x.id}>
                       {x.label}
@@ -425,6 +465,11 @@ function Create({
             </label>
           )}
         </form.Field>
+        {tooLong && (
+          <p role="alert">
+            La pista dura {track} s. Acorta la película o elige otra pista.
+          </p>
+        )}
         <label>
           Modo
           <select
@@ -623,7 +668,14 @@ function Create({
         </form.Subscribe>
         {error && <p role="alert">{error}</p>}
         <button
-          disabled={importing || busy || (mode === "automatic" && !gemini)}
+          disabled={
+            unavailable ||
+            importing ||
+            measuring ||
+            tooLong ||
+            busy ||
+            (mode === "automatic" && !gemini)
+          }
           className="primary"
         >
           Crear montaje <ChevronRight />

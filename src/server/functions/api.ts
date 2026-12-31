@@ -4,6 +4,12 @@ export const library = createServerFn({ method: "GET" }).handler(async () => {
   const api = await import("./local.server");
   return api.list();
 });
+export const trackDuration = createServerFn({ method: "GET" })
+  .validator((id: string) => id)
+  .handler(async ({ data }) => {
+    const api = await import("./local.server");
+    return api.musicSeconds(data);
+  });
 export const send = createServerFn({ method: "POST" })
   .validator((data: Command) => data)
   .handler(async ({ data }) => {

@@ -68,15 +68,19 @@ export function sources() {
     ],
   };
 }
+export function sourceDirectory(p: Project) {
+  const dir = sources().folders.find((x) => x.id === p.folderId)?.label;
+  if (!dir) throw Error("No se encontró la carpeta de origen.");
+  return inside(imports, join(imports, dir));
+}
+export function sourceTrack(musicId: string) {
+  if (scoreFor(musicId)) return null;
+  const file = sources().music.find((x) => x.id === musicId)?.label;
+  if (!file) throw Error("No se encontró la pista musical.");
+  return inside(imports, join(imports, file));
+}
 export function sourcePaths(p: Project) {
-  const { folders, music } = sources();
-  const dir = folders.find((x) => x.id === p.folderId)?.label;
-  const file = music.find((x) => x.id === p.musicId)?.label;
-  if (!dir || !file) throw Error("No se encontró la carpeta o la pista.");
-  return {
-    dir: inside(imports, join(imports, dir)),
-    music: scoreFor(p.musicId) ? null : inside(imports, join(imports, file)),
-  };
+  return { dir: sourceDirectory(p), music: sourceTrack(p.musicId) };
 }
 export const folder = (p: Project) => join(root, p.id);
 export const artifact = (p: Project, name: string) =>
@@ -248,7 +252,8 @@ export function command(raw: unknown) {
       };
       if (!p.name) throw Error("Escribe un nombre.");
       const { dir } = sourcePaths(p);
-      if (p.mode === "automatic" && fromGoogle(dir) && !p.limitedUse)
+      p.fromGooglePhotos = fromGoogle(dir);
+      if (p.mode === "automatic" && p.fromGooglePhotos && !p.limitedUse)
         throw Error(limitedUseNotice);
     } else {
       p = get(a.projectId);
@@ -312,7 +317,8 @@ export function command(raw: unknown) {
         if (a.action === "music") {
           p.musicId = a.musicId;
           p.adaptScore = false;
-          sourcePaths(p);
+          p.tempo = undefined;
+          sourceTrack(p.musicId);
           p.revision++;
           p.proposal = undefined;
           p.grid = undefined;

@@ -31,6 +31,7 @@ export function ImportPanel({
   async function add(files: FileList | null) {
     if (cloud || !files?.length || request.current) return;
     setError("");
+    show("");
     const media = Array.from(files),
       audio = media.filter((f) => /\.(mp3|wav)$/i.test(f.name));
     const photos = media.some((f) => /\.(png|webp|jpe?g)$/i.test(f.name));
@@ -47,6 +48,7 @@ export function ImportPanel({
       setError(
         "Elige hasta 30 vídeos o 200 archivos con fotos y una pista WAV o MP3. Cada archivo debe pesar menos de 8 GB.",
       );
+      if (picker.current) picker.current.value = "";
       return;
     }
     const form = new FormData();

@@ -562,3 +562,64 @@ test("recupera el primer montaje desde Clips sin volver a enviar el catálogo a 
   await movie.click();
   await expect(page.getByText(/180 frames/)).toBeVisible();
 });
+
+test("la autorización mantiene el álbum al actualizar y otra pista recalcula la sugerencia", async ({
+  page,
+}) => {
+  const { IMPORT_ROOT, WORKSPACE_ROOT } = JSON.parse(process.env.HS_TEST_ENV!);
+  const { join, basename } = await import("node:path");
+  const { mkdtempSync, rmSync } = await import("node:fs");
+  const { execFileSync } = await import("node:child_process");
+  await page.goto("/");
+  await page.getByText("Nuevo proyecto").click();
+  const folder = page.getByLabel("Carpeta de vídeos");
+  const original = await folder.inputValue();
+  await page
+    .getByRole("combobox", { name: "Modo", exact: true })
+    .selectOption("automatic");
+  const share = page.getByLabel(/Autorizo enviar muestras/);
+  await share.check();
+  const inserted = mkdtempSync(join(IMPORT_ROOT, "!Álbum-"));
+  try {
+    await page.evaluate(() =>
+      window.dispatchEvent(new Event("visibilitychange")),
+    );
+    await expect(
+      folder.locator("option", { hasText: basename(inserted) }),
+    ).toHaveCount(1);
+    await expect(folder).toHaveValue(original);
+    await expect(share).toBeChecked();
+    await folder.selectOption({ label: basename(inserted) });
+    await expect(share).not.toBeChecked();
+  } finally {
+    rmSync(inserted, { recursive: true, force: true });
+  }
+  await page
+    .getByRole("combobox", { name: "Modo", exact: true })
+    .selectOption("manual");
+  const uploads = page.getByLabel("Seleccionar archivos");
+  await uploads.setInputFiles([
+    "public/demo/1470071459604-3b5ec3a7fe05.jpg",
+    "public/demo/1476514525535-07fb3b4ae5f1.jpg",
+  ]);
+  await expect(page.getByLabel("Duración en segundos")).toHaveValue("6");
+  const track = join(WORKSPACE_ROOT, "corta.wav");
+  execFileSync("ffmpeg", [
+    "-y",
+    "-loglevel",
+    "error",
+    "-f",
+    "lavfi",
+    "-i",
+    "sine=frequency=440:d=2",
+    track,
+  ]);
+  await uploads.setInputFiles(track);
+  await expect(page.getByText(/Usar duración sugerida · 2 s/)).toBeVisible();
+  await expect(page.getByLabel("Duración en segundos")).toHaveValue("2");
+  await page.getByText("Ritmo · Detectar automáticamente").click();
+  await page.getByLabel("BPM opcional").fill("94");
+  await page.getByLabel("Pista musical").selectOption({ label: "Test.wav" });
+  await expect(page.getByLabel("BPM opcional")).toHaveValue("");
+  await expect(page.getByLabel("Duración en segundos")).toHaveValue("6");
+});
