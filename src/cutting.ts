@@ -1,3 +1,4 @@
+import { reading } from "./dialogue";
 import { scoreFor } from "./scores";
 import { clippedSpeech, phrase } from "./phrasing";
 import { lengthOf, similar, type Piece, type Sequence } from "./arrange";
@@ -116,6 +117,12 @@ export function review(p: Project, acts: Sequence) {
       ? clippedSpeech(acts, p.catalog!)
       : [];
   for (const gap of clipped) {
+    if (
+      cuts
+        .slice(gap.at, gap.last + 1)
+        .some((c) => reading(byId.get(c.clipId)!, c)?.tone === "delicate")
+    )
+      continue;
     const next = phrase(acts, p.catalog!, gap.at);
     if (next.flat()[gap.at].keepOriginalAudio)
       add(
@@ -156,6 +163,8 @@ export function review(p: Project, acts: Sequence) {
   for (const [i, c] of cuts.entries()) {
     const clip = byId.get(c.clipId)!;
     if (clipped.some((g) => g.at <= i && i <= g.last)) continue;
+    const tone = reading(clip, c)?.tone;
+    if (tone === "delicate" || tone === "routine") continue;
     const mic = clip.hasAudio && p.mode !== "fixture";
     const length = lengthOf(c);
     const audio = sound(clip);

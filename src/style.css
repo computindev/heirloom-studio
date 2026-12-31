@@ -1469,3 +1469,70 @@ dialog:has(.drop) form .audition {
   margin: 8px 0;
   font-size: 13px;
 }
+.care small,
+.listenOptions small,
+.installWhisper small {
+  display: block;
+  margin-top: 4px;
+  line-height: 1.45;
+  color: #64675e;
+}
+.listenOptions {
+  border-radius: 12px;
+  background: #eff4ed;
+  padding: 14px;
+  display: grid;
+  gap: 14px;
+}
+.installWhisper a {
+  text-decoration: underline;
+}
+.dialoguePanel {
+  background: #f1f5ef;
+  border-radius: 13px;
+  padding: 18px 21px;
+  margin-top: 18px;
+  border: 1px solid #d5e2d5;
+  color: #274c40;
+}
+.cueHeading,
+.cueLinks {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+  font-size: 13px;
+}
+.cueMix {
+  margin-left: auto;
+  font-size: 12px;
+}
+.dialoguePanel blockquote {
+  font-family: "Instrument Serif", serif;
+  color: #22281e;
+  font-size: clamp(22px, 2.2vw, 30px);
+  line-height: 1.18;
+  margin: 10px 0 5px;
+  overflow-wrap: anywhere;
+}
+.dialoguePanel small {
+  margin-top: 5px;
+  display: block;
+}
+.cueLinks {
+  margin-top: 13px;
+}
+.cueLinks button {
+  background: transparent;
+  color: #2c5141;
+  border: 1px solid #bdcfc2;
+  padding: 7px 12px;
+  border-radius: 18px;
+  height: auto;
+  font-size: 12px;
+}
+.cueLinks button:hover,
+.cueLinks button[aria-pressed="true"] {
+  background: #285441;
+  color: white;
+}

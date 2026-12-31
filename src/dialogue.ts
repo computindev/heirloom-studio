@@ -1,0 +1,210 @@
+import type { Catalog, Intent } from "./schemas/contracts";
+import type { Sequence } from "./arrange";
+type Clip = Catalog["clips"][number];
+type Span = { inFrame: number; outFrame: number };
+export type Tone = typeof Intent.Type;
+const overlap = (a: Span, b: Span) =>
+  a.inFrame < b.outFrame && b.inFrame < a.outFrame;
+// A pause is part of the exchange. Join overlapping transcript / VAD evidence
+// and nearby replies before deciding whether the conversation fits.
+export function exchanges(clip: Clip) {
+  if (!clip.hasAudio) return [];
+  const groups: Span[] = [];
+  for (const e of [...(clip.voice ?? []), ...(clip.transcript ?? [])].sort(
+    (a, b) => a.inFrame - b.inFrame,
+  )) {
+    if (e.inFrame >= e.outFrame || e.outFrame > clip.frames) continue;
+    const prev = groups.at(-1);
+    if (prev && e.inFrame - prev.outFrame <= 48)
+      prev.outFrame = Math.max(prev.outFrame, e.outFrame);
+    else groups.push({ inFrame: e.inFrame, outFrame: e.outFrame });
+  }
+  return groups;
+}
+
+// Editorial choices describe the exchange, never a speaker's inner state.
+// The local reader uses Spanish phrases in context. Gemini may provide an
+// additional interpretation per timed line when enabled by the editor.
+const directions = {
+  memory: {
+    label: "Recuerdo",
+    weight: 5,
+    score: "walzer-memory",
+    tail: 30,
+    reason:
+      "Conserva el relato y la pausa que sigue. La música vuelve después del recuerdo.",
+  },
+  tender: {
+    label: "Afecto",
+    weight: 4,
+    score: "walzer-tender",
+    tail: 24,
+    reason:
+      "Deja que se escuchen las palabras y la respuesta, con un instante para la reacción.",
+  },
+  celebration: {
+    label: "Celebración",
+    weight: 3,
+    score: "walzer-play",
+    tail: 14,
+    reason:
+      "Mantén la energía del festejo con música baja y la voz en primer plano.",
+  },
+  delicate: {
+    label: "Momento delicado",
+    weight: 0,
+    score: null,
+    tail: 36,
+    reason:
+      "Escúchalo antes de compartir. Si lo conservas, deja la grabación sola y una pausa al final.",
+  },
+  routine: {
+    label: "Coordinación",
+    weight: -1,
+    score: null,
+    tail: 8,
+    reason:
+      "Parece una indicación práctica. Puede ceder tiempo a otro momento.",
+  },
+  unknown: {
+    label: "Conversación",
+    weight: 1,
+    score: null,
+    tail: 16,
+    reason:
+      "Sin una señal clara, se conserva el criterio de duración y pausas.",
+  },
+} as const;
+
+export function interpretSpanish(raw: string, hints: Tone[] = []): Tone {
+  const t = raw
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/\p{M}/gu, "")
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim();
+  if (!t) return "unknown";
+  const has = (key: Tone) => hints.includes(key);
+  if (
+    has("delicate") ||
+    /\b(te extrano|te echamos de menos|me haces falta|nos hace falta|ya no esta con nosotros|me duele|tengo miedo|lo siento mucho|fallecio|murio|no (?:quiero|puedo) hablar|no (?:me )?grabes|no lo compartas)\b/.test(
+      t,
+    )
+  )
+    return "delicate";
+  // A bare keyword or a negated achievement is weak evidence. Preserve
+  // the existing edit instead of forcing a cheerful or intimate reading.
+  if (
+    /\b(?:no (?:es|fue) (?:una )?(?:alegria|fiesta)|pero (?:no|perdimos)|era (?:broma|ironia)|que (?:desastre|pena)|lo hiciste mal)\b/.test(
+      t,
+    )
+  )
+    return "unknown";
+  if (
+    /\b(?:no|nunca|tampoco|casi|ojala|si tan solo) (?:lo |la |te |me |nos |hemos |hubieramos |estoy |soy |muy |estamos ){0,4}(?:logramos|conseguimos|quiero|amo|ganamos|feliz|felices|orgullos[oa]|acuerdas|recuerdo)\b/.test(
+      t,
+    )
+  )
+    return "unknown";
+  const memory =
+    has("memory") ||
+    /\b(?:cuando (?:tu )?(?:naciste|naci|nacio|eramos|eras|era|llegamos)|(?:me acuerdo|te acuerdas|se acuerdan|recuerdas) de|en aquellos (?:anos|dias|tiempos)|de (?:nino|nina|chico|chica) (?:yo |me |te |nos )?(?:iba|hacia|jugaba|venia)|la primera vez que)\b/.test(
+      t,
+    );
+  const affection =
+    has("tender") ||
+    /\b(?:te (?:quiero (?:mucho|tanto|un monton)|amo|adoro)|gracias por (?:estar|venir|cuidar\w*|acompanar\w*|todo)|(?:estoy|estamos) (?:muy |tan )?orgullos[oa]s? de|que suerte (?:tenerte|tenerlos)|que bueno (?:verte|verlos)|te quiero$|^te quiero (?:mama|papa|hij[ao]|abuela|abuelo)$)\b/.test(
+      t,
+    );
+  const joy =
+    has("celebration") ||
+    /\b(?:lo (?:logramos|conseguimos|lograste|hiciste)|ganamos|feliz cumpleanos|bravo|por fin (?:llegamos|salio|pudimos)|que alegria|vamos a celebrar)\b/.test(
+      t,
+    );
+  const practical =
+    /\b(?:las cajas|las llaves|el estacionamiento|la contrasena|la direccion)\b/.test(
+      t,
+    );
+  if (
+    memory &&
+    practical &&
+    !/\b(?:naciste|naci|nacio|infancia|abuelo|abuela|de nin[oa])\b/.test(t)
+  )
+    return "unknown";
+  if (memory) return "memory";
+  if (affection) return "tender";
+  if (joy) return "celebration";
+  if (
+    has("routine") ||
+    /\b(?:donde (?:dejamos|pongo|pusiste|estan) (?:las cajas|las llaves|el bolso|esto|las bolsas)|(?:pasa|trae|mueve|pon)(?:me)? (?:la caja|las cajas|el vaso|la mesa|las bolsas)|(?:abre|cierra) la puerta|a que hora (?:salimos|llegamos))\b/.test(
+      t,
+    )
+  )
+    return "routine";
+  return "unknown";
+}
+export function reading(clip: Clip, window: Span) {
+  const lines = clip.transcript?.filter((t) => overlap(t, window)) ?? [];
+  if (!clip.hasAudio || !lines.some((t) => t.intent !== undefined)) return;
+  const quote = lines.map((t) => t.text.trim()).join(" ");
+  const tone = interpretSpanish(
+    quote,
+    lines.map((t) => t.intent ?? "unknown"),
+  );
+  return {
+    ...directions[tone],
+    tone,
+    quote,
+    inFrame: window.inFrame,
+    outFrame: window.outFrame,
+  };
+}
+export const highlights = (clip: Clip) =>
+  exchanges(clip)
+    .flatMap((e) => {
+      const cue = reading(clip, e);
+      return cue ? [cue] : [];
+    })
+    .sort((a, b) => b.weight - a.weight || a.inFrame - b.inFrame);
+export function audibleHighlights(acts: Sequence, cat: Catalog) {
+  const cuts = acts.flat();
+  const result = [];
+  for (const c of cat.clips) {
+    for (const cue of highlights(c)) {
+      const at = cuts.findIndex(
+        (x) =>
+          x.clipId === c.clipId &&
+          x.inFrame <= cue.inFrame &&
+          x.outFrame > cue.inFrame,
+      );
+      if (at < 0) continue;
+      let end = cuts[at].inFrame;
+      for (let i = at; i < cuts.length && end < cue.outFrame; i++) {
+        const cut = cuts[i];
+        if (
+          cut.clipId !== c.clipId ||
+          cut.inFrame !== end ||
+          !cut.keepOriginalAudio
+        )
+          break;
+        end = cut.outFrame;
+      }
+      if (end >= cue.outFrame) result.push({ ...cue, at });
+    }
+  }
+  return result.sort((a, b) => b.weight - a.weight || a.at - b.at);
+}
+export function suggestedScore(acts: Sequence, cat: Catalog) {
+  const kept = audibleHighlights(acts, cat);
+  if (kept.some((x) => x.tone === "delicate")) return;
+  return kept.find((x) => x.score)?.score;
+}
+
+// Even if every other shot could shrink to its legal minimum, a longer
+// exchange would never fit. The final phrasing pass checks actual handles.
+export function candidate(clip: Clip, total: number, count: number) {
+  const available = total - 15 * (count - 1);
+  return highlights(clip).find(
+    (cue) => cue.outFrame - cue.inFrame <= available,
+  );
+}

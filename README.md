@@ -169,3 +169,7 @@ El primer montaje reúne intervenciones de una grabación separadas por hasta 1,
 - En **Montaje**, pulsa la pista debajo de cada toma para alternar la música. **Solo original** conserva la grabación. **Silencio** apaga ambas pistas. En **Ajuste fino** las líneas verdes indican dónde se detectó voz. Comprueba las decisiones escuchando la grabación antes de compartir. El ruido, las canciones y las conversaciones muy separadas pueden producir errores.
 - Cuando el intercambio queda cortado, la primera versión conserva la imagen con el micrófono apagado. **Probar en borrador** puede recuperar la conversación redistribuyendo los planos o, si hace falta y hay metraje y música disponibles, proponiendo una duración mayor. La ampliación requiere aceptación. La vista previa usa la música disponible y Walzer adapta su duración al exportar. Una pista propia fija el máximo.
 - Prueba «quita la música», «solo la voz» o «devuelve la música» en **Editar corte**. Revisa la propuesta antes de aceptarla. Al cambiar de fuente se restablece la música de esa toma.
+
+### Interpretar conversaciones
+
+[Configurar Whisper local o usar Gemini y entender las sugerencias de música](docs/conversaciones.md). En los proyectos nuevos puedes pedir que la selección tenga en cuenta el contenido de las frases. El editor muestra la intervención, el criterio de montaje y la mezcla. Walzer puede adaptar la pista inicial si lo autorizas.

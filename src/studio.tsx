@@ -120,6 +120,11 @@ function Create({ data, close }: { data: Library; close: () => void }) {
   const [mode, setMode] = useState<NonNullable<Project["mode"]>>("manual");
   const [style, setStyle] = useState<NonNullable<Project["style"]>>("classic");
   const [protectVoices, care] = useState(true);
+  const [interpret, listen] = useState(false);
+  const [adapt, autoScore] = useState(true);
+  const available =
+    mode === "automatic" ? data.gemini : mode === "manual" && data.whisper;
+  const interpretDialogue = !!(available && protectVoices && interpret);
   const [transition, setTransition] = useState("cut");
   const [album, setAlbum] =
     useState<Awaited<ReturnType<typeof measureAlbum>>>();
@@ -157,6 +162,8 @@ function Create({ data, close }: { data: Library; close: () => void }) {
               }
             : undefined,
         protectVoices: protectVoices && mode !== "fixture",
+        interpretDialogue,
+        adaptScore: interpretDialogue && adapt && !!scoreFor(v.musicId),
         consent: mode === "automatic" && consent,
         tempo:
           !scoreFor(v.musicId) && bpm
@@ -393,6 +400,7 @@ function Create({ data, close }: { data: Library; close: () => void }) {
             value={mode}
             onChange={(e) => {
               setMode(e.target.value as typeof mode);
+              listen(false);
               allow(false);
             }}
           >
@@ -428,6 +436,70 @@ function Create({ data, close }: { data: Library; close: () => void }) {
               </small>
             </span>
           </label>
+        )}
+        {mode !== "fixture" && protectVoices && available && (
+          <div className="listenOptions">
+            <label className="consent">
+              <input
+                type="checkbox"
+                checked={interpret}
+                onChange={(e) => listen(e.target.checked)}
+              />
+              <span>
+                Interpretar conversaciones
+                <small>
+                  {mode === "manual"
+                    ? "Whisper transcribe en español en tu equipo."
+                    : "Usa las frases y el contexto analizado por Gemini."}{" "}
+                  Se guarda el texto en el proyecto para elegir qué conservar.
+                  Revisa las sugerencias antes de compartir.
+                </small>
+              </span>
+            </label>
+            {interpretDialogue && (
+              <form.Subscribe selector={(s) => s.values.musicId}>
+                {(id) =>
+                  scoreFor(id) ? (
+                    <label className="consent">
+                      <input
+                        type="checkbox"
+                        checked={adapt}
+                        onChange={(e) => autoScore(e.target.checked)}
+                      />
+                      <span>
+                        Elegir la música según el diálogo
+                        <small>
+                          Walzer podrá cambiar la pista inicial. Si hay dudas,
+                          conserva tu selección.
+                        </small>
+                      </span>
+                    </label>
+                  ) : (
+                    <small>
+                      Se mantiene tu pista. Las voces pueden quedar sin música.
+                    </small>
+                  )
+                }
+              </form.Subscribe>
+            )}
+          </div>
+        )}
+        {mode === "manual" && protectVoices && !data.whisper && (
+          <details className="installWhisper">
+            <summary>Interpretar conversaciones en español</summary>
+            <small>
+              La detección de voz ya funciona. Para interpretar las palabras sin
+              conexión, instala whisper.cpp y el modelo multilingüe y reinicia
+              Heirloom.{" "}
+              <a
+                href="https://github.com/computindev/heirloom-studio/blob/main/docs/conversaciones.md"
+                target="_blank"
+                rel="noreferrer"
+              >
+                Ver instrucciones
+              </a>
+            </small>
+          </details>
         )}
         {mode === "fixture" && (
           <small>
@@ -878,6 +950,13 @@ export function ProjectView({ id, view }: { id: string; view: string }) {
             </small>
           )}
         </section>
+      )}
+      {!!p.transcriptionWarnings && (
+        <p className="notice" role="status">
+          No se pudo transcribir el audio de {p.transcriptionWarnings}{" "}
+          {p.transcriptionWarnings === 1 ? "toma" : "tomas"}. Se usaron las
+          pausas de voz. Revisa Whisper antes de volver a procesar.
+        </p>
       )}
       {p.proposal && !pending(p) && (
         <div className="notice stack">

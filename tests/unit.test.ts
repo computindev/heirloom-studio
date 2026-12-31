@@ -760,3 +760,220 @@ test("solo una propuesta explícita puede extender el borrador y queda limitada 
     false,
   );
 });
+
+import {
+  interpretSpanish,
+  highlights,
+  suggestedScore,
+  audibleHighlights,
+} from "../src/dialogue";
+import { alignWords } from "../src/server/media/transcribe";
+test.each([
+  ["Mamá, ¿te acuerdas de ese árbol? Lo plantamos cuando naciste.", "memory"],
+  ["No lo logramos. Casi ganamos.", "unknown"],
+  ["¡Lo logramos! Llenamos las tres canastas.", "celebration"],
+  ["¡Feliz cumpleaños!", "celebration"],
+  ["Gracias por estar aquí.", "tender"],
+  ["Te quiero, mamá.", "tender"],
+  ["No te quiero.", "unknown"],
+  ["¿Dónde dejamos las cajas? Al lado de la puerta.", "routine"],
+  ["¿Te acuerdas de las llaves?", "unknown"],
+  ["Estoy muy orgullosa de ustedes.", "tender"],
+  ["Lo logramos, pero no me grabes.", "delicate"],
+  ["El sábado iremos al parque.", "unknown"],
+])("interpreta el contexto de «%s»", (text, tone) =>
+  expect(interpretSpanish(text)).toBe(tone),
+);
+
+const dialogueCatalog = (text: string) =>
+  S.decodeUnknownSync(Catalog)({
+    ...cat,
+    clips: [
+      { ...clips[0], frames: 150 },
+      {
+        ...clips[1],
+        frames: 150,
+        transcript: [{ text, inFrame: 10, outFrame: 65, intent: "unknown" }],
+      },
+      { ...clips[0], frames: 150, clipId: "C" },
+    ],
+  });
+test("el mismo intervalo hablado cambia el acompañamiento según las palabras, solo si se escucha entero", () => {
+  const initial = [scene("A", 0, 90), scene("B", 8, 72), scene("C", 0, 86)];
+  const memory = dialogueCatalog("Cuando eras chica íbamos juntas.");
+  const joy = dialogueCatalog("¡Lo conseguimos!");
+  const sensitive = dialogueCatalog("No me grabes. Es mi cumpleaños.");
+  const quiet = phrase(initial, memory),
+    festive = phrase(initial, joy),
+    privateEdit = phrase(initial, sensitive);
+  expect(quiet[1][0]).toMatchObject({
+    keepOriginalAudio: true,
+    muteMusic: true,
+    outFrame: 95,
+  });
+  expect(festive[1][0].keepOriginalAudio).toBe(true);
+  expect(festive[1][0].muteMusic).toBeFalsy();
+  expect(suggestedScore(quiet, memory)).toBe("walzer-memory");
+  expect(suggestedScore(festive, joy)).toBe("walzer-play");
+  expect(privateEdit[1][0].keepOriginalAudio).toBe(false);
+  expect(suggestedScore(privateEdit, sensitive)).toBeUndefined();
+  expect(suggestedScore(initial, memory)).toBeUndefined();
+  expect(
+    audibleHighlights(
+      [
+        scene("A", 0, 90),
+        [{ ...quiet[1][0], outFrame: 55 }],
+        scene("C", 0, 90),
+      ],
+      memory,
+    ),
+  ).toEqual([]);
+});
+test("la logística deja tiempo al recuerdo cuando no caben ambos", () => {
+  const album = S.decodeUnknownSync(Catalog)({
+    ...conversation,
+    clips: [
+      conversation.clips[0],
+      {
+        ...clips[1],
+        clipId: "D",
+        transcript: [
+          {
+            inFrame: 2,
+            outFrame: 115,
+            intent: "unknown",
+            text: "¿Dónde dejamos las cajas?",
+          },
+        ],
+      },
+      {
+        ...conversation.clips[1],
+        transcript: [
+          {
+            inFrame: 84,
+            outFrame: 116,
+            intent: "unknown",
+            text: "Lo plantamos cuando naciste.",
+          },
+        ],
+      },
+      conversation.clips[2],
+    ],
+  });
+  const acts = [
+    scene("A", 0, 90),
+    [...scene("D", 0, 120), ...scene("B", 30, 130)],
+    scene("C", 0, 110),
+  ];
+  const next = phrase(acts, album);
+  const result = compile(S.decodeUnknownSync(Draft)({ acts: next }), album, 1);
+  expect(result.durationFrames).toBe(420);
+  expect(next[1][0].keepOriginalAudio).toBe(false);
+  expect(next[1][1]).toMatchObject({
+    keepOriginalAudio: true,
+    muteMusic: true,
+  });
+  expect(suggestedScore(next, album)).toBe("walzer-memory");
+});
+test("una grabación larga encuadra el relato tardío a través de tres actos", () => {
+  const album = S.decodeUnknownSync(Catalog)({
+    ...cat,
+    clips: [
+      {
+        ...clips[1],
+        frames: 700,
+        transcript: [
+          {
+            inFrame: 0,
+            outFrame: 120,
+            text: "¿Dónde dejamos las cajas?",
+            intent: "unknown",
+          },
+          {
+            inFrame: 532,
+            outFrame: 605,
+            text: "Gracias por acompañarme.",
+            intent: "unknown",
+          },
+        ],
+      },
+    ],
+  });
+  const acts = storyDraft(album, "classic", true).acts;
+  const next = phrase(acts, album);
+  expect(highlights(album.clips[0])[0].tone).toBe("tender");
+  expect(next[0][0].inFrame).toBe(520);
+  expect(next.flat().every((c) => c.keepOriginalAudio && c.muteMusic)).toBe(
+    true,
+  );
+  expect(suggestedScore(next, album)).toBe("walzer-tender");
+  expect(
+    suggestedScore(
+      [next[0], [{ ...next[1][0], keepOriginalAudio: false }], next[2]],
+      album,
+    ),
+  ).toBeUndefined();
+});
+test("descarta texto sin voz, recorta el exceso de Whisper y conserva los límites de Silero", () => {
+  const clip = { ...cat.clips[1], voice: [{ inFrame: 48, outFrame: 101 }] };
+  expect(
+    alignWords(
+      {
+        transcription: [
+          { offsets: { from: 0, to: 1000 }, text: "Texto fantasma." },
+          { offsets: { from: 1200, to: 5500 }, text: "  Lo logramos. " },
+        ],
+      },
+      clip,
+    ),
+  ).toEqual([
+    { inFrame: 48, outFrame: 101, text: "Lo logramos.", intent: "unknown" },
+  ]);
+  expect(alignWords({ transcription: [] }, clip)).toEqual([]);
+  expect(() => alignWords({ transcription: [null] }, clip)).toThrow();
+});
+
+test.each([400, 205])(
+  "elige la celebración si no caben los %i fotogramas del recuerdo",
+  (frames) => {
+    const album = S.decodeUnknownSync(Catalog)({
+      ...cat,
+      targetFrames: 270,
+      clips: [
+        { ...clips[0], frames: 150 },
+        {
+          ...clips[1],
+          frames: 670,
+          transcript: [
+            {
+              inFrame: 18,
+              outFrame: 78,
+              text: "¡Lo logramos!",
+              intent: "unknown",
+            },
+            {
+              inFrame: 200,
+              outFrame: 200 + frames,
+              text: "Cuando naciste",
+              intent: "unknown",
+            },
+          ],
+        },
+        { ...clips[0], clipId: "C", frames: 150 },
+      ],
+    });
+    const draft = storyDraft(album, "classic", true);
+    const next = phrase(draft.acts, album);
+    const validated = compile(
+      S.decodeUnknownSync(Draft)({ acts: next }),
+      album,
+      1,
+    );
+    expect(validated.durationFrames).toBe(270);
+    expect(next[1][0].inFrame).toBeLessThanOrEqual(18);
+    expect(next[1][0].outFrame).toBeGreaterThanOrEqual(78);
+    expect(next[1][0].outFrame).toBeLessThanOrEqual(200);
+    expect(next[1][0].keepOriginalAudio).toBe(true);
+    expect(suggestedScore(next, album)).toBe("walzer-play");
+  },
+);
