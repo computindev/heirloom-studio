@@ -138,6 +138,8 @@ Consulta la [propuesta de Heirloom TV](docs/roadmap-tv.md) y las pruebas de acep
 
 ## Google Fotos y Gemini
 
+Si Gemini falla al elegir los cortes y ya existe un catálogo completo, abre **Clips → Montar en local** para terminar la primera edición sin nuevas llamadas. **Reintentar con Gemini** puede consumir cuota. [Cómo recuperar la película y comprobar los modelos efectivos](docs/google-fotos.md#recuperar-un-montaje-de-gemini).
+
 En **Mis proyectos → Conexiones** puedes guardar en el Llavero del Mac el JSON del cliente OAuth y la clave de Google AI Studio. [Sigue la guía de configuración y prueba](docs/google-fotos.md). **Probar Gemini** comprueba imagen, audio y montaje con datos ficticios y puede consumir cuota. En **Nuevo proyecto** puedes importar desde Google Fotos y editar en local. El análisis externo requiere una autorización independiente. Para probar el HDR original usa los archivos de cámara.
 
 ## Crear una película con tus fotos y vídeos

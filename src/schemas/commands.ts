@@ -83,6 +83,7 @@ export const Command = S.Union([
       "render",
       "ingest",
       "index",
+      "localAssembly",
       "direct",
       "qa",
       "accept",
@@ -119,6 +120,7 @@ export type Run = {
   lease?: number;
 };
 export type Project = {
+  localAssembly?: boolean;
   protectVoices?: boolean;
   interpretDialogue?: boolean;
   adaptScore?: boolean;

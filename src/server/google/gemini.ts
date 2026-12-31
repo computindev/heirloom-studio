@@ -1,5 +1,11 @@
 import { Schema as S } from "effect";
-import { generateObject, jsonSchema, type UserContent, APICallError } from "ai";
+import {
+  generateObject,
+  jsonSchema,
+  type UserContent,
+  APICallError,
+  NoObjectGeneratedError,
+} from "ai";
 import { createGoogleGenerativeAI } from "@ai-sdk/google";
 import { Moments, Intent } from "../../schemas/contracts";
 
@@ -25,6 +31,31 @@ export const Vision = S.Struct({
   moments: S.optionalKey(Moments),
 });
 
+// The SDK drops minItems/maxItems for responseSchema. Three required fields
+// preserve the shape on the wire. Only send short, request-local clip IDs.
+export function directorContract(ids: readonly string[]) {
+  const refs = ids.map((_, i) => "c" + (i + 1));
+  const originals = new Map(refs.map((ref, i) => [ref, ids[i]]));
+  const act = S.NonEmptyArray(
+    S.Struct({
+      clipId: refs.length === 1 ? S.Literal(refs[0]) : S.Literals(refs),
+      inFrame: S.Natural,
+      outFrame: S.Natural,
+      keepOriginalAudio: S.Boolean,
+    }),
+  );
+  const schema = S.Struct({ opening: act, middle: act, closing: act });
+  return {
+    schema,
+    refs,
+    draft: ({ opening, middle, closing }: typeof schema.Type) => ({
+      acts: [opening, middle, closing].map((shots) =>
+        shots.map((s) => ({ ...s, clipId: originals.get(s.clipId)! })),
+      ),
+    }),
+  };
+}
+
 // The live check and the editor share the same SDK, contracts and key source.
 // The SDK sends the key in its request header. Never relay vendor error bodies.
 export function requestObject(
@@ -33,7 +64,7 @@ export function requestObject(
   schema: S.ConstraintDecoder<unknown>,
   content: UserContent,
   abortSignal: AbortSignal,
-  maxOutputTokens = 8192,
+  purpose: "probe" | "edit" = "edit",
 ) {
   const doc = S.toJsonSchemaDocument(schema);
   return generateObject({
@@ -45,11 +76,34 @@ export function requestObject(
     messages: [{ role: "user", content }],
     abortSignal,
     maxRetries: 0,
-    maxOutputTokens,
+    maxOutputTokens: purpose === "probe" ? 2048 : 8192,
+    // The tiny connection test has a shared budget for thinking and JSON.
+    // 3.8 supports low, but not minimal. Keep default reasoning for editing.
+    providerOptions:
+      model === "gemini-3.8-flash" && purpose === "probe"
+        ? { google: { thinkingConfig: { thinkingLevel: "low" } } }
+        : undefined,
   });
 }
 
+// A response can contain parseable JSON even after an early stop. Never
+// publish partial selections or accept them as a successful connection.
+export function finishIssue(reason?: string) {
+  if (reason === "length")
+    return "Gemini alcanzó el límite de tokens y dejó la respuesta incompleta.";
+  if (reason === "content-filter")
+    return "Gemini bloqueó la respuesta por sus filtros de contenido.";
+  if (reason && reason !== "stop") return "Gemini no terminó la respuesta.";
+}
+
 export function geminiFailure(error: unknown) {
+  if (NoObjectGeneratedError.isInstance(error))
+    return (
+      finishIssue(error.finishReason) ??
+      "Gemini no devolvió un JSON completo y válido."
+    );
+  if (S.isSchemaError(error))
+    return "La respuesta de Gemini no cumple la estructura solicitada.";
   if (APICallError.isInstance(error)) {
     switch (error.statusCode) {
       case 400:
@@ -72,5 +126,5 @@ export function geminiFailure(error: unknown) {
     ["AbortError", "TimeoutError"].includes(error.name)
   )
     return "Se interrumpió la conexión con Gemini. Inténtalo de nuevo.";
-  return "Gemini no devolvió el formato esperado para el montaje. Revisa el modelo configurado.";
+  return "No se pudo procesar la respuesta de Gemini.";
 }

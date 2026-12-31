@@ -9,19 +9,30 @@ import { compile, hash, validate } from "./bounds";
 import { EdlValidationError } from "../effect/services";
 export function fit(d: typeof Draft.Type, c: Catalog, rev: number) {
   const raw = compile(d, c, rev, false);
-  const cuts = raw.acts.flat();
   const acts = raw.acts.map((a) => a.map((x) => ({ ...x })));
+  const cuts = acts.flat();
   let diff = c.targetFrames - raw.durationFrames;
+  if (!diff) return raw;
+  const limits = cuts.map((x) => {
+    const same = cuts.filter((z) => z.clipId === x.clipId);
+    return {
+      first: same.every((z) => z.inFrame >= x.inFrame),
+      end: Math.min(
+        c.clips.find((z) => z.clipId === x.clipId)!.frames,
+        ...same.filter((z) => z.inFrame > x.inFrame).map((z) => z.inFrame),
+      ),
+    };
+  });
+  // Prefer extending the tail. After every gap has been filled we may also
+  // use the unused lead-in before the earliest selection of each source.
+  let leadIn = false;
   while (diff) {
     const before = diff;
-    for (const x of acts.flat()) {
-      const limit = Math.min(
-        c.clips.find((z) => z.clipId === x.clipId)!.frames,
-        ...cuts
-          .filter((z) => z.clipId === x.clipId && z.inFrame > x.inFrame)
-          .map((z) => z.inFrame),
-      );
-      if (diff > 0 && x.outFrame < limit) {
+    for (const [i, x] of cuts.entries()) {
+      if (leadIn && limits[i].first && x.inFrame > 0) {
+        x.inFrame--;
+        diff--;
+      } else if (diff > 0 && x.outFrame < limits[i].end) {
         x.outFrame++;
         diff--;
       } else if (diff < 0 && x.outFrame - x.inFrame > 15) {
@@ -30,9 +41,15 @@ export function fit(d: typeof Draft.Type, c: Catalog, rev: number) {
       }
       if (!diff) break;
     }
-    if (before === diff)
+    if (before === diff && diff > 0 && !leadIn) leadIn = true;
+    else if (before === diff)
       throw new EdlValidationError({
-        reason: "No hay margen para ajustar " + Math.abs(diff) + " frames.",
+        reason:
+          diff > 0
+            ? "Los clips elegidos no cubren la duración. Faltan " +
+              diff +
+              " fotogramas."
+            : "Hay demasiados cortes para la duración elegida.",
       });
   }
   return validate(

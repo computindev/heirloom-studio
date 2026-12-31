@@ -37,16 +37,15 @@ test("Gemini con transporte grabado recupera solo el clip pendiente y descarta u
       calls.director++;
       const clips = JSON.parse(prompt.slice(prompt.indexOf('{"catalog"')))
         .catalog.clips;
-      answer = {
-        acts: [0, 1, 0].map((index, i) => [
-          {
-            clipId: calls.director === 1 ? "inventado" : clips[index].clipId,
-            inFrame: i === 2 ? 60 : 0,
-            outFrame: i === 2 ? 120 : 60,
-            keepOriginalAudio: index === 1,
-          },
-        ]),
-      };
+      const [opening, middle, closing] = [0, 1, 0].map((index, i) => [
+        {
+          clipId: calls.director === 1 ? "inventado" : clips[index].clipId,
+          inFrame: i === 2 ? 60 : 0,
+          outFrame: i === 2 ? 120 : 60,
+          keepOriginalAudio: index === 1,
+        },
+      ]);
+      answer = { opening, middle, closing };
     }
     return Response.json({
       candidates: [
@@ -90,6 +89,9 @@ test("Gemini con transporte grabado recupera solo el clip pendiente y descarta u
     expect(calls).toEqual({ audio: 1, vision: 1, director: 0 });
     const base = { projectId, expectedRevision: 1 };
     expect(() =>
+      command({ ...base, commandId: "too-early", action: "localAssembly" }),
+    ).toThrow(/análisis completo/);
+    expect(() =>
       command({
         ...base,
         commandId: "bad",
@@ -107,13 +109,36 @@ test("Gemini con transporte grabado recupera solo el clip pendiente y descarta u
     expect(second.indexErrors).toEqual({});
     expect(second.catalog?.clips[1].voice).toEqual(exampleAudio.voice);
     expect(second.run.status).toBe("failed");
+    expect(second.run.error).toMatch(/Montaje.*estructura/);
+    expect(second.run.error).not.toMatch(/inventado|Revisa el modelo/);
     expect(second.edl).toBeUndefined();
     expect(calls).toEqual({ audio: 2, vision: 2, director: 1 });
     command({ ...base, commandId: "three", action: "retry" });
+    expect(get(projectId).run.operation).toBeUndefined();
+    command({ ...base, commandId: "stop", action: "cancel" });
+    command({ ...base, commandId: "local", action: "localAssembly" });
+    command({ ...base, commandId: "stop-local", action: "cancel" });
+    command({ ...base, commandId: "first", action: "direct" });
+    const visual = await import("../src/server/media/visual");
+    const assess = vi
+      .spyOn(visual, "assess")
+      .mockRejectedValueOnce(new Error("Interrupción del control de imagen"));
+    const interrupted = await run();
+    assess.mockRestore();
+    expect(interrupted.run.status).toBe("failed");
+    expect(interrupted.edl?.revision).toBe(1);
+    expect(interrupted.output).toBeUndefined();
+    expect(calls.director).toBe(2);
+    command({ ...base, commandId: "resume", action: "retry" });
     const third = await run();
     expect(third.run.status, third.run.error).toBe("succeeded");
+    expect(third.output?.revision).toBe(1);
+    expect(third.proposal).toBeUndefined();
     expect(third.qa?.final?.passed).toBe(true);
     expect(calls).toEqual({ audio: 2, vision: 2, director: 2 });
+    expect(() =>
+      command({ ...base, commandId: "already", action: "localAssembly" }),
+    ).toThrow();
     expect(third.usage).toHaveLength(6);
     expect(third.usage?.every((x) => x.cost === 8 / 1e6)).toBe(true);
     command({ ...base, commandId: "four", action: "index" });

@@ -34,32 +34,42 @@ function answer(prompt) {
     };
   if (prompt.startsWith("Detecta") || prompt.startsWith("Transcribe"))
     return { transcript: [], voice: [], laughter: [] };
-  if (prompt.startsWith("Crea tres"))
-    return {
-      acts: [0, 30, 60].map((inFrame) => [
-        {
-          clipId: "demo",
-          inFrame,
-          outFrame: inFrame + 30,
-          keepOriginalAudio: false,
-        },
-      ]),
-    };
+  if (prompt.startsWith("Crea tres")) {
+    const [opening, middle, closing] = [0, 30, 60].map((inFrame) => [
+      {
+        clipId: "c1",
+        inFrame,
+        outFrame: inFrame + 30,
+        keepOriginalAudio: false,
+      },
+    ]);
+    return { opening, middle, closing };
+  }
   const { catalog } = JSON.parse(prompt.slice(prompt.indexOf('{"catalog"')));
+  assert.deepEqual(
+    catalog.clips.map((c) => c.clipId),
+    ["c1", "c2"],
+  );
+  if (catalog.targetFrames === 180) {
+    // Valid JSON, impossible edit. The first and last shots overlap.
+    const cut = (clipId) => [
+      { clipId, inFrame: 0, outFrame: 60, keepOriginalAudio: false },
+    ];
+    return { opening: cut("c1"), middle: cut("c2"), closing: cut("c1") };
+  }
   assert.equal(catalog.targetFrames, 135);
   assert.equal(catalog.clips.length, 2);
   assert.equal(catalog.clips[0].photo, true);
   assert.equal(catalog.clips[1].hasAudio, true);
-  return {
-    acts: [0, 1, 1].map((clip, i) => [
-      {
-        clipId: catalog.clips[clip].clipId,
-        inFrame: i === 2 ? 45 : 0,
-        outFrame: i === 2 ? 90 : 45,
-        keepOriginalAudio: false,
-      },
-    ]),
-  };
+  const [opening, middle, closing] = [0, 1, 1].map((clip, i) => [
+    {
+      clipId: catalog.clips[clip].clipId,
+      inFrame: i === 2 ? 45 : 0,
+      outFrame: i === 2 ? 90 : 45,
+      keepOriginalAudio: false,
+    },
+  ]);
+  return { opening, middle, closing };
 }
 
 globalThis.fetch = async (input, init) => {

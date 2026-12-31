@@ -192,16 +192,15 @@ const vision = {
   visualQuality: 1,
 };
 const notes = { transcript: [], voice: [], laughter: [] };
-const draft = {
-  acts: [0, 30, 60].map((inFrame) => [
-    {
-      inFrame,
-      outFrame: inFrame + 30,
-      clipId: "demo",
-      keepOriginalAudio: false,
-    },
-  ]),
-};
+const shot = (inFrame: number) => [
+  {
+    inFrame,
+    outFrame: inFrame + 30,
+    clipId: "c1",
+    keepOriginalAudio: false,
+  },
+];
+const draft = { opening: shot(0), middle: shot(30), closing: shot(60) };
 const local = () =>
   new Request(host + "/", { method: "POST", headers: { origin: host } });
 
@@ -251,6 +250,12 @@ test("la sonda usa los tres modelos, el SDK y contratos reales con datos sintét
     const parsed = JSON.parse(String(init.body));
     expect(parsed.generationConfig.responseMimeType).toBe("application/json");
     expect(parsed.generationConfig.responseSchema.type).toBe("object");
+    if (i === 2) {
+      const { required, properties } = parsed.generationConfig.responseSchema;
+      expect(required).toEqual(["opening", "middle", "closing"]);
+      for (const name of required)
+        expect(properties[name].items.properties.clipId.enum).toEqual(["c1"]);
+    }
     return parsed.contents[0].parts;
   });
   expect(bodies[0][1].inlineData.mimeType).toBe("image/png");
@@ -306,3 +311,74 @@ test("respuesta incompleta detiene la prueba, cancelación y doble clic no repit
   await expect(checkGemini(AbortSignal.abort())).rejects.toThrow(/interrumpió/);
   expect(transport).toHaveBeenCalledTimes(2);
 });
+
+test("migra los dos nombres retirados en la prueba y mantiene los demás modelos", async () => {
+  vi.stubEnv("GEMINI_API_KEY", sampleKey);
+  vi.stubEnv("VISION_MODEL", "gemini-2.5-flash");
+  vi.stubEnv("TRANSCRIPTION_MODEL", "gemini-2.5-flash");
+  vi.stubEnv("DIRECTOR_MODEL", " gemini-2.5-pro ");
+  const status = googleStatus(redirect, vault);
+  expect(status.migratedModels).toBe(true);
+  expect(status.models).toEqual({
+    vision: "gemini-3.5-flash-lite",
+    audio: "gemini-3.5-flash-lite",
+    director: "gemini-3.8-flash",
+  });
+  const queue = [vision, notes, draft];
+  const transport = vi.fn(async (_url: unknown, _init: RequestInit) =>
+    response(queue.shift()),
+  );
+  vi.stubGlobal("fetch", transport);
+  expect(await manage(local(), "testGemini")).toMatchObject({ ok: true });
+  expect(
+    transport.mock.calls.map(([url]) => String(url).split("/models/")[1]),
+  ).toEqual(Object.values(status.models).map((id) => id + ":generateContent"));
+  const config = JSON.parse(
+    String(transport.mock.calls[2][1].body),
+  ).generationConfig;
+  expect(config.thinkingConfig).toEqual({ thinkingLevel: "low" });
+  expect(process.env.DIRECTOR_MODEL).toBe(" gemini-2.5-pro ");
+  vi.stubEnv("VISION_MODEL", "gemini-2.5-flash-lite");
+  vi.stubEnv("TRANSCRIPTION_MODEL", "");
+  vi.stubEnv("DIRECTOR_MODEL", "custom");
+  expect(googleStatus(redirect, vault)).toMatchObject({
+    migratedModels: false,
+    models: {
+      vision: "gemini-2.5-flash-lite",
+      audio: "gemini-2.5-flash-lite",
+      director: "custom",
+    },
+  });
+});
+
+test.each([
+  ["MAX_TOKENS", '{"opening":[', "tokens"],
+  ["MAX_TOKENS", JSON.stringify(draft), "tokens"],
+  ["SAFETY", "", "filtros"],
+  ["STOP", sampleKey, "JSON"],
+  ["STOP", JSON.stringify({ ...draft, closing: [] }), "estructura"],
+  ["STOP", JSON.stringify({ ...draft, middle: shot(0) }), "tres cortes"],
+] as const)(
+  "la prueba de montaje identifica %s sin exponer la respuesta ni reintentar (%#)",
+  async (finishReason, text, cause) => {
+    vi.stubEnv("GEMINI_API_KEY", sampleKey);
+    const transport = vi
+      .fn()
+      .mockResolvedValueOnce(response(vision))
+      .mockResolvedValueOnce(response(notes))
+      .mockResolvedValueOnce(
+        Response.json({
+          candidates: [
+            { content: { role: "model", parts: [{ text }] }, finishReason },
+          ],
+        }),
+      );
+    vi.stubGlobal("fetch", transport);
+    const result = await manage(local(), "testGemini");
+    expect(result.ok).toBe(false);
+    expect(result.message).toContain("Montaje");
+    expect(result.message).toContain(cause);
+    expect(result.message).not.toContain(sampleKey);
+    expect(transport).toHaveBeenCalledTimes(3);
+  },
+);

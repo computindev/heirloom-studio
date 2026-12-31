@@ -8,6 +8,7 @@ export type GoogleStatus = {
   redirect?: string;
   gemini: GoogleSource;
   models: { vision: string; audio: string; director: string };
+  migratedModels?: boolean;
 };
 export type GoogleAction =
   "setPhotos" | "setGemini" | "removePhotos" | "removeGemini" | "testGemini";

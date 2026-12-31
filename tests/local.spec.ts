@@ -455,6 +455,12 @@ test("Conexiones · prueba de Gemini y montaje de una foto y un vídeo de Picker
   await page.getByRole("button", { name: "Conexiones" }).click();
   const dialog = page.getByRole("dialog");
   await expect(dialog.getByText("En el entorno")).toHaveCount(2);
+  await dialog.getByText("Modelos y privacidad").click();
+  await expect(dialog.getByText(/Montaje · gemini-3\.8-flash/)).toBeVisible();
+  await expect(
+    dialog.getByText(/Imagen · gemini-3\.5-flash-lite/),
+  ).toBeVisible();
+  await expect(dialog.getByText(/reemplazos de Google/)).toBeVisible();
   await expect(dialog).not.toContainText(
     /test-google-local|test-only|test-local/,
   );
@@ -506,4 +512,53 @@ test("Conexiones · prueba de Gemini y montaje de una foto y un vídeo de Picker
   await expect(page.getByText(/135 frames/)).toBeVisible();
   await page.getByText("Detalles del procesamiento").click();
   await expect(page.getByText(/IA · 40 tokens/)).toBeVisible();
+});
+
+test("recupera el primer montaje desde Clips sin volver a enviar el catálogo a Gemini", async ({
+  page,
+}) => {
+  test.setTimeout(180000);
+  await page.goto("/");
+  await page.getByText("Nuevo proyecto").click();
+  await page.getByLabel("Nombre del proyecto").fill("Tarde de prueba");
+  await page.getByLabel("Carpeta de vídeos").selectOption({ label: "Prueba" });
+  await page.getByLabel("Duración en segundos").fill("6");
+  await page
+    .getByRole("combobox", { name: "Modo", exact: true })
+    .selectOption("automatic");
+  await page.getByLabel(/Autorizo enviar muestras/).check();
+  await page.getByText("Crear montaje").click();
+  await expect(page.getByRole("alert")).toContainText(/Montaje.*otro corte/);
+  await page.getByText("Clips", { exact: true }).click();
+  await page.reload();
+  await expect(
+    page.getByRole("button", { name: "Reintentar con Gemini" }),
+  ).toBeVisible();
+  const { readFileSync } = await import("node:fs");
+  const { join } = await import("node:path");
+  const projectId = new URL(page.url()).pathname.split("/")[2];
+  const manifest = join(
+    JSON.parse(process.env.HS_TEST_ENV!).WORKSPACE_ROOT,
+    projectId,
+    "manifest.json",
+  );
+  const before = JSON.parse(readFileSync(manifest, "utf8"));
+  expect(before.edl).toBeUndefined();
+  expect(before.usage.map((x: { model: string }) => x.model)).toEqual([
+    "gemini-3.5-flash-lite",
+    "gemini-3.5-flash-lite",
+    "gemini-3.5-flash-lite",
+    "gemini-3.8-flash",
+  ]);
+  await page.getByRole("button", { name: "Montar en local" }).click();
+  const movie = page.getByRole("link", { name: "Ver película" });
+  await expect(movie).toBeVisible({ timeout: 90000 });
+  await expect(page.getByText(/Análisis Gemini · Montaje local/)).toBeVisible();
+  const after = JSON.parse(readFileSync(manifest, "utf8"));
+  expect(after.catalog).toEqual(before.catalog);
+  expect(after.usage).toEqual(before.usage);
+  expect(after.edl.acts).toHaveLength(3);
+  expect(after.qa.final).toMatchObject({ passed: true, frames: 180 });
+  await movie.click();
+  await expect(page.getByText(/180 frames/)).toBeVisible();
 });

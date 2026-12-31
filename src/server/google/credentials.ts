@@ -129,12 +129,23 @@ export function geminiSetting(vault = currentVault()): Setting<string> {
   return saved(vault, "gemini", parseGeminiKey);
 }
 
+// These two retired endpoints already redirect to the replacements below.
+// Resolve the old .env defaults in both processes without touching the file
+// or changing any other explicitly selected model (including 2.5 Flash-Lite).
+const replacements = new Map([
+  ["gemini-2.5-flash", "gemini-3.5-flash-lite"],
+  ["gemini-2.5-pro", "gemini-3.8-flash"],
+]);
 export function geminiModels() {
-  const vision = clean(process.env.VISION_MODEL) || "gemini-3.5-flash-lite";
+  const select = (value: string | undefined, fallback: string) => {
+    const id = clean(value) || fallback;
+    return replacements.get(id) ?? id;
+  };
+  const vision = select(process.env.VISION_MODEL, "gemini-3.5-flash-lite");
   return {
     vision,
-    audio: clean(process.env.TRANSCRIPTION_MODEL) || vision,
-    director: clean(process.env.DIRECTOR_MODEL) || "gemini-3.8-flash",
+    audio: select(process.env.TRANSCRIPTION_MODEL, vision),
+    director: select(process.env.DIRECTOR_MODEL, "gemini-3.8-flash"),
   };
 }
 export function googleStatus(
@@ -149,5 +160,10 @@ export function googleStatus(
     redirect,
     gemini: geminiSetting(vault).source,
     models: geminiModels(),
+    migratedModels: [
+      process.env.VISION_MODEL,
+      process.env.TRANSCRIPTION_MODEL,
+      process.env.DIRECTOR_MODEL,
+    ].some((value) => replacements.has(clean(value))),
   };
 }

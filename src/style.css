@@ -428,6 +428,9 @@ p[role="alert"],
   color: #706e67;
   font-size: 14px;
 }
+.projectTitle {
+  flex-wrap: wrap;
+}
 .badge {
   font-size: 13px;
   background: #eaeae3;

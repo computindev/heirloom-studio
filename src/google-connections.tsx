@@ -218,6 +218,19 @@ export function GoogleConnections({
             <br />
             Montaje · {models.director}
           </p>
+          {status.migratedModels && (
+            <p>
+              Tu configuración incluye modelos 2.5 retirados. Heirloom usa los{" "}
+              <a
+                href="https://ai.google.dev/gemini-api/docs/deprecations"
+                target="_blank"
+                rel="noreferrer"
+              >
+                reemplazos de Google
+              </a>{" "}
+              que aparecen arriba. Tu archivo de configuración se conserva.
+            </p>
+          )}
           <p>
             Para material privado y de Google Fotos, usa un proyecto que excluya
             el entrenamiento con tus datos. Revisa las{" "}
