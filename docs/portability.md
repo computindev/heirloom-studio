@@ -2,10 +2,20 @@
 
 ## Guardar y recuperar una película
 
-1. En **Vista previa → Guardar una copia privada** elige si deseas añadir los archivos importados y las transcripciones. Ambas opciones empiezan desmarcadas. Pulsa **Crear copia en este equipo** y espera a **Copia verificada**.
+1. En **Vista previa → Guardar una copia privada** elige si deseas añadir los archivos importados, las transcripciones o las notas de **Recuerdos entre años**. Las opciones empiezan desmarcadas. La de notas solo aparece si hay notas guardadas para los originales de las versiones de este proyecto. Pulsa **Crear copia en este equipo** y espera a **Copia verificada**.
 2. Pulsa **Copiar ruta**. En Finder pulsa ⇧⌘G y pega la ruta. Lleva la carpeta completa a un segundo disco privado. Una copia en el mismo equipo no te protege si se pierde el equipo.
-3. Para volver a editar en este Mac o en otro, abre **Mis proyectos → Recuperar una copia**. Copia la carpeta completa del respaldo dentro de la ubicación que indica el estudio. Pulsa **Actualizar lista**, elige la copia y comprueba el nombre y el número de versión.
+3. Para volver a editar en este Mac o en otro, abre **Mis proyectos → Recuperar una copia**. Copia la carpeta completa del respaldo dentro de la ubicación que indica el estudio. Pulsa **Actualizar lista**, elige la copia y comprueba el nombre, el número de versión y cuántas notas privadas incluye.
 4. Pulsa **Recuperar como proyecto nuevo** y luego **Ver película recuperada**. La copia se verifica de nuevo antes de añadir la película a tu biblioteca. Los cambios se guardan en un proyecto independiente. En **Comparar con otra exportación** puedes ver y descargar una película anterior y los subtítulos guardados. La recuperación inicia en modo local y no concede acceso a otras personas ni pantallas.
+
+### Conservar las notas de Recuerdos entre años
+
+Marca **Incluir … notas privadas** para llevar contigo las fechas, eventos, temas y fuentes que anotaste, incluso las fechas aproximadas y las notas que excluiste de las sugerencias. Las notas se guardan sin cifrar en `project.json`. Cualquier persona con la carpeta podrá leerlas. Puedes incluirlas aunque no copies los originales ni las transcripciones. Si cambian mientras eliges qué incluir, cierra y vuelve a abrir **Guardar una copia privada** para revisar la selección.
+
+Al recuperar, abre **Clips → Recuerdos entre años** para revisarlas. Solo las notas de los originales del catálogo actual pueden generar ideas. Se conservan las exclusiones de cada nota. Las ideas descartadas pueden volver a aparecer en Clips. Para permitir sugerencias en **Mis proyectos**, activa **Sugerir en Inicio con fechas y miniaturas** en el proyecto recuperado.
+
+Las notas que no correspondan a ninguna versión de la copia quedan en el proyecto de origen. Para conservar también esas notas, usa **Descargar notas** desde **Recuerdos entre años**. Borrar las notas en el estudio no modifica las copias anteriores. Si ya no las necesitas, elimina también esas carpetas y los archivos JSON descargados.
+
+### Ubicación de las copias
 
 La ubicación habitual es `~/Heirloom/Copias`. Para usar otra, define `HEIRLOOM_BACKUP_ROOT` en el archivo `.env` y reinicia el estudio. Usa una carpeta privada que ya exista, con ruta absoluta, fuera del código, la biblioteca y las importaciones. Si está en un disco externo, conéctalo antes de empezar. La aplicación no crea una carpeta alternativa si falta ese disco.
 
@@ -35,10 +45,10 @@ pnpm archive verify "/ruta/disco/copia-familiar"
 
 Abre `RECUPERAR.txt` en la copia. La primera línea de instrucciones indica qué MP4 reproducir. Puedes ver las películas sin instalar Heirloom. Los nombres de archivo empiezan por el número de revisión. Si hay subtítulos, abre el SRT o WebVTT que tenga el mismo nombre que la película.
 
-La copia contiene todo el material editable del catálogo, incluidas las tomas sin usar y su sonido. Para añadir los originales por su huella SHA-256, usa `--include-originals`. Si también quieres conservar el texto privado completo de los clips cuya voz se seleccionó en alguna edición aprobada, añade `--include-transcripts`. Los subtítulos se generan solo para diálogos que admite la vista previa de esa edición. Revisa el contenido antes de compartirlo. Los vídeos, las fotos, los originales y sus metadatos pueden identificar a las personas que aparecen.
+La copia contiene todo el material editable del catálogo, incluidas las tomas sin usar y su sonido. Para añadir los originales por su huella SHA-256, usa `--include-originals`. Si también quieres conservar el texto privado completo de los clips cuya voz se seleccionó en alguna edición aprobada, añade `--include-transcripts`. Para añadir las notas privadas de este proyecto, usa `--include-notes`. Antes de recuperar, `pnpm archive verify` indica cuántas notas se guardaron sin mostrar su contenido. Los subtítulos se generan solo para diálogos que admite la vista previa de esa edición. Revisa el contenido antes de compartirlo. Los vídeos, las fotos, los originales y sus metadatos pueden identificar a las personas que aparecen.
 
 ```sh
-pnpm archive export ID_DEL_PROYECTO "/ruta/disco/copia-completa" --include-originals --include-transcripts
+pnpm archive export ID_DEL_PROYECTO "/ruta/disco/copia-completa" --include-originals --include-transcripts --include-notes
 pnpm archive restore "/ruta/disco/copia-completa" "/ruta/disco/recuperacion"
 WORKSPACE_ROOT="/ruta/disco/recuperacion/workspace" IMPORT_ROOT="/ruta/disco/recuperacion/imports" pnpm dev
 ```
@@ -59,7 +69,19 @@ One local project is the unit of export. Version 1 is a directory of ordinary fi
 | `originals/`                  | Optional unchanged files from the project's import folders. A digest and media extension replace each original filename. Export requires every catalog source to match when including originals.                                                                                               |
 | `RECUPERAR.txt`, `SHA256SUMS` | Spanish recovery instructions and a standard sorted SHA-256 list covering the manifest, instructions and all payload files.                                                                                                                                                                    |
 
+### Optional private notes
+
+An ordinary export omits `notes` and retains the original v1 schema. Explicit opt-in adds a nonempty `notes` array inside the checksummed manifest. Old v1 copies remain readable. A reader predating this optional field can reject a copy with notes. Use a current reader for recovery. For compatibility with older installations, export an ordinary copy and keep the [private JSON notebook](product/rediscovery.md) separately.
+
+Each entry uses the same strict date, attribution, exclusion and source-hash rules as the notebook. A source may appear once, with at most 230 entries. Export reads just the selected project’s row from the local notebook. It intersects those notes with the source hashes in all approved revision catalogs. Recovery checks that membership again. An unknown field, invalid date, duplicate or foreign hash rejects the whole index. Unconfirmed camera dates, profile settings, Home consent, dismissals and opened ideas never travel. A note’s own text can contain personal details.
+
+Opening the backup panel requests only the eligible count and notebook revision. Selecting notes binds permission to that revision for one backup. A stale selection fails before writing. The offline reader has no dependency on a running Studio. Reading a missing notebook or recovering an archive without notes leaves `private-years.sqlite` absent in a new workspace.
+
+### Installation and verification
+
 In Studio, restore assigns a fresh project ID and a separate import folder, recalculates each catalog reference, verifies the payload and uses an insert-only transaction for projects, runs and revisions. The owner never supplies a filesystem path through the browser. Only immediate folders of the configured private directory are offered. No cloud consent or viewing permission travels with a recovery. Old revisions continue to be downloadable even when the current history uses a different limit. Historical subtitle files use both revision and output identity. A recovery without originals explicitly retains its editing masters and refuses reimport.
+
+If a copy contains notes, registration attaches the owner-only notebook to the same SQLite connection and inserts a fresh private row under the recovered project ID. Failed registration rolls back both inserts. No note text enters worker manifests, catalog metadata or job history. SQLite does not guarantee atomic commits across multiple database files in a power loss when the primary database uses WAL. Keep the verified archive for recovery.
 
 The CLI reserves a new destination and stages the recovery in a private sibling directory. It verifies each selected payload against the checksum list as it copies, then populates a fresh application database and rebuilds its normal project views. Once complete it publishes the directory with a single rename. It never accepts a manifest path as a destination. An existing directory, a missing dependency, a modified film or music file, a short master, or insufficient disk space prevents a successful export or restore. Manifest and checksum indexes are limited to 128 MiB and 32 MiB. The worker’s project filesystem requires hard-link support. All archive payloads are independent files.
 
@@ -76,6 +98,10 @@ The checksum list detects damage or incomplete copies. Anyone able to replace an
 ## Executable recovery contract
 
 Run `pnpm exec vitest run tests/archive.test.ts --maxWorkers=1` with local FFmpeg and FFprobe. The test builds a short mixed photo/video project with synthetic calibration tones and a controlled transcript. It publishes two revisions, disconnects the source library, decodes both exported films, checks captions and private-data exclusions, restores into a new library, disconnects the recovered originals, and accepts and renders a previous edit through the normal worker. It exports and verifies the resulting third revision. Negative cases cover changed bytes, a valid but too-short master, missing files or originals, an incomplete checksum list, a symlink, a pre-existing destination and insufficient space.
+
+The notebook scenarios include an unrelated project using the same source bytes, a removed original, a stale selection, malformed but rechecksummed notes, an interrupted registration, an offline round trip and a second export. Run `pnpm exec playwright test tests/archive-notes.spec.ts` to check opt-in and private recovery at desktop and phone widths with fictional notes and generated clips.
+
+A local Chromium check with two fictional notes verified that closing the backup panel cleared consent. The owner enabled Home in the original project. After recovery the two notes supported a private preview, with Home disabled on the new project. The 375-pixel screens showed the plaintext warning and note count without labels or evidence.
 
 Set `HEIRLOOM_ARCHIVE_PROOF` to a new directory path when running the contract to retain the two approved revisions and the restored third revision as portable archives. The contract covers the local Linux synthetic workflow. Physical disks, macOS recovery, long-term media degradation, actual family collections, multi-household attribution and subjective creative quality require separate evidence.
 

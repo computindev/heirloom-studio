@@ -31,7 +31,7 @@ const Entry = S.Struct({
   ),
 );
 export type YearNote = typeof Entry.Type;
-const entries = S.Array(Entry).check(
+export const YearEntries = S.Array(Entry).check(
   S.isMaxLength(mixedAlbumLimit),
   S.makeFilter(
     (notes) => new Set(notes.map((n) => n.sourceHash)).size === notes.length,
@@ -75,7 +75,7 @@ export function readSidecar(json: string) {
 
 const State = S.Struct({
   version: S.Literal(1),
-  entries,
+  entries: YearEntries,
   home: S.Boolean,
   dismissed: S.Array(digest),
   opened: S.Array(digest),

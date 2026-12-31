@@ -1546,7 +1546,7 @@ export function ProjectView({ id, view }: { id: string; view: string }) {
             >
               <Download /> Descargar MP4
             </a>
-            <Portable key={p.output.id + "-" + p.revision} p={p} />
+            <Portable key={p.id + "-" + p.output.id + "-" + p.revision} p={p} />
           </div>
         </section>
       )}

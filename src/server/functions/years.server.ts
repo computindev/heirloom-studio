@@ -1,89 +1,23 @@
-import {
-  closeSync,
-  constants,
-  existsSync,
-  fchmodSync,
-  openSync,
-} from "node:fs";
-import { join } from "node:path";
-import { DatabaseSync } from "node:sqlite";
 import { getRequest, setResponseHeader } from "@tanstack/react-start/server";
 import { Effect, Schema as S } from "effect";
 import {
   applyYearChange,
-  decodeNotes,
   edition,
-  emptyNotes,
   matchingIdeas,
   NoteError,
   ProjectId,
   readUpdate,
 } from "../editorial/years";
-import { get, inside, root, sourceDirectory } from "../jobs/db";
+import {
+  initialized,
+  readRow,
+  readStore,
+  writeStore,
+} from "../editorial/year-store";
+import { get, root, sourceDirectory } from "../jobs/db";
 import { reviewJpegDates } from "./year-capture.server";
 import { local } from "./local.server";
 
-const path = join(root, "private-years.sqlite");
-function useStore<A>(write: boolean, run: (db: DatabaseSync) => A) {
-  if (write) {
-    const fd = openSync(
-      path,
-      constants.O_CREAT | constants.O_RDWR | constants.O_NOFOLLOW,
-      0o600,
-    );
-    try {
-      fchmodSync(fd, 0o600);
-    } finally {
-      closeSync(fd);
-    }
-  }
-  const db = new DatabaseSync(inside(root, path), { readOnly: !write });
-  try {
-    db.exec("PRAGMA busy_timeout=5000");
-    if (write)
-      db.exec(`
-      PRAGMA secure_delete=ON;
-      CREATE TABLE IF NOT EXISTS memories(
-        project TEXT PRIMARY KEY, revision INTEGER NOT NULL, data TEXT NOT NULL
-      );
-      BEGIN IMMEDIATE;
-    `);
-    const result = run(db);
-    if (write) db.exec("COMMIT");
-    return result;
-  } finally {
-    // SQLite rolls back an uncommitted update on close.
-    db.close();
-  }
-}
-
-// A process can stop after creating the private file but before its first table.
-function initialized(db: DatabaseSync) {
-  return db
-    .prepare(
-      "SELECT 1 FROM sqlite_schema WHERE type='table' AND name='memories'",
-    )
-    .get();
-}
-function readRow(projectId: string, db?: DatabaseSync) {
-  const row =
-    db &&
-    initialized(db) &&
-    db
-      .prepare("SELECT revision,data FROM memories WHERE project=?")
-      .get(projectId);
-  if (!row) return { revision: 0, state: emptyNotes };
-  try {
-    return {
-      revision: S.decodeUnknownSync(S.Natural)(row.revision),
-      state: decodeNotes(JSON.parse(String(row.data))),
-    };
-  } catch {
-    throw new NoteError(
-      "No se pudieron leer las notas guardadas. Se conservaron sin cambios.",
-    );
-  }
-}
 function currentCatalog(id: string) {
   const catalog = get(id).catalog;
   if (!catalog || catalog.projectId !== id)
@@ -94,9 +28,7 @@ function currentCatalog(id: string) {
 export function getYearNotes(input: unknown) {
   const id = S.decodeUnknownSync(ProjectId)(input);
   const catalog = currentCatalog(id);
-  const { revision, state } = existsSync(path)
-    ? useStore(false, (db) => readRow(id, db))
-    : readRow(id);
+  const { revision, state } = readStore(root, (db) => readRow(id, db));
   return {
     revision,
     entries: state.entries,
@@ -110,7 +42,7 @@ export function getYearNotes(input: unknown) {
 
 export function editYears(input: unknown) {
   const { projectId, expectedRevision, action } = readUpdate(input);
-  return useStore(true, (db) => {
+  return writeStore(root, (db) => {
     const { revision, state } = readRow(projectId, db);
     if (expectedRevision !== revision)
       throw new NoteError(
@@ -128,9 +60,8 @@ export function editYears(input: unknown) {
 // Home needs just enough to explain and illustrate one idea. The label and
 // evidence stay inside the owner's project, even when Home is enabled.
 export function featuredYearIdea() {
-  if (!existsSync(path)) return null;
-  return useStore(false, (db) => {
-    if (!initialized(db)) return null;
+  return readStore(root, (db) => {
+    if (!db || !initialized(db)) return null;
     const featured = db.prepare(`
       SELECT project FROM memories
       WHERE json_valid(data) AND json_extract(data,'$.home') = 1 ORDER BY project

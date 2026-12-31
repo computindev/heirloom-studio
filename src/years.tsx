@@ -884,7 +884,7 @@ function YearNotebook({ p, initial }: { p: Project; initial: string }) {
             onClick={async () => {
               if (
                 window.confirm(
-                  "¿Eliminar todas las notas y preferencias de este proyecto? Las copias descargadas se conservan.",
+                  "¿Eliminar todas las notas y preferencias de este proyecto? Las copias privadas y los JSON descargados se conservan.",
                 ) &&
                 (await edit(
                   { kind: "clear" },

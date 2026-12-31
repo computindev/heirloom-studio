@@ -4,6 +4,7 @@ import { captionsFor, captionFile } from "../../captions";
 import { Finish, type Project } from "../../schemas/commands";
 import { BeatGrid, Catalog, Edl, QaReport } from "../../schemas/contracts";
 import { scoreFor } from "../../scores";
+import { YearEntries } from "../editorial/years";
 import { hash, validate } from "../editorial/bounds";
 
 const length = S.Int.check(S.isGreaterThan(0));
@@ -56,6 +57,7 @@ const Manifest = S.Struct({
   name: token,
   fromGooglePhotos: S.NullOr(S.Boolean),
   includeTranscripts: S.Boolean,
+  notes: S.optionalKey(YearEntries.check(S.isMinLength(1))),
   captionRevisions: S.Array(length),
   originals: S.NullOr(S.Array(token)),
   revisions: S.NonEmptyArray(Revision),
@@ -96,8 +98,23 @@ function checkOutput(o: Output) {
     "La película carece de una verificación compatible.",
   );
 }
+export function parseManifest(json: string) {
+  let value: unknown;
+  try {
+    value = JSON.parse(json);
+  } catch {
+    throw Error("El índice de la copia no es JSON válido.");
+  }
+  return readManifest(value);
+}
 export function readManifest(value: unknown) {
-  const m = S.decodeUnknownSync(Manifest, { onExcessProperty: "error" })(value);
+  let m: Manifest;
+  try {
+    m = S.decodeUnknownSync(Manifest, { onExcessProperty: "error" })(value);
+  } catch {
+    // Neither the CLI nor a server function should echo rejected private text.
+    throw Error("El índice de la copia contiene datos no válidos.");
+  }
   projectId(m.id);
   let last = 0;
   for (const r of m.revisions) {
@@ -156,6 +173,13 @@ export function readManifest(value: unknown) {
       ),
     "La referencia de los subtítulos no es válida.",
   );
+  if (m.notes) {
+    const sources = sourceHashes(m);
+    requireArchive(
+      m.notes.every((note) => sources.has(note.sourceHash)),
+      "Una nota no pertenece a este proyecto.",
+    );
+  }
   if (m.originals) {
     const needed = sourceHashes(m);
     for (const name of m.originals) {
@@ -314,6 +338,12 @@ export function texts(m: Manifest) {
       m.includeTranscripts
         ? "Esta copia puede contener conversaciones privadas completas de los clips con voz seleccionada."
         : "Esta copia omite las transcripciones y los subtítulos. La película y el sonido pueden contener voces.",
+      ...(m.notes
+        ? [
+            `project.json contiene notas privadas sin cifrar (${m.notes.length}) en el campo notes. Cada sourceHash identifica un original. Se conservan las exclusiones de las sugerencias.`,
+            "Al recuperar, revisa las notas en Clips → Recuerdos entre años. Las sugerencias en Inicio quedan desactivadas hasta que las actives.",
+          ]
+        : []),
       "Para editar en Heirloom, abre Mis proyectos → Recuperar una copia. Coloca la carpeta completa en la ubicación indicada y actualiza la lista. Se creará otro proyecto local.",
       "Para recuperar en una biblioteca separada, usa estas órdenes desde Heirloom ya instalado, sustituyendo las rutas entre comillas por las tuyas.",
       'pnpm archive verify "/ruta/copia"',

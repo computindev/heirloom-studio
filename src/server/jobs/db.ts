@@ -1,3 +1,5 @@
+import { withRecoveryNotes } from "../editorial/year-store";
+import type { YearNote } from "../editorial/years";
 import { matchesMovie } from "../render/identity";
 import { selectionFiles } from "./selection";
 import { scores, scoreFor } from "../../scores";
@@ -367,7 +369,10 @@ function save(p: Project, checkpoint = false) {
 }
 // This is an insert-only import boundary. Existing projects, cached access
 // grants, command IDs and active work remain untouched.
-export function registerRecovery(versions: Project[]) {
+export function registerRecovery(
+  versions: Project[],
+  notes?: readonly YearNote[],
+) {
   const last = versions.at(-1);
   if (
     !last ||
@@ -376,23 +381,26 @@ export function registerRecovery(versions: Project[]) {
     )
   )
     throw Error("La copia no contiene ediciones completas.");
-  tx(() => {
-    const revis = db.prepare(
-      "INSERT INTO revisions(project,rev,data) VALUES(?,?,?)",
-    );
-    const runs = db.prepare("INSERT INTO runs(id,data) VALUES(?,?)");
-    for (const p of versions) {
-      rememberFilm(p.id, p.output);
-      revis.run(p.id, p.revision, JSON.stringify(p));
-      runs.run(p.run.id, JSON.stringify(p.run));
-    }
-    for (const o of last.archive?.films ?? []) rememberFilm(last.id, o);
-    db.prepare("INSERT INTO projects(id,data) VALUES(?,?)").run(
-      last.id,
-      JSON.stringify(last),
-    );
-    views(last);
-  });
+  withRecoveryNotes(root, db, last.id, notes, (insertNotes) =>
+    tx(() => {
+      insertNotes();
+      const revis = db.prepare(
+        "INSERT INTO revisions(project,rev,data) VALUES(?,?,?)",
+      );
+      const runs = db.prepare("INSERT INTO runs(id,data) VALUES(?,?)");
+      for (const p of versions) {
+        rememberFilm(p.id, p.output);
+        revis.run(p.id, p.revision, JSON.stringify(p));
+        runs.run(p.run.id, JSON.stringify(p.run));
+      }
+      for (const o of last.archive?.films ?? []) rememberFilm(last.id, o);
+      db.prepare("INSERT INTO projects(id,data) VALUES(?,?)").run(
+        last.id,
+        JSON.stringify(last),
+      );
+      views(last);
+    }),
+  );
 }
 export function flushNewWorkspace() {
   db.exec("PRAGMA wal_checkpoint(TRUNCATE)");

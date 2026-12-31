@@ -4,9 +4,10 @@ import { restoreProject, verifyProject } from "../src/server/archive/restore";
 
 const help = [
   "Copia privada de un proyecto terminado",
-  "pnpm archive export ID CARPETA_NUEVA [--include-transcripts] [--include-originals]",
+  "pnpm archive export ID CARPETA_NUEVA [--include-transcripts] [--include-originals] [--include-notes]",
   "pnpm archive verify CARPETA",
   "pnpm archive restore CARPETA RECUPERACION_NUEVA",
+  "--include-notes añade las notas privadas de las fuentes de este proyecto, incluidas las excluidas de sugerencias. Se guardan sin cifrar.",
   "--include-transcripts incluye el texto privado completo de los clips con voz seleccionada y los subtítulos disponibles.",
   "--include-originals incluye los archivos importados, que pueden ser conversiones de Fotos.",
 ].join("\n");
@@ -17,16 +18,18 @@ async function main() {
   if (command === "verify" && args.length === 1) {
     const r = await verifyProject(args[0]);
     return console.log(
-      "Copia verificada · %d revisiones · %d archivos",
+      "Copia verificada · %d revisiones · %d archivos · Notas privadas sin cifrar: %d",
       r.revisions,
       r.files,
+      r.notes,
     );
   }
   if (command === "restore" && args.length === 2) {
     const r = await restoreProject(args[0], args[1]);
     return console.log(
-      "Proyecto recuperado en modo local · %d revisiones",
+      "Proyecto recuperado en modo local · %d revisiones · Notas privadas: %d · Sugerencias en Inicio desactivadas",
       r.revisions,
+      r.notes,
     );
   }
   const [id, dest, ...flags] = args;
@@ -35,19 +38,25 @@ async function main() {
     id &&
     dest &&
     flags.every((f) =>
-      ["--include-transcripts", "--include-originals"].includes(f),
+      [
+        "--include-transcripts",
+        "--include-originals",
+        "--include-notes",
+      ].includes(f),
     )
   ) {
     const r = await exportProject(id, dest, {
       work: process.env.WORKSPACE_ROOT || "workspace",
       inputs: process.env.IMPORT_ROOT || "imports",
       transcripts: flags.includes("--include-transcripts"),
+      notes: flags.includes("--include-notes"),
       originals: flags.includes("--include-originals"),
     });
     return console.log(
-      "Copia privada terminada · %d revisiones · %d archivos",
+      "Copia privada terminada · %d revisiones · %d archivos · Notas privadas sin cifrar: %d",
       r.revisions,
       r.files,
+      r.notes,
     );
   }
   throw Error(help);

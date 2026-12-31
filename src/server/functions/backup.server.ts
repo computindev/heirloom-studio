@@ -2,8 +2,8 @@ import { mkdir, realpath, readdir, lstat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, join, resolve, sep, isAbsolute } from "node:path";
 import { randomUUID } from "node:crypto";
-import { exportProject } from "../archive/export";
-import { projectId, readManifest, requireArchive } from "../archive/format";
+import { backupNoteCount, exportProject } from "../archive/export";
+import { projectId, parseManifest, requireArchive } from "../archive/format";
 import { boundedText, textHash } from "../archive/files";
 import { verifyProject, duplicateProject } from "../archive/restore";
 import { root, imports } from "../jobs/db";
@@ -45,6 +45,14 @@ const counts = new Map<
 export function backupProgress(id: string) {
   return counts.get(id) ?? null;
 }
+export async function availableNotes(id: string) {
+  try {
+    return await backupNoteCount(root, id);
+  } catch {
+    // Fail closed on notebook errors without disabling ordinary backups.
+    return null;
+  }
+}
 export async function saveBackup(choice: BackupChoice) {
   projectId(choice.projectId);
   if (working.has(choice.projectId))
@@ -68,8 +76,13 @@ export async function saveBackup(choice: BackupChoice) {
       inputs: imports,
       originals: choice.originals,
       transcripts: choice.transcripts,
+      notes: choice.notesRevision !== undefined,
       progress,
-      expected: { revision: choice.revision, outputId: choice.outputId },
+      expected: {
+        revision: choice.revision,
+        outputId: choice.outputId,
+        notesRevision: choice.notesRevision,
+      },
     });
     written = true;
     const result = await verifyProject(path, progress);
@@ -93,7 +106,11 @@ export async function saveBackup(choice: BackupChoice) {
         error:
           "Falta espacio para la copia. Libera espacio o elige otro disco.",
       };
-    if (message.includes("edición cambió")) return { error: message };
+    if (
+      message.includes("edición cambió") ||
+      message.startsWith("Las notas cambiaron")
+    )
+      return { error: message };
     if (message.startsWith("Faltan originales"))
       return {
         error:
@@ -146,7 +163,7 @@ export async function backups() {
 export async function backupSummary(folder: string) {
   const dir = await archiveFolder(folder);
   const json = await boundedText(dir, "project.json", 128 * 1024 * 1024);
-  const m = readManifest(JSON.parse(json));
+  const m = parseManifest(json);
   return {
     folder,
     digest: textHash(json),
@@ -155,6 +172,7 @@ export async function backupSummary(folder: string) {
     revisions: m.revisions.length,
     originals: m.originals?.length ?? 0,
     transcripts: m.includeTranscripts,
+    notes: m.notes?.length ?? 0,
   };
 }
 

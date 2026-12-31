@@ -5,16 +5,34 @@ import {
   backupFilm,
   checkBackup,
   inspectBackup,
+  inspectBackupNotes,
   listBackups,
   openBackup,
 } from "./server/functions/backup";
 import type { Project } from "./schemas/commands";
 import "./portable.css";
 
+const noteCount = (n: number) =>
+  n === 1 ? "1 nota privada" : n + " notas privadas";
+
 export function Portable({ p }: { p: Project }) {
   const [originals, includeSources] = useState(false);
   const [transcripts, includeSpeech] = useState(false);
   const [copied, setCopied] = useState(false);
+  const ready =
+    p.output?.revision === p.revision && p.run.status === "succeeded";
+  const [opened, setOpened] = useState(false);
+  const [approvedRevision, includeNotes] = useState<number>();
+  const notebook = useQuery({
+    queryKey: ["backup-notes", p.id, p.revision],
+    queryFn: () => inspectBackupNotes({ data: p.id }),
+    enabled: ready && opened,
+    retry: false,
+    gcTime: 0,
+    refetchOnWindowFocus: false,
+  });
+  const available = notebook.data;
+  const consent = !!available?.count && available.revision === approvedRevision;
   const action = useMutation({
     mutationFn: () =>
       backupFilm({
@@ -24,9 +42,13 @@ export function Portable({ p }: { p: Project }) {
           outputId: p.output!.id,
           originals,
           transcripts,
+          ...(consent ? { notesRevision: approvedRevision } : {}),
         },
       }),
     retry: false,
+    onSettled() {
+      includeNotes(undefined);
+    },
   });
   const { data, isPending } = action;
   const status = useQuery({
@@ -38,10 +60,14 @@ export function Portable({ p }: { p: Project }) {
     gcTime: 0,
   });
   const counter = isPending && status.data;
-  const ready =
-    p.output?.revision === p.revision && p.run.status === "succeeded";
   return (
-    <details className="portable">
+    <details
+      className="portable"
+      onToggle={(e) => {
+        setOpened(e.currentTarget.open);
+        if (!e.currentTarget.open) includeNotes(undefined);
+      }}
+    >
       <summary>Guardar una copia privada</summary>
       {ready ? (
         <section aria-label="Copia privada">
@@ -78,6 +104,34 @@ export function Portable({ p }: { p: Project }) {
               Incluir subtítulos y transcripciones completas de los clips que se
               escuchan en alguna versión
             </label>
+            {available && available.count > 0 && (
+              <>
+                <label className="consent">
+                  <input
+                    type="checkbox"
+                    checked={consent}
+                    onChange={(e) =>
+                      includeNotes(
+                        e.target.checked ? available.revision : undefined,
+                      )
+                    }
+                  />
+                  Incluir {noteCount(available.count)} de Recuerdos entre años
+                </label>
+                <small>
+                  Se copiarán sin cifrar las fechas, los temas, los eventos y
+                  sus fuentes de todas las versiones guardadas, incluso las
+                  notas excluidas de las sugerencias. Al recuperar, las
+                  sugerencias en Inicio quedarán desactivadas.
+                </small>
+              </>
+            )}
+            {(notebook.isError || available === null) && (
+              <small>
+                No se pudieron consultar las notas privadas. La copia se
+                guardará sin ellas.
+              </small>
+            )}
           </fieldset>
           {data && "path" in data ? (
             <div className="receipt">
@@ -89,6 +143,9 @@ export function Portable({ p }: { p: Project }) {
                   ? "1 versión"
                   : data.revisions + " versiones"}{" "}
                 · {data.files} archivos comprobados
+                {data.notes > 0
+                  ? " · " + noteCount(data.notes)
+                  : " · Sin notas privadas"}
               </small>
               <code>{data.path}</code>
               {typeof navigator !== "undefined" && navigator.clipboard && (
@@ -277,6 +334,12 @@ function RecoveryPanel() {
             {info.transcripts
               ? " · Puede incluir transcripciones privadas"
               : ""}
+          </small>
+          <small>
+            {info.notes > 0
+              ? noteCount(info.notes) +
+                " sin cifrar. Consulta las notas en Clips → Recuerdos entre años. Las sugerencias en Inicio quedarán desactivadas hasta que las actives."
+              : "Sin notas privadas."}
           </small>
           {restored ? (
             <>

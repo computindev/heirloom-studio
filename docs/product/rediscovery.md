@@ -69,7 +69,9 @@ The Studio's loopback boundary and operating system account are the trust bounda
 
 **Descargar notas** asks for confirmation before writing the unencrypted file `heirloom-notas-privadas.json`. Protect this copy separately. It contains the notes, including their individual exclusions, and omits Home preferences and dismissal state. To recover, index the same originals in a new project and select **Importar notas**. Verify all source fingerprints before correcting a rejected import. A copy containing missing originals requires those originals to be indexed or the affected entries to be removed from a working copy of the JSON.
 
-The studio retains notes until deletion. Under **Archivos JSON y privacidad**, **Borrar notas y preferencias** clears the project’s notes, dismissal keys and Home settings. A revision number remains to prevent old tabs restoring deleted notes. SQLite secure deletion is enabled on writes. Independent downloads, operating system backups and storage snapshots require separate deletion. There is no guarantee of forensic erasure.
+The [portable project](../portability.md) also offers a separate, unchecked option to include saved notes for originals in the archived revisions. These are plaintext inside `project.json`. The restored notebook keeps per-note exclusions and starts with Home disabled and no dismissed or opened ideas. Only sources present in the active catalog can support suggestions.
+
+The studio retains notes until deletion. Under **Archivos JSON y privacidad**, **Borrar notas y preferencias** clears the project’s notes, dismissal keys and Home settings. A revision number remains to prevent old tabs restoring deleted notes. SQLite secure deletion is enabled on writes. Portable archives, independent downloads, operating system backups and storage snapshots require separate deletion. There is no guarantee of forensic erasure.
 
 ## Verification
 

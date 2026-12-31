@@ -5,6 +5,7 @@ import { captionsFor } from "../../captions";
 import { formats } from "../../schemas/formats";
 import { ff, probe } from "../media/process";
 import type { Project } from "../../schemas/commands";
+import { readStore, readRow } from "../editorial/year-store";
 import { hash } from "../editorial/bounds";
 import {
   captureRevision,
@@ -118,6 +119,24 @@ async function findOriginals(
   );
   return found;
 }
+function notebook(work: string, id: string) {
+  return readStore(work, (db) => readRow(id, db));
+}
+// Preview only the eligible count. Raw notes never enter the backup dialog.
+export async function backupNoteCount(work: string, id: string) {
+  projectId(id);
+  const { revision, state } = notebook(work, id);
+  if (!state.entries.length) return { revision, count: 0 };
+  const { data } = snapshots(await regular(work, "jobs.sqlite"), id);
+  const sources = new Set(
+    data.flatMap((p) => p.catalog?.clips.map((c) => c.sourceHash) ?? []),
+  );
+  return {
+    revision,
+    count: state.entries.filter((n) => sources.has(n.sourceHash)).length,
+  };
+}
+
 export async function exportProject(
   id: string,
   dest: string,
@@ -126,7 +145,8 @@ export async function exportProject(
     inputs: string;
     transcripts: boolean;
     originals: boolean;
-    expected?: { revision: number; outputId: string };
+    notes?: boolean;
+    expected?: { revision: number; outputId: string; notesRevision?: number };
     progress?: (stage: string, completed: number, total: number) => void;
   },
 ) {
@@ -163,15 +183,22 @@ export async function exportProject(
     revisions: data.map((p) => captureRevision(p, selected)),
     playbackHistory: history.map(portableOutput),
   });
+  const sources = sourceHashes(base);
+  let notes: typeof base.notes;
+  if (options.notes === true) {
+    const { revision, state } = notebook(work, id);
+    requireArchive(
+      !options.expected || options.expected.notesRevision === revision,
+      "Las notas cambiaron. Vuelve a abrir la copia y revisa tu selección.",
+    );
+    notes = state.entries.filter((n) => sources.has(n.sourceHash));
+  }
   const originals = options.originals
-    ? await findOriginals(
-        await realpath(options.inputs),
-        data,
-        sourceHashes(base),
-      )
+    ? await findOriginals(await realpath(options.inputs), data, sources)
     : new Map<string, string>();
   const m = readManifest({
     ...base,
+    ...(notes?.length ? { notes } : {}),
     originals: options.originals ? [...originals.keys()].sort() : null,
   });
   const directory = join(work, id, "artifacts");
@@ -295,6 +322,10 @@ export async function exportProject(
         .join(""),
       { flag: "wx", mode: 0o600 },
     );
-    return { revisions: m.revisions.length, files: sums.size };
+    return {
+      revisions: m.revisions.length,
+      files: sums.size,
+      notes: m.notes?.length ?? 0,
+    };
   });
 }
