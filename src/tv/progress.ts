@@ -56,6 +56,25 @@ export class Progress {
     return this.entries.get(film.id)?.position ?? film.position;
   }
 
+  // A fresh grant appears first in the collection. Prefer the most recently
+  // watched unfinished film, including a checkpoint still waiting to sync.
+  resume(films: Film[]) {
+    let latest: Film | undefined;
+    let order = -1;
+    for (const film of films) {
+      const entry = this.entries.get(film.id) ?? film;
+      if (
+        entry.position > 0 &&
+        entry.position < film.frames &&
+        (entry.order ?? 0) > order
+      ) {
+        latest = film;
+        order = entry.order ?? 0;
+      }
+    }
+    return latest;
+  }
+
   record(id: string, frame: number, flush: boolean) {
     const entry = this.entries.get(id);
     if (!entry) return;

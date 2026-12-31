@@ -12,9 +12,13 @@ import { clock } from "./client";
 import type { Film } from "./contract";
 import { ok, progress } from "./remote";
 
+const stallMs = 8000;
+
 export function Player({
   film,
   start,
+  playing,
+  interrupted,
   leave,
   end,
   cc,
@@ -22,6 +26,8 @@ export function Player({
 }: {
   film: Film;
   start: number;
+  playing: boolean;
+  interrupted: (frame: number, playing: boolean) => void;
   leave: () => void;
   end: () => void;
   cc: boolean;
@@ -32,7 +38,8 @@ export function Player({
   const [paused, pause] = useState(true);
   const [shown, show] = useState(true);
   const [position, seek] = useState(start / 30);
-  const [failed, fail] = useState(false);
+  const wantsPlay = useRef(playing);
+  const [captionError, setCaptionError] = useState(false);
   const [buffering, buffer] = useState(false);
   const [caption, setCaption] = useState("");
   const duration = film.frames / 30;
@@ -49,32 +56,67 @@ export function Player({
     v.currentTime = Math.max(0, Math.min(v.currentTime + by, duration - 0.1));
     reveal();
   }
-  function play() {
+  function play(shouldPlay = video.current!.paused) {
     const v = video.current!;
-    if (v.paused) void v.play().catch(() => pause(true));
+    wantsPlay.current = shouldPlay;
+    if (shouldPlay) void v.play().catch(() => pause(true));
     else v.pause();
     reveal();
   }
+  function captions() {
+    if (captionError) setCaptionError(false);
+    else toggle();
+  }
   useEffect(() => {
-    const track = video.current?.textTracks[0];
-    if (!track) return;
+    setCaption("");
+    const element = video.current?.querySelector("track");
+    if (!element) return;
+    const track = element.track;
     // Native cues can sit behind the pause bar. Use browser timing and
     // render plain text in the TV safe area, even while paused.
-    track.mode = cc ? "hidden" : "disabled";
+    function unavailable() {
+      setCaptionError(true);
+      reveal();
+    }
+    element.addEventListener("error", unavailable);
+    track.mode = "hidden";
     function update() {
-      const lines = Array.from(track!.activeCues ?? []).map(
+      const lines = Array.from(track.activeCues ?? []).map(
         (cue) => (cue as VTTCue).getCueAsHTML().textContent,
       );
       setCaption(lines.join(" "));
     }
     update();
     track.addEventListener("cuechange", update);
-    return () => track.removeEventListener("cuechange", update);
-  }, [cc]);
+    const timeout = setTimeout(() => {
+      if (element.readyState !== HTMLTrackElement.LOADED) unavailable();
+    }, stallMs);
+    return () => {
+      clearTimeout(timeout);
+      element.removeEventListener("error", unavailable);
+      track.removeEventListener("cuechange", update);
+    };
+  }, [cc, captionError]);
   useEffect(() => {
     const v = video.current!;
-    let last = -1,
-      finished = false;
+    let last = start;
+    let finished = false;
+    let deadline: number;
+    // Session polling can stay healthy while only a media range hangs.
+    // Renew this deadline on actual playback progress, never on repeated
+    // waiting events, and leave deliberate pauses alone.
+    function arm() {
+      clearTimeout(deadline);
+      if (!v.paused || v.seeking || !v.readyState)
+        deadline = window.setTimeout(interrupt, stallMs);
+    }
+    function interrupt() {
+      if (finished) return;
+      if (v.readyState && !v.error) record(true);
+      else progress.record(film.id, last, true);
+      finished = true;
+      interrupted(last, wantsPlay.current);
+    }
     function record(flush = false) {
       if (finished || !v.readyState || v.error) return;
       const frame = v.ended
@@ -84,8 +126,18 @@ export function Player({
       progress.record(film.id, frame, flush);
     }
     const checkpoint = () => record(true);
-    const sought = () => record();
+    function stopped() {
+      checkpoint();
+      arm();
+    }
+    function sought() {
+      record();
+      arm();
+    }
+    let previous = start / 30;
     function time() {
+      if (previous !== v.currentTime) arm();
+      previous = v.currentTime;
       seek(v.currentTime);
       if (Math.abs(v.currentTime * 30 - last) >= 20) record();
     }
@@ -94,17 +146,28 @@ export function Player({
       finished = true;
       end();
     }
-    v.addEventListener("pause", checkpoint);
+    v.addEventListener("pause", stopped);
+    v.addEventListener("play", arm);
+    v.addEventListener("loadeddata", arm);
+    v.addEventListener("seeking", arm);
+    v.addEventListener("error", interrupt);
     v.addEventListener("seeked", sought);
     v.addEventListener("timeupdate", time);
     v.addEventListener("ended", done);
     window.addEventListener("pagehide", checkpoint);
     v.currentTime = start / 30;
-    play();
+    if (playing) play(true);
+    arm();
+    if (v.error) interrupt();
     return () => {
+      clearTimeout(deadline);
       clearTimeout(hide.current);
       checkpoint();
-      v.removeEventListener("pause", checkpoint);
+      v.removeEventListener("pause", stopped);
+      v.removeEventListener("play", arm);
+      v.removeEventListener("loadeddata", arm);
+      v.removeEventListener("seeking", arm);
+      v.removeEventListener("error", interrupt);
       v.removeEventListener("seeked", sought);
       v.removeEventListener("timeupdate", time);
       v.removeEventListener("ended", done);
@@ -134,26 +197,22 @@ export function Player({
         return;
       }
       if (ok(e) || e.key === "MediaPlayPause") {
-        if (!e.repeat) {
-          if (failed) leave();
-          else play();
-        }
+        if (!e.repeat) play();
       } else if (["ArrowRight", "MediaFastForward"].includes(e.key)) jump(10);
       else if (["ArrowLeft", "MediaRewind"].includes(e.key)) jump(-10);
       else if (e.key === "ArrowUp" && film.subtitles) {
-        if (!e.repeat) toggle();
+        if (!e.repeat) captions();
         reveal();
       } else if (e.key === "ArrowDown") leave();
-      else if (e.key === "MediaPause") video.current?.pause();
-      else if (e.key === "MediaPlay")
-        void video.current?.play().catch(() => pause(true));
+      else if (e.key === "MediaPause") play(false);
+      else if (e.key === "MediaPlay") play(true);
       else return;
       e.preventDefault();
     }
     window.addEventListener("keydown", press);
     return () => window.removeEventListener("keydown", press);
   });
-  const controls = shown || paused || buffering || failed;
+  const controls = shown || paused || buffering;
   return (
     <section
       className={"player" + (controls ? " shown" : "")}
@@ -166,6 +225,9 @@ export function Player({
         preload="auto"
         src={"/watch/" + film.id + "/film.mp4"}
         onWaiting={() => buffer(true)}
+        onSeeking={() => buffer(true)}
+        onSeeked={() => buffer(false)}
+        onPlay={() => pause(false)}
         onPlaying={() => {
           pause(false);
           buffer(false);
@@ -175,10 +237,9 @@ export function Player({
           pause(true);
           buffer(false);
         }}
-        onError={() => fail(true)}
-        onClick={play}
+        onClick={() => play()}
       >
-        {film.subtitles && (
+        {film.subtitles && cc && !captionError && (
           <track
             src={"/watch/" + film.id + "/es.vtt"}
             kind="subtitles"
@@ -192,8 +253,10 @@ export function Player({
           <button className="back" onClick={leave}>
             <ArrowLeft /> Volver
           </button>
-          {failed ? (
-            <p role="alert">No se pudo reproducir. Pulsa OK para volver.</p>
+          {captionError ? (
+            <p role="alert">
+              No se pudieron cargar los subtítulos. Pulsa ↑ para reintentar.
+            </p>
           ) : (
             buffering && <p role="status">Cargando película…</p>
           )}
@@ -212,7 +275,7 @@ export function Player({
                 <Rewind />
                 10 s
               </button>
-              <button onClick={play}>
+              <button onClick={() => play()}>
                 {paused ? <Play /> : <Pause />} OK ·{" "}
                 {paused ? "Continuar" : "Pausa"}
               </button>
@@ -220,8 +283,13 @@ export function Player({
                 10 s <FastForward />
               </button>
               {film.subtitles && (
-                <button onClick={toggle} aria-pressed={cc}>
-                  <Captions /> ↑ {cc ? "Ocultar" : "Subtítulos"}
+                <button onClick={captions} aria-pressed={cc && !captionError}>
+                  <Captions /> ↑{" "}
+                  {captionError
+                    ? "Reintentar subtítulos"
+                    : cc
+                      ? "Ocultar"
+                      : "Subtítulos"}
                 </button>
               )}
             </div>

@@ -709,3 +709,235 @@ test("share one restored cut, opt into its saved captions and withdraw it indepe
   await expect(tv.locator(".code")).toBeVisible();
   expect((await watch(other.film.id, "film.mp4")).status()).toBe(404);
 });
+
+test("return to the last unfinished film and its captions until withdrawal", async ({
+  page: tv,
+}) => {
+  const owner = await screening(tv, "Salón");
+  const firstPoster = await tv.locator(".poster").getAttribute("src");
+  await owner
+    .getByLabel("Exportación de Studio")
+    .selectOption({ label: "Paseo al río · v3 · 0:15" });
+  await button(owner, "Compartir con Salón").click();
+  await expect(button(tv, "Películas (2)")).toBeVisible();
+  await tv.reload();
+  await expect(tv.getByRole("heading")).toHaveText("Paseo al río");
+  await button(tv, "Películas (2)").click();
+  await tv.keyboard.press("ArrowDown");
+  await select(tv);
+  await expect(tv.getByRole("heading")).toHaveText("Al caer la tarde");
+  await select(tv);
+  await expect.poll(async () => (await state(tv)).frames).toBeGreaterThan(0);
+  await select(tv);
+  await tv.locator("video").evaluate((v: HTMLVideoElement) => {
+    v.currentTime = 6;
+  });
+  await tv.keyboard.press("ArrowUp");
+  const cue = tv.locator(".subtitles");
+  await expect(cue).toHaveText("Volvemos al atardecer.");
+  await expect
+    .poll(
+      async () =>
+        (await dashboard(owner)).screens.find((s) => s.name === "Salón")!
+          .grants[1].film.position,
+    )
+    .toBe(180);
+
+  let elapsed = 6;
+  const resume = async () => {
+    await expect(button(tv, "Continuar")).toBeFocused();
+    await expect(tv.getByRole("heading")).toHaveText("Al caer la tarde");
+    await expect(tv.locator(".poster")).toHaveAttribute("src", firstPoster!);
+    await expect(tv.getByText(/Quedan/)).toBeVisible();
+    await select(tv);
+    await expect.poll(async () => (await state(tv)).frames).toBeGreaterThan(0);
+    await select(tv);
+    await expect(cue).toHaveText("Volvemos al atardecer.");
+    const resumed = await state(tv);
+    expect(resumed.paused).toBe(true);
+    expect(Math.abs(resumed.time - elapsed)).toBeLessThan(1);
+    elapsed = resumed.time;
+  };
+  await tv.reload();
+  await resume();
+  const visibility = (hidden: boolean) =>
+    tv.evaluate((hidden) => {
+      Object.defineProperty(document, "hidden", {
+        configurable: true,
+        value: hidden,
+      });
+      document.dispatchEvent(new Event("visibilitychange"));
+      if (!hidden) Reflect.deleteProperty(document, "hidden");
+    }, hidden);
+  await visibility(true);
+  await expect(tv.locator("video,img")).toHaveCount(0);
+  await visibility(false);
+  await resume();
+  let offline = true;
+  await tv.route("**/watch/remote", async (route) => {
+    if (offline && route.request().postDataJSON().action === "session")
+      await route.abort();
+    else await route.continue();
+  });
+  await expect(tv.getByText("Sin conexión")).toBeVisible();
+  // Let session polling restore the cover. The manual retry can disappear
+  // as soon as the next successful poll arrives.
+  offline = false;
+  await resume();
+  await tv.keyboard.press("Escape");
+  await button(tv, "Películas (2)").click();
+  await expect(
+    tv.getByRole("button", { name: /Al caer la tarde.*Quedan/ }),
+  ).toBeFocused();
+  offline = true;
+  await expect(tv.getByText("Sin conexión")).toBeVisible();
+  await owner
+    .locator(".grant")
+    .filter({ hasText: "Al caer la tarde" })
+    .getByRole("button")
+    .click();
+  await expect(owner.locator(".grant")).toHaveCount(1);
+  offline = false;
+  await expect(button(tv, "Ver juntos")).toBeFocused();
+  expect(
+    await tv.evaluate(() => localStorage.getItem("heirloom.tv.captions")),
+  ).toBeNull();
+  await expect(tv.locator("body")).not.toContainText("Al caer la tarde");
+  await expect(tv.locator(".poster")).not.toHaveAttribute("src", firstPoster!);
+  const captions: string[] = [];
+  tv.on("request", (req) => {
+    if (req.url().endsWith(".vtt")) captions.push(req.url());
+  });
+  await select(tv);
+  await expect.poll(async () => (await state(tv)).frames).toBeGreaterThan(0);
+  await tv.keyboard.press("ArrowUp");
+  await expect(tv.locator("track,[aria-pressed]")).toHaveCount(0);
+  expect(captions).toEqual([]);
+});
+
+test("explain a failed caption fetch and retry without interrupting the film", async ({
+  page: tv,
+}) => {
+  const owner = await screening(tv, "Subtítulos");
+  await tv.route("**/es.vtt", (route) => route.abort(), { times: 1 });
+  await select(tv);
+  await expect.poll(async () => (await state(tv)).frames).toBeGreaterThan(0);
+  await tv.keyboard.press("ArrowUp");
+  await expect(tv.getByRole("alert")).toContainText("subtítulos", {
+    timeout: 3000,
+  });
+  expect((await state(tv)).paused).toBe(false);
+  await select(tv);
+  await tv.locator("video").evaluate((v: HTMLVideoElement) => {
+    v.currentTime = 6;
+  });
+  await tv.keyboard.press("ArrowUp");
+  await expect(tv.locator(".subtitles")).toHaveText("Volvemos al atardecer.");
+  await expect(tv.getByRole("alert")).toHaveCount(0);
+  expect((await state(tv)).paused).toBe(true);
+  await button(owner, "Desvincular pantalla").click();
+  await button(owner, "Confirmar desvinculación").click();
+  await expect(tv.locator(".code")).toBeVisible();
+  expect(
+    await tv.evaluate(() => localStorage.getItem("heirloom.tv.captions")),
+  ).toBeNull();
+});
+
+async function stallFilm(tv: Page) {
+  const blocked = gate();
+  let first = true,
+    recovered = false;
+  await tv.route("**/film.mp4", async (route) => {
+    if (first) {
+      first = false;
+      const response = await route.fetch({
+        headers: { Range: "bytes=0-131071" },
+      });
+      expect(response.status()).toBe(206);
+      return route.fulfill({ response });
+    }
+    if (recovered) return route.continue();
+    await blocked.wait;
+    await route.abort();
+  });
+  return () => {
+    recovered = true;
+    blocked.release();
+  };
+}
+
+test("a stalled media range offers remote retry at the same frame while the session stays live", async ({
+  page: tv,
+}) => {
+  const owner = await screening(tv, "Interrupción");
+  let sessions = 0;
+  tv.on("response", (response) => {
+    if (
+      response.ok() &&
+      response.url().endsWith("/watch/remote") &&
+      response.request().postDataJSON().action === "session"
+    )
+      sessions++;
+  });
+  const restore = await stallFilm(tv);
+  try {
+    await select(tv);
+    await expect.poll(async () => (await state(tv)).time).toBeGreaterThan(0.2);
+    await expect(tv.getByRole("status")).toHaveText("Cargando película…");
+    const stopped = (await state(tv)).time;
+    const polls = sessions;
+    const retry = button(tv, "Reintentar");
+    await expect(retry).toBeFocused({ timeout: 12000 });
+    expect(sessions - polls).toBeGreaterThan(1);
+    restore();
+    await select(tv);
+    await expect.poll(async () => (await state(tv)).frames).toBeGreaterThan(0);
+    const resumed = await state(tv);
+    expect(Math.abs(resumed.time - stopped)).toBeLessThan(1);
+    expect(resumed.paused).toBe(false);
+    await expect
+      .poll(async () => (await state(tv)).time)
+      .toBeGreaterThan(stopped);
+    await expect(retry).toHaveCount(0);
+    await tv.keyboard.press("Escape");
+    await expect(button(tv, "Continuar")).toBeFocused();
+    await tv.route("**/film.mp4", (route) => route.abort());
+    await select(tv);
+    await expect(retry).toBeFocused();
+    await button(owner, "Retirar").click();
+    await expect(tv.getByText(/Todo listo/)).toBeVisible();
+    await expect(tv.locator("video,img")).toHaveCount(0);
+    await expect(retry).toHaveCount(0);
+  } finally {
+    restore();
+  }
+});
+
+test("retry a stalled seek without starting a deliberately paused film", async ({
+  page: tv,
+}) => {
+  await screening(tv, "En pausa");
+  const restore = await stallFilm(tv);
+  try {
+    await select(tv);
+    await expect.poll(async () => (await state(tv)).time).toBeGreaterThan(0.2);
+    await select(tv);
+    const paused = await state(tv);
+    expect(paused.paused).toBe(true);
+    await tv.keyboard.press("ArrowRight");
+    const retry = button(tv, "Reintentar");
+    await expect(retry).toBeFocused({ timeout: 12000 });
+    restore();
+    await select(tv);
+    await expect
+      .poll(async () =>
+        tv.locator("video").evaluate((v: HTMLVideoElement) => v.readyState),
+      )
+      .toBeGreaterThan(1);
+    const resumed = await state(tv);
+    expect(resumed.paused).toBe(true);
+    expect(Math.abs(resumed.time - paused.time - 10)).toBeLessThan(1);
+  } finally {
+    restore();
+  }
+});

@@ -13,7 +13,7 @@ import {
   Tv,
 } from "lucide-react";
 import { QRCodeSVG } from "qrcode.react";
-import type { Session } from "./contract";
+import type { Film, Session } from "./contract";
 import { Brand, clock } from "./client";
 import { Player } from "./player";
 import { progress, remote, useRemote, useSession } from "./remote";
@@ -146,30 +146,58 @@ function Request({ nonce }: { nonce: string }) {
   );
 }
 
-type View = "home" | "shelf" | "player" | "finished" | "forget";
+// A grant ID is random and unique to one approval on one screen. Keep only
+// this marker, never a title, position, URL or credential. A new pairing
+// cannot inherit the setting even if it uses the same screen name.
+const captionKey = "heirloom.tv.captions";
+function savedCaptionGrant() {
+  try {
+    return localStorage.getItem(captionKey);
+  } catch {
+    return null;
+  }
+}
+
+function resumeFrame(film: Film) {
+  const position = progress.position(film);
+  return position > 0 && position < film.frames ? position : 0;
+}
+function runtime(film: Film) {
+  const frame = resumeFrame(film);
+  return frame
+    ? "Quedan " + clock((film.frames - frame) / 30)
+    : clock(film.frames / 30);
+}
+
+type View = "home" | "shelf" | "player" | "retry" | "finished" | "forget";
 function Cinema({
   data,
   exit,
+  cc,
+  setCaptions,
 }: {
   data: Ready;
   exit: (forget: boolean) => void;
+  cc: boolean;
+  setCaptions: (grant: string | null) => void;
 }) {
   const [selected, select] = useState<string>();
   const [view, set] = useState<View>("home");
-  const [start, from] = useState(0);
-  const [cc, toggle] = useState(false);
-  const film = data.films.find((f) => f.id === selected) ?? data.films[0];
+  const [start, from] = useState({ frame: 0, playing: true });
+  const film =
+    data.films.find((f) => f.id === selected) ??
+    progress.resume(data.films) ??
+    data.films[0];
   const removed = !!selected && selected !== film?.id;
   const screen = removed ? "home" : view;
-  const position = film ? progress.position(film) : 0;
-  const resume = film && position > 0 && position < film.frames;
+  const position = film ? resumeFrame(film) : 0;
   useEffect(() => {
     if (removed) set("home");
     select(film?.id);
   }, [film?.id, removed]);
 
   function play(frame: number) {
-    from(frame);
+    from({ frame, playing: true });
     set("player");
   }
   function back() {
@@ -195,15 +223,38 @@ function Cinema({
     exit(true);
   }
 
+  if (screen === "retry" && film)
+    return (
+      <main className="neutral">
+        <Brand />
+        <h1>{film.title}</h1>
+        <p role="alert">
+          Se interrumpió la película en {clock(start.frame / 30)}.
+        </p>
+        <div data-row>
+          <button data-start onClick={() => set("player")}>
+            <RotateCcw /> Reintentar
+          </button>
+          <button onClick={back}>
+            <ArrowLeft /> Volver
+          </button>
+        </div>
+      </main>
+    );
   if (screen === "player" && film)
     return (
       <Player
         film={film}
-        start={start}
+        start={start.frame}
+        playing={start.playing}
+        interrupted={(frame, playing) => {
+          from({ frame, playing });
+          set("retry");
+        }}
         leave={() => set("home")}
         end={() => set("finished")}
         cc={cc}
-        toggle={() => toggle(!cc)}
+        toggle={() => setCaptions(cc ? null : film.id)}
       />
     );
   if (screen === "forget")
@@ -245,7 +296,7 @@ function Cinema({
                 <span>
                   {f.title}
                   <small>
-                    Versión {f.revision} · {clock(f.frames / 30)}
+                    Versión {f.revision} · {runtime(f)}
                   </small>
                 </span>
                 {f.id === film.id ? <Check /> : <ChevronRight />}
@@ -312,18 +363,15 @@ function Cinema({
       <section className="title">
         <h1 className={film.title.length > 28 ? "long" : ""}>{film.title}</h1>
         <p>
-          {resume
-            ? "Quedan " + clock((film.frames - position) / 30)
-            : clock(film.frames / 30)}{" "}
-          <span>·</span> Versión {film.revision}{" "}
+          {runtime(film)} <span>·</span> Versión {film.revision}{" "}
           {film.subtitles && <Captions aria-label="Con subtítulos" />}
         </p>
         <div data-row>
-          <button data-start onClick={() => play(resume ? position : 0)}>
+          <button data-start onClick={() => play(position)}>
             <Play fill="currentColor" />
-            {resume ? "Continuar" : "Ver juntos"}
+            {position ? "Continuar" : "Ver juntos"}
           </button>
-          {resume && (
+          {position > 0 && (
             <button onClick={() => play(0)}>
               <RotateCcw />
               Desde el principio
@@ -407,6 +455,26 @@ function Receiver() {
         : "active",
   );
   const { session, retry } = useSession(mode === "active");
+  const [captionGrant, saveGrant] = useState(savedCaptionGrant);
+  const ready =
+    typeof session !== "string" && session.state === "ready"
+      ? session
+      : undefined;
+  const cc = !!ready?.films.some((film) => film.id === captionGrant);
+  function setCaptions(grant: string | null) {
+    saveGrant(grant);
+    try {
+      if (grant && ready && !ready.guest)
+        localStorage.setItem(captionKey, grant);
+      else localStorage.removeItem(captionKey);
+    } catch {
+      // Keep guest preferences and storage-disabled browsers in memory.
+    }
+  }
+  useEffect(() => {
+    // An offline response says nothing about the current grants.
+    if (typeof session !== "string" && captionGrant && !cc) setCaptions(null);
+  }, [session, captionGrant, cc]);
   function resume() {
     retry();
     history.replaceState({ cinema: true }, "", "/");
@@ -415,6 +483,7 @@ function Receiver() {
   async function exit(forget: boolean) {
     history.replaceState(forget ? { unlink: true } : { rest: true }, "", "/");
     if (!forget) return setMode("rest");
+    setCaptions(null);
     setMode("leaving");
     const request = new AbortController();
     const timeout = setTimeout(() => request.abort(), 4500);
@@ -459,7 +528,9 @@ function Receiver() {
       </main>
     );
   if (session.state === "pair") return <Pair data={session} />;
-  return <Cinema data={session} exit={exit} />;
+  return (
+    <Cinema data={session} exit={exit} cc={cc} setCaptions={setCaptions} />
+  );
 }
 const nonce = location.hash.match(/^#enlace=([a-f0-9]{64})$/)?.[1];
 createRoot(document.getElementById("app")!).render(
