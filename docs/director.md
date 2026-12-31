@@ -22,6 +22,12 @@ La prueba íntima suaviza las transiciones entre actos y baja la pista musical a
 
 Para elegir tú la imagen, selecciona la toma en **Montaje → Ajuste fino y sonido de la toma**. Activa **Sonido original** y cambia **Foto sobre la voz**. Elige **Solo el vídeo** para volver a la imagen original o para silenciar el micrófono. **Deshacer** y **Rehacer** recuperan la toma que estabas editando.
 
+En el chat local, elige una toma con voz y abre **Elegir una foto**. La miniatura escribe la petición. Tú decides cuándo enviarla. El número corresponde al catálogo del proyecto, que también incluye vídeos. «Pon la foto 6 en la toma 2» y «Quita la foto de la toma 2» permiten probar otra imagen o descubrir el vídeo. Si pides «Añade fotos a la secuencia», el director busca un grupo largo de fotos y reparte el mismo tiempo entre más imágenes. Las grabaciones conservan su posición.
+
+Al comparar, se conserva el instante de la película, aunque cambie el número de toma. **Siguiente cambio** recorre tramos distintos. Si la imagen de la propuesta ya es otra o esa parte desapareció, selecciona la toma que quieres editar o vuelve a **Propuesta**. Mientras miras la versión guardada no puedes aprobar la nueva.
+
+Para dejar que el sonido del lugar cierre la película, prueba «Un final más tranquilo». La música baja poco a poco y las pausas se mantienen. «Recupera la música del final» quita ese ajuste. El mismo control está en **Montaje**. La normalización de la película completa puede cambiar ligeramente el nivel de las voces.
+
 ## Frases para probar
 
 El modo local reconoce instrucciones concretas. Para combinar hasta ocho, separa los cambios con punto y coma. Entrecomilla un título si contiene esa puntuación.
