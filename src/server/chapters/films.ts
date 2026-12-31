@@ -1,6 +1,7 @@
 import { join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import type { Chapter, ChapterFilm } from "../../chapters";
+import type { Project } from "../../schemas/commands";
 import { regular } from "../archive/files";
 import { portableOutput, projectId } from "../archive/format";
 import { hash } from "../editorial/bounds";
@@ -12,19 +13,61 @@ const missing =
 const stale =
   "Una película cambió o tiene trabajo pendiente. Revisa sus exportaciones.";
 
-function publication(
-  id: string,
-  row: Record<string, unknown> | undefined,
-): ChapterFilm {
+function publication(id: string, output: Project["output"]): ChapterFilm {
+  const o = portableOutput(output);
+  return {
+    projectId: id,
+    revision: o.revision,
+    movieId: o.id,
+    sha256: o.receipt.final.sha256,
+  };
+}
+
+function table(db: DatabaseSync, name: string) {
+  return db
+    .prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?")
+    .get(name);
+}
+
+// Older libraries have no ledger, or only entries made since the upgrade.
+// Project only the publication fields. Never write a migration or accept a
+// draft as an export. A ledger record wins even if its receipt is damaged.
+function* legacy(db: DatabaseSync, id: string) {
+  const fields = `json_extract(data, '$.revision') AS revision,
+    json_extract(data, '$.output', '$.history', '$.archive.films') AS films`;
+  const completed = `json_extract(data, '$.id')=? AND
+    json_extract(data, '$.run.status')='succeeded' AND
+    json_extract(data, '$.edl.revision')=json_extract(data, '$.revision')`;
+  const previous = table(db, "revisions")
+    ? ` UNION ALL SELECT ${fields} FROM revisions WHERE project=? AND ${completed}
+      AND rev=json_extract(data, '$.revision')`
+    : "";
+  const rows = db.prepare(
+    `SELECT ${fields} FROM projects WHERE id=? AND ${completed}${previous}`,
+  );
+  for (const row of rows.iterate(id, id, ...(previous ? [id, id] : []))) {
+    const [output, history, archive] = JSON.parse(String(row.films));
+    for (const candidate of [
+      ...(output?.revision === row.revision ? [output] : []),
+      ...(Array.isArray(history) ? history : []),
+      ...(Array.isArray(archive) ? archive : []),
+    ]) {
+      if (!candidate?.receipt || candidate.revision > Number(row.revision))
+        continue;
+      try {
+        yield publication(id, candidate);
+      } catch {
+        // A legacy receipt must still pass the ordinary publication checks.
+      }
+    }
+  }
+}
+
+function recorded(id: string, row: Record<string, unknown>) {
   try {
-    const o = portableOutput(JSON.parse(String(row?.data)));
-    ensure(o.id === row?.movie && o.revision === row.rev);
-    return {
-      projectId: id,
-      revision: o.revision,
-      movieId: o.id,
-      sha256: o.receipt.final.sha256,
-    };
+    const film = publication(id, JSON.parse(String(row.data)));
+    ensure(film.movieId === row.movie && film.revision === row.rev);
+    return film;
   } catch {
     throw new ChapterError(missing);
   }
@@ -35,29 +78,48 @@ function publication(
 export function publishedChoices(work: string, id: string): ChapterFilm[] {
   return library(work, false, (db) => {
     projectId(id);
+    db.exec("BEGIN");
     const films: ChapterFilm[] = [];
-    for (const row of db
-      .prepare(
-        "SELECT rev,movie,data FROM published_films WHERE project=? ORDER BY rev DESC, movie",
-      )
-      .iterate(id)) {
-      try {
-        films.push(publication(id, row));
-      } catch {
-        // A legacy receipt cannot stand in for a verified publication.
+    const seen = new Set<string>();
+    if (table(db, "published_films")) {
+      for (const row of db
+        .prepare("SELECT rev,movie,data FROM published_films WHERE project=?")
+        .iterate(id)) {
+        seen.add(row.rev + "-" + row.movie);
+        try {
+          films.push(recorded(id, row));
+        } catch {
+          // Incompatible publication.
+        }
       }
     }
-    return films;
+    for (const film of legacy(db, id)) {
+      const key = film.revision + "-" + film.movieId;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      films.push(film);
+    }
+    return films.sort(
+      (a, b) => b.revision - a.revision || a.movieId.localeCompare(b.movieId),
+    );
   });
 }
 
 export function published(db: DatabaseSync, film: ChapterFilm) {
-  const row = db
-    .prepare(
-      "SELECT rev,movie,data FROM published_films WHERE project=? AND rev=? AND movie=?",
-    )
-    .get(film.projectId, film.revision, film.movieId);
-  ensure(publication(film.projectId, row).sha256 === film.sha256, missing);
+  const { projectId, revision, movieId, sha256 } = film;
+  const row =
+    table(db, "published_films") &&
+    db
+      .prepare(
+        "SELECT rev,movie,data FROM published_films WHERE project=? AND rev=? AND movie=?",
+      )
+      .get(projectId, revision, movieId);
+  if (row) return ensure(recorded(projectId, row).sha256 === sha256, missing);
+  for (const prior of legacy(db, projectId)) {
+    if (prior.revision === revision && prior.movieId === movieId)
+      return ensure(prior.sha256 === sha256, missing);
+  }
+  throw new ChapterError(missing);
 }
 
 // Pin all current edits while the owner reviews the proposal. A prior chapter

@@ -224,6 +224,7 @@ test("reject ambiguous, malformed and foreign references without leaking interna
     proposeChapter(work, { ...start, first: undefined }),
   ).rejects.toThrow(ChapterError);
   expect(readStory(work, projectId).version).toBe(0);
+  expect(() => readStory(work, projectId)).not.toThrow(/PRIVATE/);
 });
 
 test("only one competing preview can win at a version", async () => {
@@ -264,6 +265,7 @@ test("an interrupted approval can retry, and a replaced approved film cannot pla
   sql.exec(`CREATE TRIGGER stop BEFORE INSERT ON chapter_stories
     BEGIN SELECT RAISE(ABORT,'PRIVATE'); END`);
   await expect(decide(pending)).rejects.toThrow(ChapterError);
+  expect(readStory(work, projectId)).toEqual(pending);
   sql.exec("DROP TRIGGER stop");
   const approved = await decide(pending);
   writeFileSync(file(next), "Different bytes");
@@ -288,4 +290,47 @@ test("a replacement after hashing any chapter invalidates the entire approval", 
   expect(recheck()).toBe(file(first));
   writeFileSync(file(next), "Different movie");
   expect(recheck).toThrow(ChapterError);
+});
+
+test("verified films in an older library remain available without a new render or a publication table", async () => {
+  const { work, sql, projectId, first, file, start, publish, decide } =
+    library();
+  sql.exec(`CREATE TABLE revisions(project TEXT,rev INTEGER,data TEXT,PRIMARY KEY(project,rev));
+    INSERT INTO revisions SELECT id, 1, data FROM projects;
+    DELETE FROM published_films;`);
+  const current = publish("Later edit", 2, projectId);
+  sql.exec("DELETE FROM published_films");
+  const list = () => publishedChoices(work, projectId).map((f) => f.movieId);
+  expect(list()).toEqual([current.movieId, first.movieId]);
+  sql.exec("DROP TABLE published_films");
+  expect(list()).toEqual([current.movieId, first.movieId]);
+  const pending = await proposeChapter(work, start);
+  expect((await decide(pending)).chapters).toEqual([first, start.next]);
+  expect(await resolveChapter(work, projectId, 0)).toBe(file(first));
+  expect(
+    sql
+      .prepare("SELECT 1 FROM sqlite_schema WHERE name='published_films'")
+      .get(),
+  ).toBeUndefined();
+
+  rmSync(file(first));
+  await expect(resolveChapter(work, projectId, 0)).rejects.toThrow(
+    ChapterError,
+  );
+  sql
+    .prepare(
+      "UPDATE revisions SET data=json_remove(data,'$.output.receipt') WHERE project=?",
+    )
+    .run(projectId);
+  expect(list()).toEqual([current.movieId]);
+});
+
+test("an invalid ledger receipt cannot be overridden by an older snapshot", () => {
+  const { work, sql, projectId } = library();
+  sql
+    .prepare(
+      "UPDATE published_films SET data=json_remove(data,'$.receipt') WHERE project=?",
+    )
+    .run(projectId);
+  expect(publishedChoices(work, projectId)).toEqual([]);
 });
