@@ -29,7 +29,7 @@ Separate unmuted Chromium playbacks ended at 180 s. The drop column is per 5,396
 ## After the first five films
 
 - The restored sixth revision [protected the interview](protected-shot.md). The following [two endings](laughter.md) moved the laugh and revised the chord. The live reaction makes a stronger point. E keeps the transition into evening. Try less repeated piano and a gentler crowd entrance at 02:16.
-- [Browser television](living-room.md) received a 22,081,617-byte 720p rendition of E with matching AAC. The 5,400-frame picture had minimum luma correlation 0.999086 to the resized original. A remote pause at 4.655 s resumed at 4.667 s. Separate grants were withdrawn in 1.82 and 1.90 s. The browser reported 76 drops and a 34 ms wait during the full playback. Verify the language label after restoring a project. A second browser on the same host cannot establish living-room or network performance.
+- [Browser television](living-room.md) received a 22,081,617-byte 720p rendition of E with matching AAC. The 5,400-frame picture had minimum luma correlation 0.999086 to the resized original. A remote pause at 4.655 s resumed at 4.667 s. Separate grants were withdrawn in 1.82 and 1.90 s. The browser reported 76 drops and a 34 ms wait during the full playback. [Re-exporting after the language repair](caption-language.md) retained the English track label after recovery. A second browser on the same host cannot establish living-room or network performance.
 - A [search across three restored projects](finder.md) located the speaker by a sentence spanning two transcript lines and found both winter photographs only when the notebook was included.
 
 ## Reissued file identities
