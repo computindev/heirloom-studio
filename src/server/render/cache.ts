@@ -2,7 +2,7 @@ import { movieId, matchesMovie } from "./identity";
 import { existsSync, readFileSync, linkSync } from "node:fs";
 import type { Project } from "../../schemas/commands";
 import type { RenderPlan } from "../../schemas/contracts";
-import { artifact, atomic } from "../jobs/db";
+import { artifact, atomic, lastPublishedEdit, mediaFile } from "../jobs/db";
 import { fingerprint } from "../media/ingest";
 import { ff } from "../media/process";
 import { hash } from "../editorial/bounds";
@@ -11,6 +11,23 @@ export function sampleHit(p: Project, cached: boolean) {
   p.run.stillCount = (p.run.stillCount ?? 0) + 1;
   if (cached) p.run.stillHits = (p.run.stillHits ?? 0) + 1;
   return cached;
+}
+
+function renderKey(p: Project, plan: RenderPlan, version: string) {
+  return hash([
+    "export-9",
+    ...(p.finish ? ["finish-4", p.finish] : []),
+    ...(p.finish?.softenAmbience ? ["ambience-2", plan.edl.catalogHash] : []),
+    plan.edl.acts,
+    plan.musicId,
+    plan.mixId,
+    plan.width,
+    plan.height,
+    p.run.effective,
+    p.run.engineVersion,
+    version,
+    plan.sources.map((x) => [x, p.evidence?.[x.clipId]?.encoder]),
+  ]);
 }
 
 // Check the published artifact before starting an expensive picture render.
@@ -25,22 +42,10 @@ export async function findRender(
   )?.[1];
   if (!version) throw Error("Versión de FFmpeg desconocida.");
   if (p.run.effective === "ffmpeg") p.run.engineVersion = version;
-  const key = hash([
-    "export-9",
-    ...(p.finish ? ["finish-4", p.finish] : []),
-    ...(p.finish?.softenAmbience ? ["ambience-1", plan.edl.catalogHash] : []),
-    plan.edl.acts,
-    plan.musicId,
-    plan.mixId,
-    plan.width,
-    plan.height,
-    p.run.effective,
-    p.run.engineVersion,
-    version,
-    plan.sources.map((x) => [x, p.evidence?.[x.clipId]?.encoder]),
-  ]);
+  const key = renderKey(p, plan, version);
   p.run.renderKey = key;
   p.run.reuse = false;
+  p.run.pictureReuse = false;
   const path = artifact(p, key + ".export.json");
   if (!existsSync(path)) return;
   let cached;
@@ -62,6 +67,72 @@ export async function findRender(
   p.run.reuse = true;
   p.run.backend = cached.backend;
   return cached.id as string;
+}
+
+// A remix may only change sound. Preserve title cards, act boundaries,
+// in/out points and photographic inserts, including the final frame.
+export function pictureKey(edl: RenderPlan["edl"], finish: Project["finish"]) {
+  return hash([
+    edl.catalogHash,
+    edl.durationFrames,
+    edl.acts.map((act) =>
+      act.map(({ clipId, inFrame, outFrame, cutawayPhotoId }) => [
+        clipId,
+        inFrame,
+        outFrame,
+        cutawayPhotoId,
+      ]),
+    ),
+    finish?.color ?? "natural",
+    !!finish?.dissolve,
+    !!finish?.crossfade,
+    finish?.title ?? "",
+    finish?.credit ?? "",
+  ]);
+}
+
+export async function previousPicture(
+  p: Project,
+  plan: RenderPlan,
+  signal: AbortSignal,
+) {
+  const { output } = p;
+  const r = output?.receipt;
+  if (
+    !output ||
+    p.run.effective !== "ffmpeg" ||
+    r?.effective !== "ffmpeg" ||
+    r.version !== p.run.engineVersion ||
+    !r.renderKey ||
+    !r.final.passed ||
+    r.final.frames !== plan.edl.durationFrames ||
+    r.final.width !== plan.width ||
+    r.final.height !== plan.height ||
+    movieId(r.renderKey, r.backend, r.final.sha256) !== output.id
+  )
+    return;
+  const saved = lastPublishedEdit(p);
+  if (
+    !saved ||
+    pictureKey(saved.edl, saved.finish) !== pictureKey(plan.edl, p.finish)
+  )
+    return;
+  // Rebuild the old key with today's renderer, sources and encoder choices.
+  // This keeps an older implementation or a differently prepared asset from
+  // being mistaken for the current finish.
+  const mixId = hash([saved.musicId, saved.edl.acts]);
+  if (
+    mixId !== r.mixId ||
+    renderKey(
+      { ...p, finish: saved.finish },
+      { ...plan, edl: saved.edl, musicId: saved.musicId, mixId },
+      r.version,
+    ) !== r.renderKey
+  )
+    return;
+  if (!existsSync(artifact(p, output.id))) return;
+  const file = mediaFile(p, output.id);
+  if (file && (await fingerprint(file, signal)) === r.final.sha256) return file;
 }
 export async function keepMovie(p: Project, path: string, signal: AbortSignal) {
   if (!p.run.renderKey) throw Error("Falta la referencia de la exportación.");

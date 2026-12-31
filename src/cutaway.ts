@@ -1,3 +1,5 @@
+import type { Piece } from "./arrange";
+import type { Catalog } from "./schemas/contracts";
 import type { Edl, RenderPlan } from "./schemas/contracts";
 
 type Cut = Edl["acts"][number][number];
@@ -51,4 +53,28 @@ export function pictureCuts(
       { ...base, inFrame: inFrame + window.end },
     ];
   });
+}
+
+// One catalog number across manual editing, conversation and agent tools.
+export function albumPhotos(catalog: Catalog) {
+  return catalog.clips.flatMap((c, i) =>
+    c.photo && !c.hasAudio && c.frames >= 30 ? [{ c, index: i + 1 }] : [],
+  );
+}
+
+// Never cover a marked gesture or a reaction. The soundtrack must already
+// be live and the speaker stays visible before and after each illustration.
+export function canIllustrate(c: Piece, source: Catalog["clips"][number]) {
+  return (
+    c.keepOriginalAudio &&
+    !source.photo &&
+    c.outFrame - c.inFrame >= 60 &&
+    ![
+      ...(source.moments ?? []),
+      ...(source.laughter ?? []),
+      ...(source.transcript ?? []).filter((line) =>
+        /\b(?:laugh(?:s|ing|ter)?|risas?|se rie|se ríe)\b/i.test(line.text),
+      ),
+    ].some((m) => m.inFrame < c.outFrame && m.outFrame > c.inFrame)
+  );
 }

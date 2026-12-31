@@ -13,6 +13,7 @@ export const Finish = S.Struct({
   dissolve: S.Boolean,
   crossfade: S.optional(S.Boolean),
   softenAmbience: S.optional(S.Boolean),
+  quietEnding: S.optional(S.Boolean),
   sourceReduction: S.optional(S.Literals([0, 6, 12, 18])),
   duckDb: S.optional(S.Int.check(S.isBetween({ minimum: 0, maximum: 24 }))),
   title: S.String.check(S.isMaxLength(44)),
@@ -143,6 +144,7 @@ export type Run = {
   started?: number;
   frameProgress?: { done: number; total: number };
   reuse?: boolean;
+  pictureReuse?: boolean;
   stillHits?: number;
   stillCount?: number;
   renderKey?: string;
@@ -249,6 +251,7 @@ export type Project = {
       fallback?: string;
       renderKey?: string;
       reuse?: boolean;
+      pictureReuse?: boolean;
       stillHits?: number;
       stillCount?: number;
       mixId: string;

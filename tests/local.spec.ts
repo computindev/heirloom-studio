@@ -358,11 +358,17 @@ test("diez vídeos, eventos, tres actos, corrección y descarga del MP4 nuevo", 
     "max",
     "284",
   );
+  const acceptReview = page.getByRole("button", { name: "Aceptar y exportar" });
+  await expect(acceptReview).toBeDisabled();
+  await expect(
+    page.getByText("Vuelve a Propuesta para aprobar los cambios."),
+  ).toBeVisible();
   await compare.getByRole("button", { name: "Propuesta", exact: true }).click();
   await expect(compare.getByLabel("Posición del montaje")).toHaveAttribute(
     "max",
     "299",
   );
+  await expect(acceptReview).toBeEnabled();
   await page.getByRole("button", { name: "Descartar", exact: true }).click();
   await expect(
     page.getByRole("heading", { name: "Propuesta pendiente" }),
@@ -960,14 +966,29 @@ test("el director prepara en local y con Gemini, y el estudio recibe la propuest
   await expect(activeShot).toHaveValue("1");
   await activeShot.selectOption("2");
   await expect(compare.getByText(/Toma 2 de 3/)).toBeVisible();
+  const boundary = Number(
+    await compare.getByLabel("Posición del montaje").inputValue(),
+  );
+  expect(boundary).toBeGreaterThan(1);
   await compare.getByLabel("Fotograma anterior").click();
   await expect(activeShot).toHaveValue("1");
+  const range = compare.getByLabel("Posición del montaje");
+  const frame = await range.inputValue();
+  expect(Number(frame)).toBe(boundary - 1);
+  await compare.getByLabel("Silenciar prueba").click();
   await compare.getByRole("button", { name: "Versión guardada" }).click();
+  await expect(range).toHaveValue(frame);
+  await expect(compare.getByLabel("Activar sonido")).toBeVisible();
+  await expect(
+    d.getByRole("button", { name: "Pasar a revisión" }),
+  ).toBeDisabled();
+  await expect(message).toBeEnabled();
   await expect(compare.locator(".monitor")).toHaveAttribute(
     "data-tone",
     "natural",
   );
   await compare.getByRole("button", { name: "Propuesta", exact: true }).click();
+  await expect(range).toHaveValue(frame);
   await page.setViewportSize({ width: 375, height: 735 });
   await expect(compare.getByLabel("Prueba de montaje")).toBeInViewport({
     ratio: 0.9,

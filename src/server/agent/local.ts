@@ -157,6 +157,18 @@ function actionFor(
     )
   )
     return a("review");
+  if (
+    /^(?:(?:un |haz (?:el |un )?|quiero un )?(?:final|cierre) mas (?:tranquilo|suave|discreto)|(?:make (?:the )?ending quieter|(?:a )?quieter ending|quiet ending))$/.test(
+      s,
+    )
+  )
+    return a("ending", "", 1);
+  if (
+    /^(?:(?:recupera|restaura) la musica del final|restore (?:the )?ending music)$/.test(
+      s,
+    )
+  )
+    return a("ending", "", 0);
   const fix = s.match(
     /^(?:mejora|corrige|aplica (?:la )?sugerencia|fix|apply suggestion)(?: #?(\d+))?$/,
   );
@@ -201,6 +213,17 @@ function actionFor(
     )
   )
     return a("intimate");
+  const numbered = text.match(
+    /^(?:pon|muestra|usa|elige|show|use|choose) (?:la |the )?(?:foto(?:grafia)?|photo(?:graph)?|picture) (?:c|#)?(\d+)$/,
+  );
+  if (numbered) return a("cutaway", "foto", Number(numbered[1]));
+  if (
+    !target &&
+    /^(?:anade fotos al ritmo del album|agrega fotos a la secuencia|anade fotos a la secuencia|add (?:photos|pictures) to the sequence)$/.test(
+      s,
+    )
+  )
+    return a("photos", "serie");
   const destination = text.match(
     /^(?:mueve|pasa|move) (?:al? |to )?(?:la |the )?(?:(?:posicion|position|toma|shot) )?(inicio|principio|final|start|end|first|last|uno|dos|tres|one|two|three|#?\d+)$/,
   );
@@ -320,16 +343,15 @@ export function localPlan(raw: string, focus: number, count: number): Plan {
     )
   ) {
     const voice = actions.find((a) => a.op === "scene");
-    if (voice)
-      return {
-        reply: "",
-        actions: [
-          ...actions.filter((a) => a.op !== "photos"),
-          ...actions
-            .filter((a) => a.op === "photos")
-            .map((a) => ({ ...a, shot: voice.shot })),
-        ],
-      };
+    return {
+      reply: "",
+      actions: [
+        ...actions.filter((a) => a.op !== "photos"),
+        ...actions
+          .filter((a) => a.op === "photos")
+          .map((a) => ({ ...a, shot: voice?.shot ?? a.shot })),
+      ],
+    };
   }
   return { reply: "", actions };
 }

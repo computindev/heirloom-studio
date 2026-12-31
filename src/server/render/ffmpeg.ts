@@ -1,7 +1,13 @@
-import { attenuation, musicPauses, downFrames, upFrames } from "../../mix";
+import {
+  attenuation,
+  endingRamp,
+  musicPauses,
+  downFrames,
+  upFrames,
+} from "../../mix";
 import { pictureCuts } from "../../cutaway";
 import { finishFilters } from "./finish";
-import { findRender, sampleHit, keepMovie } from "./cache";
+import { findRender, sampleHit, keepMovie, previousPicture } from "./cache";
 import { Layer, Effect } from "effect";
 import { renameSync, existsSync } from "node:fs";
 import { join } from "node:path";
@@ -39,9 +45,47 @@ export function ambientEdge(
     ...(clip.laughter ?? []),
   ].some((e) => e.inFrame < cut.outFrame && e.outFrame > cut.inFrame);
 }
-export function ambienceReduction(meanDb: number) {
-  // Attenuate only. An exceptionally quiet ambience should stay quiet.
-  return Number.isFinite(meanDb) ? Math.min(10, Math.max(0, meanDb + 30)) : 0;
+// Measure the exact cut in the existing audibility pass. Suppress the EBU
+// frame log so long recordings don't crowd out the summary.
+export const ambienceMeter =
+  "volumedetect,silencedetect=noise=-70dB:d=0.01,ebur128=framelog=verbose";
+
+export function ambienceReduction(meanDb: number, lufs = NaN) {
+  if (!Number.isFinite(meanDb)) return 0;
+  // Broadband water can sound prominent below the RMS threshold. Bound
+  // gated loudness by whole-cut energy so a lone bird in quiet air stays put.
+  const trim = Number.isFinite(lufs) ? Math.min(lufs + 32, meanDb + 36) : 0;
+  return Math.min(10, Math.max(0, meanDb + 30, trim));
+}
+
+// Only for isolated, scanned ambience. Keep a fixed gain through the body
+// of the cut so a swell doesn't pump the surrounding sound.
+export function ambienceFilter(log: string, samples: number, last: boolean) {
+  const reduction = ambienceReduction(
+    Number(log.match(/mean_volume: ([-.\d]+)/)?.[1]),
+    Number([...log.matchAll(/I:\s*([-.\d]+) LUFS/g)].at(-1)?.[1]),
+  );
+  if (!reduction) return "";
+  // Some cameras write silence before the first burst. Start the ramp on
+  // the sound itself, without shifting or removing any samples.
+  // FFmpeg can print the output stream metadata between these events.
+  const silence = log.match(
+    /silence_start: 0\s+.*?silence_end: (\d+(?:\.\d+)?)/s,
+  );
+  const start = Math.min(
+    Math.round(Number(silence?.[1] ?? 0) * 48000),
+    Math.floor(samples / 2),
+  );
+  const attack = Math.min(21600, Math.floor((samples - start) / 4));
+  const release = Math.min(
+    last ? 28800 : 19200,
+    Math.floor((samples - start) / 3),
+  );
+  return (
+    `,volume=${attenuation(reduction)}` +
+    `,afade=t=in:ss=${start}:ns=${attack}:curve=hsin` +
+    `,afade=t=out:ss=${samples - release}:ns=${release}:curve=hsin`
+  );
 }
 
 // Ramps are sample-based so a half-second cut still keeps its full duration.
@@ -79,15 +123,25 @@ export function edgeFades(
         ":curve=qsin")
   );
 }
-export function ducking(e: Edl, audible: boolean[]) {
+export function ducking(e: Edl, audible: boolean[], softened: boolean[] = []) {
   let t = 0;
-  const windows: { start: number; end: number }[] = [];
+  const windows: { start: number; end: number; down?: number; up?: number }[] =
+    [];
   e.acts.flat().forEach((x, i) => {
     const end = t + x.outFrame - x.inFrame;
     if (x.keepOriginalAudio && audible[i]) {
       const last = windows.at(-1);
-      if (last?.end === t) last.end = end;
-      else windows.push({ start: t, end });
+      // Let the score carry the start and end of a loud field recording.
+      // Only the outside edges of a continuous ducking window may change.
+      const quarter = (end - t) / 30 / 4;
+      const current = last?.end === t ? last : { start: t, end };
+      if (current !== last) {
+        if (softened[i]) current.down = 0.05 + Math.min(0.4, quarter);
+        windows.push(current);
+      }
+      current.end = end;
+      if (softened[i]) current.up = 0.15 + Math.min(0.25, quarter);
+      else delete current.up;
     }
     t = end;
   });
@@ -292,7 +346,8 @@ export function FfmpegEngineLive(p: Project, tmp: string, picture?: string) {
       audio: string[] = [],
       vg: string[] = [],
       ag: string[] = [],
-      audible: boolean[] = [];
+      audible: boolean[] = [],
+      softened: boolean[] = [];
     const pictures = pictureCuts(cuts, plan.sources);
     for (const [i, c] of pictures.entries()) {
       const length = c.outFrame - c.inFrame;
@@ -330,7 +385,7 @@ export function FfmpegEngineLive(p: Project, tmp: string, picture?: string) {
           c,
           p.catalog?.clips.find((x) => x.clipId === c.clipId),
         );
-      let reduction = 0;
+      let treatment = "";
       if (c.keepOriginalAudio) {
         const wav = file(c.clipId + ".wav");
         const args = [
@@ -341,15 +396,14 @@ export function FfmpegEngineLive(p: Project, tmp: string, picture?: string) {
           "-i",
           wav,
         ];
+        const meter = ambient ? ambienceMeter : "volumedetect";
         const { err } = await ff(
-          [...args, "-af", "volumedetect", "-f", "null", "-"],
+          [...args, "-af", meter, "-f", "null", "-"],
           signal,
         );
         audible[i] = Number(err.match(/max_volume: ([-.\d]+)/)?.[1]) > -50;
         if (ambient)
-          reduction = ambienceReduction(
-            Number(err.match(/mean_volume: ([-.\d]+)/)?.[1]),
-          );
+          treatment = ambienceFilter(err, length * 1600, i === cuts.length - 1);
         audio.push(...args);
       } else
         audio.push(
@@ -360,33 +414,47 @@ export function FfmpegEngineLive(p: Project, tmp: string, picture?: string) {
           "-i",
           "anullsrc=r=48000:cl=stereo",
         );
+      softened[i] = !!treatment;
       ag.push(
         "[" +
           i +
           ":a]apad,atrim=end_sample=" +
           length * 1600 +
           ",asetpts=PTS-STARTPTS" +
-          (reduction ? ",volume=" + attenuation(reduction) : "") +
-          edgeFades(
-            cuts,
-            i,
-            ambient || (p.finish?.duckDb === 7 && !c.muteMusic),
-          ) +
+          (treatment ||
+            edgeFades(
+              cuts,
+              i,
+              ambient || (p.finish?.duckDb === 7 && !c.muteMusic),
+            )) +
           "[a" +
           i +
           "]",
       );
     }
-    const windows = ducking(plan.edl, audible);
+    const windows = ducking(plan.edl, audible, softened);
     const ramps = windows.map(
-      ({ start, end }) =>
-        "max(0,min(1,min((t-" +
-        start / 30 +
-        "+0.05)/0.05,(" +
-        end / 30 +
-        "+0.15-t)/0.15)))",
+      ({ start, end, down = 0.05, up = 0.15 }) =>
+        `max(0,min(1,min((t-${start / 30}+0.05)/${down},(${end / 30}+0.15-t)/${up})))`,
     );
     const alpha = maximum(ramps);
+    let score =
+      "(1-" + (1 - attenuation(p.finish?.duckDb)) + "*(" + alpha + "))";
+    if (p.finish?.quietEnding) {
+      const { start, end, level } = endingRamp(total);
+      const phase =
+        "clip((t-" + start / 30 + ")/" + (end - start) / 30 + ",0,1)";
+      score =
+        "min(" +
+        score +
+        "," +
+        level +
+        "+" +
+        (1 - level) / 2 +
+        "*(1+cos(PI*" +
+        phase +
+        ")))";
+    }
     const concat = (k: "v" | "a") => {
       const segments = k === "v" ? pictures : cuts;
       return (
@@ -407,11 +475,8 @@ export function FfmpegEngineLive(p: Project, tmp: string, picture?: string) {
         cuts.length +
         ":a]aresample=48000,apad,atrim=end_sample=" +
         total * 1600 +
-        ",asetpts=PTS-STARTPTS,asetnsamples=n=240:p=0,volume='(1-" +
-        (1 - attenuation(p.finish?.duckDb)) +
-        "*(" +
-        alpha +
-        "))" +
+        ",asetpts=PTS-STARTPTS,asetnsamples=n=240:p=0,volume='" +
+        score +
         bedFilter(plan.edl) +
         "':eval=frame[bed]",
     );
@@ -442,17 +507,20 @@ export function FfmpegEngineLive(p: Project, tmp: string, picture?: string) {
     );
     const track = join(tmp, "encoded.m4a");
     await encodeMix(mix, track, total, signal);
-    const look = finishFilters(p.finish, plan, tmp);
+    const prior = picture ? undefined : await previousPicture(p, plan, signal);
+    const master = picture ?? prior;
+    p.run.pictureReuse = !!prior;
+    const look = prior ? "" : finishFilters(p.finish, plan, tmp);
     vg.push(concat("v") + ":v=1:a=0" + (look ? "," + look : "") + "[out]");
     const onFrame = frameProgress(total, (done) => {
       p.run.frameProgress = { done, total };
       p.run.progress = 70 + Math.floor((21 * done) / total);
     });
-    if (picture)
+    if (master)
       await ff(
         [
           "-i",
-          picture,
+          master,
           "-i",
           track,
           "-map",

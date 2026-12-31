@@ -9,7 +9,9 @@ import {
   Undo2,
   X,
 } from "lucide-react";
+import type { ReviewSide } from "../comparison";
 import { CompareEdits } from "../compare";
+import { albumPhotos, canIllustrate } from "../cutaway";
 import { clean } from "../arrange";
 import { review } from "../cutting";
 import type { Project } from "../schemas/commands";
@@ -69,6 +71,10 @@ export function DirectorChat({
   const [useAnalysisKey, reuse] = useState(false);
   const [session, switchSession] = useState(0);
   const [shot, focus] = useState(1);
+  const [request, selectShot] = useState(0);
+  const [comparison, reviewSide] = useState<ReviewSide>("closed");
+  const viewingSaved = comparison !== "closed" && comparison !== "proposal";
+  const unrelated = comparison === "different" || comparison === "missing";
   const [message, write] = useState("");
   const [log, setLog] = useState<Entry[]>([]);
   const [feedback, inform] = useState("");
@@ -96,6 +102,16 @@ export function DirectorChat({
   const clip = p.catalog!.clips.find(
     (c) => c.clipId === cuts[selected - 1].clipId,
   );
+  const photos = albumPhotos(p.catalog!);
+  const target = cuts[selected - 1];
+  const showPhotos =
+    !unrelated &&
+    !!target &&
+    provider === "local" &&
+    !outdated &&
+    photos.length > 0 &&
+    !!clip &&
+    canIllustrate(target, clip);
   const tip = useMemo(
     () => (open && !log.length ? review(p, clean(p.edl!))[0] : undefined),
     [open, log.length, p],
@@ -117,7 +133,7 @@ export function DirectorChat({
           ? "Espera a que termine el trabajo."
           : "";
   const blocked = !!problem || busy || staging || !!waiting;
-  const canSend = !blocked && hasKey && (!outside || remote);
+  const canSend = !blocked && !unrelated && hasKey && (!outside || remote);
 
   useEffect(
     () => () => {
@@ -183,6 +199,7 @@ export function DirectorChat({
       throw Error("Toma no disponible.");
     enter();
     focus(n);
+    selectShot((k) => k + 1);
   }
   async function sendMessage(raw: string, fromAgent = false) {
     const text = raw.trim();
@@ -263,7 +280,7 @@ export function DirectorChat({
     }
   }
   async function present() {
-    if (!candidate || blocked || active.current) return;
+    if (!candidate || blocked || viewingSaved || active.current) return;
     setStaging(true);
     inform("");
     try {
@@ -287,7 +304,8 @@ export function DirectorChat({
     candidate: !!candidate,
     changes: log[candidateIndex]?.changes.length ?? 0,
     running: inProgress || !!waiting || busy || staging,
-    localReady: !blocked && !outside && !message,
+    localReady: canSend && !outside && !message,
+    comparison,
   });
   const example = (text: string) => {
     write(text);
@@ -365,6 +383,19 @@ export function DirectorChat({
                   {[
                     "Revisa el montaje",
                     "Quita la música",
+                    ...(p.finish?.quietEnding
+                      ? ["Recupera la música del final"]
+                      : ["Un final más tranquilo"]),
+                    ...(photos.some(
+                      ({ c }) =>
+                        !cuts.some(
+                          (x) =>
+                            x.clipId === c.clipId ||
+                            x.cutawayPhotoId === c.clipId,
+                        ),
+                    )
+                      ? ["Incluye más fotos"]
+                      : []),
                     "Título: Una tarde juntos",
                     "Color cálido; encadenado suave",
                   ].map((text) => (
@@ -421,7 +452,8 @@ export function DirectorChat({
                   p={p}
                   acts={candidate.acts}
                   finish={candidate.finish}
-                  cursor={{ shot: selected, focus }}
+                  cursor={{ shot: selected, request, focus }}
+                  onReview={reviewSide}
                 />
                 <div className="actions">
                   <button
@@ -436,7 +468,7 @@ export function DirectorChat({
                   </button>
                   <button
                     type="button"
-                    disabled={blocked}
+                    disabled={blocked || viewingSaved}
                     className="primary"
                     onClick={present}
                   >
@@ -445,7 +477,9 @@ export function DirectorChat({
                   </button>
                 </div>
                 <small>
-                  Podrás aceptar o descartar la propuesta antes de exportar.
+                  {viewingSaved
+                    ? "Vuelve a Propuesta para pasarla a revisión."
+                    : "Podrás aceptar o descartar la propuesta antes de exportar."}
                 </small>
               </div>
             )}
@@ -459,6 +493,12 @@ export function DirectorChat({
             }}
           >
             {!!problem && <p role="status">{problem}</p>}
+            {unrelated && (
+              <p role="status">
+                Este momento cambió. Vuelve a Propuesta o elige una toma para
+                editar.
+              </p>
+            )}
             {!!feedback && (
               <p role="alert">
                 {feedback} {serverError}
@@ -493,7 +533,7 @@ export function DirectorChat({
                 <select
                   value={selected}
                   disabled={blocked}
-                  onChange={(e) => focus(Number(e.target.value))}
+                  onChange={(e) => pick(Number(e.target.value))}
                 >
                   {cuts.map((cut, i) => (
                     <option key={i} value={i + 1}>
@@ -504,6 +544,51 @@ export function DirectorChat({
                 </select>
               </label>
             </div>
+            {showPhotos && (
+              <details className="chatAlbum">
+                <summary>
+                  {target.cutawayPhotoId
+                    ? "Cambiar la foto"
+                    : "Elegir una foto"}{" "}
+                  sobre la toma {selected}
+                </summary>
+                <small>
+                  La grabación seguirá sonando. Revisa la foto antes de aplicar
+                  el cambio.
+                </small>
+                <div
+                  className="chatAlbumStrip"
+                  aria-label="Fotos del álbum"
+                  role="group"
+                >
+                  {photos.map(({ c, index }) => (
+                    <button
+                      key={c.clipId}
+                      type="button"
+                      disabled={blocked || !!message.trim()}
+                      aria-pressed={target.cutawayPhotoId === c.clipId}
+                      onClick={(e) => {
+                        const section = e.currentTarget.closest("details");
+                        if (section) section.open = false;
+                        example(
+                          "Pon la foto " + index + " en la toma " + selected,
+                        );
+                      }}
+                    >
+                      <img
+                        loading="lazy"
+                        src={"/api/media/" + p.id + "/" + c.keyframeIds[1]}
+                        alt=""
+                      />
+                      Foto {index}
+                    </button>
+                  ))}
+                </div>
+                {message.trim() && (
+                  <small>Envía o borra tu mensaje para elegir una foto.</small>
+                )}
+              </details>
+            )}
             {outside && (
               <div className="providerNotice">
                 <small>

@@ -13,7 +13,19 @@ const turn = S.Struct({
   message,
   shot,
   previous: S.optionalKey(
-    S.Struct({ acts: Draft.fields.acts, finish: Finish }),
+    S.Struct({
+      acts: Draft.fields.acts,
+      finish: Finish,
+      uncovered: S.optionalKey(
+        S.Array(
+          S.Struct({
+            clipId: S.NonEmptyString.check(S.isMaxLength(100)),
+            inFrame: S.Natural,
+            outFrame: S.Natural,
+          }),
+        ).check(S.isMaxLength(1200)),
+      ),
+    }),
   ),
   context: S.Array(message).check(S.isMaxLength(3)),
   remote: S.Boolean,
@@ -41,7 +53,7 @@ export function readTurn(raw: unknown): Turn {
   if (decoded._tag === "None") throw Error("Mensaje no válido.");
   const t = decoded.value;
   const previous = t.previous
-    ? { acts: t.previous.acts.map((a) => [...a]), finish: t.previous.finish }
+    ? { ...t.previous, acts: t.previous.acts.map((a) => [...a]) }
     : undefined;
   return { ...t, previous, context: [...t.context] };
 }

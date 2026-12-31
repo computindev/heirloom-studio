@@ -1361,3 +1361,102 @@ test("la exportación muestra solo fotogramas completos, incluso con datos parci
   read("ame=33\r\nframe=1e6\nframe=300\nprogress=end\n");
   expect(steps).toEqual([12, 33, 300]);
 });
+
+test("la energía del corte limita la corrección de los sonidos fuertes", () => {
+  expect(ambienceReduction(-31, -27.6)).toBeCloseTo(4.4);
+  expect(ambienceReduction(-31.3, -27.4)).toBeCloseTo(4.6);
+  expect(ambienceReduction(-55.6, -53.1)).toBe(0);
+  expect(ambienceReduction(-41, -21)).toBe(0);
+  expect(ambienceReduction(-35, -21)).toBe(1);
+  expect(ambienceReduction(-18, -12)).toBe(10);
+  expect(ambienceReduction(-26, NaN)).toBe(4);
+  expect(ambienceReduction(NaN, -18)).toBe(0);
+});
+
+test("la pista solo acompaña los bordes exteriores del ambiente fuerte", () => {
+  const shot = e.acts[1][0];
+  const plan: Edl = { ...e, acts: [[shot], [shot], [shot]] };
+  const all = [true, true, true];
+  expect(ducking(plan, all, [false, true, false])).toEqual([
+    { start: 0, end: 180 },
+  ]);
+  expect(ducking(plan, all, [true, false, false])).toEqual([
+    { start: 0, end: 180, down: 0.45 },
+  ]);
+  expect(ducking(plan, all, [false, false, true])).toEqual([
+    { start: 0, end: 180, up: 0.4 },
+  ]);
+  expect(ducking(plan, [false, true, false], all)).toEqual([
+    { start: 60, end: 120, down: 0.45, up: 0.4 },
+  ]);
+});
+
+test("el cierre discreto no vuelve a subir sobre la última foto, mantiene el silencio y se adapta a películas cortas", async () => {
+  const { endingGain } = await import("../src/mix");
+  const low = 10 ** (-18 / 20);
+  for (const duration of [45, 150, 300, 5400, 18000]) {
+    const values = Array.from({ length: duration }, (_, frame) =>
+      endingGain(duration, frame),
+    );
+    expect(values[0]).toBe(1);
+    expect(values.at(-1)).toBeCloseTo(low);
+    expect(
+      values.every(
+        (x, i) =>
+          Number.isFinite(x) &&
+          x >= low - 1e-8 &&
+          x <= 1 &&
+          (!i || x <= values[i - 1] + 1e-8),
+      ),
+    ).toBe(true);
+  }
+  expect(endingGain(5400, 5000)).toBe(1);
+  expect(endingGain(5400, 5282)).toBeCloseTo(low);
+});
+
+test("una foto insertada no cambia el objetivo del director en tomas posteriores", async () => {
+  const { indexTimeline, changedRanges, comparisonSide } =
+    await import("../src/comparison");
+  const take = (clipId: string, duration: number) => ({
+    clipId,
+    inFrame: 0,
+    outFrame: duration,
+    keepOriginalAudio: false,
+  });
+  const common = [take("intro", 120)];
+  const last = take("laguna", 149);
+  const a = indexTimeline([
+    ...common,
+    ...Array.from({ length: 11 }, (_, i) =>
+      take("antes" + i, i === 0 ? 276 : 120),
+    ),
+    last,
+  ]);
+  const b = indexTimeline([
+    ...common,
+    ...Array.from({ length: 13 }, (_, i) =>
+      take("más" + i, i === 0 ? 36 : 120),
+    ),
+    last,
+  ]);
+  expect(a.locate(1650)).toEqual({ index: 12, offset: 54, frame: 1650 });
+  expect(b.locate(1650)).toEqual({ index: 14, offset: 54, frame: 1650 });
+  expect(changedRanges(a, b)).toEqual([120]);
+  expect(changedRanges(a, a)).toEqual([]);
+  expect(a.locate(1745).frame).toBe(1744);
+  expect(comparisonSide(a, b, 1650)).toBe("saved");
+  expect(comparisonSide(a, b, 120)).toBe("different");
+  expect(comparisonSide(a, indexTimeline(common), 120)).toBe("missing");
+  const retimed = indexTimeline([{ ...common[0], inFrame: 4, outFrame: 124 }]);
+  expect(comparisonSide(a, retimed, 10)).toBe("different");
+  const overlay = indexTimeline(
+    [{ ...common[0], cutawayPhotoId: "foto" }],
+    new Map([["foto", 40]]),
+  );
+  expect(comparisonSide(a, overlay, 39)).toBe("saved");
+  expect(comparisonSide(a, overlay, 40)).toBe("different");
+  expect(comparisonSide(a, overlay, 80)).toBe("saved");
+  expect(
+    changedRanges(a, indexTimeline(a.shots.slice(0, -1).map((x) => x.cut))),
+  ).toEqual([1596]);
+});

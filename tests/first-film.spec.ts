@@ -48,12 +48,57 @@ test("elegir antes de crear y cambiar la foto sin perder el sonido", async ({
   await page.setViewportSize({ width: 1260, height: 920 });
   await page.getByRole("link", { name: "Montaje", exact: true }).click();
   const film = page.locator(".filmstrip");
+  await expect(film.getByRole("link", { name: /B\.mp4/ })).toBeVisible();
+  const pos = await film
+    .getByRole("link")
+    .evaluateAll(
+      (nodes) =>
+        nodes.findIndex((n) => n.getAttribute("title")?.includes("B.mp4")) + 1,
+    );
+  expect(pos).toBeGreaterThan(0);
+  await page.getByRole("button", { name: "Hablar con el director" }).click();
+  const panel = page.getByRole("dialog", { name: "Pasos en el bosque" });
+  const shot = panel.getByLabel("Toma seleccionada");
+  await shot.selectOption(String(pos));
+  const edit = panel.getByLabel("Mensaje para el director");
+  if (!(await panel.locator(".chatAlbum").count())) {
+    await edit.fill("Conserva su voz");
+    await edit.press("Enter");
+  }
+  await panel.getByText(/Elegir una foto sobre la toma/).click();
+  const gallery = panel.getByRole("group", { name: "Fotos del álbum" });
+  await expect(gallery.getByRole("button")).toHaveCount(3);
+  const photo = gallery.getByRole("button").last();
+  const index = (await photo.innerText()).split(" ").at(-1)!;
+  const photoSrc = await photo.locator("img").getAttribute("src");
+  await page.setViewportSize({ width: 375, height: 812 });
+  await photo.click();
+  await expect(edit).toHaveValue("Pon la foto " + index + " en la toma " + pos);
+  expect(await panel.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(
+    true,
+  );
+  await edit.press("Enter");
+  await expect(
+    panel.getByText(new RegExp("Foto " + index + " sobre el sonido original")),
+  ).toBeVisible();
+  await panel.getByRole("button", { name: "Deshacer cambio" }).click();
+  await panel.getByRole("button", { name: "Cerrar director" }).click();
+  await page.setViewportSize({ width: 1260, height: 920 });
   await film.getByRole("link", { name: /B\.mp4/ }).click();
   await page.getByText("Ajuste fino y sonido de la toma").click();
   const source = page.getByRole("button", { name: /Sonido original/ });
   if ((await source.getAttribute("aria-pressed")) === "false")
     await source.click();
   const choose = page.getByLabel("Foto sobre la voz", { exact: true });
+  const manual = choose.getByRole("option", {
+    name: new RegExp("^" + index + " ·"),
+  });
+  await expect(manual).toHaveCount(1);
+  await choose.selectOption((await manual.getAttribute("value"))!);
+  await expect(page.locator(".voicePhoto img")).toHaveAttribute(
+    "src",
+    photoSrc!,
+  );
   await choose.selectOption({ index: 1 });
   await expect(source).toBeDisabled();
   const selected = await choose.inputValue();

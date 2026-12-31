@@ -2,6 +2,8 @@ import { test, expect } from "vitest";
 import { fixture } from "./fixtures";
 import { join, dirname } from "node:path";
 import { statSync, rmSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { clean } from "../src/arrange";
 test("FFmpeg, recuperación de reserva, cancelación, QA y publicación", async () => {
   const env = fixture();
   Object.assign(process.env, env);
@@ -142,6 +144,69 @@ test("FFmpeg, recuperación de reserva, cancelación, QA y publicación", async 
   });
   await processJob(claim(failed.id)!);
   expect(get(failed.id).output).toMatchObject({ revision: 2, frames: 180 });
+  const source = get(failed.id);
+  const original = mediaFile(source, source.output!.id)!;
+  const visual = (file: string) =>
+    execFileSync(
+      "ffmpeg",
+      [
+        "-loglevel",
+        "error",
+        "-i",
+        file,
+        "-map",
+        "0:v:0",
+        "-c:v",
+        "copy",
+        "-f",
+        "hash",
+        "-hash",
+        "sha256",
+        "-",
+      ],
+      { encoding: "utf8" },
+    );
+  const remix = {
+    projectId: source.id,
+    expectedRevision: 2,
+    commandId: "remix",
+    action: "save",
+    draft: { acts: clean(source.edl!) },
+    finish: {
+      color: "natural",
+      title: "",
+      credit: "",
+      dissolve: false,
+      quietEnding: true,
+    },
+  };
+  command(remix);
+  await processJob(claim(source.id)!);
+  const quiet = get(source.id);
+  expect(quiet.run.status, quiet.run.error).toBe("succeeded");
+  expect(quiet.output?.receipt).toMatchObject({
+    reuse: false,
+    pictureReuse: true,
+    final: { passed: true },
+  });
+  expect(quiet.output?.id).not.toBe(source.output?.id);
+  expect(quiet.output?.receipt?.final.sha256).not.toBe(
+    source.output?.receipt?.final.sha256,
+  );
+  expect(visual(mediaFile(quiet, quiet.output!.id)!)).toEqual(visual(original));
+  command({
+    ...remix,
+    commandId: "title",
+    expectedRevision: 3,
+    finish: { ...remix.finish, title: "Toda una vida" },
+  });
+  await processJob(claim(source.id)!);
+  const title = get(source.id);
+  expect(title.run.status, title.run.error).toBe("succeeded");
+  expect(title.output?.receipt?.pictureReuse).toBe(false);
+  expect(visual(mediaFile(title, title.output!.id)!)).not.toEqual(
+    visual(original),
+  );
   rmSync(dirname(env.WORKSPACE_ROOT), { recursive: true, force: true });
 });
 
@@ -185,7 +250,6 @@ test("la interrupción detiene FFmpeg durante una decodificación real", async (
   }
 });
 
-import { execFileSync } from "node:child_process";
 import type { Edl } from "../src/schemas/contracts";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -339,3 +403,48 @@ test("a short piano phrase survives AAC delivery at the original sample position
     rmSync(dir, { force: true, recursive: true });
   }
 }, 30000);
+
+test("el ruido sostenido entra después del silencio sin perder muestras", async () => {
+  const { ambienceMeter, ambienceFilter } =
+    await import("../src/server/render/ffmpeg");
+  const { ff } = await import("../src/server/media/process");
+  // The first 80 ms are silent, as on a camera with a late microphone.
+  const input = [
+    "-f",
+    "lavfi",
+    "-i",
+    "anoisesrc=color=pink:amplitude=0.21:r=48000:d=1.92:seed=1,adelay=80,aformat=channel_layouts=stereo",
+  ];
+  const { err } = await ff([...input, "-af", ambienceMeter, "-f", "null", "-"]);
+  expect(Number(err.match(/mean_volume: ([-.\d]+)/)?.[1])).toBeLessThan(-30);
+  const filter = ambienceFilter(err, 96000, false);
+  const render = (fx: string) =>
+    execFileSync("ffmpeg", [
+      "-loglevel",
+      "error",
+      ...input,
+      "-af",
+      "anull" + fx,
+      "-f",
+      "s16le",
+      "-",
+    ]);
+  const original = render(""),
+    softened = render(filter);
+  expect(softened.length).toBe(96000 * 4);
+  const change = (startMs: number, endMs: number) => {
+    const energy = (buf: Buffer) => {
+      let sum = 0;
+      for (let i = startMs * 48 * 4; i < endMs * 48 * 4; i += 2)
+        sum += buf.readInt16LE(i) ** 2;
+      return sum;
+    };
+    return 10 * Math.log10(energy(softened) / energy(original));
+  };
+  const body = change(700, 1100);
+  expect(body).toBeLessThan(-2);
+  expect(body).toBeGreaterThan(-6);
+  expect(change(80, 110)).toBeLessThan(body - 30);
+  expect(change(1200, 1500)).toBeCloseTo(body, 1);
+  expect(change(1900, 2000)).toBeLessThan(body - 15);
+});

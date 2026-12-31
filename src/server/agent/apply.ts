@@ -12,6 +12,7 @@ import {
 } from "../../arrange";
 import { handles, replaceAt, review, roll, slip } from "../../cutting";
 import { canUseOriginalAudio, exchanges, reading } from "../../dialogue";
+import { endingRamp } from "../../mix";
 import { scoreFor } from "../../scores";
 import { edgeRequest, localPlan, normalize } from "./local";
 import { edit } from "../editorial/bounds";
@@ -23,7 +24,7 @@ import {
   type Candidate,
   type Look,
 } from "../../agent/types";
-import { addPhotographs } from "./photographs";
+import { addPhotographs, selectedImage } from "./photographs";
 import { proposedEdit } from "./proposal";
 import { Schema as S } from "effect";
 
@@ -58,6 +59,7 @@ function snapshot(acts: Sequence, finish: Look) {
     finish.duckDb ?? 14,
     finish.sourceReduction ?? 0,
     !!finish.softenAmbience,
+    !!finish.quietEnding,
   ]);
 }
 const sameWindow = (a: Piece, b: Piece) =>
@@ -241,6 +243,7 @@ export function applyPlan(
     finish = { ...(previous?.finish ?? p.finish ?? plainLook) };
   const original = snapshot(acts, finish);
   const saved = clean(p.edl).flat();
+  const uncovered = [...(previous?.uncovered ?? [])];
   const changes: string[] = [];
   const notices: string[] = [];
   let unconfirmed = false;
@@ -493,6 +496,34 @@ export function applyPlan(
         }
         break;
       }
+      case "ending": {
+        if (text || (amount !== 1 && amount !== 0))
+          fail(
+            "Indica si prefieres un cierre tranquilo o recuperar la música del final.",
+          );
+        if (amount === 1) {
+          const total = cuts.reduce((n, c) => n + lengthOf(c), 0);
+          const { start } = endingRamp(total);
+          let time = 0;
+          const audible = cuts.some((c) => {
+            time += lengthOf(c);
+            return time > start && !c.muteMusic;
+          });
+          if (!audible) {
+            notices.push(
+              "El final ya está sin música. Las pausas se mantienen.",
+            );
+            break;
+          }
+        }
+        finish = { ...finish, quietEnding: amount === 1 };
+        changes.push(
+          amount === 1
+            ? "Limito la música al final si supera el nivel de acompañamiento. Conservo las grabaciones y su duración."
+            : "Recupero la música del final sin cambiar las pausas.",
+        );
+        break;
+      }
       case "intimate": {
         finish = {
           ...finish,
@@ -512,6 +543,20 @@ export function applyPlan(
       case "cutaway": {
         if (op === "cutaway" && text === "quitar") {
           const { cutawayPhotoId, ...recording } = cut;
+          if (
+            !uncovered.some(
+              (r) =>
+                r.clipId === cut.clipId &&
+                r.inFrame === cut.inFrame &&
+                r.outFrame === cut.outFrame,
+            )
+          ) {
+            uncovered.push({
+              clipId: cut.clipId,
+              inFrame: cut.inFrame,
+              outFrame: cut.outFrame,
+            });
+          }
           if (cutawayPhotoId) {
             acts = replaceAt(acts, i, recording);
             changes.push(
@@ -520,12 +565,42 @@ export function applyPlan(
           }
           break;
         }
-        if (text) fail("Para añadir una foto indica solo la toma.");
-        const result = addPhotographs(acts, catalog, i, op === "cutaway");
-        if (!result.added.length) {
+        if (op === "cutaway" && text === "foto") {
+          acts = selectedImage(acts, catalog, i, amount);
+          changes.push(
+            "Toma " + shot + " · Foto " + amount + " sobre el sonido original.",
+          );
+          break;
+        }
+        const seriesOnly = op === "photos" && text === "serie";
+        if (text && !seriesOnly)
+          fail("Para añadir una foto indica solo la toma.");
+        if (op === "photos" && plan.actions.at(-1) !== a)
+          fail(
+            "Pide las fotos al final. Así no cambian los números de las tomas que indicas.",
+          );
+        const result = addPhotographs(
+          acts,
+          catalog,
+          i,
+          op === "cutaway",
+          seriesOnly,
+          uncovered,
+        );
+        if (result.inserted)
+          changes.push(
+            "Acto " +
+              result.act +
+              " · " +
+              (result.inserted === 1 ? "Una foto más" : "Dos fotos más") +
+              " y un ritmo más variado. Las voces y los vídeos siguen en su sitio.",
+          );
+        if (!result.added.length && !result.inserted) {
           unconfirmed = true;
           notices.push(
-            "No encontré una combinación disponible. Necesito una foto sin usar y una toma de al menos dos segundos con el sonido original activo y sin gestos marcados.",
+            seriesOnly
+              ? "Necesito al menos cuatro fotos seguidas de cuatro segundos y otra foto sin usar entre ellas en el álbum."
+              : "No encontré una combinación disponible. Necesito una foto sin usar y una toma de al menos dos segundos con el sonido original activo y sin gestos marcados.",
           );
           continue;
         }
@@ -689,6 +764,7 @@ export function applyPlan(
     };
   const candidate = {
     acts,
+    ...(uncovered.length ? { uncovered } : {}),
     finish: S.decodeUnknownSync(Finish, { onExcessProperty: "error" })(finish),
   };
   return {

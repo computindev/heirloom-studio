@@ -103,6 +103,7 @@ export function Screening({
         <CaptionControls
           key={"cc-" + output.id}
           cues={captions}
+          language={p.speechLanguage}
           video={video}
           revision={output.revision}
         />

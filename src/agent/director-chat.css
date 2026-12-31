@@ -400,3 +400,40 @@ dialog.directorChat:has(video) {
     font-size: 11px;
   }
 }
+
+.chatAlbum {
+  min-width: 0;
+  font-size: 13px;
+}
+.chatAlbum summary {
+  cursor: pointer;
+  font-weight: 600;
+  color: #9c391d;
+  padding-block: 5px;
+}
+.chatAlbumStrip {
+  display: flex;
+  gap: 9px;
+  overflow-x: auto;
+  padding: 6px 3px 10px;
+  scroll-padding-inline: 5px;
+}
+.chatAlbumStrip button {
+  flex: none;
+  display: grid;
+  justify-items: center;
+  padding: 4px 4px 6px;
+  gap: 4px;
+  font-size: 12px;
+}
+.chatAlbumStrip button[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: #fff0e8;
+}
+.chatAlbumStrip img {
+  width: 100px;
+  height: 62px;
+  object-fit: contain;
+  background: #191919;
+  border-radius: 8px;
+}

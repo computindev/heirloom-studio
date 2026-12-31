@@ -59,4 +59,4 @@ A second offline Chromium run played the three standalone downloads at normal sp
 | B | 180.97 | 109 | 1 |
 | C | 184.02 | 359 | 2 |
 
-The [portable-project trial](offline-project.md) checks that all three films and the exact edit history remain accessible without the initial Studio instance.
+The [fourth and fifth cuts](listening-room.md) revisit the water entries, rhythm and last chord. The [portable-project trial](offline-project.md) checks that all three films and the exact edit history remain accessible without the initial Studio instance.

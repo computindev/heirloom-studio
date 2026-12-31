@@ -1,0 +1,34 @@
+# Family film quality review
+
+31 December 2026. The first column is a retrospective assessment of the [first three cuts](first-film.md) and the product before portable recovery. The second covers [D and E](listening-room.md) including [recovery](offline-project.md). No family rating is available. A blank means the dimension has no acceptable evidence at this stage.
+
+## Method
+
+Rate each dimension independently. 1 means the outcome fails. 2 means occasional fragments work. 3 means a repeatable fragment works. 4 means an expert can complete it with workarounds. 5 means the common case works with significant friction. 6 means the job works with one important weakness. 7 means the ordinary journey feels dependable with specific rough edges. 8 means ordinary and adverse cases have strong evidence. 9 requires a representative, independently repeated experience and user or device evidence when relevant. 10 requires sustained excellence over repeated real use. Keep limitations visible. A higher level needs evidence for its own criterion. Do not average these ordinal observations.
+
+Evidence codes are **M** for a measured or executable check and **A** for agent inspection or listening. All numerical ratings are judgments about the stated scope. **H** requires actual human evidence. High confidence refers to the exercise observed. It makes no claim about other devices or collections.
+
+| Dimension and definition | Previous | Now | Evidence, method and confidence | Gap and next check |
+| --- | ---: | ---: | --- | --- |
+| Narrative coherence · a clear opening, turn and end | 6 | 6 | A · medium. Review of full-film sections, picture order and closing reveal. The interview opens a question and the geyser gives a payoff. | The middle repeats a visual argument. Try a return to the people waiting. |
+| Emotional relevance · family members say the right moment survived | — | — | H · pending. No family audience. | Ask which scene they would keep and whether they choose to replay it later. |
+| Authenticity · the voice, scene and provenance survive | 7 | 7 | M+A · high. Source maps, credits, breath and laugh, zero measured relative speech lag. | Montage spans seasons. Document the difference between association and a dated event. |
+| Photo integration · a still advances the story with time to see it | 5 | 7 | M+A · medium. Compare equal holds with ten varied views in 32 seconds, the instrument and the uninterrupted sunset. | Number order can suggest an irrelevant image. Inspect a family collection and check framing. |
+| Audio preservation · intelligible speech, reaction and room tone | 6 | 8 | M+A · high. Listen through the entries, compare loudness, lag, water steps and ending RMS. | Mastering shifts earlier levels. Check a quiet conversation and a television speaker. |
+| Editing quality · rhythm and restraint | 6 | 7 | A · medium. Two inspections preferred losing the flash of night. E leaves the birds room at the end. | The piano repeats. Audition an intentional unscored passage. |
+| Visual quality · legible, correctly framed pictures and stable cuts | 7 | 7 | M+A · medium. 43/43 midpoints matched in both later films. Reviewed transitions and the dark doorway in source. | Check archival portraits and full-frame framing on a real display. |
+| Ease of use · reach a film with ordinary controls | 5 | 6 | M+A · medium. Mobile selection, backup and recovery, short direction without a key. | Source preparation took editorial work. Observe an unfamiliar parent with an unordered folder. |
+| Creative control · revise and undo a specific intent | 6 | 8 | M+A · high. Typed brief, color undo, exact swap, comparison at the same time, shot target guarded. | Preview approximates the final mix. Test an owner handoff between two machines. |
+| Discovery relevance · a suggestion explains why it belongs | 5 | 5 | M+A · medium. Three distinct first proposals and known ordered inputs. | No cross-year family observation yet. Require a dated, correctable connection. |
+| Performance · waiting time and playback fluidity | 5 | 6 | M · high. 287 to 51 seconds on the two final exports. Matched 720p reduced displayed drops. | First export is slow. Measure 230 distinct items and playback under network pressure. |
+| Reliability · interrupted work resumes without data loss | 6 | 7 | M · high. Kill and resume after eight assets, AAC retry and deterministic interrupted playback regression. | Browser drops and limited hardware diversity. Repeat with an external drive. |
+| Accessibility · readable captions and operable controls | 5 | 6 | M+A · medium. Keyboard switching at 375 px, subtitle timing, merged short reaction, visible focus. | No screen reader session. Validate with a remote and assistive technology. |
+| Privacy · owners decide what leaves the library | 6 | 7 | M · high. Loopback-only recovery, independent text opt-in and body-free agent defaults. | Sound in media remains sensitive. Recheck grants across clients and after revocation. |
+| Data ownership · independent usable files | 5 | 8 | M · high. Five plain MP4s, sidecars, restored edits, verified hashes and working copies. | Exercise a multi-project archive and document format migrations. |
+| Television usability · select and resume with the remote alone | — | — | M · pending. A sender window does not demonstrate pairing or persistent TV resume. | Verify independent clients then hardware. |
+| Recovery · regain a working edit after losing the original installation | 3 | 8 | M · high. New project ID and clean library, old directory disconnected, rejected corrupt copies, later export from recovery. | Test actual power loss during copying and a different platform. |
+| Long-term durability · read and migrate older exports | — | — | M · pending. Same-build round trips are short-term evidence. | Maintain a minimal versioned fixture and test subsequent readers. |
+
+## What to ask a family
+
+With consent, let the family choose a scene and a viewer. Have them try the controls without prompts. Ask what felt missing, what they would take out, whether the voice sounded right and what should stay private. Invite them to keep a copy. Record voluntary replay or a request for another chapter only if they choose to tell us. No background analytics or automatic messages.

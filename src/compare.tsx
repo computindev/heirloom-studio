@@ -1,5 +1,12 @@
-import { useMemo, useState } from "react";
-import { clean, lengthOf, type Sequence } from "./arrange";
+import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
+import { endingRamp } from "./mix";
+import {
+  changedRanges,
+  comparisonSide,
+  indexTimeline,
+  type ReviewSide,
+} from "./comparison";
+import { clean, type Sequence } from "./arrange";
 import type { Project } from "./schemas/commands";
 import { Preview } from "./workbench";
 
@@ -22,6 +29,7 @@ function finishDescription(look: Look) {
     "Música con voces " + reduction(look.duckDb ?? 14),
     "Sonido original " + reduction(look.sourceReduction ?? 0),
     look.softenAmbience && "Ambiente suave al exportar",
+    look.quietEnding && "Cierre tranquilo",
   ]
     .filter(Boolean)
     .join(" · ");
@@ -31,61 +39,107 @@ export function CompareEdits({
   acts,
   finish,
   cursor,
+  onReview,
 }: {
   p: Project;
   acts: Sequence;
   finish?: Look;
-  cursor?: { shot: number; focus: (shot: number) => void };
+  onReview?: (side: ReviewSide) => void;
+  cursor?: { shot: number; request: number; focus: (shot: number) => void };
 }) {
   const current = useMemo(() => clean(p.edl!), [p.edl]);
-  const before = current.flat(),
-    after = acts.flat();
-  const changed = (before.length > after.length ? before : after).flatMap(
-    (_, i) => {
-      const a = before[i],
-        c = after[i];
-      return !a ||
-        !c ||
-        a.clipId !== c.clipId ||
-        a.inFrame !== c.inFrame ||
-        a.outFrame !== c.outFrame ||
-        a.cutawayPhotoId !== c.cutawayPhotoId ||
-        a.keepOriginalAudio !== c.keepOriginalAudio ||
-        !!a.muteMusic !== !!c.muteMusic
-        ? [i]
-        : [];
-    },
+  const photos = useMemo(
+    () =>
+      new Map(
+        p
+          .catalog!.clips.filter((c) => c.photo)
+          .map((c) => [c.clipId, c.frames]),
+      ),
+    [p.catalog],
   );
+  const before = useMemo(
+    () => indexTimeline(current.flat(), photos),
+    [current, photos],
+  );
+  const after = useMemo(
+    () => indexTimeline(acts.flat(), photos),
+    [acts, photos],
+  );
+  const changed = useMemo(() => changedRanges(before, after), [before, after]);
   const creditOnly =
     (finish?.credit ?? "") !== (p.finish?.credit ?? "") &&
     (finish?.title ?? "") === (p.finish?.title ?? "");
-  const first = changed[0] ?? (creditOnly ? after.length - 1 : 0);
+  const endingChanged = !!finish?.quietEnding !== !!p.finish?.quietEnding;
+  const first =
+    changed[0] ??
+    (creditOnly
+      ? after.shots.at(-1)!.start
+      : endingChanged
+        ? endingRamp(after.frames).start
+        : 0);
   const [open, setOpen] = useState(false);
-  const [useNew, select] = useState(first < after.length);
-  const [position, setPosition] = useState(first);
-  const at =
-    cursor && (useNew || position < after.length) ? cursor.shot - 1 : position;
+  const [useNew, select] = useState(first < after.frames);
+  const [position, setPosition] = useState(0);
+  const [offset, startAt] = useState(0);
+  const [seekNumber, restart] = useState(0);
+  const memory = useRef({ frame: first, mute: false, loop: false });
+  const timeline = useNew ? after : before;
+  const [side, setSide] = useState<ReviewSide>("closed");
+  const clear = useEffectEvent(() => onReview?.("closed"));
+  useEffect(() => () => clear(), []);
+  function report(next: ReviewSide) {
+    if (side !== next) {
+      setSide(next);
+      onReview?.(next);
+    }
+  }
+  function follow(frame: number, toNew = false) {
+    const state = toNew ? "proposal" : comparisonSide(before, after, frame);
+    report(state);
+    if (state === "different" || state === "missing") return;
+    const shot = after.locate(frame).index + 1;
+    if (cursor && cursor.shot !== shot) cursor.focus(shot);
+  }
+  function visit(toNew: boolean, time: number) {
+    const where = (toNew ? after : before).locate(time);
+    select(toNew);
+    startAt(where.offset);
+    setPosition(where.index);
+    restart((n) => n + 1);
+    follow(where.frame, toNew);
+  }
+  function switchVersion(toNew: boolean) {
+    if (toNew !== useNew) visit(toNew, memory.current.frame);
+  }
+  // Picking a shot explicitly, including via the browser agent, always
+  // refers to the proposed edit. Following playback never causes a seek.
+  useEffect(() => {
+    if (open && cursor) visit(true, after.shots[cursor.shot - 1].start);
+  }, [cursor?.request]);
   function jump(index: number) {
     setPosition(index);
-    cursor?.focus(Math.min(index + 1, after.length));
+    if (useNew) cursor?.focus(index + 1);
   }
   const changeCount = changed.length;
   const sequence = useNew ? acts : current;
-  const cuts = useNew ? after : before;
+  const cuts = sequence.flat();
   const look = (useNew ? finish : p.finish) ?? base;
   const draft = useMemo(
     () => ({ acts: sequence, finish: look }),
     [sequence, look],
   );
-  const selected = Math.min(at, cuts.length - 1);
-  const seconds = (cuts.reduce((n, c) => n + lengthOf(c), 0) / 30).toFixed(1);
-  const next = changed.find((i) => i > at) ?? changed[0];
+  const selected = Math.min(position, cuts.length - 1);
+  const seconds = (timeline.frames / 30).toFixed(1);
+
   return (
     <details
       className="compareEdits"
       onToggle={(e) => {
         const showing = e.currentTarget.open;
-        if (showing) jump(position);
+        if (showing) {
+          document.dispatchEvent(new Event("heirloom:pause"));
+          visit(useNew, memory.current.frame);
+        } else report("closed");
         setOpen(showing);
       }}
     >
@@ -93,7 +147,7 @@ export function CompareEdits({
         {open && cursor ? "Cerrar comparación" : "Comparar cortes y sonido"} ·{" "}
         {changeCount
           ? changeCount +
-            (changeCount === 1 ? " toma distinta" : " tomas distintas")
+            (changeCount === 1 ? " tramo distinto" : " tramos distintos")
           : "Mismos cortes"}
       </summary>
       {open && (
@@ -102,14 +156,14 @@ export function CompareEdits({
             <button
               type="button"
               aria-pressed={!useNew}
-              onClick={() => select(false)}
+              onClick={() => switchVersion(false)}
             >
               Versión guardada
             </button>
             <button
               type="button"
               aria-pressed={useNew}
-              onClick={() => select(true)}
+              onClick={() => switchVersion(true)}
             >
               Propuesta
             </button>
@@ -117,8 +171,9 @@ export function CompareEdits({
               <button
                 type="button"
                 onClick={() => {
-                  select(next < after.length);
-                  jump(next);
+                  const next =
+                    changed.find((t) => t > memory.current.frame) ?? changed[0];
+                  visit(next < after.frames, next);
                 }}
               >
                 Siguiente cambio
@@ -132,14 +187,21 @@ export function CompareEdits({
               : "Sin audio original"}{" "}
             · {cuts[selected].muteMusic ? "Sin música" : "Con música"}
             {cuts[selected].cutawayPhotoId && " · Foto sobre la grabación"}
-            {at >= cuts.length && " · Esta versión termina antes"}
+            {side === "saved" &&
+              cursor &&
+              " · Editas la toma " + cursor.shot + " de la propuesta"}
+            {side === "different" && " · La imagen cambia en la propuesta"}
+            {side === "missing" && " · La propuesta termina antes"}
           </small>
           <Preview
-            key={String(useNew)}
+            key={seekNumber}
             p={p}
             draft={draft}
             at={selected}
             jump={jump}
+            memory={memory}
+            initialOffset={offset}
+            onPosition={useNew ? undefined : follow}
           />
           <small>
             {seconds} s · {cuts.length} tomas · {finishDescription(look)}

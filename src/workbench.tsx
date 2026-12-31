@@ -4,9 +4,9 @@ import { scoreFor } from "./scores";
 import { cutawayWindow } from "./cutaway";
 import { clippedSpeech } from "./phrasing";
 import { replaceAt } from "./cutting";
-import { attenuation, bedVolume, musicPauses } from "./mix";
+import { attenuation, endingGain, bedVolume, musicPauses } from "./mix";
 import { Suggestions, Trim, timecode } from "./trim";
-import { useState, useEffect, useMemo, useRef } from "react";
+import { useState, useEffect, useEffectEvent, useMemo, useRef } from "react";
 import {
   Music2,
   Play,
@@ -49,24 +49,30 @@ const initial: Finish = {
 const seconds = (n: number) => (n / 30).toFixed(1) + " s";
 const labels = ["Apertura", "Desarrollo", "Cierre"];
 
+export type PreviewCursor = { frame: number; mute: boolean; loop: boolean };
 export function Preview({
   p,
   draft,
   at,
   jump,
+  initialOffset = 0,
+  onPosition,
+  memory,
 }: {
   p: Project;
   draft: Pick<Revision, "acts" | "finish">;
   at: number;
   jump: (to: number) => void;
+  initialOffset?: number;
+  onPosition?: (frame: number) => void;
+  memory?: { current: PreviewCursor };
 }) {
-  const target = useRef(0);
   const video = useRef<HTMLVideoElement>(null),
     music = useRef<HTMLAudioElement>(null);
   const [playing, play] = useState(false),
-    [frame, seek] = useState(0),
-    [mute, silence] = useState(false),
-    [loop, repeat] = useState(false);
+    [frame, seek] = useState(initialOffset),
+    [mute, silence] = useState(memory?.current.mute ?? false),
+    [loop, repeat] = useState(memory?.current.loop ?? false);
   useEffect(() => {
     const pause = () => play(false);
     document.addEventListener("heirloom:pause", pause);
@@ -75,6 +81,14 @@ export function Preview({
   const cuts = draft.acts.flat(),
     cut = cuts[at],
     clip = p.catalog!.clips.find((c) => c.clipId === cut.clipId)!;
+  // Metadata can arrive after a seek or a comparison switch. Keep the
+  // latest request tied to its own interval through setup and cleanup.
+  const selection = (index: number) => {
+    const shot = cuts[index];
+    return [index, shot.clipId, shot.inFrame, shot.outFrame].join("/");
+  };
+  const key = selection(at);
+  const target = useRef({ key, frame: initialOffset });
   // Show only a frame from the active shot while the browser opens a new
   // proxy. A neighbouring moment in the same recording may be private.
   const still = clip.photo
@@ -108,11 +122,21 @@ export function Preview({
     ) / 30;
   const size = lengthOf(cut),
     pos = start + frame;
+  const reportPosition = useEffectEvent((frame: number) => onPosition?.(frame));
+  // Keep the comparison playhead in movie time even if an insertion
+  // changes shot numbers. Refresh without rendering the parent per frame.
+  useEffect(() => {
+    if (memory) memory.current = { frame: pos, mute, loop };
+    reportPosition(pos);
+  }, [memory, pos, mute, loop]);
   const finish = draft.finish;
   const pauses = useMemo(() => musicPauses(draft.acts.flat()), [draft.acts]);
   const volume = (delta: number) =>
     0.8 *
-    (cut.keepOriginalAudio ? attenuation(finish.duckDb) : 1) *
+    Math.min(
+      cut.keepOriginalAudio ? attenuation(finish.duckDb) : 1,
+      finish.quietEnding ? endingGain(total, start + delta) : 1,
+    ) *
     bedVolume(pauses, start + delta);
   const bookend = (i: number) => Math.max(50, lengthOf(cuts.at(i)!) - 5);
   const activeTitle =
@@ -127,11 +151,14 @@ export function Preview({
   useEffect(() => {
     const v = video.current!,
       a = music.current;
-    const offset = target.current;
-    target.current = 0;
+    if (target.current.key !== key) target.current = { key, frame: 0 };
+    // The timecode is an edit coordinate, independent of how soon a proxy
+    // can decode. A second step before loadedmetadata must start from here.
+    seek(target.current.frame);
     function load() {
+      if (target.current.key !== key) return;
+      const offset = target.current.frame;
       v.currentTime = (cut.inFrame + offset) / 30;
-      seek(offset);
     }
     if (v.readyState) load();
     else v.addEventListener("loadedmetadata", load);
@@ -140,7 +167,7 @@ export function Preview({
       v.pause();
       a?.pause();
     };
-  }, [at, clip.proxyId, cut.inFrame, cut.outFrame]);
+  }, [key, clip.proxyId]);
   useEffect(() => {
     const v = video.current!,
       a = music.current;
@@ -206,13 +233,11 @@ export function Preview({
     let i = 0;
     while (i < cuts.length - 1 && n >= lengthOf(cuts[i]))
       n -= lengthOf(cuts[i++]);
-    if (i !== at) {
-      target.current = n;
-      jump(i);
-    } else {
+    target.current = { key: selection(i), frame: n };
+    seek(n);
+    if (i !== at) jump(i);
+    else if (video.current!.readyState)
       video.current!.currentTime = (cut.inFrame + n) / 30;
-      seek(n);
-    }
   }
   return (
     <div className="rush">
@@ -819,6 +844,20 @@ export function Workbench({
               suaviza las entradas y salidas y reduce los sonidos fuertes. La
               mezcla se aplica donde coinciden música y sonido original audible.
               La pista vuelve suavemente después de cada pausa.
+            </small>
+            <label className="ambienceCheck">
+              <input
+                type="checkbox"
+                checked={!!finish.quietEnding}
+                onChange={(e) =>
+                  finishWith({ quietEnding: e.currentTarget.checked })
+                }
+              />
+              Un final más tranquilo
+            </label>
+            <small>
+              La música baja poco a poco en los últimos segundos. El ajuste solo
+              se aplica a la música.
             </small>
           </div>
         )}

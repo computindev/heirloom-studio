@@ -311,6 +311,58 @@ for (const provider of ["gemini", "openai"] as const) {
     },
   );
   test(
+    provider + " rechaza una foto que solo nombró el proveedor",
+    async () => {
+      transport.mockResolvedValueOnce(
+        stream(
+          provider,
+          JSON.stringify({
+            reply: "",
+            actions: [{ op: "cutaway", amount: 2, text: "foto", shot: 2 }],
+          }),
+        ),
+      );
+      const result = await ask({
+        provider,
+        message: "Pon la foto 5 en la toma 2",
+      });
+      expect(result).toMatchObject({ error: true, changes: [], tokens });
+      expect(result.answer).toContain("propuesta válida");
+    },
+  );
+  test.each([
+    [
+      "Pon la foto 6 en la toma 2; pon la foto 17 en la toma 3",
+      [
+        [17, 2],
+        [6, 3],
+      ],
+    ],
+    ["Don't use photo 6. Use photo 17 in shot 2", [[6, 2]]],
+    ["Pon la foto 6 en la toma 2", [[6, 1]]],
+  ] as const)(
+    provider + " vincula cada número de foto con su toma, %s",
+    async (message, pairs) => {
+      transport.mockResolvedValueOnce(
+        stream(
+          provider,
+          JSON.stringify({
+            reply: "",
+            actions: pairs.map(([amount, shot]) => ({
+              op: "cutaway",
+              amount,
+              text: "foto",
+              shot,
+            })),
+          }),
+        ),
+      );
+      const result = await ask({ provider, message });
+      expect(result).toMatchObject({ error: true, changes: [], tokens });
+      expect(result.answer).toContain("propuesta válida");
+    },
+  );
+  test(
     provider +
       " no interpreta cifras de una respuesta incompleta como códigos HTTP",
     async () => {

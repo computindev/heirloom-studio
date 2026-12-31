@@ -977,6 +977,7 @@ export function ProjectView({ id, view }: { id: string; view: string }) {
   useProjectUpdates(p);
   const { submit, error, busy } = useCommand();
   const [drafting, setDrafting] = useState(false);
+  const [reviewingSaved, setReviewingSaved] = useState(false);
   useEffect(() => {
     if (!p) return;
     try {
@@ -1393,6 +1394,9 @@ export function ProjectView({ id, view }: { id: string; view: string }) {
           {p.catalog && p.edl && (
             <CompareEdits
               key={p.proposalId}
+              onReview={(side) =>
+                setReviewingSaved(side !== "closed" && side !== "proposal")
+              }
               p={p}
               acts={clean(p.proposal)}
               finish={
@@ -1421,6 +1425,11 @@ export function ProjectView({ id, view }: { id: string; view: string }) {
                 .join(" · ")}
             </p>
           ))}
+          {reviewingSaved && (
+            <small role="status">
+              Vuelve a Propuesta para aprobar los cambios.
+            </small>
+          )}
           {drafting && (
             <small>
               Guarda o descarta el borrador antes de aceptar otra versión.
@@ -1429,7 +1438,7 @@ export function ProjectView({ id, view }: { id: string; view: string }) {
           <div className="actions">
             <button
               className="primary"
-              disabled={busy || drafting}
+              disabled={busy || drafting || reviewingSaved}
               onClick={() => run("accept")}
             >
               Aceptar y exportar
@@ -1511,9 +1520,13 @@ export function ProjectView({ id, view }: { id: string; view: string }) {
               <summary>Detalles del procesamiento</summary>
               {receipt?.reuse != null && (
                 <small>
-                  {receipt.reuse ? "MP4 reutilizado" : "Render nuevo"} ·{" "}
-                  {receipt.stillHits ?? 0} de {receipt.stillCount ?? 0} muestras
-                  reutilizadas
+                  {receipt.reuse
+                    ? "MP4 reutilizado"
+                    : receipt.pictureReuse
+                      ? "Imagen conservada · Mezcla nueva"
+                      : "Render nuevo"}{" "}
+                  · {receipt.stillHits ?? 0} de {receipt.stillCount ?? 0}{" "}
+                  muestras reutilizadas
                 </small>
               )}
               <small>Último intento</small>
