@@ -1,3 +1,5 @@
+import { creditLayout, creditTiming, finalImageFrames } from "./credit";
+import { formats } from "./schemas/formats";
 import { DialoguePanel } from "./dialogue-panel";
 import { recover, recoveryKey } from "./draft";
 import { useAudition } from "./music/audition";
@@ -7,7 +9,15 @@ import { clippedSpeech } from "./phrasing";
 import { replaceAt } from "./cutting";
 import { attenuation, endingGain, bedVolume, musicPauses } from "./mix";
 import { Suggestions, Trim, timecode } from "./trim";
-import { useState, useEffect, useEffectEvent, useMemo, useRef } from "react";
+import {
+  useState,
+  useEffect,
+  useEffectEvent,
+  useImperativeHandle,
+  useMemo,
+  useRef,
+  type Ref,
+} from "react";
 import {
   Music2,
   Play,
@@ -56,6 +66,7 @@ export function Preview({
   draft,
   at,
   jump,
+  auditionRef,
   initialOffset = 0,
   onPosition,
   memory,
@@ -64,6 +75,7 @@ export function Preview({
   draft: Pick<Revision, "acts" | "finish">;
   at: number;
   jump: (to: number) => void;
+  auditionRef?: Ref<(shot: number) => void>;
   initialOffset?: number;
   onPosition?: (frame: number) => void;
   memory?: { current: PreviewCursor };
@@ -129,13 +141,25 @@ export function Preview({
       finish.quietEnding ? endingGain(total, start + delta) : 1,
     ) *
     bedVolume(pauses, start + delta);
-  const bookend = (i: number) => Math.max(50, lengthOf(cuts.at(i)!) - 5);
   const activeTitle =
-    pos < Math.min(86, Math.floor(total * 0.42), bookend(0))
+    pos <
+    Math.min(86, Math.floor(total * 0.42), Math.max(50, lengthOf(cuts[0]) - 5))
       ? finish.title
-      : pos >= total - Math.min(105, Math.floor(total * 0.42), bookend(-1))
-        ? finish.credit
-        : "";
+      : "";
+  const { width, height } = formats[p.format ?? "wide"];
+  const credit = useMemo(
+    () => creditLayout(finish.credit, width, height),
+    [finish.credit, width, height],
+  );
+  const last = useMemo(
+    () =>
+      finalImageFrames(
+        draft.acts.flat(),
+        (id) => p.catalog!.clips.find((c) => c.clipId === id)?.frames,
+      ),
+    [draft.acts, p.catalog],
+  );
+  const { start: onset, fade } = creditTiming(total, last);
   useEffect(() => {
     video.current!.volume = attenuation(finish.sourceReduction ?? 0);
   }, [finish.sourceReduction]);
@@ -223,8 +247,8 @@ export function Preview({
       a?.pause();
     };
   }, [at, draft, playing, loop, audition.ready, audition.url]);
-  function locate(n: number) {
-    play(false);
+  function locate(n: number, resume = false) {
+    play(resume);
     let i = 0;
     while (i < cuts.length - 1 && n >= lengthOf(cuts[i]))
       n -= lengthOf(cuts[i++]);
@@ -234,6 +258,14 @@ export function Preview({
     else if (video.current!.readyState)
       video.current!.currentTime = proxyTime(n);
   }
+  useImperativeHandle(auditionRef, () => (shot) => {
+    document.dispatchEvent(new Event("heirloom:pause"));
+    if (audition.failed) audition.retry();
+    locate(
+      cuts.slice(0, shot).reduce((n, c) => n + lengthOf(c), 0),
+      true,
+    );
+  });
   return (
     <div className="rush">
       <div className="monitor" data-format={p.format} data-tone={finish.color}>
@@ -256,6 +288,19 @@ export function Preview({
           />
         )}
         {activeTitle && <strong>{activeTitle}</strong>}
+        {credit && pos > onset && (
+          <div
+            className="filmCredit"
+            style={{
+              fontSize: `${(100 * credit.size) / width}cqw`,
+              padding: `${(100 * credit.padding) / width}cqw`,
+              bottom: `${(100 * credit.bottom) / height}%`,
+              opacity: Math.min(1, (pos - onset) / fade, (total - pos) / fade),
+            }}
+          >
+            {credit.text}
+          </div>
+        )}
         <span>
           {loop ? "En bucle" : "Prueba local"} · {at + 1}/{cuts.length}
         </span>
