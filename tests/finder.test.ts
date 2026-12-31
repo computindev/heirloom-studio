@@ -440,3 +440,40 @@ test("a continuous quote with no event words works even when split in two", () =
     findMemories([recording], input("earthquakes important")).matches,
   ).toEqual([]);
 });
+
+test("a remembered phrase made entirely of filler words still finds just the saved speech", () => {
+  const words = project("verano", {
+    ...base,
+    transcript: [
+      { text: "Te", inFrame: 21, outFrame: 28 },
+      { text: "quiero, mamá", inFrame: 29, outFrame: 60 },
+    ],
+  });
+  const lab = project("texto", {
+    ...base,
+    description: "Te quiero",
+    transcript: null,
+  });
+  const notes = vi.fn(() => []);
+  for (const query of ["Te quiero", "¡TE QUIERO!", "te"]) {
+    const result = findMemories(
+      [newer, old, lab, words],
+      input(query, true),
+      notes,
+    );
+    expect(result.suggestionsNeeded).toBe(false);
+    expect(result.matches).toMatchObject([
+      {
+        projectId: "verano",
+        inFrame: 21,
+        outFrame: query === "te" ? 28 : 60,
+        reasons: ["transcript"],
+      },
+    ]);
+    expect(JSON.stringify(result)).not.toContain("mamá");
+  }
+  expect(findMemories([old, newer], input("de la")).suggestionsNeeded).toBe(
+    true,
+  );
+  expect(notes).not.toHaveBeenCalled();
+});

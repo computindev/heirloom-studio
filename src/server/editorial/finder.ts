@@ -170,8 +170,9 @@ export function findMemories<A extends SavedProject>(
   if (!input) return { ...response, suggestionsNeeded: true };
   const { words, phrase, year, moment } = parse(input.query);
   const hasTopic = !!(words.length || phrase);
-  if (!hasTopic && !moment && !year)
-    return { ...response, suggestionsNeeded: true };
+  // “Te quiero” has no topic tokens. Search the actual words and only
+  // suggest a different clue if there is no matching speech.
+  const speechOnly = !hasTopic && !moment && !year;
   const topicMatches = textMatcher(words, phrase);
   const yearMatches = year
     ? textMatcher([...words, String(year)])
@@ -191,7 +192,10 @@ export function findMemories<A extends SavedProject>(
     Number(a.occurrence > 0) - Number(b.occurrence > 0) || order(a, b);
   const folded = foldClipText(input.query);
   const exact =
-    phrase ?? (folded.includes(" ") && (hasTopic || year) ? folded : undefined);
+    phrase ??
+    (speechOnly || (folded.includes(" ") && (hasTopic || year))
+      ? folded
+      : undefined);
   let scanned = 0;
   for (const project of projects.slice(0, finderLimits.projects)) {
     const { id, catalog } = project;
@@ -201,7 +205,7 @@ export function findMemories<A extends SavedProject>(
     if (catalog.clips.length > remaining) response.scanLimit = true;
     if (!remaining) break;
     const notes = new Map<string, YearNote>();
-    if (input.includeYearNotes && loadNotes) {
+    if (!speechOnly && input.includeYearNotes && loadNotes) {
       try {
         for (const note of loadNotes(id))
           if (!note.exclude && !note.approximate)
@@ -224,6 +228,7 @@ export function findMemories<A extends SavedProject>(
         evidence: project.evidence,
       };
       const literal = exact ? spokenPhrase(clip, exact) : [];
+      if (speechOnly && !literal.length) continue;
       // Preserve the full exchange when evaluating sensitive laughter evidence.
       const eventSource =
         moment === "laughter" && clip !== saved
@@ -308,5 +313,7 @@ export function findMemories<A extends SavedProject>(
     }
   }
   response.matches = page.sort(order).map((entry) => entry.match);
+  response.suggestionsNeeded =
+    speechOnly && !page.length && !response.mediaUnavailable;
   return response;
 }

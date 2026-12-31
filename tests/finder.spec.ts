@@ -102,6 +102,7 @@ function seedProjects() {
                 ? [
                     { text: privateWords, inFrame: 48, outFrame: 78 },
                     { text: "Dos cometas", inFrame: 4, outFrame: 32 },
+                    { text: "¡Te quiero!", inFrame: 94, outFrame: 119 },
                   ]
                 : [
                     {
@@ -452,6 +453,16 @@ test("la frase con risa reproduce las palabras en el segundo uno", async ({
   expect(
     await video.evaluate((v: HTMLVideoElement) => v.currentTime),
   ).toBeCloseTo(53 / 30, 1);
+});
+
+test("te quiero sin comillas recupera la frase", async ({ page }) => {
+  const found = await searchFor(page, "te quiero");
+  await expect(found.getByRole("listitem")).toHaveCount(1);
+  await expect(found).toContainText("Frase transcrita");
+  await expect(found).toContainText("0:03,13");
+  await expect(
+    found.getByRole("button", { name: /Escuchar en Clips/ }),
+  ).toBeVisible();
 });
 
 test("un resultado protegido solo ofrece la escucha en Clips", async ({
