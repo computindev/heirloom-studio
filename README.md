@@ -86,7 +86,7 @@ Los límites `AI_CONCURRENCY` y `MEDIA_CONCURRENCY` aceptan 1–4 y usan 2 por d
 
 ## Fases 4 a 6 · Editar material del teléfono
 
-En **Nuevo proyecto**, arrastra vídeos o elige archivos. Se copian por streaming en una carpeta nueva de la biblioteca. Una pista WAV o MP3 incluida se guarda en la raíz y queda seleccionada. Se admiten hasta 30 vídeos o hasta 200 elementos al incluir fotos, con menos de 8 GB por archivo. Para evitar duplicar originales grandes, sigue disponible la selección de carpetas de `imports/`. Las fotos JPG, PNG y WebP aportan hasta cuatro segundos cada una. HEIC no se admite en esta versión.
+En **Nuevo proyecto**, arrastra vídeos o elige archivos. Se copian por streaming en una carpeta nueva de la biblioteca. Una pista WAV o MP3 incluida se guarda en la raíz y queda seleccionada. Se admiten hasta 30 vídeos o hasta 230 elementos al incluir fotos, con menos de 8 GB por archivo. Para evitar duplicar originales grandes, sigue disponible la selección de carpetas de `imports/`. Las fotos JPG, PNG y WebP aportan hasta cuatro segundos cada una. HEIC no se admite en esta versión.
 
 Elige estilo, formato y duración al crear el proyecto. **Íntimo** busca planos más largos y **Dinámico** favorece los cambios de imagen. Ambos reparten las tomas en tres actos y evitan firmas visuales repetidas mientras haya alternativas suficientes. El ajuste al pulso protege intervalos de voz y risas. Al mezclar orientaciones, los perfiles creativos y la salida vertical conservan el primer plano completo y extienden el fondo con desenfoque. No hay seguimiento facial. Se normaliza desde la fuente al tamaño del proyecto. Un archivo pequeño se amplía en 4K sin recuperar detalle ausente.
 

@@ -83,7 +83,7 @@ Que los tres controles de **Probar Gemini** hayan pasado confirma que los modelo
 | Gemini rechaza la clave o el modelo | Una clave nueva puede tardar un minuto en activarse. Comprueba las restricciones, región y modelos en **Modelos y privacidad**. |
 | Gemini devuelve 429 | Comprueba la cuota del modelo y los límites de frecuencia antes de volver a probar. |
 
-El selector admite hasta 30 vídeos solos o 200 elementos con fotos, cada uno de menos de 8 GB. Google entrega [vídeos recodificados](https://developers.google.com/photos/picker/guides/media-items) de alta calidad. Para evaluar HDR original importa los archivos de cámara directamente. Para fotos JPEG, PNG o WebP se solicita la descarga sin datos de ubicación. Para otros formatos se pide una versión de hasta 8192 × 8192 y se comprueba su tipo. Un archivo incompatible o todavía en proceso cancela el lote completo sin afectar a los anteriores.
+El selector admite hasta 30 vídeos solos o 230 elementos con fotos, cada uno de menos de 8 GB. Google entrega [vídeos recodificados](https://developers.google.com/photos/picker/guides/media-items) de alta calidad. Para evaluar HDR original importa los archivos de cámara directamente. Para fotos JPEG, PNG o WebP se solicita la descarga sin datos de ubicación. Para otros formatos se pide una versión de hasta 8192 × 8192 y se comprueba su tipo. Un archivo incompatible o todavía en proceso cancela el lote completo sin afectar a los anteriores.
 
 ## Configuración avanzada
 

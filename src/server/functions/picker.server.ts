@@ -1,4 +1,4 @@
-import { albumLength } from "../../album";
+import { albumLength, mixedAlbumLimit, videoAlbumLimit } from "../../album";
 import { createWriteStream } from "node:fs";
 import { mkdtemp, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -58,7 +58,9 @@ export async function openPicker(
   const r = await authorized(api + "sessions", token, signal, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ pickingConfig: { maxItemCount: "200" } }),
+    body: JSON.stringify({
+      pickingConfig: { maxItemCount: String(mixedAlbumLimit) },
+    }),
   });
   return r.json();
 }
@@ -165,15 +167,19 @@ export async function importSelection(
       nextPageToken?: string;
     };
     items.push(...(data.mediaItems ?? []));
-    if (items.length > 200 || ++pages > 200)
-      throw new PickerError("Elige hasta 200 archivos en total.");
+    if (items.length > mixedAlbumLimit || ++pages > mixedAlbumLimit)
+      throw new PickerError(
+        `Elige hasta ${mixedAlbumLimit} archivos en total.`,
+      );
     page = data.nextPageToken ?? "";
   } while (page);
   const photos = items.some((i) => i.type === "PHOTO");
   if (!items.length)
     throw new PickerError("No elegiste archivos en Google Fotos.");
-  if (!photos && items.length > 30)
-    throw new PickerError("Si solo eliges vídeos, el máximo es 30.");
+  if (!photos && items.length > videoAlbumLimit)
+    throw new PickerError(
+      `Si solo eliges vídeos, el máximo es ${videoAlbumLimit}.`,
+    );
   items.sort((a, b) => Date.parse(a.createTime) - Date.parse(b.createTime));
   const tmp = await mkdtemp(join(imports, ".ingest-"));
   const label = "Google Fotos " + crypto.randomUUID().slice(0, 12);

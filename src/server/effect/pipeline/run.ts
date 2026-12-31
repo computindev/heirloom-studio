@@ -1,3 +1,4 @@
+import { albumLimit } from "../../../album";
 import { suggestedScore } from "../../../dialogue";
 import { readyForAssembly } from "../../../assembly";
 import { transcribe } from "../../media/transcribe";
@@ -196,11 +197,12 @@ export async function processJob(p: Project, stop = new AbortController()) {
         const includesPhotos = files.some((file) =>
           /\.(jpe?g|png|webp)$/i.test(file),
         );
-        if (!files.length || files.length > (includesPhotos ? 200 : 30))
+        const maxItems = albumLimit(includesPhotos);
+        if (!files.length || files.length > maxItems)
           throw Error(
             includesPhotos
-              ? "Elige entre 1 y 200 archivos."
-              : "Elige una carpeta con 1 a 30 vídeos.",
+              ? `Elige entre 1 y ${maxItems} archivos.`
+              : `Elige una carpeta con 1 a ${maxItems} vídeos.`,
           );
         p.excluded = [];
         let done = 0;

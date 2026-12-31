@@ -1,4 +1,9 @@
-import { measureAlbum } from "./album";
+import {
+  albumLimit,
+  measureAlbum,
+  mixedAlbumLimit,
+  videoAlbumLimit,
+} from "./album";
 import { useState, useRef } from "react";
 import { GooglePhotos } from "./google-photos";
 import { Images, UploadCloud } from "lucide-react";
@@ -37,7 +42,7 @@ export function ImportPanel({
     const photos = media.some((f) => /\.(png|webp|jpe?g)$/i.test(f.name));
     if (
       audio.length > 1 ||
-      media.length - audio.length > (photos ? 200 : 30) ||
+      media.length - audio.length > albumLimit(photos) ||
       media.some(
         (f) =>
           !f.size ||
@@ -46,7 +51,7 @@ export function ImportPanel({
       )
     ) {
       setError(
-        "Elige hasta 30 vídeos o 200 archivos con fotos y una pista WAV o MP3. Cada archivo debe pesar menos de 8 GB.",
+        `Elige hasta ${videoAlbumLimit} vídeos o ${mixedAlbumLimit} archivos con fotos. Puedes incluir una pista WAV o MP3 aparte. Cada archivo debe pesar menos de 8 GB.`,
       );
       if (picker.current) picker.current.value = "";
       return;
