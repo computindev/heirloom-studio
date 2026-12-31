@@ -278,7 +278,16 @@ function actionFor(
     /^(?:pon|usa|aplica|agrega|hazlo|set|use|add|make it) (?:un |una |el |a |the )?/,
     "",
   );
-  if (/^(?:(?:color |tono )?calid[oa]|warm(?: color)?)$/.test(look))
+  // These requests describe the whole image. Keep a warmer voice, a single
+  // scene or a particular sound out of the film-wide color control.
+  if (
+    /^(?:(?:color |tono )?calid[oa]|warm(?: color)?)$/.test(look) ||
+    /^dale (?:mas )?calidez (?:a la pelicula|al (?:montaje|video))$/.test(s) ||
+    /^haz(?:l[ao]| la pelicula| el (?:video|montaje)) mas calid[oa]$/.test(s) ||
+    /^(?:make (?:it|the (?:film|movie|video)) warmer|warm up the (?:colou?rs|film|video))$/.test(
+      s,
+    )
+  )
     return a("color", "sun");
   if (/^(?:blanco y negro|monocromo|b&w|black and white)$/.test(look))
     return a("color", "silver");
