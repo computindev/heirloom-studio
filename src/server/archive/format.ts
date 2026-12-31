@@ -69,8 +69,9 @@ type Output = typeof Output.Type;
 export const digestPattern = /^[a-f0-9]{64}$/;
 const musicPattern = /^[a-f0-9]{64}\.(wav|mp3)$/;
 export const sourceExtension = /\.(mp4|m4v|mov|webm|mkv|jpe?g|png|webp)$/i;
+export class ArchiveError extends Error {}
 export function requireArchive(value: unknown, message: string): asserts value {
-  if (!value) throw Error(message);
+  if (!value) throw new ArchiveError(message);
 }
 export function projectId(id: string) {
   requireArchive(
@@ -286,7 +287,8 @@ export function captureRevision(
     style: p.style ?? "classic",
   });
 }
-export const filmPath = (o: Output) => "films/r" + o.revision + "-" + o.id;
+export const filmPath = (o: Pick<Output, "revision" | "id">) =>
+  "films/r" + o.revision + "-" + o.id;
 export const sourceFolder = "Fuentes recuperadas";
 export function recovered(m: Manifest, r: Revision): Project {
   return {

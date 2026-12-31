@@ -1,6 +1,6 @@
 import { DatabaseSync } from "node:sqlite";
-import { readdir, realpath, lstat, writeFile, mkdir } from "node:fs/promises";
-import { basename, dirname, extname, join, resolve, sep } from "node:path";
+import { readdir, realpath, lstat } from "node:fs/promises";
+import { extname, join } from "node:path";
 import { captionsFor } from "../../captions";
 import { formats } from "../../schemas/formats";
 import { ff, probe } from "../media/process";
@@ -24,7 +24,9 @@ import {
   boundedText,
   enoughSpace,
   newDirectory,
+  outside,
   regular,
+  seal,
   sha256,
   textHash,
 } from "./files";
@@ -215,15 +217,7 @@ export async function exportProject(
   }
   for (const [name, source] of originals)
     files.set("originals/" + name, { source, pinned: name.split(".")[0] });
-  const destination = join(
-    await realpath(dirname(resolve(dest))),
-    basename(resolve(dest)),
-  );
-  for (const root of [work, resolve(options.inputs)])
-    requireArchive(
-      destination !== root && !destination.startsWith(root + sep),
-      "Elige un destino fuera de la biblioteca.",
-    );
+  const destination = await outside(dest, work, options.inputs);
   return newDirectory(destination, async (dir) => {
     let bytes = 0;
     for (const { source } of files.values())
@@ -309,19 +303,7 @@ export async function exportProject(
       "El proyecto supera el tamaño admitido para el índice.",
     );
     documents.set("project.json", json);
-    for (const [name, content] of documents) {
-      await mkdir(dirname(join(dir, name)), { recursive: true });
-      await writeFile(join(dir, name), content, { flag: "wx", mode: 0o600 });
-      sums.set(name, textHash(content));
-    }
-    await writeFile(
-      join(dir, "SHA256SUMS"),
-      [...sums.keys()]
-        .sort()
-        .map((name) => sums.get(name) + "  " + name + "\n")
-        .join(""),
-      { flag: "wx", mode: 0o600 },
-    );
+    await seal(dir, documents, sums);
     return {
       revisions: m.revisions.length,
       files: sums.size,

@@ -14,7 +14,7 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { createHash } from "node:crypto";
-import { dirname, join, resolve, sep } from "node:path";
+import { basename, dirname, join, resolve, sep } from "node:path";
 import { requireArchive } from "./format";
 
 // No imports from the worker's storage layer here. Importing jobs/db would
@@ -72,6 +72,24 @@ export async function boundedText(root: string, file: string, limit: number) {
   );
   return readFile(path, "utf8");
 }
+// Resolve the existing parent before reserving a new folder. A backup may
+// run with the original imports disconnected.
+export async function outside(destination: string, ...roots: string[]) {
+  const path = resolve(destination);
+  const parent = await realpath(dirname(path));
+  const target = join(parent, basename(path));
+  for (const dir of roots) {
+    const root = await realpath(dir).catch((e: NodeJS.ErrnoException) => {
+      if (e.code !== "ENOENT") throw e;
+      return resolve(dir);
+    });
+    requireArchive(
+      target !== root && !target.startsWith(join(root, sep)),
+      "Elige un destino fuera de la biblioteca y de la copia.",
+    );
+  }
+  return target;
+}
 export async function newDirectory<T>(
   dest: string,
   action: (dir: string) => Promise<T>,
@@ -106,4 +124,49 @@ export async function newDirectory<T>(
     });
     throw error;
   }
+}
+
+// A story binds each nested checksum list to the exact text parsed below.
+// Never let the checksum list alone select a filesystem path.
+export async function readIndex(dir: string, expected?: string) {
+  const marker = await lstat(join(dir, "EN-PROCESO.txt")).catch(
+    (e: NodeJS.ErrnoException) => {
+      if (e.code !== "ENOENT") throw e;
+    },
+  );
+  requireArchive(!marker, "La copia no ha terminado.");
+  const index = await boundedText(dir, "SHA256SUMS", 32 * 1024 * 1024);
+  requireArchive(
+    expected === undefined || expected === textHash(index),
+    "Cambió el índice de huellas de un proyecto.",
+  );
+  const sums = new Map<string, string>();
+  for (const line of index.trimEnd().split("\n")) {
+    const match = /^([a-f0-9]{64})  ([A-Za-z0-9./_-]+)$/.exec(line);
+    requireArchive(
+      match && !sums.has(match[2]),
+      "El índice de huellas no es válido.",
+    );
+    sums.set(match[2], match[1]);
+  }
+  return sums;
+}
+export async function seal(
+  dir: string,
+  documents: Map<string, string>,
+  sums: Map<string, string>,
+) {
+  for (const [name, content] of documents) {
+    await mkdir(dirname(join(dir, name)), { recursive: true });
+    await writeFile(join(dir, name), content, { flag: "wx", mode: 0o600 });
+    sums.set(name, textHash(content));
+  }
+  await writeFile(
+    join(dir, "SHA256SUMS"),
+    [...sums.keys()]
+      .sort()
+      .map((name) => sums.get(name) + "  " + name + "\n")
+      .join(""),
+    { flag: "wx", mode: 0o600 },
+  );
 }
