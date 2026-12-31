@@ -1,5 +1,6 @@
 import { GoogleConnections } from "./google-connections";
 import { readyForAssembly } from "./assembly";
+import { recoveryKey } from "./draft";
 import { configured, type GoogleAction } from "./schemas/google";
 import { moods, type measureAlbum } from "./album";
 import { scoreFor } from "./scores";
@@ -72,15 +73,17 @@ function useCommand() {
   const q = useQueryClient();
   const [error, setError] = useState(""),
     [busy, setBusy] = useState(false);
-  async function submit(data: Command) {
+  async function submit(data: Command, onAccepted?: () => void) {
     setBusy(true);
     setError("");
     try {
       const r = await send({ data });
       if (!r.ok) {
         setError(r.error);
+        await q.invalidateQueries({ queryKey: ["library"] });
         return;
       }
+      onAccepted?.();
       await q.invalidateQueries({ queryKey: ["library"] });
       return r;
     } catch {
@@ -860,6 +863,15 @@ export function ProjectView({ id, view }: { id: string; view: string }) {
   const { data, isError } = useLibrary();
   const p = data?.projects.find((x) => x.id === id);
   const { submit, error, busy } = useCommand();
+  const [drafting, setDrafting] = useState(false);
+  useEffect(() => {
+    if (!p) return;
+    try {
+      setDrafting(!!sessionStorage.getItem(recoveryKey(p)));
+    } catch {
+      /* The editor also reports in-memory changes. */
+    }
+  }, [id, p?.revision]);
   if (!data || !p)
     return <p>{data || isError ? "Proyecto no disponible." : "Cargando…"}</p>;
   const receipt = p.output?.receipt;
@@ -1028,6 +1040,12 @@ export function ProjectView({ id, view }: { id: string; view: string }) {
           </button>
         )}
       {error && <p role="alert">{error}</p>}
+      {drafting && view !== "director" && (
+        <p className="notice">
+          Tienes cambios sin exportar en esta pestaña.{" "}
+          <a href={url(p, "director")}>Revisar el borrador en Montaje</a>
+        </p>
+      )}
       {view === "index" && (
         <section className="summary">
           <Thumb p={p} />
@@ -1081,7 +1099,7 @@ export function ProjectView({ id, view }: { id: string; view: string }) {
             {!pending(p) && (
               <div className="actions">
                 <button
-                  disabled={busy}
+                  disabled={busy || drafting}
                   onClick={() => {
                     if (
                       confirm(
@@ -1107,12 +1125,18 @@ export function ProjectView({ id, view }: { id: string; view: string }) {
         <section className="act stack">
           <h3>Procesamiento</h3>
           <div className="actions">
-            <button disabled={busy || !p.catalog} onClick={() => run("index")}>
+            <button
+              disabled={busy || drafting || !p.catalog}
+              onClick={() => run("index")}
+            >
               Actualizar catálogo
             </button>
             <button
               disabled={
-                busy || !p.catalog || !!Object.keys(p.indexErrors ?? {}).length
+                busy ||
+                drafting ||
+                !p.catalog ||
+                !!Object.keys(p.indexErrors ?? {}).length
               }
               onClick={() => run("direct")}
             >
@@ -1125,7 +1149,7 @@ export function ProjectView({ id, view }: { id: string; view: string }) {
           <label>
             Cambiar pista y volver a exportar
             <select
-              disabled={busy}
+              disabled={busy || drafting}
               value={p.musicId}
               onChange={(e) =>
                 submit({
@@ -1137,6 +1161,9 @@ export function ProjectView({ id, view }: { id: string; view: string }) {
                 })
               }
             >
+              {!data.music.some((m) => m.id === p.musicId) && (
+                <option value={p.musicId}>Pista del proyecto</option>
+              )}
               {data?.music.map((m) => (
                 <option key={m.id} value={m.id}>
                   {m.label}
@@ -1172,15 +1199,24 @@ export function ProjectView({ id, view }: { id: string; view: string }) {
                       ?.description ?? "Clip") +
                     " (" +
                     ((c.outFrame - c.inFrame) / 30).toFixed(1) +
-                    " s)",
+                    " s · " +
+                    (c.keepOriginalAudio
+                      ? "audio original"
+                      : "sin audio original") +
+                    (c.muteMusic ? " · sin música)" : " · con música)"),
                 )
                 .join(" · ")}
             </p>
           ))}
+          {drafting && (
+            <small>
+              Guarda o descarta el borrador antes de aceptar otra versión.
+            </small>
+          )}
           <div className="actions">
             <button
               className="primary"
-              disabled={busy}
+              disabled={busy || drafting}
               onClick={() => run("accept")}
             >
               Aceptar y exportar
@@ -1193,7 +1229,12 @@ export function ProjectView({ id, view }: { id: string; view: string }) {
       )}
       {view === "catalog" && p.catalog && <ClipTable p={p} />}
       {view === "director" && p.edl && p.catalog && (
-        <Director key={p.revision} p={p} />
+        <Director
+          key={JSON.stringify([p.id, p.revision, p.edl])}
+          p={p}
+          drafting={drafting}
+          setDrafting={setDrafting}
+        />
       )}
       {view === "preview" && p.output && (
         <section className="summary" data-format={p.format}>
@@ -1497,9 +1538,16 @@ function History({ p }: { p: Project }) {
     </div>
   );
 }
-function Director({ p }: { p: Project }) {
+function Director({
+  p,
+  drafting,
+  setDrafting,
+}: {
+  p: Project;
+  drafting: boolean;
+  setDrafting: (dirty: boolean) => void;
+}) {
   const { busy, submit, error } = useCommand();
-  const [drafting, setDrafting] = useState(false);
   const [chosen, choose] = useState<Cut>(),
     [image, show] = useState("");
   const clips = p.catalog!.clips,
@@ -1548,9 +1596,20 @@ function Director({ p }: { p: Project }) {
         p={p}
         disabled={busy || pending(p)}
         dirty={setDrafting}
-        save={({ acts, finish }) =>
-          submit({ ...base(), action: "save", draft: { acts }, finish })
-        }
+        save={({ acts, finish }) => {
+          const key = recoveryKey(p);
+          let checkpoint: string | null = null;
+          try {
+            checkpoint = sessionStorage.getItem(key);
+          } catch {}
+          submit({ ...base(), action: "save", draft: { acts }, finish }, () => {
+            // A later edit, even while saving, belongs to a new draft.
+            try {
+              if (checkpoint && sessionStorage.getItem(key) === checkpoint)
+                sessionStorage.removeItem(key);
+            } catch {}
+          });
+        }}
       />
       {p.qa?.checks.some((x) => x.status === "review") && (
         <small>

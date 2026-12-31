@@ -266,6 +266,16 @@ test("importación local, formato vertical, propuesta por escena y comparación"
     .fill("Otra toma con más movimiento");
   await page.getByText("Proponer cambio").click();
   await expect(page.getByText("Propuesta pendiente")).toBeVisible();
+  await page.getByLabel("Fotograma siguiente", { exact: true }).click();
+  const playhead = await page.getByLabel("Posición del montaje").inputValue();
+  await page.getByText("Color, fundidos y títulos").click();
+  await page.getByLabel("Título", { exact: true }).fill("Un domingo");
+  await expect(page.getByLabel("Posición del montaje")).toHaveValue(playhead);
+  await expect(page.getByText("Aceptar y exportar")).toBeDisabled();
+  await page.reload();
+  await expect(page.getByText("Recuperar borrador")).toBeVisible();
+  await expect(page.getByText("Aceptar y exportar")).toBeDisabled();
+  await page.getByText("Descartar borrador").click();
   await page.getByText("Aceptar y exportar").click();
   await expect(page.getByText("Versión 2", { exact: true })).toBeVisible();
   await page.getByText("Vista previa", { exact: true }).click();
