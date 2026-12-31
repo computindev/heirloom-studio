@@ -96,7 +96,7 @@ export const FilmApproval = S.Struct({
   revision: S.Natural,
   notesRevision: S.Natural,
   runId: text(100),
-  outputId: text(100),
+  outputId: S.NullOr(text(100)),
   catalogHash: digest,
   musicHash: text(100),
   frames: S.Natural,

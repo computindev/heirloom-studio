@@ -57,6 +57,11 @@ export function StoryPicker({
           {duration.toLocaleString("es", { maximumFractionDigits: 1 })} s ·
           Prueba local
         </p>
+        {p.catalog!.clips.filter((c) => c.photo).length >= 2 && (
+          <a href={"/projects/" + p.id + "/catalog#recuerdos"}>
+            Buscar recuerdos entre años
+          </a>
+        )}
       </div>
       <div
         className="storyChoices"

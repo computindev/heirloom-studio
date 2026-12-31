@@ -1,3 +1,4 @@
+import { choosingFirstFilm } from "../../year-film";
 import { withRecoveryNotes } from "../editorial/year-store";
 import type { YearNote } from "../editorial/years";
 import { matchesMovie } from "../render/identity";
@@ -551,8 +552,8 @@ function executeCommand(
           p.run.status !== "succeeded" ||
           p.proposal ||
           hash(reviewed.p) !== hash(p) ||
-          !row ||
-          !previousEdit(p, p.revision, row.data, true)
+          (!choosingFirstFilm(p) &&
+            (!row || !previousEdit(p, p.revision, row.data, true)))
         )
           throw Error("Revisa la película guardada antes de exportar.");
       }
@@ -576,19 +577,23 @@ function executeCommand(
       if (a.action === "cancel") transition(p.run, "cancelled");
       else {
         if (a.action === "edit" || a.action === "save") {
-          if (!p.catalog || !p.edl) throw Error("Falta el catálogo.");
+          if (!p.catalog) throw Error("Falta el catálogo.");
+          const first = !!reviewed && choosingFirstFilm(p);
+          if (!p.edl && !first) throw Error("Falta el catálogo.");
           if (a.action === "save" && a.finish) p.finish = a.finish;
+          const revision = first ? p.revision : p.revision + 1;
           p.edl =
             a.action === "edit"
-              ? edit(p.edl, p.catalog, a)
-              : compile(a.draft, p.catalog, p.revision + 1);
+              ? edit(p.edl!, p.catalog, a)
+              : compile(a.draft, p.catalog, revision);
           if (
             p.edl.durationFrames >
             (scoreFor(p.musicId) ? 18000 : (p.musicFrames ?? 0))
           )
             throw Error("La selección supera la duración de la pista.");
           p.edl = { ...p.edl, beatsHash: hash(p.grid ?? []) };
-          p.revision++;
+          p.revision = revision;
+          if (first) p.stories = undefined;
           p.qa = undefined;
           p.changes = undefined;
           p.proposal = undefined;

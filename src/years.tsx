@@ -29,7 +29,7 @@ import type { ReviewSide } from "./comparison";
 import { CompareEdits } from "./compare";
 import { recoveryKey } from "./draft";
 import { scoreFor } from "./scores";
-import { photoFilm } from "./year-film";
+import { choosingFirstFilm, photoFilm } from "./year-film";
 import { Preview } from "./workbench";
 import "./years.css";
 
@@ -206,6 +206,8 @@ function FilmProposal({
     p.output?.id,
     p.grid?.musicHash,
   ].join("/");
+  const first = choosingFirstFilm(p);
+  const [at, jump] = useState(0);
   const [reviewed, review] = useState<{ id: string; side: ReviewSide }>();
   const reviewing = reviewed?.id === identity && reviewed.side !== "closed";
   const onProposal = reviewing && reviewed.side === "proposal";
@@ -239,8 +241,8 @@ function FilmProposal({
           notesRevision: revision,
           ideaId: idea.id,
           runId: p.run.id,
-          outputId: p.output!.id,
-          catalogHash: p.edl!.catalogHash,
+          outputId: p.output?.id ?? null,
+          catalogHash: (p.edl ?? p.stories![0].edl).catalogHash,
           musicHash: p.grid!.musicHash,
           frames: film.frames,
           clips: idea.sources.map(
@@ -263,8 +265,8 @@ function FilmProposal({
   return (
     <section className="yearFilm" aria-label="Propuesta de película">
       <strong>
-        Crear una versión con estas {idea.sources.length} fotos ·{" "}
-        {seconds(film.frames)}
+        {first ? "Tu primera película" : "Crear una versión"} con estas{" "}
+        {idea.sources.length} fotos · {seconds(film.frames)}
       </strong>
       <small>
         Solo estas fotos en orden de fecha, con la música del proyecto y cortes
@@ -283,13 +285,38 @@ function FilmProposal({
           música a la nueva duración en este equipo.
         </small>
       )}
-      <CompareEdits
-        key={identity}
-        p={p}
-        acts={film.acts}
-        finish={film.finish}
-        onReview={(side) => review({ id: identity, side })}
-      />
+      {first ? (
+        <details
+          className="compareEdits"
+          key={identity}
+          onToggle={(e) => {
+            const open = e.currentTarget.open;
+            if (open) {
+              document.dispatchEvent(new Event("heirloom:pause"));
+              jump(0);
+            }
+            review({ id: identity, side: open ? "proposal" : "closed" });
+          }}
+        >
+          <summary>Probar con música</summary>
+          {reviewing && (
+            <Preview
+              p={p}
+              draft={{ acts: film.acts, finish: film.finish }}
+              at={at}
+              jump={jump}
+            />
+          )}
+        </details>
+      ) : (
+        <CompareEdits
+          key={identity}
+          p={p}
+          acts={film.acts}
+          finish={film.finish}
+          onReview={(side) => review({ id: identity, side })}
+        />
+      )}
       {reviewing && (
         <>
           {!onProposal && (
@@ -297,11 +324,19 @@ function FilmProposal({
               Vuelve a Propuesta para aprobar los cambios.
             </small>
           )}
-          <small>
-            Al aprobar, se exportará la versión {p.revision + 1} en este equipo.
-            Conservas la versión {p.revision} ({seconds(p.edl!.durationFrames)})
-            en el historial. Cierra la comparación para salir sin cambios.
-          </small>
+          {first ? (
+            <small>
+              Al aprobar, estas fotos serán tu primera película. Cierra la
+              prueba para volver a las demás historias sin exportar.
+            </small>
+          ) : (
+            <small>
+              Al aprobar, se exportará la versión {p.revision + 1} en este
+              equipo. Conservas la versión {p.revision} (
+              {seconds(p.edl!.durationFrames)}) en el historial. Cierra la
+              comparación para salir sin cambios.
+            </small>
+          )}
           <div className="actions">
             <button
               type="button"
@@ -1260,7 +1295,7 @@ export function ProjectYears({ p }: { p: Project }) {
         ? location.hash.slice(anchor.length)
         : "";
       choose(bookmark);
-      if (bookmark) toggle(true);
+      if (bookmark || location.hash === "#recuerdos") toggle(true);
     }
     followBookmark();
     window.addEventListener("hashchange", followBookmark);
@@ -1277,6 +1312,7 @@ export function ProjectYears({ p }: { p: Project }) {
   return (
     <details
       className="years"
+      id="recuerdos"
       open={open}
       onToggle={(e) => {
         if (e.target === e.currentTarget) toggle(e.currentTarget.open);

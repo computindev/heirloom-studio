@@ -2,10 +2,7 @@ import { expect, test } from "@playwright/test";
 import { execFileSync } from "node:child_process";
 import { cameraJpeg } from "./year-capture-fixture";
 
-test("dos fotos documentadas se comparan antes de aprobar una versión sin títulos privados", async ({
-  page,
-}) => {
-  test.setTimeout(240000);
+function examplePhotos() {
   const files = [1939, 1934].map((year, i) => ({
     name: "Prueba" + i + ".jpg",
     mimeType: "image/jpeg",
@@ -31,6 +28,14 @@ test("dos fotos documentadas se comparan antes de aprobar una versión sin títu
       ]),
     ),
   }));
+  return files;
+}
+
+test("dos fotos documentadas se comparan antes de aprobar una versión sin títulos privados", async ({
+  page,
+}) => {
+  test.setTimeout(240000);
+  const files = examplePhotos();
   await page.goto("/");
   await page.getByText("Nuevo proyecto").click();
   await page.getByLabel("Nombre del proyecto").fill("Película de prueba");
@@ -101,4 +106,59 @@ test("dos fotos documentadas se comparan antes de aprobar una versión sin títu
   await expect(page.getByText(/216 frames/)).toBeVisible({ timeout: 90000 });
   await expect(page.getByLabel("Comparar con otra exportación")).toBeVisible();
   await expect(page.getByText("Cumpleaños ficticio")).toHaveCount(0);
+});
+
+test("una tradición puede ser la primera película sin exportar otro montaje", async ({
+  page,
+}) => {
+  test.setTimeout(190000);
+  await page.goto("/");
+  await page.getByText("Nuevo proyecto").click();
+  await page.getByLabel("Nombre del proyecto").fill("La mesa");
+  await page.getByLabel("Seleccionar archivos").setInputFiles(examplePhotos());
+  await expect(page.getByText(/Importación lista/)).toBeVisible();
+  await page.getByLabel("Duración en segundos").fill("6");
+  await page.getByLabel("Pista musical").selectOption("walzer-tender");
+  await page.getByLabel(/Quiero elegir la historia/).check();
+  await page.getByRole("button", { name: "Descubrir historias" }).click();
+  const discover = page.getByRole("link", {
+    name: "Buscar recuerdos entre años",
+  });
+  await expect(discover).toBeVisible({ timeout: 90000 });
+  await discover.click();
+  await page
+    .getByRole("button", { name: "Buscar fechas en mis fotos" })
+    .click();
+  const dates = page.getByRole("region", {
+    name: "Revisión de fechas de cámara",
+  });
+  await dates.getByRole("checkbox", { name: /1934/ }).check();
+  await dates.getByRole("checkbox", { name: /1939/ }).check();
+  await dates
+    .getByLabel("Evento de las fotos marcadas")
+    .fill("Una fuente privada");
+  await dates.getByRole("button", { name: "Guardar 2 notas" }).click();
+  const panel = page.getByRole("region", { name: "Propuesta de película" });
+  const approve = panel.getByRole("button", { name: "Aprobar y exportar" });
+  await expect(approve).toHaveCount(0);
+  await panel.getByText("Probar con música").click();
+  await expect(approve).toBeEnabled();
+  await expect(panel.getByLabel("Posición del montaje")).toHaveAttribute(
+    "max",
+    "215",
+  );
+  await expect(
+    panel.getByRole("button", { name: "Versión guardada" }),
+  ).toHaveCount(0);
+  await panel.getByText("Probar con música").click();
+  await expect(approve).toHaveCount(0);
+  await page.getByRole("link", { name: "Resumen" }).click();
+  await discover.click();
+  await panel.getByText("Probar con música").click();
+  await approve.click();
+  await page.getByRole("link", { name: "Ver la exportación" }).click();
+  await expect(page.getByText(/216 frames/)).toBeVisible({ timeout: 90000 });
+  await expect(page.getByText(/Versión 1/).first()).toBeVisible();
+  await expect(page.getByText("Una fuente privada")).toHaveCount(0);
+  await expect(page.getByLabel("Comparar con otra exportación")).toHaveCount(0);
 });

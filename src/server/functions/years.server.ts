@@ -15,7 +15,8 @@ import {
   readStore,
   writeStore,
 } from "../editorial/year-store";
-import { photoFilm } from "../../year-film";
+import { hash } from "../editorial/bounds";
+import { choosingFirstFilm, photoFilm } from "../../year-film";
 import {
   get,
   mediaFile,
@@ -176,20 +177,21 @@ export async function approvePhotoFilm(input: unknown) {
   );
   const initial = get(a.projectId);
   const sha = initial.output?.receipt?.final.sha256;
+  const first = choosingFirstFilm(initial);
   if (
-    !sha ||
+    (!first && !sha) ||
     initial.revision !== a.revision ||
-    initial.output?.id !== a.outputId ||
+    (initial.output?.id ?? null) !== a.outputId ||
     initial.grid?.musicHash !== a.musicHash ||
     initial.run.id !== a.runId
   )
     throw stale;
-  let verifyMovie: () => string, verifyMusic: () => string;
+  let verifyMovie: (() => string) | undefined, verifyMusic: () => string;
   try {
-    const movie = mediaFile(initial, a.outputId);
+    const movie = a.outputId && mediaFile(initial, a.outputId);
     const music = mediaFile(initial, a.musicHash);
-    if (!movie || !music) throw unavailable;
-    verifyMovie = await verifiedFile(movie, sha);
+    if (!music || (!movie && !first)) throw unavailable;
+    if (movie && sha) verifyMovie = await verifiedFile(movie, sha);
     verifyMusic = await verifiedFile(music, a.musicHash.split(".")[0]);
   } catch {
     throw unavailable;
@@ -204,9 +206,12 @@ export async function approvePhotoFilm(input: unknown) {
       revision !== a.notesRevision ||
       p.revision !== a.revision ||
       p.run.id !== a.runId ||
-      p.output?.id !== a.outputId ||
-      p.output.receipt?.final.sha256 !== sha ||
-      p.edl?.catalogHash !== a.catalogHash ||
+      first !== choosingFirstFilm(p) ||
+      (p.output?.id ?? null) !== a.outputId ||
+      p.output?.receipt?.final.sha256 !== sha ||
+      !p.catalog ||
+      hash(p.catalog) !== a.catalogHash ||
+      (p.edl ?? p.stories?.[0]?.edl)?.catalogHash !== a.catalogHash ||
       p.grid?.musicHash !== a.musicHash ||
       p.catalog?.projectId !== a.projectId ||
       state.dismissed.includes(a.ideaId)
@@ -231,7 +236,7 @@ export async function approvePhotoFilm(input: unknown) {
       return saveReviewedEdit(
         p,
         () => {
-          verifyMovie();
+          verifyMovie?.();
           verifyMusic();
         },
         { acts: film.acts },

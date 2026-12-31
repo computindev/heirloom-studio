@@ -2,6 +2,23 @@ import { scoreFor } from "./scores";
 import type { Project } from "./schemas/commands";
 import type { Sequence } from "./arrange";
 
+// A private connection can be the first film if discovery has finished and
+// the owner has not chosen another story or published an earlier edit.
+export function choosingFirstFilm(p: Project) {
+  return (
+    !!p.discover &&
+    p.mode === "manual" &&
+    !p.output &&
+    !p.edl &&
+    !p.proposal &&
+    p.run.status === "succeeded" &&
+    !!p.stories?.length &&
+    p.stories[0].edl.revision === p.revision &&
+    !!p.catalog &&
+    !!p.grid
+  );
+}
+
 // The public edit contains only ordered source intervals and a neutral finish.
 // Rebuild this on approval from the current notebook, never from browser cuts.
 export function photoFilm(p: Project, sources: readonly string[]) {
@@ -26,10 +43,11 @@ export function photoFilm(p: Project, sources: readonly string[]) {
     };
   if (
     p.run.status !== "succeeded" ||
-    !p.edl ||
-    p.edl.revision !== p.revision ||
-    p.output?.revision !== p.revision ||
-    !p.output.receipt?.final.passed ||
+    (!choosingFirstFilm(p) &&
+      (!p.edl ||
+        p.edl.revision !== p.revision ||
+        p.output?.revision !== p.revision ||
+        !p.output.receipt?.final.passed)) ||
     !p.grid ||
     !p.musicFrames ||
     Object.keys(p.indexErrors ?? {}).length
