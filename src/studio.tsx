@@ -853,6 +853,41 @@ export function Home() {
     </>
   );
 }
+function Usage({ p }: { p: Project }) {
+  if (!p.usage?.length) return null;
+  return (
+    <>
+      {(["audio", "vision", "director"] as const).map((stage) => {
+        const usage = p.usage?.filter((u) => u.stage === stage);
+        if (!usage?.length) return null;
+        return (
+          <small key={stage}>
+            {
+              {
+                vision: "Visión",
+                audio: "Audio",
+                director: "Director",
+              }[stage]
+            }{" "}
+            · {[...new Set(usage.map((x) => x.model))].join(", ")} ·{" "}
+            {usage.length} solicitudes ·{" "}
+            {usage.reduce((n, x) => n + (x.total ?? x.input + x.output), 0)}{" "}
+            tokens
+          </small>
+        );
+      })}
+      <small>
+        IA ·{" "}
+        {p.usage?.reduce((n, x) => n + (x.total ?? x.input + x.output), 0) ?? 0}{" "}
+        tokens ·{" "}
+        {p.usage?.some((x) => x.cost === null)
+          ? "Coste desconocido"
+          : "USD " +
+            (p.usage?.reduce((n, x) => n + (x.cost ?? 0), 0) ?? 0).toFixed(6)}
+      </small>
+    </>
+  );
+}
 const tabs = [
   ["index", "Resumen"],
   ["catalog", "Clips"],
@@ -1008,6 +1043,16 @@ export function ProjectView({ id, view }: { id: string; view: string }) {
           </div>
         </div>
       )}
+      {!!p.usage?.length &&
+        view !== "preview" &&
+        (view === "index" || !sameRevision || p.run.status === "failed") && (
+          <details className="usage">
+            <summary>
+              Consumo de IA · {p.usage.length} respuestas registradas
+            </summary>
+            <Usage p={p} />
+          </details>
+        )}
       {view === "catalog" &&
         p.localAssembly &&
         sameRevision &&
@@ -1309,34 +1354,7 @@ export function ProjectView({ id, view }: { id: string; view: string }) {
                   {k} · {(t / 1000).toFixed(1)} s
                 </small>
               ))}
-              {(["audio", "vision", "director"] as const).map((stage) => {
-                const usage = p.usage?.filter((u) => u.stage === stage);
-                if (!usage?.length) return null;
-                return (
-                  <small key={stage}>
-                    {
-                      {
-                        vision: "Visión",
-                        audio: "Audio",
-                        director: "Director",
-                      }[stage]
-                    }{" "}
-                    · {[...new Set(usage.map((x) => x.model))].join(", ")} ·{" "}
-                    {usage.length} solicitudes ·{" "}
-                    {usage.reduce((n, x) => n + x.input + x.output, 0)} tokens
-                  </small>
-                );
-              })}
-              <small>
-                IA · {p.usage?.reduce((n, x) => n + x.input + x.output, 0) ?? 0}{" "}
-                tokens ·{" "}
-                {p.usage?.some((x) => x.cost === null)
-                  ? "Coste desconocido"
-                  : "USD " +
-                    (
-                      p.usage?.reduce((n, x) => n + (x.cost ?? 0), 0) ?? 0
-                    ).toFixed(4)}
-              </small>
+              <Usage p={p} />
             </details>
             <a
               className="btn primary"

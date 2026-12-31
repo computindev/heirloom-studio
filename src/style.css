@@ -1667,3 +1667,11 @@ dialog:has(.connections) {
     gap: 6px;
   }
 }
+
+details.usage {
+  margin-block: 1rem;
+}
+details.usage small {
+  display: block;
+  margin-top: 0.35rem;
+}

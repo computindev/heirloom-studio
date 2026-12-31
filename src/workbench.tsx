@@ -686,12 +686,24 @@ export function Workbench({
             "Pulsa la pista de cada toma para quitar o devolver la música."}
       </small>
       {gaps.map((g) => (
-        <button className="speechGap" key={g.at} onClick={() => jump(g.at)}>
-          Toma {g.at + 1} · La conversación queda cortada. Necesita{" "}
-          {g.seconds.toFixed(1)} s seguidos.{" "}
-          {cuts[g.at].keepOriginalAudio
-            ? "Revisa el corte."
-            : "El sonido original está apagado."}
+        <button
+          className="speechGap"
+          key={g.at}
+          onClick={() => jump(g.muted?.[0] ?? g.at)}
+        >
+          {g.muted?.length ? (
+            "La conversación se interrumpe en la toma " +
+            (g.muted[0] + 1) +
+            ". Revisa el sonido original."
+          ) : (
+            <>
+              Toma {g.at + 1} · La conversación queda cortada. Necesita{" "}
+              {g.seconds.toFixed(1)} s seguidos.{" "}
+              {cuts[g.at].keepOriginalAudio
+                ? "Revisa el corte."
+                : "El sonido original está apagado."}
+            </>
+          )}
         </button>
       ))}
       <div className="row inspect">

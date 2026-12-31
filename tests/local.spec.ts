@@ -539,6 +539,8 @@ test("recupera el primer montaje desde Clips sin volver a enviar el catálogo a 
   await page.getByLabel(/Autorizo enviar muestras/).check();
   await page.getByText("Crear montaje").click();
   await expect(page.getByRole("alert")).toContainText(/Montaje.*otro corte/);
+  await page.getByText(/Consumo de IA/).click();
+  await expect(page.getByText(/IA · 40 tokens/)).toBeVisible();
   await page.getByText("Clips", { exact: true }).click();
   await page.reload();
   await expect(

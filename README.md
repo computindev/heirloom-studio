@@ -175,3 +175,11 @@ El primer montaje reúne intervenciones de una grabación separadas por hasta 1,
 ### Interpretar conversaciones
 
 [Configurar Whisper local o usar Gemini y entender las sugerencias de música](docs/conversaciones.md). En los proyectos nuevos puedes pedir que la selección tenga en cuenta el contenido de las frases. El editor muestra la intervención, el criterio de montaje y la mezcla. Walzer puede adaptar la pista inicial si lo autorizas.
+
+### Trabajar desde dos ventanas
+
+Una propuesta pertenece a una versión y tiene un identificador propio. Si alguien la sustituye mientras la revisas, Studio pide que abras la vigente antes de aceptarla. Lo mismo se aplica al cancelar o reintentar un trabajo. La propuesta detalla la voz y la música de cada toma. Si quedó un borrador en esa pestaña, revísalo en **Montaje**. Puedes recuperarlo sobre otra versión compatible o descargar las decisiones si el catálogo cambió.
+
+Las exportaciones vuelven a usar la copia identificada de la pista. Si cambias un WAV en la carpeta de importación, la versión guardada conserva su sonido. Para usar otra grabación, impórtala como pista nueva y selecciónala en **Resumen**. Los originales siguen siendo necesarios para reimportar o actualizar el catálogo.
+
+El consumo de análisis aparece en **Resumen**, incluso cuando falla el primer montaje. Una respuesta ya enviada a Gemini puede llegar después de cancelar. Su consumo se suma al proyecto y el trabajador deja de iniciar las solicitudes pendientes. Si falta el desglose necesario para aplicar las tarifas, Studio avisa que el coste se desconoce.
