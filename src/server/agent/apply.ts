@@ -23,7 +23,7 @@ import {
   type Candidate,
   type Look,
 } from "../../agent/types";
-import { addPhotographs } from "./photographs";
+import { addPhotographs, selectedImage } from "./photographs";
 import { proposedEdit } from "./proposal";
 import { Schema as S } from "effect";
 
@@ -520,12 +520,41 @@ export function applyPlan(
           }
           break;
         }
-        if (text) fail("Para añadir una foto indica solo la toma.");
-        const result = addPhotographs(acts, catalog, i, op === "cutaway");
-        if (!result.added.length) {
+        if (op === "cutaway" && text === "foto") {
+          acts = selectedImage(acts, catalog, i, amount);
+          changes.push(
+            "Toma " + shot + " · Foto " + amount + " sobre el sonido original.",
+          );
+          break;
+        }
+        const seriesOnly = op === "photos" && text === "serie";
+        if (text && !seriesOnly)
+          fail("Para añadir una foto indica solo la toma.");
+        if (op === "photos" && plan.actions.at(-1) !== a)
+          fail(
+            "Pide las fotos al final. Así no cambian los números de las tomas que indicas.",
+          );
+        const result = addPhotographs(
+          acts,
+          catalog,
+          i,
+          op === "cutaway",
+          seriesOnly,
+        );
+        if (result.inserted)
+          changes.push(
+            "Acto " +
+              result.act +
+              " · " +
+              (result.inserted === 1 ? "Una foto más" : "Dos fotos más") +
+              " y un ritmo más variado. Las voces y los vídeos siguen en su sitio.",
+          );
+        if (!result.added.length && !result.inserted) {
           unconfirmed = true;
           notices.push(
-            "No encontré una combinación disponible. Necesito una foto sin usar y una toma de al menos dos segundos con el sonido original activo y sin gestos marcados.",
+            seriesOnly
+              ? "Necesito al menos cuatro fotos seguidas de cuatro segundos y otra foto sin usar entre ellas en el álbum."
+              : "No encontré una combinación disponible. Necesito una foto sin usar y una toma de al menos dos segundos con el sonido original activo y sin gestos marcados.",
           );
           continue;
         }

@@ -311,6 +311,26 @@ for (const provider of ["gemini", "openai"] as const) {
     },
   );
   test(
+    provider + " rechaza una foto que solo nombró el proveedor",
+    async () => {
+      transport.mockResolvedValueOnce(
+        stream(
+          provider,
+          JSON.stringify({
+            reply: "",
+            actions: [{ op: "cutaway", amount: 2, text: "foto", shot: 2 }],
+          }),
+        ),
+      );
+      const result = await ask({
+        provider,
+        message: "Pon la foto 5 en la toma 2",
+      });
+      expect(result).toMatchObject({ error: true, changes: [], tokens });
+      expect(result.answer).toContain("propuesta válida");
+    },
+  );
+  test(
     provider +
       " no interpreta cifras de una respuesta incompleta como códigos HTTP",
     async () => {

@@ -96,6 +96,17 @@ export function DirectorChat({
   const clip = p.catalog!.clips.find(
     (c) => c.clipId === cuts[selected - 1].clipId,
   );
+  const photos = p.catalog!.clips.flatMap((c, i) =>
+    c.photo && !c.hasAudio && c.frames >= 30 ? [{ c, index: i + 1 }] : [],
+  );
+  const target = cuts[selected - 1];
+  const showPhotos =
+    !!target &&
+    provider === "local" &&
+    !outdated &&
+    photos.length > 0 &&
+    target.keepOriginalAudio &&
+    target.outFrame - target.inFrame >= 60;
   const tip = useMemo(
     () => (open && !log.length ? review(p, clean(p.edl!))[0] : undefined),
     [open, log.length, p],
@@ -365,6 +376,16 @@ export function DirectorChat({
                   {[
                     "Revisa el montaje",
                     "Quita la música",
+                    ...(photos.some(
+                      ({ c }) =>
+                        !cuts.some(
+                          (x) =>
+                            x.clipId === c.clipId ||
+                            x.cutawayPhotoId === c.clipId,
+                        ),
+                    )
+                      ? ["Incluye más fotos"]
+                      : []),
                     "Título: Una tarde juntos",
                     "Color cálido; encadenado suave",
                   ].map((text) => (
@@ -504,6 +525,51 @@ export function DirectorChat({
                 </select>
               </label>
             </div>
+            {showPhotos && (
+              <details className="chatAlbum">
+                <summary>
+                  {target.cutawayPhotoId
+                    ? "Cambiar la foto"
+                    : "Elegir una foto"}{" "}
+                  sobre la toma {selected}
+                </summary>
+                <small>
+                  La grabación seguirá sonando. Revisa la foto antes de aplicar
+                  el cambio.
+                </small>
+                <div
+                  className="chatAlbumStrip"
+                  aria-label="Fotos del álbum"
+                  role="group"
+                >
+                  {photos.map(({ c, index }) => (
+                    <button
+                      key={c.clipId}
+                      type="button"
+                      disabled={blocked || !!message.trim()}
+                      aria-pressed={target.cutawayPhotoId === c.clipId}
+                      onClick={(e) => {
+                        const section = e.currentTarget.closest("details");
+                        if (section) section.open = false;
+                        example(
+                          "Pon la foto " + index + " en la toma " + selected,
+                        );
+                      }}
+                    >
+                      <img
+                        loading="lazy"
+                        src={"/api/media/" + p.id + "/" + c.keyframeIds[1]}
+                        alt=""
+                      />
+                      Foto {index}
+                    </button>
+                  ))}
+                </div>
+                {message.trim() && (
+                  <small>Envía o borra tu mensaje para elegir una foto.</small>
+                )}
+              </details>
+            )}
             {outside && (
               <div className="providerNotice">
                 <small>
