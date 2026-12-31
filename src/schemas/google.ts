@@ -11,7 +11,15 @@ export type GoogleStatus = {
   migratedModels?: boolean;
 };
 export type GoogleAction =
-  "setPhotos" | "setGemini" | "removePhotos" | "removeGemini" | "testGemini";
+  | "setPhotos"
+  | "setGemini"
+  | "removePhotos"
+  | "removeGemini"
+  | "testGemini"
+  | "setAgentGoogle"
+  | "removeAgentGoogle"
+  | "setAgentOpenAI"
+  | "removeAgentOpenAI";
 
 export const configured = (source: GoogleSource) =>
   source === "keychain" || source === "environment";

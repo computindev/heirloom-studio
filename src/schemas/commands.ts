@@ -17,6 +17,19 @@ export const Finish = S.Struct({
   title: S.String.check(S.isMaxLength(44)),
   credit: S.String.check(S.isMaxLength(44)),
 });
+const restoreVersion = S.Struct({
+  ...base,
+  action: S.Literal("restoreVersion"),
+  revision: S.Int.check(S.isGreaterThan(0)),
+});
+const propose = S.Struct({
+  ...base,
+  action: S.Literal("propose"),
+  draft: Draft,
+  finish: S.optional(Finish),
+  expectedCatalogHash: Id,
+});
+export const ProposalCommand = S.Union([propose, restoreVersion]);
 export const Command = S.Union([
   S.Struct({
     action: S.Literal("create"),
@@ -42,11 +55,7 @@ export const Command = S.Union([
     musicId: Id,
     targetFrames: S.Int.check(S.isBetween({ minimum: 45, maximum: 18000 })),
   }),
-  S.Struct({
-    ...base,
-    action: S.Literal("restoreVersion"),
-    revision: S.Int.check(S.isGreaterThan(0)),
-  }),
+  restoreVersion,
   S.Struct({
     ...base,
     action: S.Literal("shorterTarget"),
@@ -60,6 +69,7 @@ export const Command = S.Union([
   }),
   S.Struct({ ...base, action: S.Literal("retryClip"), clipId: Id }),
   S.Struct({ ...base, action: S.Literal("music"), musicId: Id }),
+  propose,
   S.Struct({
     ...base,
     action: S.Literal("save"),

@@ -1,0 +1,376 @@
+.agentKey {
+  display: grid;
+  gap: 8px;
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+  min-width: 0;
+}
+.agentKey code {
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.projectTools {
+  gap: 8px;
+  margin: 26px 0;
+}
+.projectTools .back {
+  margin: 0;
+}
+.openDirector {
+  border-radius: 99px;
+  padding: 0 15px;
+}
+.openDirector svg,
+.chatName svg {
+  color: var(--accent);
+}
+dialog.directorChat,
+dialog.directorChat:has(video) {
+  width: min(625px, 96vw);
+  max-height: 94dvh;
+  background: #fff;
+  box-shadow: 0 30px 80px #0e211525;
+  overflow: auto;
+  color: #23241e;
+}
+.directorChat[open] {
+  display: grid;
+  grid-template-rows: auto minmax(132px, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr);
+}
+.chatHeader,
+.chatBody,
+.chatComposer {
+  padding: 20px 24px;
+  min-width: 0;
+}
+.chatHeader {
+  background: #fbfbf8;
+  border-bottom: 1px solid var(--line);
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+.chatName {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 600;
+  color: #625e57;
+}
+.chatHeader h2 {
+  margin-top: 5px;
+  font-size: 23px;
+  max-width: 40ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.chatHeader > div {
+  min-width: 0;
+}
+.chatHeader button {
+  flex: none;
+}
+.chatBody {
+  overflow: auto;
+  scrollbar-gutter: stable;
+  overscroll-behavior: contain;
+  padding-block: 22px 16px;
+}
+.chatIntro h3 {
+  font:
+    400 clamp(28px, 4vw, 39px)/1.08 "Instrument Serif",
+    serif;
+  letter-spacing: -0.025em;
+}
+.chatIntro p,
+.chatTurn p,
+.chatTurn li,
+.chatComposer p {
+  font-size: 15px;
+  line-height: 1.48;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.chatIntro p {
+  margin: 8px 0 16px;
+  color: #5c5d54;
+}
+.chatIntro .actions {
+  gap: 7px;
+}
+.chatIntro button {
+  font-size: 13px;
+  font-weight: 550;
+  min-height: 37px;
+  padding: 6px 12px;
+  text-align: start;
+  border-radius: 100px;
+}
+.chatTurn {
+  margin-top: 20px;
+}
+.chatTurn:first-child {
+  margin-top: 0;
+}
+.chatTurn .chatUser {
+  width: fit-content;
+  margin: 0 0 15px auto;
+  padding: 11px 15px;
+  border-radius: 16px 16px 4px 16px;
+  background: #f3f2ec;
+  max-width: 92%;
+}
+.chatTurn ul {
+  list-style: disc;
+  padding-left: 1.25em;
+  margin-top: 7px;
+}
+.chatTurn li::marker {
+  color: var(--accent);
+}
+.chatTurn small {
+  font-size: 12px;
+  font-weight: 650;
+  color: #636355;
+  display: block;
+  margin-bottom: 3px;
+}
+.chatCandidate {
+  margin-top: 18px;
+  display: grid;
+  gap: 10px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.chatCandidate summary {
+  font-size: 15px;
+  font-weight: 650;
+  cursor: pointer;
+  color: #a4381a;
+}
+.chatCandidate .compareEdits section {
+  gap: 10px;
+}
+.chatCandidate > .actions {
+  justify-content: space-between;
+}
+.chatCandidate .actions button {
+  font-size: 13px;
+  padding-inline: 13px;
+}
+.chatComposer {
+  border-top: 1px solid var(--line);
+  background: #fbfbf8;
+  display: grid;
+  gap: 11px;
+  grid-template-columns: minmax(0, 1fr);
+  padding-top: 14px;
+}
+.chatChoices {
+  display: flex;
+  gap: 12px;
+}
+.chatChoices label {
+  flex: 1;
+  gap: 3px;
+  font-size: 12px;
+}
+.chatChoices select {
+  height: 37px;
+  font-size: 14px;
+}
+.chatInput {
+  display: flex;
+  border-radius: 15px;
+  background: white;
+  padding: 11px;
+  gap: 8px;
+  border: 1px solid #cbcbbc;
+  align-items: end;
+}
+.chatInput:focus-within {
+  border-color: #ac5733;
+  box-shadow: 0 0 0 2px #e7572020;
+}
+.chatInput textarea {
+  flex: 1;
+  min-width: 0;
+  font: inherit;
+  font-size: 16px;
+  line-height: 1.4;
+  resize: none;
+  outline: none;
+  width: 100%;
+  padding: 2px;
+}
+.chatInput button {
+  min-height: 40px;
+  width: 40px;
+  padding: 0;
+  border-radius: 100px;
+}
+.chatHint small,
+.providerNotice small,
+.chatCandidate > small {
+  font-size: 12px;
+  line-height: 1.45;
+  color: #626258;
+}
+.chatHint .remove {
+  color: #a4381a;
+  padding: 0;
+  min-height: 26px;
+  font-size: 12px;
+  white-space: nowrap;
+  border: 0;
+  background: none;
+}
+.providerNotice {
+  display: grid;
+  gap: 7px;
+}
+.providerNotice label {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: 13px;
+  line-height: 1.4;
+}
+.providerNotice input {
+  width: 16px;
+  height: 16px;
+  margin-top: 1px;
+  flex: none;
+  accent-color: #b53b1a;
+}
+@media (max-width: 520px) {
+  .projectTools {
+    margin: 18px 0;
+    flex-wrap: wrap;
+  }
+  .projectTools .back,
+  .openDirector {
+    font-size: 13px;
+    gap: 6px;
+  }
+  .openDirector {
+    padding-inline: 10px;
+  }
+  .chatHeader,
+  .chatBody,
+  .chatComposer {
+    padding: 14px;
+  }
+  .chatHeader h2 {
+    font-size: 20px;
+    max-width: 100%;
+  }
+  .chatBody {
+    scrollbar-gutter: auto;
+  }
+  .chatChoices select {
+    padding-inline: 6px;
+    font-size: 13px;
+  }
+  .chatHint {
+    gap: 5px;
+    flex-wrap: wrap;
+  }
+  .chatCandidate > .actions button {
+    flex: auto;
+  }
+  .chatIntro .actions button {
+    font-size: 12px;
+    padding-inline: 10px;
+  }
+}
+
+/* On a phone the comparison replaces the composer. On a desktop, both
+   remain usable alongside the cut. The summary always leads back. */
+.directorChat:has(.compareEdits[open]) .chatCandidate {
+  margin-top: 0;
+}
+@media (max-width: 959px) {
+  .directorChat:has(.compareEdits[open]) .chatComposer,
+  .directorChat:has(.compareEdits[open]) .chatLog {
+    display: none;
+  }
+  .directorChat:has(.compareEdits[open]) .chatBody {
+    padding-block: 14px;
+  }
+}
+@media (min-width: 960px) {
+  dialog.directorChat:has(.compareEdits[open]) {
+    width: min(1130px, 96vw);
+    grid-template-columns: minmax(400px, 44fr) minmax(0, 56fr);
+    grid-template-areas: "title title" "log screen" "form screen";
+  }
+  .directorChat:has(.compareEdits[open]) .chatHeader {
+    grid-area: title;
+  }
+  .directorChat:has(.compareEdits[open]) .chatBody {
+    display: contents;
+  }
+  .directorChat:has(.compareEdits[open]) .chatLog {
+    grid-area: log;
+    overflow: auto;
+    padding: 20px;
+  }
+  .directorChat:has(.compareEdits[open]) .chatCandidate {
+    grid-area: screen;
+    padding: 20px;
+    overflow: auto;
+    border-left: 1px solid var(--line);
+    align-content: start;
+  }
+  .directorChat:has(.compareEdits[open]) .chatComposer {
+    grid-area: form;
+  }
+  .directorChat:has(.compareEdits[open]) .chatBody > div:last-child {
+    display: none;
+  }
+}
+.directorTip {
+  border-left: 3px solid #77917a;
+  padding: 4px 0 5px 14px;
+  margin-block: 18px;
+}
+.directorTip strong {
+  font-size: 16px;
+  letter-spacing: -0.02em;
+  color: #36543d;
+}
+.chatIntro .directorTip p {
+  font-size: 14px;
+  margin: 5px 0 10px;
+  line-height: 1.45;
+}
+.shotStill {
+  height: 37px;
+  width: 56px;
+  flex: none;
+  align-self: end;
+  object-fit: cover;
+  border-radius: 8px;
+  background: var(--line);
+  margin-left: 8px;
+  margin-right: -4px;
+}
+@media (max-width: 460px) {
+  .shotStill {
+    width: 39px;
+    margin-left: 0;
+  }
+  .chatChoices {
+    gap: 8px;
+  }
+  .chatChoices label:first-child {
+    flex: 0.85;
+  }
+  .chatChoices label {
+    font-size: 11px;
+  }
+}

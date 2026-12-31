@@ -59,7 +59,8 @@ export function parseGeminiKey(input: string) {
   if (
     !/^[a-zA-Z0-9_.-]{20,512}$/.test(key) ||
     key.endsWith(".apps.googleusercontent.com") ||
-    key.startsWith("GOCSPX-")
+    key.startsWith("GOCSPX-") ||
+    key.startsWith("sk-")
   )
     throw new SetupError(
       "Pega solo la clave de Gemini API creada en Google AI Studio.",
@@ -81,7 +82,7 @@ type Entry = Pick<
   import("@napi-rs/keyring").Entry,
   "getPassword" | "setPassword" | "deletePassword"
 >;
-export type Service = "photos" | "gemini";
+export type Service = "photos" | "gemini" | "agent-gemini" | "agent-openai";
 export type Vault = (service: Service) => Entry;
 export const keychain: Vault = (service) => {
   if (!macKeychain())
@@ -127,6 +128,34 @@ export function geminiSetting(vault = currentVault()): Setting<string> {
     clean(process.env.GEMINI_API_KEY);
   if (value) return { source: "environment", value };
   return saved(vault, "gemini", parseGeminiKey);
+}
+
+export function parseAgentKey(input: string, provider: "openai" | "gemini") {
+  if (provider === "gemini") return parseGeminiKey(input);
+  const value = input.trim();
+  if (!/^sk-[a-zA-Z0-9_.-]{16,508}$/.test(value))
+    throw new SetupError(
+      "Pega solo la clave de API de OpenAI para el asistente.",
+    );
+  return value;
+}
+
+export function agentSetting(
+  provider: "openai" | "gemini",
+  vault = currentVault(),
+): Setting<string> {
+  const value = clean(
+    provider === "openai"
+      ? process.env.HEIRLOOM_AGENT_OPENAI_API_KEY
+      : process.env.HEIRLOOM_AGENT_GEMINI_API_KEY,
+  );
+  return value
+    ? { source: "environment", value }
+    : saved(
+        vault,
+        provider === "openai" ? "agent-openai" : "agent-gemini",
+        (raw) => parseAgentKey(raw, provider),
+      );
 }
 
 // These two retired endpoints already redirect to the replacements below.

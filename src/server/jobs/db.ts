@@ -3,6 +3,7 @@ import { readyForAssembly } from "../../assembly";
 import "dotenv/config";
 import { geminiSetting } from "../google/credentials";
 import { suggestScene } from "../editorial/story";
+import { proposedEdit } from "../agent/proposal";
 import { DatabaseSync } from "node:sqlite";
 import {
   statSync,
@@ -258,6 +259,7 @@ function tx<T>(fn: () => T) {
 }
 function save(p: Project, checkpoint = false) {
   if (!p.proposal) {
+    p.proposalFinish = undefined;
     p.proposalId = undefined;
     p.proposalSource = undefined;
     p.proposalChanges = undefined;
@@ -414,6 +416,7 @@ export function command(raw: unknown) {
           );
         if (a.action === "scene") {
           if (!p.edl || !p.catalog) throw Error("Falta el montaje.");
+          p.proposalFinish = undefined;
           p.proposal = suggestScene(p.edl, p.catalog, a.cutId, a.instruction);
           p.proposalId = randomUUID();
           p.proposalSource = "scene";
@@ -430,6 +433,17 @@ export function command(raw: unknown) {
           p.proposalSource = "history";
           p.proposalFromRevision = a.revision;
           p.proposalFinish = previous.finish;
+          p.proposalChanges = undefined;
+        }
+        if (a.action === "propose") {
+          if (p.proposal)
+            throw Error("Revisa o descarta la propuesta pendiente.");
+          if (p.edl?.catalogHash !== a.expectedCatalogHash)
+            throw Error("El catálogo cambió. Vuelve a revisar el montaje.");
+          p.proposal = proposedEdit(p, a.draft);
+          p.proposalFinish = a.finish ?? p.finish;
+          p.proposalId = randomUUID();
+          p.proposalSource = "agent";
           p.proposalChanges = undefined;
         }
         if (a.action === "shorterTarget") {
@@ -506,7 +520,8 @@ export function command(raw: unknown) {
         if (
           a.action !== "discard" &&
           a.action !== "scene" &&
-          a.action !== "restoreVersion"
+          a.action !== "restoreVersion" &&
+          a.action !== "propose"
         ) {
           let operation: string | undefined = a.action;
           // Keep every original cut, including unlocked ones. QA should review
@@ -539,7 +554,9 @@ export function command(raw: unknown) {
     // never the revision snapshots used to construct it.
     const review =
       a.action === "restoreVersion" ||
-      (a.action === "discard" && p.proposalSource === "history");
+      a.action === "propose" ||
+      (a.action === "discard" &&
+        (p.proposalSource === "history" || p.proposalSource === "agent"));
     save(p, !review);
     if (review) views(p);
     const receipt = { projectId: p.id, revision: p.revision, runId: p.run.id };

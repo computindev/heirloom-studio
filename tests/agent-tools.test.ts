@@ -1,0 +1,799 @@
+import { test, expect, vi, onTestFinished } from "vitest";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import { ResourceUpdatedNotificationSchema } from "@modelcontextprotocol/sdk/types.js";
+import { assemble, compile, hash } from "../src/server/editorial/bounds";
+import type { Project } from "../src/schemas/commands";
+import { captionProject } from "./caption-project";
+
+const entry = ["--import", "tsx", "scripts/agent.ts"];
+async function workspace() {
+  const dir = mkdtempSync(join(tmpdir(), "hs-agent-"));
+  const env = {
+    IMPORT_ROOT: join(dir, "inputs"),
+    WORKSPACE_ROOT: join(dir, "work"),
+    HS_TEST_ENV: "1",
+    DOTENV_CONFIG_PATH: join(dir, "empty.env"),
+    HOME: dir,
+    PATH: process.env.PATH ?? "",
+  };
+  for (const [k, v] of Object.entries(env)) vi.stubEnv(k, v);
+  vi.resetModules();
+  onTestFinished(() => {
+    vi.unstubAllEnvs();
+    rmSync(dir, { recursive: true, force: true });
+  });
+  mkdirSync(join(env.IMPORT_ROOT, "Álbum privado"), { recursive: true });
+  const db = await import("../src/server/jobs/db");
+  const create = {
+    action: "create",
+    commandId: "start",
+    name: "Nombre privado",
+    folderId: db.sources().folders[0].id,
+    musicId: "walzer-play",
+    targetFrames: 90,
+  };
+  const { projectId } = db.command(create);
+  const p = db.claim(projectId)!;
+  p.catalog = {
+    version: 1,
+    fps: 30,
+    projectId,
+    targetFrames: 90,
+    clips: [clip("alpha"), clip("beta")],
+  };
+  p.finish = {
+    color: "sun",
+    dissolve: false,
+    title: "Título privado",
+    credit: "/directorio/absoluto",
+    duckDb: 7,
+  };
+  p.edl = compile(assemble(p.catalog), p.catalog, 1);
+  p.run.error = "/directorio/absoluto api_key=privada";
+  p.excluded = ["tema privado"];
+  p.evidence = {
+    alpha: {
+      sampling: "prueba",
+      provider: "local",
+      levels: "bytes-privados",
+      sampleFrames: [8],
+      audioOffsetSamples: 0,
+    },
+  };
+  function publish() {
+    const frames = p.edl!.durationFrames;
+    const id = hash(projectId) + ".mp4";
+    const receipt = captionProject().output!.receipt!;
+    p.grid = {
+      musicHash: "track",
+      method: "none",
+      beats: [],
+      onsets: [],
+      confidence: null,
+    };
+    p.output = {
+      id,
+      frames,
+      revision: p.revision,
+      receipt: {
+        ...receipt,
+        mixId: hash([p.grid.musicHash, p.edl!.acts]),
+        final: { ...receipt.final, frames },
+      },
+    };
+    mkdirSync(db.artifact(p, ""), { recursive: true });
+    writeFileSync(db.artifact(p, id), "contenido privado");
+    db.update(p, "succeeded");
+  }
+  return { db, p, env, create, projectId, publish };
+}
+function clip(clipId: string) {
+  return {
+    clipId,
+    frames: 90,
+    sourceHash: "huella",
+    hasAudio: true,
+    keyframeIds: ["a", "b", "c"],
+    proxyId: "proxy",
+    description: "Descripción privada",
+    moments: [{ kind: "abrazo" as const, inFrame: 8, outFrame: 9 }],
+    transcript: [{ inFrame: 1, outFrame: 14, text: "Diálogo privado" }],
+    emotionScore: null,
+    visualQuality: null,
+    voice: null,
+    laughter: null,
+  };
+}
+async function connect(env: Record<string, string>, ...flags: string[]) {
+  const client = new Client({ name: "heirloom-test", version: "1" });
+  const transport = new StdioClientTransport({
+    command: process.execPath,
+    args: [...entry, "mcp", ...flags],
+    env,
+  });
+  onTestFinished(() => client.close());
+  await client.connect(transport);
+  const call = async (name: string, args: Record<string, unknown> = {}) => {
+    const reply = await client.callTool({
+      name: "heirloom_" + name,
+      arguments: args,
+    });
+    const value = reply.structuredContent as Record<string, unknown>;
+    expect(reply.isError).toBe(!value.ok);
+    expect(reply.content).toEqual([
+      { type: "text", text: JSON.stringify(value) },
+    ]);
+    return value;
+  };
+  return {
+    client,
+    call,
+    send: (command: unknown) => call("command", { command }),
+  };
+}
+function cli(env: Record<string, string>, args: string[], input: unknown = {}) {
+  const result = spawnSync(process.execPath, [...entry, ...args], {
+    env,
+    input: JSON.stringify(input),
+    encoding: "utf8",
+    timeout: 30000,
+  });
+  expect(result.stderr).toBe("");
+  const value = JSON.parse(result.stdout);
+  expect(result.status).toBe(value.ok ? 0 : 1);
+  return value;
+}
+const rejected = (code: string) => ({ ok: false, error: { code } });
+const privateData = /privad|directorio|huella|proxy|api_key/i;
+
+test("MCP de solo lectura descubre el esquema, pagina y notifica cambios de otro cliente", async () => {
+  const { db, p, env, projectId } = await workspace();
+  db.update(p, "succeeded");
+  const { client, call, send } = await connect(env);
+  expect(client.getInstructions()).toMatch(/Solo lectura/);
+  const { tools } = await client.listTools();
+  expect(tools.every((t) => t.annotations?.readOnlyHint)).toBe(true);
+  expect(tools.map((t) => t.name)).not.toContain("heirloom_command");
+  const capabilities = await call("capabilities");
+  expect(capabilities).toMatchObject({
+    permissions: {
+      write: false,
+      allowExternal: false,
+      labels: false,
+      transcripts: false,
+    },
+  });
+  expect(JSON.stringify(capabilities.commandSchema)).toContain(
+    "expectedRevision",
+  );
+  expect(JSON.stringify(capabilities.commandSchema)).toContain(
+    "expectedCatalogHash",
+  );
+  for (const name of ["search", "captions"]) {
+    expect(tools.map((t) => t.name)).not.toContain("heirloom_" + name);
+    expect(capabilities.methods).not.toContain(name);
+    expect(await call(name, { projectId, transcripts: true })).toMatchObject(
+      rejected("transcripts_disabled"),
+    );
+  }
+  expect(
+    await send({
+      action: "render",
+      commandId: "bad",
+      projectId,
+      expectedRevision: 1,
+    }),
+  ).toMatchObject(rejected("read_only"));
+  expect(await call("sources", { labels: true })).toMatchObject(
+    rejected("invalid_input"),
+  );
+  expect(await call("catalog", { projectId, transcripts: true })).toMatchObject(
+    rejected("invalid_input"),
+  );
+  const state = await call("project", { projectId });
+  expect(
+    await call("wait", { projectId, after: state.stateToken, timeoutMs: 0 }),
+  ).toMatchObject({ ok: true, changed: false });
+  expect(state).toMatchObject({
+    revision: 1,
+    finish: { duckDb: 7 },
+    runId: p.run.id,
+    status: "succeeded",
+  });
+  const first = await call("catalog", { projectId, limit: 1 });
+  expect(first).toMatchObject({
+    total: 2,
+    nextOffset: 1,
+    clips: [{ clipId: "alpha", alias: "c1" }],
+  });
+  const second = await call("catalog", {
+    projectId,
+    offset: first.nextOffset,
+    catalogHash: first.catalogHash,
+  });
+  expect(second).toMatchObject({
+    nextOffset: null,
+    clips: [{ clipId: "beta", alias: "c2" }],
+  });
+  expect(await call("catalog", { projectId, alias: "c2" })).toEqual(second);
+  expect(await call("catalog", { projectId, clipId: "beta" })).toEqual(second);
+  expect(
+    await call("catalog", { projectId, catalogHash: "stale" }),
+  ).toMatchObject(rejected("catalog_changed"));
+  const { resources } = await client.listResources();
+  const uri = resources[0].uri;
+  expect(uri).toBe("heirloom://projects");
+  const snapshot = await client.readResource({ uri });
+  expect(
+    JSON.stringify([state, first, snapshot, await call("sources")]),
+  ).not.toMatch(privateData);
+  const changes: string[] = [];
+  client.setNotificationHandler(ResourceUpdatedNotificationSchema, (n) => {
+    changes.push(n.params.uri);
+  });
+  await client.subscribeResource({ uri });
+  const waiting = call("wait", {
+    projectId,
+    after: state.stateToken,
+    timeoutMs: 5000,
+  });
+  db.command({
+    projectId,
+    commandId: "scene",
+    action: "scene",
+    expectedRevision: 1,
+    cutId: "0-0",
+    instruction: "solo voz",
+  });
+  const proposalId = db.get(projectId).proposalId;
+  expect(await waiting).toMatchObject({ changed: true, proposalId });
+  await expect.poll(() => changes, { timeout: 6000 }).toEqual([uri]);
+  expect(JSON.stringify(await client.readResource({ uri }))).toContain(
+    proposalId!,
+  );
+  await client.unsubscribeResource({ uri });
+});
+
+test("MCP conserva recibos, protege revisiones y permite operaciones locales sin cuota", async () => {
+  const { db, p, env, projectId, create } = await workspace();
+  p.mode = "automatic";
+  p.consent = true;
+  db.update(p, "succeeded");
+  const { client, call, send } = await connect(env, "--write", "--labels");
+  const tool = (await client.listTools()).tools.find(
+    (t) => t.name === "heirloom_command",
+  )!;
+  expect(tool.inputSchema.required).toEqual(["command"]);
+  const read = await call("project", { projectId });
+  expect(read.name).toBe("Nombre privado");
+  expect(JSON.stringify(read)).not.toMatch(/directorio|api_key/);
+  const catalog = await call("catalog", { projectId });
+  expect(JSON.stringify(catalog)).toContain("Descripción privada");
+  expect(JSON.stringify(catalog)).not.toMatch(/Diálogo privado|abrazo/);
+  expect(
+    await send({
+      action: "scene",
+      projectId,
+      commandId: "hidden",
+      expectedRevision: 1,
+      cutId: "0-0",
+      instruction: "busca un abrazo",
+    }),
+  ).toMatchObject(rejected("transcripts_disabled"));
+  const base = { projectId, expectedRevision: 1 };
+  const direct = { ...base, commandId: "direction", action: "direct" };
+  expect(
+    await call("command", { command: direct, allowExternal: true }),
+  ).toMatchObject(rejected("invalid_input"));
+  expect(await send({ ...direct, allowExternal: true })).toMatchObject(
+    rejected("invalid_input"),
+  );
+  expect(await send(direct)).toMatchObject(rejected("external_disabled"));
+  expect(
+    await send({
+      ...create,
+      commandId: "cloud",
+      mode: "automatic",
+      consent: true,
+    }),
+  ).toMatchObject(rejected("external_disabled"));
+  expect(db.get(projectId).run.id).toBe(p.run.id);
+  expect(
+    await send({
+      ...base,
+      commandId: "idea",
+      action: "scene",
+      cutId: "0-0",
+      instruction: "solo voz",
+    }),
+  ).toMatchObject({ ok: true });
+  const { proposalId } = await call("project", { projectId });
+  const accept = { ...base, commandId: "accept", action: "accept", proposalId };
+  expect(await send({ ...accept, proposalId: "old" })).toMatchObject(
+    rejected("stale_proposal"),
+  );
+  const accepted = await send(accept);
+  expect(accepted).toMatchObject({
+    ok: true,
+    receipt: { revision: 2, projectId },
+  });
+  expect(await send(accept)).toEqual(accepted);
+  expect(
+    await send({ ...base, commandId: "later", action: "render" }),
+  ).toMatchObject(rejected("stale_revision"));
+  const active = db.get(projectId);
+  expect(
+    await send({
+      ...base,
+      expectedRevision: 2,
+      action: "cancel",
+      commandId: "cancel",
+      runId: active.run.id,
+    }),
+  ).toMatchObject({ ok: true });
+  expect(db.get(projectId).run.status).toBe("cancelled");
+  const local = await send({ ...create, commandId: "local" });
+  expect(local.ok).toBe(true);
+  expect(await send({ ...create, commandId: "local" })).toEqual(local);
+  expect(db.projects()).toHaveLength(2);
+});
+
+test("el permiso externo no suple los consentimientos de Gemini ni de Google Fotos", async () => {
+  const { db, p, env, create, projectId } = await workspace();
+  p.mode = "automatic";
+  p.consent = false;
+  db.update(p, "succeeded");
+  const { send, call } = await connect(
+    env,
+    "--write",
+    "--allow-external",
+    "--transcripts",
+  );
+  const body = JSON.stringify(await call("catalog", { projectId }));
+  expect(body).toContain("Diálogo privado");
+  expect(body).not.toContain("Descripción privada");
+  const auto = { ...create, commandId: "auto", mode: "automatic" };
+  expect(await send(auto)).toMatchObject(rejected("consent_required"));
+  const direct = {
+    projectId,
+    commandId: "test",
+    expectedRevision: 1,
+    action: "direct",
+  };
+  expect(await send(direct)).toMatchObject(rejected("consent_required"));
+  expect(await send({ ...direct, consent: true })).toMatchObject(
+    rejected("invalid_input"),
+  );
+  writeFileSync(join(env.IMPORT_ROOT, "Álbum privado", db.pickerMarker), "");
+  expect(await send({ ...auto, consent: true })).toMatchObject(
+    rejected("limited_use_required"),
+  );
+  db.command({
+    projectId,
+    commandId: "render",
+    expectedRevision: 1,
+    action: "render",
+  });
+  const q: Project = db.claim(projectId)!;
+  q.consent = true;
+  q.limitedUse = false;
+  q.fromGooglePhotos = true;
+  q.edl = undefined;
+  q.musicFrames = 90;
+  db.update(q, "failed");
+  rmSync(join(env.IMPORT_ROOT, "Álbum privado", db.pickerMarker));
+  expect(await send(direct)).toMatchObject(rejected("limited_use_required"));
+  expect(
+    await send({ ...direct, action: "music", musicId: "walzer-tender" }),
+  ).toMatchObject(rejected("limited_use_required"));
+  expect(db.get(projectId).run.status).toBe("failed");
+  const local = await connect(env, "--write");
+  expect(
+    await local.send({ ...direct, action: "localAssembly" }),
+  ).toMatchObject({ ok: true });
+  expect(db.get(projectId).run.operation).toBe("localAssembly");
+});
+
+test("CLI JSON consume stdin, no eleva permisos y aplica órdenes idempotentes", async () => {
+  const { db, p, env, projectId } = await workspace();
+  db.update(p, "succeeded");
+  const status = cli(env, ["project"], { projectId });
+  expect(status).toMatchObject({ ok: true, status: "succeeded", revision: 1 });
+  expect(JSON.stringify(status)).not.toMatch(privateData);
+  const order = {
+    projectId,
+    commandId: "cli",
+    expectedRevision: 1,
+    action: "edit",
+    cutId: "0-0",
+    change: { op: "audio", keep: true },
+  };
+  expect(cli(env, ["command"], order)).toMatchObject(rejected("read_only"));
+  expect(cli(env, ["command", "--allow-external"], order)).toMatchObject(
+    rejected("invalid_permissions"),
+  );
+  const applied = cli(env, ["command", "--write"], order);
+  expect(applied).toMatchObject({
+    ok: true,
+    receipt: { projectId, revision: 2 },
+  });
+  expect(cli(env, ["command", "--write", JSON.stringify(order)])).toEqual(
+    applied,
+  );
+  expect(
+    cli(env, ["wait"], { projectId, after: status.stateToken, timeoutMs: 0 }),
+  ).toMatchObject({ changed: true, revision: 2, status: "queued" });
+  expect(db.get(projectId).edl?.acts[0][0].keepOriginalAudio).toBe(true);
+});
+
+test("la búsqueda maneja un catálogo vacío recuperado sin exponer datos", async () => {
+  const { p, projectId, db } = await workspace();
+  // Existing snapshots are loaded from SQLite before full catalog validation.
+  Object.assign(p.catalog!, { clips: [] });
+  p.edl = undefined;
+  expect(db.update(p, "succeeded")).toBe(true);
+  const { invoke } = await import("../src/server/agent/headless");
+  expect(
+    await invoke(
+      "search",
+      { projectId, text: "familia" },
+      {
+        write: false,
+        transcripts: true,
+        labels: false,
+        allowExternal: false,
+      },
+    ),
+  ).toMatchObject({
+    ok: true,
+    hits: [],
+    matchedClips: 0,
+    total: 0,
+    nextOffset: null,
+  });
+});
+
+test("la búsqueda filtra por permisos y los subtítulos siguen la película publicada", async () => {
+  const { p, env, projectId, publish, db } = await workspace();
+  const draft = assemble(p.catalog!);
+  draft.acts[0][0].keepOriginalAudio = true;
+  p.edl = compile(draft, p.catalog!, 1);
+  publish();
+  const { call, client } = await connect(env, "--transcripts");
+  expect((await client.listTools()).tools.map((t) => t.name)).toEqual(
+    expect.arrayContaining(["heirloom_search", "heirloom_captions"]),
+  );
+  const found = await call("search", { projectId, text: "dialogo", limit: 1 });
+  expect(found).toMatchObject({
+    ok: true,
+    matchedClips: 2,
+    total: 2,
+    nextOffset: 1,
+    hits: [
+      {
+        clipId: "alpha",
+        kind: "transcript",
+        inFrame: 1,
+        outFrame: 14,
+        text: "Diálogo privado",
+      },
+    ],
+  });
+  expect(
+    await call("search", {
+      projectId,
+      moment: "voice",
+      offset: 1,
+      catalogHash: found.catalogHash,
+    }),
+  ).toMatchObject({ hits: [{ clipId: "beta" }] });
+  expect(
+    await call("search", { projectId, text: "descripcion" }),
+  ).toMatchObject({ hits: [], matchedClips: 0 });
+  expect(await call("search", { projectId, moment: "abrazo" })).toMatchObject(
+    rejected("labels_disabled"),
+  );
+  expect(
+    await call("search", { projectId, catalogHash: "stale" }),
+  ).toMatchObject(rejected("catalog_changed"));
+  expect(await call("search", { projectId, labels: true })).toMatchObject(
+    rejected("invalid_input"),
+  );
+  expect(await call("captions", { projectId })).toMatchObject({
+    ok: true,
+    total: 1,
+    cues: [{ cutId: "0-0", inFrame: 1, outFrame: 14, text: "Diálogo privado" }],
+  });
+  const srt = await call("captions", {
+    projectId,
+    text: "dialogo",
+    format: "srt",
+    expectedRevision: 1,
+  });
+  expect(srt.content).toContain("00:00:00,033 --> 00:00:00,467");
+  expect(srt.content).toContain("Diálogo privado");
+  expect(
+    cli(env, ["captions", "--transcripts"], { projectId, format: "vtt" })
+      .content,
+  ).toContain("WEBVTT");
+  const full = await connect(env, "--labels", "--transcripts");
+  expect(
+    await full.call("search", { projectId, moment: "gestures", limit: 1 }),
+  ).toMatchObject({
+    hits: [
+      { kind: "abrazo", inFrame: 8, outFrame: 9, text: "Descripción privada" },
+    ],
+  });
+  db.command({
+    action: "edit",
+    projectId,
+    expectedRevision: 1,
+    cutId: "0-0",
+    change: { op: "audio", keep: false },
+    commandId: "mute",
+  });
+  expect(await call("captions", { projectId })).toMatchObject({
+    total: 0,
+    cues: [],
+  });
+  expect(
+    await call("captions", { projectId, expectedRevision: 1 }),
+  ).toMatchObject(rejected("stale_revision"));
+});
+
+test("el director local prepara sin escribir, preserva títulos privados y exige catálogo vigente", async () => {
+  const { p, env, projectId, db } = await workspace();
+  p.mode = "automatic";
+  db.update(p, "succeeded");
+  const { call, send } = await connect(env);
+  const base = {
+    projectId,
+    expectedRevision: 1,
+    expectedCatalogHash: p.edl!.catalogHash,
+  };
+  const request = { ...base, message: "Acorta la toma 1 en 3 fotogramas" };
+  const before = db.get(projectId);
+  expect(
+    await call("director", { ...request, provider: "gemini" }),
+  ).toMatchObject(rejected("invalid_input"));
+  expect(
+    await call("director", { ...request, expectedCatalogHash: "old" }),
+  ).toMatchObject(rejected("catalog_changed"));
+  expect(
+    await call("director", { ...request, expectedRevision: 0 }),
+  ).toMatchObject(rejected("stale_revision"));
+  expect(
+    await call("director", { ...request, message: "Blanco y negro" }),
+  ).toMatchObject(rejected("labels_disabled"));
+  expect(
+    await call("director", {
+      ...request,
+      message: "Busca una sonrisa en la toma 1",
+    }),
+  ).toMatchObject(rejected("transcripts_disabled"));
+  const preview = await call("director", request);
+  expect(preview).toMatchObject({
+    ok: true,
+    operations: ["shorten"],
+    command: { action: "propose", ...base },
+  });
+  expect(preview.command).not.toHaveProperty("finish");
+  expect(JSON.stringify(preview)).not.toMatch(privateData);
+  expect(await send(preview.command)).toMatchObject(rejected("read_only"));
+  const editor = await connect(env, "--write", "--labels");
+  expect(
+    await editor.call("director", { ...request, message: "Blanco y negro" }),
+  ).toMatchObject(rejected("hidden_text"));
+  const styled = await editor.call("director", {
+    ...request,
+    message: "Crédito: Dirección; blanco y negro",
+  });
+  expect(styled).toMatchObject({
+    command: {
+      action: "propose",
+      finish: { color: "silver", title: "Título privado", credit: "Dirección" },
+    },
+  });
+  const order = preview.command as Record<string, unknown>;
+  expect(
+    await editor.send({ ...order, expectedCatalogHash: "stale" }),
+  ).toMatchObject(rejected("catalog_changed"));
+  expect(db.get(projectId)).toEqual(before);
+  const submitted = await editor.send(order);
+  expect(submitted).toMatchObject({
+    ok: true,
+    receipt: { revision: 1, runId: p.run.id },
+  });
+  expect(await editor.send(order)).toEqual(submitted);
+  expect(await editor.send({ ...order, commandId: "duplicate" })).toMatchObject(
+    rejected("pending_proposal"),
+  );
+  const proposed = await call("project", { projectId });
+  expect(proposed).toMatchObject({
+    proposalSource: "agent",
+    durationFrames: 90,
+    proposal: { durationFrames: 87, finish: { duckDb: 7 } },
+  });
+  expect(JSON.stringify(proposed)).not.toMatch(privateData);
+  expect(db.get(projectId).proposalFinish).toEqual(p.finish);
+  expect(db.get(projectId).edl).toEqual(before.edl);
+  const confirm = { projectId, expectedRevision: 1 };
+  expect(
+    await editor.send({
+      ...confirm,
+      commandId: "discard",
+      action: "discard",
+      proposalId: proposed.proposalId,
+    }),
+  ).toMatchObject({ ok: true });
+  expect(await editor.send(styled.command)).toMatchObject({ ok: true });
+  const next = await call("project", { projectId });
+  expect(next).toMatchObject({ proposal: { finish: { color: "silver" } } });
+  expect(JSON.stringify(next)).not.toMatch(/privado|dirección/i);
+  expect(
+    await editor.send({
+      ...confirm,
+      commandId: "accept",
+      action: "accept",
+      proposalId: next.proposalId,
+    }),
+  ).toMatchObject({ ok: true });
+  expect(db.get(projectId).finish).toMatchObject({
+    color: "silver",
+    credit: "Dirección",
+  });
+});
+
+test("recuperar una versión sin acabado elimina el título solo al aceptar", async () => {
+  const { p, env, projectId, publish, db } = await workspace();
+  p.finish = undefined;
+  publish();
+  db.command({
+    action: "edit",
+    projectId,
+    expectedRevision: 1,
+    cutId: "0-0",
+    change: { op: "shorten", frames: 3 },
+    commandId: "trim",
+  });
+  const active = db.claim(projectId)!;
+  active.finish = {
+    color: "sun",
+    dissolve: true,
+    title: "Título privado",
+    credit: "",
+  };
+  db.update(active, "succeeded");
+  const { call, send } = await connect(env, "--write");
+  const base = { projectId, expectedRevision: 2 };
+  const current = await call("project", { projectId });
+  expect(current).toMatchObject({
+    versions: [{ revision: 1, frames: 90 }],
+    durationFrames: 87,
+  });
+  expect(JSON.stringify(current)).not.toMatch(/privado|hasTitles/);
+  const restore = {
+    action: "restoreVersion",
+    ...base,
+    commandId: "restore",
+    revision: 1,
+  };
+  expect(await send({ ...restore, revision: 2 })).toMatchObject(
+    rejected("incompatible_version"),
+  );
+  expect(await send(restore)).toMatchObject({ ok: true });
+  const proposed = await call("project", { projectId });
+  expect(proposed).toMatchObject({
+    proposalFromRevision: 1,
+    proposalSource: "history",
+    finish: { color: "sun" },
+    proposal: {
+      durationFrames: 90,
+      finish: { color: "natural", dissolve: false },
+    },
+  });
+  expect(db.get(projectId).finish?.title).toBe("Título privado");
+  expect(
+    await send({
+      action: "accept",
+      ...base,
+      proposalId: proposed.proposalId,
+      commandId: "accept",
+    }),
+  ).toMatchObject({ ok: true, receipt: { revision: 3 } });
+  expect(db.get(projectId).finish).toBeUndefined();
+});
+
+test("reintentar firstDirection solo es local si ya se guardó el montaje", async () => {
+  const { p, db, env, projectId } = await workspace();
+  p.mode = "automatic";
+  p.consent = true;
+  p.run.operation = "firstDirection";
+  db.update(p, "failed");
+  const { send } = await connect(env, "--write");
+  const retry = {
+    projectId,
+    action: "retry",
+    expectedRevision: 1,
+    runId: p.run.id,
+    commandId: "retry",
+  };
+  expect(await send(retry)).toMatchObject({ ok: true });
+  const q = db.claim(projectId)!;
+  expect(q.run.operation).toBe("firstDirection");
+  q.edl = undefined;
+  db.update(q, "failed");
+  expect(
+    await send({ ...retry, runId: q.run.id, commandId: "retry2" }),
+  ).toMatchObject(rejected("external_disabled"));
+});
+
+test("el permiso de propuesta permite una entrega sin derechos de aceptación, descarte, render ni sustitución", async () => {
+  const { p, env, projectId, db } = await workspace();
+  db.update(p, "succeeded");
+  const { client, call, send } = await connect(env, "--propose-only");
+  const caps = await call("capabilities");
+  expect(client.getInstructions()).toMatch(/Solo propuestas/);
+  expect(caps.permissions).toMatchObject({
+    write: false,
+    proposeOnly: true,
+    allowExternal: false,
+  });
+  const tool = (await client.listTools()).tools.find(
+    (t) => t.name === "heirloom_command",
+  )!;
+  for (const schema of [caps.commandSchema, tool.inputSchema]) {
+    expect(JSON.stringify(schema)).toContain('"restoreVersion"');
+    expect(JSON.stringify(schema)).toContain('"propose"');
+    expect(JSON.stringify(schema)).not.toMatch(
+      /"(accept|render|discard|cancel|direct|scene|save)"/,
+    );
+  }
+  const base = { projectId, expectedRevision: p.revision };
+  const preview = await call("director", {
+    ...base,
+    expectedCatalogHash: p.edl!.catalogHash,
+    message: "Acorta la toma 1 en 3 fotogramas",
+  });
+  expect(preview.ok).toBe(true);
+  const first = await send(preview.command);
+  expect(first.ok).toBe(true);
+  expect(await send(preview.command)).toEqual(first);
+  const pending = db.get(projectId);
+  expect(pending.proposalSource).toBe("agent");
+  expect(pending.run).toEqual(p.run);
+  expect(pending.edl).toEqual(p.edl);
+  const order = {
+    ...base,
+    commandId: "denied",
+    proposalId: pending.proposalId,
+  };
+  for (const action of ["accept", "discard"]) {
+    expect(await send({ ...order, action })).toMatchObject(
+      rejected("proposal_only"),
+    );
+  }
+  expect(
+    await send({ ...base, commandId: "render", action: "render" }),
+  ).toMatchObject(rejected("proposal_only"));
+  expect(
+    await send({
+      ...base,
+      commandId: "restore",
+      action: "restoreVersion",
+      revision: 1,
+    }),
+  ).toMatchObject(rejected("pending_proposal"));
+  expect(db.get(projectId)).toEqual(pending);
+  expect(cli(env, ["capabilities", "--propose-only", "--write"])).toMatchObject(
+    rejected("invalid_permissions"),
+  );
+  expect(
+    cli(env, ["capabilities", "--propose-only", "--allow-external"]),
+  ).toMatchObject(rejected("invalid_permissions"));
+}, 30000);

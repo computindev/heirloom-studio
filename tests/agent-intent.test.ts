@@ -1,0 +1,492 @@
+import { expect, test } from "vitest";
+import type { Candidate } from "../src/agent/types";
+import type { Catalog } from "../src/schemas/contracts";
+import type { Project } from "../src/schemas/commands";
+import { compile } from "../src/server/editorial/bounds";
+import { applyPlan } from "../src/server/agent/apply";
+import { localPlan } from "../src/server/agent/local";
+import { readPlan } from "../src/server/agent/contract";
+import { proposedEdit } from "../src/server/agent/proposal";
+
+type Clip = Catalog["clips"][number];
+const hug = { kind: "abrazo" as const, inFrame: 21, outFrame: 52 };
+const clip = (clipId: string, extra: Partial<Clip> = {}): Clip => ({
+  clipId,
+  sourceHash: clipId,
+  proxyId: clipId,
+  frames: 120,
+  hasAudio: false,
+  keyframeIds: ["a", "b", "c"],
+  description: "",
+  transcript: null,
+  voice: null,
+  laughter: null,
+  visualQuality: 0.5,
+  emotionScore: null,
+  ...extra,
+});
+const shot = (
+  clipId: string,
+  keepOriginalAudio = false,
+  inFrame = 10,
+  outFrame = 70,
+) => ({ clipId, inFrame, outFrame, keepOriginalAudio });
+function project(
+  voice: Partial<Clip> = {},
+  middle: Partial<Clip> = {},
+  extra: Clip[] = [],
+): Project {
+  const catalog: Catalog = {
+    version: 1,
+    fps: 30,
+    targetFrames: 180,
+    projectId: "family",
+    clips: [
+      clip("talk", {
+        hasAudio: true,
+        voice: [{ inFrame: 20, outFrame: 55 }],
+        ...voice,
+      }),
+      clip("middle", { moments: [hug], motion: 0.85, ...middle }),
+      clip("end", { motion: 0.1 }),
+      ...extra,
+    ],
+  };
+  return {
+    id: catalog.projectId,
+    name: "Prueba",
+    folderId: "folder",
+    musicId: "music",
+    musicFrames: 600,
+    run: { id: "test", status: "succeeded", stage: "Listo", progress: 100 },
+    targetFrames: 180,
+    revision: 7,
+    excluded: [],
+    updated: 0,
+    catalog,
+    edl: compile(
+      { acts: [[shot("talk")], [shot("middle")], [shot("end")]] },
+      catalog,
+      7,
+    ),
+    finish: { title: "Verano", credit: "Elena", color: "sun", dissolve: true },
+  };
+}
+const es = "Conserva su voz, quita la música y termina con el abrazo.";
+const en = "Keep her voice, drop the music, and end on the hug.";
+function propose(p: Project, text: string, focus = 1, previous?: Candidate) {
+  const count = (previous?.acts ?? p.edl!.acts).flat().length;
+  return applyPlan(p, readPlan(localPlan(text, focus, count)), previous);
+}
+
+test("ambos idiomas conservan el micrófono elegido y el silencio musical al mover un abrazo confirmado", () => {
+  const p = project();
+  const original = structuredClone(p);
+  const result = propose(p, es);
+  expect(propose(p, en)).toEqual(result);
+  const candidate = result.candidate!;
+  expect(candidate.acts.flat()).toEqual([
+    { ...shot("talk", true), muteMusic: true },
+    shot("end"),
+    shot("middle"),
+  ]);
+  expect(candidate.finish).toEqual(p.finish);
+  expect(proposedEdit(p, candidate).durationFrames).toBe(180);
+  expect(result.changes).toHaveLength(3);
+  expect(p).toEqual(original);
+});
+
+test("una voz ya activa no cambia de fuente y la pausa previa viaja con su toma", () => {
+  const p = project();
+  const draft = propose(
+    p,
+    "Toma 1 con audio; Toma 2 sin música; título: El mar",
+  ).candidate!;
+  const before = structuredClone(draft);
+  const next = propose(p, en, 1, draft).candidate!;
+  expect(next.acts.flat()).toEqual([
+    { ...shot("talk", true), muteMusic: true },
+    shot("end"),
+    { ...shot("middle"), muteMusic: true },
+  ]);
+  expect(next.finish.title).toBe("El mar");
+  expect(draft).toEqual(before);
+});
+
+test("informa lo que falta sin inventar el cierre ni perder cambios seguros", () => {
+  const p = project({}, { moments: [], description: "abrazo familiar" });
+  const result = propose(p, es);
+  expect(result.answer).toMatch(/Sin confirmar · abrazo/);
+  expect(result.hasUnconfirmedRequests).toBe(true);
+  expect(result.candidate?.acts.flat()).toEqual([
+    { ...shot("talk", true), muteMusic: true },
+    shot("middle"),
+    shot("end"),
+  ]);
+  const noChange = propose(p, "End on the hug");
+  expect(noChange.candidate).toBeUndefined();
+  expect(noChange.answer).toMatch(/abrazo/);
+  expect(
+    propose({ ...project(), mode: "fixture" }, "Termina con un abrazo")
+      .candidate,
+  ).toBeUndefined();
+  const tooLong = project(
+    {},
+    { moments: [{ ...hug, inFrame: 0, outFrame: 91 }] },
+  );
+  expect(propose(tooLong, "Termina con el abrazo").answer).toMatch(
+    /Sin confirmar/,
+  );
+});
+
+test("un gesto fuera del montaje solo ocupa una toma disponible y no abre su micrófono", () => {
+  const p = project({}, { moments: [] }, [
+    clip("unused", {
+      moments: [{ ...hug, inFrame: 80, outFrame: 104 }],
+      hasAudio: true,
+      transcript: [
+        { inFrame: 62, outFrame: 88, text: "No me grabes", intent: "delicate" },
+      ],
+    }),
+  ]);
+  const result = propose(p, es).candidate!;
+  expect(result.acts.flat()[0]).toEqual({
+    ...shot("talk", true),
+    muteMusic: true,
+  });
+  const last = result.acts.flat().at(-1)!;
+  expect(last.clipId).toBe("unused");
+  expect(last.inFrame).toBeLessThanOrEqual(80);
+  expect(last.outFrame).toBeGreaterThanOrEqual(104);
+  expect(last.keepOriginalAudio).toBe(false);
+  expect(proposedEdit(p, result).durationFrames).toBe(180);
+});
+
+test("reconoce primera y última toma, conserva referencias en una frase y separa órdenes independientes", () => {
+  expect(
+    localPlan(
+      "Shot 1 without music and keep her voice; last shot music off",
+      2,
+      3,
+    ).actions.map((a) => a.shot),
+  ).toEqual([1, 1, 3]);
+  expect(
+    localPlan(
+      "Primera toma sin voz y con música; última toma sin música",
+      2,
+      3,
+    ).actions.map((a) => a.shot),
+  ).toEqual([1, 1, 3]);
+  const moved = propose(
+    project(),
+    "Mueve la primera toma al final y deja solo su voz",
+  ).candidate!;
+  expect(moved.acts.flat().at(-1)).toEqual({
+    ...shot("talk", true),
+    muteMusic: true,
+  });
+  expect(
+    propose(project(), "Start with the hug").candidate!.acts.flat()[0].clipId,
+  ).toBe("middle");
+});
+
+test("distingue silencio de micrófono, música y atenuaciones globales", () => {
+  const p = project();
+  const a = propose(
+    p,
+    "Voice only; baja la música 12 dB; reduce original audio by 6 dB",
+  ).candidate!;
+  expect(a.finish).toMatchObject({ duckDb: 12, sourceReduction: 6 });
+  expect(a.acts.flat()[0]).toEqual({ ...shot("talk", true), muteMusic: true });
+  const b = propose(p, "sin voz", 1, a).candidate!;
+  expect(b.acts.flat()[0]).toEqual({ ...shot("talk"), muteMusic: true });
+  const c = propose(p, "Music only", 1, a).candidate!;
+  expect(c.acts.flat()[0]).toEqual({ ...shot("talk"), muteMusic: false });
+  expect(propose(p, "solo música", 1, a).candidate).toEqual(c);
+  expect(propose(p, "No music", 1, a).candidate).toBeUndefined();
+  expect(propose(p, "Duración", 1, a).answer).toMatch(
+    /2,0 s de sonido original y 2,0 s sin música/,
+  );
+});
+
+test("respeta citas, tildes, cifras y puntuación de títulos y créditos", () => {
+  const p = project();
+  const answer = propose(
+    p,
+    "Título: «¿Vienes, tú y yo? 2026; ¡Sí!» y créditos: “María, Ana y Luis”.",
+  );
+  expect(answer.candidate!.finish).toMatchObject({
+    title: "¿Vienes, tú y yo? 2026; ¡Sí!",
+    credit: "María, Ana y Luis",
+  });
+  expect(
+    propose(p, 'Title "Mom, Dad and I; take 2!" and credits "Léo & Sue"')
+      .candidate!.finish,
+  ).toMatchObject({ title: "Mom, Dad and I; take 2!", credit: "Léo & Sue" });
+  expect(
+    propose(p, "Título: Julio, 2025. Tú y yo.").candidate!.finish.title,
+  ).toBe("Julio, 2025. Tú y yo.");
+  expect(
+    propose(p, "Quita el título y borra los créditos").candidate!.finish,
+  ).toMatchObject({ title: "", credit: "" });
+  expect(
+    propose(p, "Black and white and crossfade").candidate!.finish,
+  ).toMatchObject({ color: "silver", crossfade: true, dissolve: false });
+});
+
+test("convierte segundos con coma o punto, conserva signos de desplazamiento y valida marcos completos", () => {
+  const p = project();
+  const a = propose(
+    p,
+    "Recorta la toma 2 0,5 segundos; desplaza la toma 3 -3 f",
+  ).candidate!;
+  expect(
+    propose(p, "Trim shot 2 by 0.5 seconds; slip shot 3 -3 frames").candidate,
+  ).toEqual(a);
+  expect(a.acts.flat()).toEqual([
+    shot("talk"),
+    shot("middle", false, 10, 55),
+    shot("end", false, 7, 67),
+  ]);
+  const b = propose(p, "Roll shot #2 +5 frames").candidate!;
+  expect(b.acts.flat().slice(1)).toEqual([
+    shot("middle", false, 10, 75),
+    shot("end", false, 15, 70),
+  ]);
+  expect(proposedEdit(p, b).durationFrames).toBe(180);
+});
+
+test("una cláusula ambigua o negada evita ejecutar solo una parte de la orden", () => {
+  for (const text of [
+    "No quites la música",
+    "Don't mute her voice",
+    "No quiero otra toma",
+    "Don't end on a hug",
+    "No acortes la toma 2 15 f",
+    "Sube la música 12 dB",
+    "Baja la música 5,5 dB",
+    "Acorta la toma 1 2,5 fotogramas",
+    "Shorten shot 1 to 1 second",
+    "Recorta 0 s",
+    "Toma 2 sin música y publica el vídeo",
+    "Toma 2 baja la música 3 dB",
+    "Título: «Sin cerrar",
+    "Color natural; inventa una voz",
+    Array(9).fill("warm").join(";"),
+  ]) {
+    const plan = localPlan(text, 1, 3);
+    expect(plan.actions, text).toEqual([]);
+    expect(plan.reply, text).toBeTruthy();
+  }
+});
+
+test("un error final deja intactas la película y la propuesta previa", () => {
+  const p = project();
+  const draft = propose(p, "Título: Viaje; toma 2 sin música").candidate!;
+  const before = structuredClone({ p, draft });
+  for (const text of [
+    "Título: Otro; recorta la toma 2 46 f",
+    "Color natural; mueve la toma 1 a la posición 7",
+    "Título: Otro; baja la voz 7 dB",
+    "Toma 2 sin música; título: " + "x".repeat(45),
+    "Toma 1 con audio; toma 2 con audio",
+    "Sin música; toma 2 sin música; toma 3 sin música",
+    "Acorta la toma 3 5f; montaje dinámico",
+  ])
+    expect(() => propose(p, text, 1, draft), text).toThrow();
+  expect({ p, draft }).toEqual(before);
+});
+
+test("una instrucción repetida no crea un borrador por diferencias de valores predeterminados", () => {
+  const p = project();
+  expect(
+    propose(p, "Con música; baja la música 14 dB; baja la voz 0 dB").candidate,
+  ).toBeUndefined();
+  expect(propose(p, "Quita la música; con música").candidate).toBeUndefined();
+  expect(propose(p, "Color cálido; encadenado suave").changes).toEqual([
+    "Encadenado suave",
+  ]);
+  const draft = propose(
+    p,
+    "Acorta la toma 1 en 3 fotogramas; mueve la toma 2 a la 3; baja la música 14 dB",
+  ).candidate!;
+  expect(draft.acts.flat()).toEqual([
+    shot("talk", false, 10, 67),
+    shot("end"),
+    shot("middle"),
+  ]);
+  expect(draft.finish).toStrictEqual(p.finish);
+});
+
+test("una receta no olvida la pausa musical de una toma conservada", () => {
+  const p = project();
+  const result = propose(p, "Toma 1 sin música y montaje cronológico");
+  expect(
+    result.candidate!.acts.flat().find((c) => c.clipId === "talk"),
+  ).toMatchObject({
+    keepOriginalAudio: false,
+    muteMusic: true,
+  });
+});
+
+test("rechaza conversaciones delicadas con o sin etiqueta y palabras recortadas", () => {
+  for (const transcript of [
+    [
+      {
+        inFrame: 15,
+        outFrame: 45,
+        text: "Privado",
+        intent: "delicate" as const,
+      },
+    ],
+    [{ inFrame: 15, outFrame: 45, text: "No me grabes." }],
+    [{ inFrame: 15, outFrame: 71, text: "Una frase demasiado larga" }],
+  ]) {
+    const p = project({ transcript });
+    expect(() => propose(p, es)).toThrow(/conversación|sonido/);
+    expect(p.edl!.acts.flat().some((c) => c.keepOriginalAudio)).toBe(false);
+  }
+});
+
+test("mover una toma no puede separar las dos mitades audibles de una frase", () => {
+  const p = project();
+  p.edl = compile(
+    {
+      acts: [
+        [shot("talk", true, 10, 40)],
+        [shot("talk", true, 40, 70)],
+        [shot("end")],
+      ],
+    },
+    p.catalog!,
+    7,
+  );
+  expect(() => propose(p, "Move shot 1 to the end")).toThrow(/conversación/);
+  expect(() => propose(p, "Toma 2 sin voz")).toThrow(/conversación/);
+  expect(propose(p, "Toma 2 sin música").candidate).toBeDefined();
+});
+
+test("la mezcla final puede cambiar la última pista audible y recuperar una conversación continua", () => {
+  const p = project();
+  const off = (clipId: string) => ({ ...shot(clipId), muteMusic: true });
+  p.edl = compile(
+    { acts: [[shot("talk")], [off("middle")], [off("end")]] },
+    p.catalog!,
+    p.revision,
+  );
+  const film = propose(
+    p,
+    "Drop the music, keep her voice, and end on the hug.",
+  ).candidate!;
+  expect(film.acts.flat()).toEqual([
+    { ...off("talk"), keepOriginalAudio: true },
+    off("end"),
+    off("middle"),
+  ]);
+  expect(() => propose(p, "Drop the music")).toThrow();
+  p.edl = compile(
+    {
+      acts: [
+        [shot("talk", false, 10, 40)],
+        [shot("talk", false, 40, 70)],
+        [shot("end")],
+      ],
+    },
+    p.catalog!,
+    p.revision,
+  );
+  const restored = propose(
+    p,
+    "Toma uno con audio; toma dos con audio",
+  ).candidate!;
+  expect(restored.acts.flat().map((c) => c.keepOriginalAudio)).toEqual([
+    true,
+    true,
+    false,
+  ]);
+  expect(
+    propose(p, "Shot one without music; shot two music off")
+      .candidate!.acts.flat()
+      .map((c) => !!c.muteMusic),
+  ).toEqual([true, true, false]);
+});
+
+test("una petición de apertura y otra de cierre se respetan juntas", () => {
+  const p = project({
+    moments: [{ kind: "sonrisa", inFrame: 15, outFrame: 50 }],
+  });
+  const draft = propose(p, "Mueve la primera toma al final").candidate!;
+  const film = propose(
+    p,
+    "Empieza con una sonrisa y termina con el abrazo",
+    1,
+    draft,
+  ).candidate!;
+  expect(film.acts.flat().map((c) => c.clipId)).toEqual([
+    "talk",
+    "end",
+    "middle",
+  ]);
+  expect(
+    propose(p, "Mueve la toma número 2 a la posición tres").candidate!.acts,
+  ).toEqual(film.acts);
+  expect(propose(p, "Título: Una tarde juntos").candidate!.finish.title).toBe(
+    "Una tarde juntos",
+  );
+  expect(propose(p, "Revisa el montaje").answer).toBeTruthy();
+});
+
+test("los planes estructurados reciben los mismos límites y no confunden un mandato sobre voz con otra toma", () => {
+  const p = project();
+  const ask = (text: string) =>
+    applyPlan(
+      p,
+      readPlan({
+        reply: "",
+        actions: [{ op: "scene", shot: 1, text, amount: 0 }],
+      }),
+    );
+  expect(ask("conserva su voz").candidate!.acts.flat()[0]).toEqual(
+    shot("talk", true),
+  );
+  expect(() => ask("no quiero otra toma")).toThrow();
+  expect(() => ask("toma 2 sin música")).toThrow();
+  expect(() => ask("con audio y otra toma")).toThrow();
+  expect(() => ask("con audio\x00")).toThrow();
+});
+
+test("dar aire conserva las otras tomas y termina antes de otra voz o de un gesto parcial", () => {
+  const p = project();
+  const longer = propose(p, "Deja respirar la última toma");
+  expect(longer.candidate!.acts.flat()).toEqual([
+    shot("talk"),
+    shot("middle"),
+    shot("end", false, 10, 100),
+  ]);
+  expect(propose(p, "Let the last shot breathe")).toEqual(longer);
+  expect(
+    propose(p, "Alarga la toma 2 en 0,5 segundos").candidate!.acts.flat()[1]
+      .outFrame,
+  ).toBe(85);
+  const another = project({ voice: [{ inFrame: 80, outFrame: 105 }] });
+  expect(
+    propose(another, "Dale aire a la toma 1").candidate!.acts[0][0].outFrame,
+  ).toBe(80);
+  const late = project({
+    moments: [{ kind: "sonrisa", inFrame: 78, outFrame: 101 }],
+  });
+  expect(
+    propose(late, "Deja respirar esta escena").candidate!.acts[0][0].outFrame,
+  ).toBe(78);
+  expect(() => propose(late, "Extend shot 1 by 0.6 seconds")).toThrow(/margen/);
+  const fixed = { ...p, musicFrames: 180 };
+  expect(() => propose(fixed, "Deja respirar la última toma")).toThrow(
+    /margen/,
+  );
+  const generated = { ...fixed, musicId: "walzer-tender" };
+  expect(
+    propose(generated, "Alarga la última toma 10 fotogramas").candidate!
+      .acts[2][0].outFrame,
+  ).toBe(80);
+  expect(p.edl!.durationFrames).toBe(180);
+});

@@ -9,8 +9,7 @@ export async function manageGoogle(req: Request, action: GoogleAction) {
   local(req);
   if (req.method !== "POST" || !req.headers.get("origin"))
     throw Error("Se requiere una acción en el estudio local.");
-  if (active)
-    return { ok: false, message: "Hay otra operación de Google en curso." };
+  if (active) return { ok: false, message: "Hay otra conexión en curso." };
   active = true;
   try {
     if (action === "testGemini") {
@@ -19,9 +18,16 @@ export async function manageGoogle(req: Request, action: GoogleAction) {
     }
     if (
       !macKeychain() ||
-      !["setPhotos", "setGemini", "removePhotos", "removeGemini"].includes(
-        action,
-      )
+      ![
+        "setPhotos",
+        "setGemini",
+        "removePhotos",
+        "removeGemini",
+        "setAgentGoogle",
+        "setAgentOpenAI",
+        "removeAgentGoogle",
+        "removeAgentOpenAI",
+      ].includes(action)
     )
       throw new SetupError("Configura las credenciales locales desde tu Mac.");
     return { ok: true, message: await editGoogle(action, photosRedirect(req)) };

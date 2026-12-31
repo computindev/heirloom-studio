@@ -66,6 +66,11 @@ export function Preview({
     [frame, seek] = useState(0),
     [mute, silence] = useState(false),
     [loop, repeat] = useState(false);
+  useEffect(() => {
+    const pause = () => play(false);
+    document.addEventListener("heirloom:pause", pause);
+    return () => document.removeEventListener("heirloom:pause", pause);
+  }, []);
   const cuts = draft.acts.flat(),
     cut = cuts[at],
     clip = p.catalog!.clips.find((c) => c.clipId === cut.clipId)!;

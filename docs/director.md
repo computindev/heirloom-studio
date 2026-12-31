@@ -1,0 +1,47 @@
+# Dirigir una película en Heirloom Studio
+
+Abre un proyecto que ya tenga un montaje. Guarda o descarta los cambios pendientes en **Montaje**. Pulsa **Hablar con el director** y elige una toma. Puedes escribir en español o inglés. Las respuestas de edición se muestran en español.
+
+## Una primera prueba sin clave
+
+1. Selecciona **Local** y pide «Revisa el montaje». Si hay una recomendación, el director explica qué cambiaría. «Aplica la sugerencia 1» la ensaya sin exportar. También puedes pulsar **Probar esta idea** cuando aparezca una sugerencia al abrir el chat.
+2. Selecciona una toma con sonido y prueba «Conserva su voz, quita la música y termina con el abrazo». Se conserva la grabación de la toma seleccionada, incluidos los demás sonidos. El director no identifica ni aísla personas. Si no encuentra un abrazo completo, avisa qué parte falta.
+3. Abre **Comparar cortes y sonido**. Alterna entre **Versión guardada** y **Propuesta**. El reproductor parte del primer cambio y permite avanzar hasta el siguiente. El acabado de la prueba es aproximado. Las transiciones y la mezcla definitiva se procesan al exportar.
+4. Añade otra petición, por ejemplo «Deja respirar la última toma». Se sumará tiempo si lo permiten el archivo, la música y los demás cortes. Usa **Deshacer cambio** para regresar a la prueba anterior. **Empezar de nuevo** borra la conversación y sus pruebas.
+5. **Pasar a revisión** deja una propuesta en el proyecto. Puedes cerrar el navegador y recuperarla. Solo **Aceptar y exportar** crea la versión siguiente. **Descartar** conserva la edición anterior.
+
+La conversación y las pruebas del chat se mantienen en la pestaña mientras sigas en la misma página. Se pierden al recargar o cambiar de vista. Pasa a revisión antes de salir si quieres conservar la propuesta. Los tiempos se calculan a 30 fotogramas por segundo. El director comprueba el catálogo y la versión antes de aceptar una petición. Si cambió la edición, abre la versión al día y empieza otra conversación.
+
+## Frases para probar
+
+El modo local reconoce instrucciones concretas. Para combinar hasta ocho, separa los cambios con punto y coma. Entrecomilla un título si contiene esa puntuación.
+
+| Objetivo | Petición |
+| --- | --- |
+| Escuchar la grabación sin la pista | «Toma 2 solo voz» |
+| Bajar la música cuando se oye el sonido original | «Baja la música 18 dB» |
+| Mover una toma y ajustar su duración | «Mueve la toma 2 al inicio; alarga la primera toma en 0,5 segundos» |
+| Conservar la duración al mover un fragmento dentro del vídeo | «Desplaza la toma 2 -6 fotogramas» |
+| Comenzar y terminar con gestos del catálogo | «Empieza con una sonrisa y termina con el abrazo» |
+| Probar una transición y un tono | «Color cálido; encadenado suave» |
+| Añadir rótulos | «Título: Primer día; crédito: Las tres hermanas» |
+| Comprobar la duración y el sonido | «¿Cuánto dura la película?» |
+
+Un aviso sobre una conversación incompleta o delicada requiere escuchar la fuente en **Montaje**. El director evita abrir automáticamente ese micrófono. La detección puede equivocarse. Revisa la película y los subtítulos antes de compartirlos.
+
+## Usar tu propia clave
+
+**Mis proyectos → Conexiones → Director por chat** permite guardar por separado las claves del chat con Gemini y OpenAI en el Llavero de macOS. Pega la clave únicamente en el diálogo nativo de macOS. Para una instalación desde el repositorio también puedes definir `HEIRLOOM_AGENT_GEMINI_API_KEY` o `HEIRLOOM_AGENT_OPENAI_API_KEY` en el archivo local `.env` y reiniciar Studio. El entorno tiene prioridad sobre el Llavero. No guardes claves en Git ni en el chat.
+
+En el chat, selecciona **Gemini** (`gemini-3.5-flash-lite`) u **OpenAI** (`gpt-5-mini`). Si ya tienes Gemini para el análisis, puedes autorizar el uso de esa misma clave en el chat. La clave específica del director no habilita el análisis de tu biblioteca.
+
+- Cada turno remoto requiere elegir el proveedor y tener activa la autorización de envío. Cerrar el diálogo, cambiar de proveedor o cambiar la fuente de la clave retira esa autorización. Cambiar de proveedor o de clave separa también el contexto.
+- El servidor envía tu mensaje y hasta tres de tus mensajes anteriores de ese contexto. Incluye el número de tomas, duración total, posición elegida y, para algunas tomas, duración y presencia de audio, micrófono y música. No adjunta imágenes, grabaciones, archivos, transcripciones, títulos ni nombres de proyecto. Cualquier dato que escribas en el mensaje se comparte.
+- Hay como máximo una solicitud por turno, sin reintento automático. Cancelar interrumpe la espera. El proveedor puede cobrar lo ya recibido. El chat muestra los tokens comunicados por el proveedor en ese turno. No se agregan al presupuesto del análisis inicial. Verifica los cargos en tu cuenta.
+- Las dos conexiones convierten la petición en operaciones limitadas. El editor valida esas operaciones y calcula el montaje localmente. Si el proveedor no responde, puedes seguir en modo local sin perder la prueba anterior.
+
+## Compartir la edición con un agente
+
+En navegadores con WebMCP, UI SDK ofrece las acciones `open`, `selectShot` (desde 1) y `prepareLocal` en el componente `heirloom-director`. Su estado contiene la revisión, el número de tomas y la posición elegida, con indicadores de disponibilidad, borrador y propuesta. El puente deja las claves, la autorización de envío, los mensajes y la aceptación fuera del componente. El agente solo prepara una prueba local cuando el chat está disponible, en modo local y sin texto en curso.
+
+Para una herramienta externa, incluida una instalación sin WebMCP, usa la [guía MCP y CLI](agentes-cli.md). El modo predeterminado es de lectura. Con `--propose-only` un agente puede dejar una propuesta y la persona puede aprobarla en la pantalla del proyecto. Con `--write` también puede aceptar y exportar.

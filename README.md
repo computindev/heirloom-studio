@@ -2,6 +2,8 @@
 
 Editor local para armar películas familiares en tres actos. El servidor TanStack Start y el worker de Effect son procesos distintos. Pueden trabajar con el navegador cerrado. Las rutas se resuelven en el equipo que ejecuta Node.
 
+Con un primer montaje listo, abre **Hablar con el director**. Elige una toma y prueba «Conserva su voz, quita la música y termina con el abrazo». Compara el resultado antes de guardar. El modo local funciona sin clave. [Cómo dirigir el montaje y configurar Gemini u OpenAI](docs/director.md) · [Conectar un agente por MCP o CLI](docs/agentes-cli.md).
+
 ## Inicio
 
 Usa Node 24, pnpm 11, FFmpeg y FFprobe en el PATH. Probado en Linux con FFmpeg 7.1, libx264, AAC y loudnorm. Usa un volumen local con soporte de SQLite y enlaces duros. Para las pruebas de navegador usa Chrome o Chromium con soporte H.264 y AAC. La prueba de importación HLG requiere zscale, tonemap y libx265 de 10 bits. Si el ejecutable no está en `/usr/bin/chromium`, indica su ruta en `PLAYWRIGHT_CHROME_PATH`, por ejemplo `PLAYWRIGHT_CHROME_PATH="$(command -v google-chrome)" pnpm test:e2e`.

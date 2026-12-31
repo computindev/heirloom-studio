@@ -1,0 +1,449 @@
+import { afterAll, afterEach, beforeEach, expect, test, vi } from "vitest";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { format } from "node:util";
+import { clean } from "../src/arrange";
+import { plainLook, type Turn } from "../src/agent/types";
+import { assemble, compile } from "../src/server/editorial/bounds";
+import { contextFor } from "../src/server/agent/model";
+import { readPlan, readTurn } from "../src/server/agent/contract";
+
+const dir = mkdtempSync(join(tmpdir(), "hs-byok-"));
+vi.stubEnv("WORKSPACE_ROOT", join(dir, "work"));
+vi.stubEnv("IMPORT_ROOT", join(dir, "inputs"));
+vi.stubEnv("HS_TEST_ENV", "1");
+mkdirSync(join(dir, "inputs", "PRIVADO-carpeta"), { recursive: true });
+const db = await import("../src/server/jobs/db");
+const { askStudio, agentConnections } =
+  await import("../src/server/agent/turn.server");
+const { folders, music } = db.sources();
+const gemini = "AIzaPRIVADO-asistente-ejemplo-12345678";
+const analysis = "AIzaPRIVADO-analisis-ejemplo-87654321";
+const openai = "sk-PRIVADO-openai-ejemplo-12345678";
+const action = { op: "title", shot: 1, amount: 0, text: "Árbol" };
+const localRequest = (signal?: AbortSignal) =>
+  new Request("http://localhost:3000/chat", {
+    method: "POST",
+    headers: { origin: "http://localhost:3000" },
+    signal,
+  });
+
+function sample() {
+  const { projectId } = db.command({
+    commandId: crypto.randomUUID(),
+    action: "create",
+    folderId: folders[0].id,
+    musicId: music[0].id,
+    name: "PRIVADO-nombre",
+    targetFrames: 90,
+    finish: {
+      ...plainLook,
+      title: "PRIVADO-título",
+      credit: "PRIVADO-crédito",
+    },
+  });
+  const p = db.claim(projectId)!;
+  p.excluded = ["/Users/PRIVADO/ruta/foto.jpg"];
+  p.catalog = {
+    version: 1,
+    projectId,
+    fps: 30,
+    targetFrames: 90,
+    clips: [
+      {
+        clipId: "PRIVADO-clip",
+        sourceHash: "PRIVADO-hash",
+        frames: 120,
+        hasAudio: true,
+        proxyId: "PRIVADO.mp4",
+        keyframeIds: ["PRIVADO-1", "PRIVADO-2", "PRIVADO-3"],
+        description: "PRIVADO-etiqueta",
+        transcript: [{ inFrame: 20, outFrame: 40, text: "PRIVADO-diálogo" }],
+        voice: null,
+        laughter: null,
+        emotionScore: null,
+        visualQuality: null,
+      },
+    ],
+  };
+  p.edl = compile(assemble(p.catalog), p.catalog, p.revision);
+  expect(db.update(p, "succeeded")).toBe(true);
+  return db.get(projectId);
+}
+let p: ReturnType<typeof sample>;
+function turn(patch: Partial<Turn> = {}): Turn {
+  return {
+    projectId: p.id,
+    expectedRevision: p.revision,
+    expectedCatalogHash: p.edl!.catalogHash,
+    provider: "gemini",
+    remote: true,
+    useAnalysisKey: false,
+    message: "Añade un título",
+    context: ["Escoge una palabra"],
+    shot: 2,
+    previous: {
+      acts: clean(p.edl!),
+      finish: { ...plainLook, title: "PRIVADO-borrador" },
+    },
+    ...patch,
+  };
+}
+const ask = (patch?: Partial<Turn>, signal?: AbortSignal) =>
+  askStudio(localRequest(signal), turn(patch));
+
+// Keep the actual provider serialization and event decoders. Only HTTP is simulated.
+function stream(
+  provider: "gemini" | "openai",
+  raw = JSON.stringify({ reply: "", actions: [action] }),
+) {
+  if (provider === "gemini") {
+    return new Response(
+      "data: " +
+        JSON.stringify({
+          candidates: [
+            {
+              content: { role: "model", parts: [{ text: raw }] },
+              finishReason: "STOP",
+            },
+          ],
+          usageMetadata: {
+            promptTokenCount: 12,
+            candidatesTokenCount: 8,
+            totalTokenCount: 20,
+          },
+        }) +
+        "\n\n",
+      { headers: { "Content-Type": "text/event-stream" } },
+    );
+  }
+  const out = {
+    id: "resp-fixture",
+    object: "response",
+    status: "completed",
+    model: "gpt-5-mini",
+    output: [
+      {
+        type: "message",
+        id: "msg-fixture",
+        role: "assistant",
+        status: "completed",
+        content: [{ type: "output_text", annotations: [], text: raw }],
+      },
+    ],
+    usage: { input_tokens: 15, output_tokens: 9, total_tokens: 24 },
+  };
+  const events = [
+    {
+      type: "response.created",
+      response: { ...out, status: "in_progress", output: [] },
+    },
+    {
+      type: "response.output_item.added",
+      output_index: 0,
+      item: { ...out.output[0], content: [] },
+    },
+    {
+      type: "response.output_text.delta",
+      output_index: 0,
+      content_index: 0,
+      item_id: "msg-fixture",
+      delta: raw,
+    },
+    {
+      type: "response.output_text.done",
+      output_index: 0,
+      content_index: 0,
+      item_id: "msg-fixture",
+      text: raw,
+    },
+    { type: "response.output_item.done", output_index: 0, item: out.output[0] },
+    { type: "response.completed", response: out },
+  ];
+  return new Response(
+    events
+      .map((e) => "event: " + e.type + "\ndata: " + JSON.stringify(e) + "\n\n")
+      .join(""),
+    { headers: { "Content-Type": "text/event-stream" } },
+  );
+}
+const transport = vi.fn<typeof fetch>();
+const logs: string[] = [];
+beforeEach(() => {
+  p = sample();
+  vi.stubEnv("HEIRLOOM_AGENT_GEMINI_API_KEY", gemini);
+  vi.stubEnv("HEIRLOOM_AGENT_OPENAI_API_KEY", openai);
+  vi.stubEnv("GOOGLE_GENERATIVE_AI_API_KEY", analysis);
+  vi.stubEnv("OPENAI_LOG", "debug");
+  vi.stubGlobal(
+    "fetch",
+    transport.mockReset().mockRejectedValue(Error("No hay red")),
+  );
+  logs.length = 0;
+  for (const method of [
+    "log",
+    "error",
+    "warn",
+    "debug",
+    "info",
+    "dir",
+  ] as const)
+    vi.spyOn(console, method).mockImplementation((...args: unknown[]) => {
+      logs.push(format(...args));
+    });
+});
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+  expect(logs.join(" ")).not.toMatch(
+    /PRIVADO|Añade un título|Escoge una palabra/,
+  );
+});
+afterAll(() => {
+  vi.unstubAllEnvs();
+  rmSync(dir, { recursive: true, force: true });
+});
+
+for (const provider of ["gemini", "openai"] as const) {
+  const tokens = provider === "gemini" ? 20 : 24;
+  test(
+    provider +
+      " envía solo texto autorizado y datos técnicos, usa su propia clave y comunica el consumo",
+    async () => {
+      transport.mockResolvedValueOnce(stream(provider));
+      const start = db.get(p.id);
+      const reply = await ask({ provider });
+      expect(reply).toMatchObject({
+        tokens,
+        candidate: { finish: { title: "Árbol" } },
+      });
+      expect(db.get(p.id)).toEqual(start);
+      expect(transport).toHaveBeenCalledTimes(1);
+      const sent = new Request(...transport.mock.calls[0]);
+      const body = await sent.json();
+      const context = contextFor(p, turn({ provider }));
+      expect(context).toEqual({
+        request: "Añade un título",
+        context: ["Escoge una palabra"],
+        focus: 2,
+        total: 3,
+        durationFrames: 90,
+        shots: [1, 2, 3].map((shot) => ({
+          shot,
+          frames: 30,
+          hasAudio: true,
+          mic: false,
+          music: true,
+        })),
+      });
+      const visible = sent.url + JSON.stringify(body);
+      for (const word of [
+        "PRIVADO",
+        p.id,
+        p.run.id,
+        p.folderId,
+        p.musicId,
+        p.edl!.catalogHash,
+        p.edl!.beatsHash,
+      ])
+        expect(visible).not.toContain(word);
+      expect(JSON.stringify(body)).toContain("Añade un título");
+      expect(JSON.stringify(body)).toContain("Escoge una palabra");
+      if (provider === "gemini") {
+        expect(sent.url).toMatch(
+          /^https:\/\/generativelanguage.googleapis.com\//,
+        );
+        expect(sent.headers.get("x-goog-api-key")).toBe(gemini);
+        expect(body.generationConfig).toMatchObject({
+          responseMimeType: "application/json",
+          maxOutputTokens: 2048,
+        });
+      } else {
+        expect(sent.url).toBe("https://api.openai.com/v1/responses");
+        expect(sent.headers.get("authorization")).toBe("Bearer " + openai);
+        expect(body).toMatchObject({ store: false, max_output_tokens: 2048 });
+      }
+    },
+  );
+  test(
+    provider +
+      " descarta un formato inválido sin repetir la consulta ni ocultar los tokens",
+    async () => {
+      transport.mockResolvedValueOnce(
+        stream(
+          provider,
+          JSON.stringify({
+            reply: "",
+            actions: [{ ...action, op: "export", text: "PRIVADO-ruta" }],
+          }),
+        ),
+      );
+      const result = await ask({ provider });
+      expect(result).toMatchObject({ error: true, changes: [], tokens });
+      expect(result.candidate).toBeUndefined();
+      expect(result.answer).not.toContain("PRIVADO");
+      expect(transport).toHaveBeenCalledTimes(1);
+    },
+  );
+  test.each([401, 429, 503])(
+    provider +
+      " no reintenta un error HTTP %i ni devuelve el detalle del proveedor",
+    async (status) => {
+      transport.mockImplementation(async () =>
+        Response.json(
+          {
+            error: {
+              code: status,
+              message: "PRIVADO " + openai + " /Users/PRIVADO/video.mp4",
+            },
+          },
+          { status },
+        ),
+      );
+      const reply = await ask({ provider });
+      expect(transport).toHaveBeenCalledTimes(1);
+      expect(reply.error).toBe(true);
+      expect(reply.tokens).toBeUndefined();
+      expect(reply.answer).not.toContain("PRIVADO");
+      if (status === 429) expect(reply.answer).toContain("límite");
+      if (status === 401) expect(reply.answer).toContain("clave");
+    },
+  );
+  test(
+    provider +
+      " no interpreta cifras de una respuesta incompleta como códigos HTTP",
+    async () => {
+      transport.mockResolvedValueOnce(
+        stream(provider, '{"reply":"PRIVADO 429 401'),
+      );
+      const result = await ask({ provider });
+      expect(result).toMatchObject({ error: true, changes: [], tokens });
+      expect(result.answer).toContain("propuesta válida");
+      expect(transport).toHaveBeenCalledTimes(1);
+    },
+  );
+}
+
+test("la clave de análisis solo se usa por petición expresa en Gemini", async () => {
+  vi.stubEnv("HEIRLOOM_AGENT_GEMINI_API_KEY", "");
+  expect(agentConnections(localRequest())).toEqual({
+    gemini: "missing",
+    openai: "environment",
+  });
+  for (const patch of [
+    {},
+    { remote: false, useAnalysisKey: true },
+    { provider: "openai" as const, useAnalysisKey: true },
+  ]) {
+    expect((await ask(patch)).error).toBe(true);
+  }
+  expect(transport).not.toHaveBeenCalled();
+  transport.mockResolvedValueOnce(stream("gemini"));
+  expect((await ask({ useAnalysisKey: true })).tokens).toBe(20);
+  expect(
+    new Request(...transport.mock.calls[0]).headers.get("x-goog-api-key"),
+  ).toBe(analysis);
+});
+test("la edición local y las órdenes sin consentimiento, inválidas o desactualizadas no hacen solicitudes", async () => {
+  expect(
+    (await ask({ provider: "local", remote: false, message: "título Árbol" }))
+      .candidate?.finish.title,
+  ).toBe("Árbol");
+  for (const patch of [
+    { remote: false },
+    { provider: "openai" as const, remote: false },
+    { message: openai },
+    { context: [gemini] },
+    { expectedRevision: 2 },
+    { expectedCatalogHash: "otro" },
+    { shot: 4 },
+    { previous: { ...turn().previous!, acts: [[], [], []] } },
+    { message: "  " },
+  ])
+    expect((await ask(patch)).error).toBe(true);
+  expect(transport).not.toHaveBeenCalled();
+});
+test("si la edición cambia durante la consulta se descarta la respuesta y se muestran los tokens", async () => {
+  transport.mockImplementationOnce(async () => {
+    db.command({
+      commandId: crypto.randomUUID(),
+      action: "edit",
+      projectId: p.id,
+      expectedRevision: p.revision,
+      cutId: p.edl!.acts[0][0].cutId,
+      change: { op: "shorten", frames: 1 },
+    });
+    return stream("gemini");
+  });
+  const result = await ask();
+  expect(result).toMatchObject({ error: true, tokens: 20, changes: [] });
+  expect(result.answer).toContain("Cambió");
+  expect(result.candidate).toBeUndefined();
+  expect(db.get(p.id).revision).toBe(2);
+});
+test("la validación rechaza campos libres, más de tres mensajes, operaciones inválidas y límites excesivos", () => {
+  for (const patch of [
+    { file: "a" },
+    { context: ["a", "b", "c", "d"] },
+    { message: "a".repeat(601) },
+    { provider: "externo" },
+  ])
+    expect(() => readTurn({ ...turn(), ...patch })).toThrow();
+  for (const actions of [
+    [{ ...action, extra: true }],
+    [{ ...action, amount: 0.5 }],
+    [{ ...action, op: "save" }],
+    Array(9).fill(action),
+  ])
+    expect(() => readPlan({ reply: "", actions })).toThrow();
+});
+
+test.each(["gemini", "openai"] as const)(
+  "%s propaga la cancelación en curso, sin reintentar ni devolver detalles",
+  async (provider) => {
+    const controller = new AbortController();
+    let stopped = false;
+    transport.mockImplementationOnce(async (input, init) => {
+      const signal = new Request(input, init).signal;
+      controller.abort(Error("PRIVADO-cancelar"));
+      stopped = signal.aborted;
+      signal.throwIfAborted();
+      return stream(provider);
+    });
+    const result = await ask({ provider }, controller.signal);
+    expect(stopped).toBe(true);
+    expect(result).toMatchObject({
+      answer: "Consulta cancelada.",
+      error: true,
+      changes: [],
+    });
+    expect(transport).toHaveBeenCalledTimes(1);
+  },
+);
+test("no inicia una consulta cancelada ni envía claves mal formadas o cruzadas", async () => {
+  expect((await ask({}, AbortSignal.abort(Error("PRIVADO")))).answer).toContain(
+    "cancelada",
+  );
+  vi.stubEnv("HEIRLOOM_AGENT_GEMINI_API_KEY", openai);
+  vi.stubEnv("HEIRLOOM_AGENT_OPENAI_API_KEY", gemini);
+  vi.stubEnv("GOOGLE_GENERATIVE_AI_API_KEY", "inválida");
+  for (const patch of [
+    {},
+    { provider: "openai" as const },
+    { useAnalysisKey: true },
+  ])
+    expect((await ask(patch)).answer).toContain("clave");
+  expect(transport).not.toHaveBeenCalled();
+});
+test("los rechazos de contrato no imprimen los datos rechazados", () => {
+  expect(() => readTurn({ ...turn(), apiKey: gemini })).toThrow(
+    /^Mensaje no válido\.$/,
+  );
+  expect(() =>
+    readPlan({ reply: "PRIVADO", actions: [{ ...action, path: "PRIVADO" }] }),
+  ).toThrow(/^Propuesta no válida\.$/);
+  expect(() => readPlan({ reply: openai, actions: [] })).toThrow(
+    /^Propuesta no válida\.$/,
+  );
+});

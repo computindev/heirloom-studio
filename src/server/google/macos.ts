@@ -3,6 +3,8 @@ import { readFile, stat } from "node:fs/promises";
 import { promisify } from "node:util";
 import type { GoogleAction } from "../../schemas/google";
 import {
+  agentSetting,
+  parseAgentKey,
   geminiSetting,
   keychain,
   oauthClient,
@@ -15,6 +17,14 @@ import {
 type EditAction = Exclude<GoogleAction, "testGemini">;
 
 const dialogs = {
+  setAgentGoogle:
+    'return text returned of (display dialog "Pega la clave de Gemini para el chat. Se guarda separada de la clave de análisis." default answer "" with hidden answer buttons {"Cancelar", "Guardar"} default button "Guardar" cancel button "Cancelar" with title "Heirloom Studio · Chat con Gemini")',
+  setAgentOpenAI:
+    'return text returned of (display dialog "Pega la clave de API de OpenAI para el chat. Se guardará en el Llavero de este Mac." default answer "" with hidden answer buttons {"Cancelar", "Guardar"} default button "Guardar" cancel button "Cancelar" with title "Heirloom Studio · Chat con OpenAI")',
+  removeAgentGoogle:
+    'display dialog "¿Quitar la clave de Gemini del chat? La del análisis se conserva." buttons {"Cancelar", "Quitar"} default button "Cancelar" cancel button "Cancelar" with title "Heirloom Studio"\nreturn "ok"',
+  removeAgentOpenAI:
+    'display dialog "¿Quitar la clave de OpenAI del chat en este Mac?" buttons {"Cancelar", "Quitar"} default button "Cancelar" cancel button "Cancelar" with title "Heirloom Studio"\nreturn "ok"',
   setPhotos:
     'return POSIX path of (choose file with prompt "Heirloom Studio · Elige el JSON de Google Cloud para Fotos. Se guardará en el Llavero." of type {"public.json", "json"})',
   setGemini:
@@ -65,8 +75,24 @@ export async function editGoogle(
   ask = prompt,
 ) {
   const photos = action === "setPhotos" || action === "removePhotos";
-  const service = photos ? "photos" : "gemini";
-  const { source } = photos ? photosSetting(vault) : geminiSetting(vault);
+  const agent = action.endsWith("AgentOpenAI")
+    ? "openai"
+    : action.endsWith("AgentGoogle")
+      ? "gemini"
+      : undefined;
+  const service =
+    agent === "gemini"
+      ? "agent-gemini"
+      : agent === "openai"
+        ? "agent-openai"
+        : photos
+          ? "photos"
+          : "gemini";
+  const { source } = agent
+    ? agentSetting(agent, vault)
+    : photos
+      ? photosSetting(vault)
+      : geminiSetting(vault);
   if (source === "environment" || source === "incomplete")
     throw new SetupError(
       "Esta conexión se configura en el entorno. Quita sus variables y reinicia para usar el Llavero.",
@@ -74,10 +100,14 @@ export async function editGoogle(
   const answer = await ask(action);
   if (!answer)
     return "Operación cancelada. Se conserva la configuración anterior.";
-  if (action === "removePhotos" || action === "removeGemini") {
+  if (action.startsWith("remove")) {
     if (answer !== "ok") throw new SetupError("Operación cancelada.");
     vault(service).deletePassword();
     return "Se quitó del Llavero de este Mac.";
+  }
+  if (agent) {
+    vault(service).setPassword(parseAgentKey(answer, agent));
+    return "Clave del asistente guardada en este Mac. Elige el proveedor en el chat del proyecto.";
   }
   let data;
   if (photos) {

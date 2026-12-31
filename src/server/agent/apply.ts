@@ -1,0 +1,618 @@
+import type { Project } from "../../schemas/commands";
+import { Finish } from "../../schemas/commands";
+import {
+  clean,
+  ideas,
+  lengthOf,
+  move,
+  recipes,
+  eventList,
+  type Piece,
+  type Sequence,
+} from "../../arrange";
+import { handles, replaceAt, review, roll, slip } from "../../cutting";
+import { canUseOriginalAudio, exchanges, reading } from "../../dialogue";
+import { scoreFor } from "../../scores";
+import { edgeRequest, localPlan, normalize } from "./local";
+import { edit } from "../editorial/bounds";
+import { suggestScene } from "../editorial/story";
+import {
+  plainLook,
+  type Plan,
+  type AssistantReply,
+  type Candidate,
+  type Look,
+} from "../../agent/types";
+import { proposedEdit } from "./proposal";
+import { Schema as S } from "effect";
+
+function fail(message: string): never {
+  throw Error(message);
+}
+function choice<T extends string>(input: string, choices: readonly T[]) {
+  const selected = choices.find((x) => x === input);
+  if (!selected) fail("El acabado pedido no está disponible.");
+  return selected;
+}
+
+// Optional mix and transition properties carry defaults. An explicit default
+// must not turn a repeated instruction into a new version of the film.
+function snapshot(acts: Sequence, finish: Look) {
+  return JSON.stringify([
+    acts.map((act) =>
+      act.map((c) => [
+        c.clipId,
+        c.inFrame,
+        c.outFrame,
+        c.keepOriginalAudio,
+        !!c.muteMusic,
+      ]),
+    ),
+    finish.title,
+    finish.credit,
+    finish.color,
+    finish.dissolve,
+    !!finish.crossfade,
+    finish.duckDb ?? 14,
+    finish.sourceReduction ?? 0,
+  ]);
+}
+const sameWindow = (a: Piece, b: Piece) =>
+  a.clipId === b.clipId && a.inFrame === b.inFrame && a.outFrame === b.outFrame;
+
+const windowKey = (c: Piece) =>
+  JSON.stringify([c.clipId, c.inFrame, c.outFrame]);
+
+// "End on the hug" is a placement request, not a new three-act selection.
+// Move an existing complete event first. Only use a new fragment in a spare
+// silent shot, never over a recorded performance or another draft adjustment.
+function placeMoment(
+  p: Project,
+  acts: Sequence,
+  edge: NonNullable<ReturnType<typeof edgeRequest>>,
+  saved: Piece[],
+  reserved: Set<number>,
+  mixed: Set<string>,
+) {
+  if (p.mode === "fixture") return;
+  const cuts = acts.flat(),
+    to = edge.first ? 0 : cuts.length - 1;
+  const order = cuts.map((_, i) => i);
+  if (!edge.first) order.reverse();
+  const clips = new Map(p.catalog!.clips.map((c) => [c.clipId, c]));
+  const heard = edge.kind === "voz" || edge.kind === "risa";
+  const visible = (cut: Piece, kind?: string) => {
+    const clip = clips.get(cut.clipId)!;
+    if (p.evidence?.[cut.clipId]?.provider === "fixture") return false;
+    if (kind && ["playa", "paisaje", "atardecer"].includes(kind)) {
+      const words = normalize(clip.description).split(/\W+/);
+      return (
+        words.includes(kind) && !words.some((w) => w === "no" || w === "sin")
+      );
+    }
+    return eventList(clip).some(
+      (e) =>
+        (!kind || kind === e.kind) &&
+        cut.inFrame <= e.inFrame &&
+        e.outFrame <= cut.outFrame &&
+        e.inFrame < e.outFrame &&
+        (!kind || !heard || canUseOriginalAudio(clip, cut)),
+    );
+  };
+  for (const i of order) {
+    if (reserved.has(i) && i !== to) continue;
+    const c = cuts[i];
+    if (heard && !c.keepOriginalAudio && mixed.has(windowKey(c))) continue;
+    if (!visible(c, edge.kind)) continue;
+    const live =
+      heard && !c.keepOriginalAudio
+        ? replaceAt(acts, i, { ...c, keepOriginalAudio: true })
+        : acts;
+    return { acts: move(live, i, to), index: i, replacement: false };
+  }
+  if (!["abrazo", "sonrisa", "risa", "voz"].includes(edge.kind)) return;
+  if (
+    ![...clips.values()].some((clip) =>
+      eventList(clip).some((e) => e.kind === edge.kind),
+    )
+  )
+    return;
+  for (const i of order) {
+    const c = cuts[i],
+      old = saved[i];
+    if (
+      reserved.has(i) ||
+      mixed.has(windowKey(c)) ||
+      c.keepOriginalAudio ||
+      visible(c) ||
+      !old ||
+      !sameWindow(c, old) ||
+      c.keepOriginalAudio !== old.keepOriginalAudio ||
+      !!c.muteMusic !== !!old.muteMusic
+    )
+      continue;
+    const id = p.edl!.acts.flat()[i].cutId;
+    try {
+      const next = clean(suggestScene(p.edl!, p.catalog!, id, edge.kind));
+      if (visible(next.flat()[i], edge.kind))
+        return { acts: move(next, i, to), index: i, replacement: true };
+    } catch (error) {
+      if (!(
+        error instanceof Error && error.message.startsWith("No hay un tramo")
+      ))
+        throw error;
+    }
+  }
+}
+
+// Preserve scoped mix changes across an explicit recipe only when the source
+// still identifies one shot. Do not silently redirect them to a new subject.
+function retainDraftMix(
+  saved: Piece[],
+  current: Piece[],
+  next: Sequence,
+  mixed: Set<string>,
+) {
+  const conflict =
+    "La nueva selección sustituiría ajustes anteriores. Elige primero el montaje y después ajusta las tomas.";
+  if (
+    saved.length !== current.length ||
+    current.some((c, i) => !sameWindow(c, saved[i]))
+  )
+    fail(conflict);
+  for (const [i, c] of current.entries()) {
+    const mic = c.keepOriginalAudio !== saved[i].keepOriginalAudio;
+    const music = !!c.muteMusic !== !!saved[i].muteMusic;
+    if (!mic && !music && !mixed.has(windowKey(c))) continue;
+    const cuts = next.flat();
+    let index = cuts.findIndex((x) => sameWindow(c, x));
+    if (index < 0) {
+      const matches = cuts.filter((x) => x.clipId === c.clipId);
+      if (
+        matches.length !== 1 ||
+        c.keepOriginalAudio ||
+        current.filter((x) => x.clipId === c.clipId).length !== 1
+      )
+        fail(conflict);
+      index = cuts.indexOf(matches[0]);
+    }
+    next = replaceAt(next, index, {
+      ...cuts[index],
+      keepOriginalAudio: c.keepOriginalAudio,
+      muteMusic: !!c.muteMusic,
+    });
+  }
+  return next;
+}
+
+const mixEdits = new Map<string, Partial<Piece>>([
+  ["sin voz", { keepOriginalAudio: false }],
+  ["con audio", { keepOriginalAudio: true }],
+  ["sin musica", { muteMusic: true }],
+  ["con musica", { muteMusic: false }],
+  ["solo voz", { keepOriginalAudio: true, muteMusic: true }],
+  ["solo musica", { keepOriginalAudio: false, muteMusic: false }],
+  ["sin voz ni musica", { keepOriginalAudio: false, muteMusic: true }],
+]);
+
+export function report(p: Project) {
+  if (!p.edl)
+    return p.run.status === "failed"
+      ? "La primera edición se interrumpió. En Clips puedes revisar el análisis y las opciones de recuperación."
+      : "Aún falta el primer montaje.";
+  const cuts = p.edl.acts.flat();
+  const seconds = (f: number) => (f / 30).toFixed(1).replace(".", ",");
+  const duration = seconds(p.edl.durationFrames);
+  const live = seconds(
+    cuts.reduce((t, c) => t + (c.keepOriginalAudio ? lengthOf(c) : 0), 0),
+  );
+  const unscored = seconds(
+    cuts.reduce((t, c) => t + (c.muteMusic ? lengthOf(c) : 0), 0),
+  );
+  return (
+    cuts.length +
+    " tomas en " +
+    duration +
+    " s. Hay " +
+    live +
+    " s de sonido original y " +
+    unscored +
+    " s sin música."
+  );
+}
+
+// Transform an isolated draft. No mutation reaches SQLite from here, even if
+// the last operation fails after several earlier steps succeeded.
+export function applyPlan(
+  p: Project,
+  plan: Plan,
+  previous?: Candidate,
+): AssistantReply {
+  if (!p.edl || !p.catalog) return { answer: report(p), changes: [] };
+  const catalog = p.catalog;
+  let edl = previous ? proposedEdit(p, previous) : p.edl;
+  let acts = clean(edl),
+    finish = { ...(previous?.finish ?? p.finish ?? plainLook) };
+  const original = snapshot(acts, finish);
+  const saved = clean(p.edl).flat();
+  const changes: string[] = [];
+  const notices: string[] = [];
+  let unconfirmed = false;
+  const mixed = new Set<string>(),
+    reserved = new Set<number>();
+  // Validate consecutive mix directives as a unit. Muting the last music
+  // region before enabling a mic must not reject an audible final film.
+  const staged = new Map<number, Piece>();
+  function finishMix() {
+    if (!staged.size) return;
+    const cuts = acts.flat();
+    for (const [i, previous] of staged) {
+      const cut = cuts[i];
+      if (
+        cut.keepOriginalAudio === previous.keepOriginalAudio &&
+        !!cut.muteMusic === !!previous.muteMusic
+      ) {
+        acts = replaceAt(acts, i, previous);
+        continue;
+      }
+      const prefix = "Toma " + (i + 1) + " · ";
+      if (cut.keepOriginalAudio !== previous.keepOriginalAudio)
+        changes.push(
+          prefix +
+            (cut.keepOriginalAudio ? "sonido original" : "sin sonido original"),
+        );
+      if (!!cut.muteMusic !== !!previous.muteMusic)
+        changes.push(prefix + (cut.muteMusic ? "sin música" : "con música"));
+    }
+    edl = proposedEdit(p, { acts });
+    staged.clear();
+  }
+  for (const a of plan.actions) {
+    const { op, text, amount, shot } = a;
+    const i = shot - 1;
+    const cuts = acts.flat(),
+      cut = cuts[i];
+    if (
+      ["scene", "move", "shorten", "slip", "roll", "hold"].includes(op) &&
+      !cut
+    )
+      fail(
+        "No encuentro la toma " +
+          shot +
+          ". Este montaje tiene " +
+          cuts.length +
+          ".",
+      );
+    if (/[\x00-\x08\x0b\x0c\x0e-\x1F]/.test(text))
+      fail("Hay caracteres no válidos en la petición.");
+    let request = text;
+    if (op === "scene") {
+      const local = localPlan(text, shot, cuts.length).actions;
+      if (
+        local.length > 1 ||
+        (local.length && (local[0].op !== "scene" || local[0].shot !== shot))
+      )
+        fail("Separa los cambios e indica una sola toma en cada instrucción.");
+      request = local[0]?.text ?? text;
+      const mix = mixEdits.get(request);
+      if (mix) {
+        if (
+          mix.keepOriginalAudio &&
+          !catalog.clips.find((c) => c.clipId === cut.clipId)?.hasAudio
+        )
+          fail("La toma " + shot + " no tiene sonido original.");
+        if (!staged.has(i)) staged.set(i, cut);
+        mixed.add(windowKey(cut));
+        acts = replaceAt(acts, i, { ...cut, ...mix });
+        continue;
+      }
+    }
+    finishMix();
+    const before = snapshot(acts, finish);
+    const previousFinish = finish;
+    const changeIndex = changes.length;
+    const working: Project = { ...p, edl, finish };
+    switch (op) {
+      case "status":
+        notices.push(report(working));
+        continue;
+      case "review": {
+        const notes = review(working, acts).slice(0, 3);
+        notices.push(
+          notes.length
+            ? notes
+                .map((n, k) => k + 1 + ". " + n.title + ". " + n.detail)
+                .join("\n")
+            : "No encontré ajustes prioritarios en los cortes. Revisa las voces y el cierre en la prueba local.",
+        );
+        continue;
+      }
+      case "title":
+      case "credit": {
+        const line = text.replace(/\s+/gu, " ").trim();
+        if (line.length > 44)
+          fail("Los títulos y créditos admiten hasta 44 caracteres.");
+        finish = { ...finish, [op]: line };
+        changes.push(
+          (op === "title" ? "Título" : "Crédito") +
+            (line ? " · " + line : " eliminado"),
+        );
+        break;
+      }
+      case "transition": {
+        const key = choice(text, ["cut", "dip", "cross"] as const);
+        finish = {
+          ...finish,
+          crossfade: key === "cross",
+          dissolve: key === "dip",
+        };
+        changes.push(
+          {
+            dip: "Fundido a negro",
+            cross: "Encadenado suave",
+            cut: "Corte directo",
+          }[key],
+        );
+        break;
+      }
+      case "color": {
+        const color = choice(text, ["natural", "silver", "sun"] as const);
+        finish = { ...finish, color };
+        changes.push(
+          {
+            natural: "Color natural",
+            silver: "Blanco y negro",
+            sun: "Color cálido",
+          }[color],
+        );
+        break;
+      }
+      case "duck":
+        if (amount < 0 || amount > 24)
+          fail("Elige una reducción de música entre 0 y 24 dB.");
+        finish = { ...finish, duckDb: amount };
+        changes.push("Música bajo el sonido original · −" + amount + " dB");
+        break;
+      case "gain":
+        if (amount !== 0 && amount !== 6 && amount !== 12 && amount !== 18)
+          fail("Elige una reducción de sonido original de 0, 6, 12 o 18 dB.");
+        finish = { ...finish, sourceReduction: amount };
+        changes.push("Sonido original · −" + amount + " dB");
+        break;
+      case "fix": {
+        if (amount < 1 || amount > 3)
+          fail("Elige una sugerencia de la revisión, del 1 al 3.");
+        const suggestion = review(working, acts)[amount - 1];
+        if (!suggestion)
+          fail(
+            "No encuentro esa sugerencia. Pide primero una revisión del montaje.",
+          );
+        acts = suggestion.acts;
+        changes.push(suggestion.title);
+        break;
+      }
+      case "arrange": {
+        if (
+          !recipes[amount - 1] ||
+          /\b(?:no|nunca|don't|not)\b/.test(normalize(text))
+        )
+          fail("Indica un estilo concreto o el momento que quieres conservar.");
+        const edge = edgeRequest(text);
+        if (edge) {
+          const placed = placeMoment(
+            working,
+            acts,
+            edge,
+            saved,
+            reserved,
+            mixed,
+          );
+          const label = edge.first ? "inicio" : "cierre";
+          if (!placed) {
+            unconfirmed = true;
+            notices.push(
+              "Sin confirmar · " +
+                edge.kind +
+                ". No encontré un fragmento completo disponible para el " +
+                label +
+                " sin perder otros ajustes.",
+            );
+            continue;
+          }
+          acts = placed.acts;
+          reserved.add(edge.first ? 0 : cuts.length - 1);
+          changes.push(
+            (placed.replacement ? "Nuevo fragmento en la toma " : "Toma ") +
+              (placed.index + 1) +
+              " al " +
+              label +
+              " · " +
+              edge.kind,
+          );
+          break;
+        }
+        const recipe = recipes[amount - 1];
+        const style = localPlan(text, shot, cuts.length).actions[0];
+        const brief =
+          style?.op === "arrange" && !style.text && style.amount === amount
+            ? ""
+            : text;
+        const idea = ideas(working, brief).find(
+          (item) => item.name === recipe.name,
+        );
+        if (!idea)
+          fail("No hay otra selección compatible con los clips disponibles.");
+        if (idea.missing.includes("instrucción no reconocida"))
+          fail(
+            "No reconocí esa indicación de montaje. Prueba un orden cronológico, íntimo o dinámico.",
+          );
+        acts = retainDraftMix(saved, cuts, idea.acts, mixed);
+        changes.push(idea.name + " · " + idea.detail);
+        if (idea.missing.length) {
+          unconfirmed = true;
+          notices.push("Sin confirmar · " + idea.missing.join(", "));
+        }
+        break;
+      }
+      case "move": {
+        const next = move(acts, i, amount - 1);
+        if (acts === next)
+          fail("Usa dos posiciones diferentes dentro del montaje.");
+        acts = next;
+        changes.push("Toma " + shot + " a la posición " + amount);
+        break;
+      }
+      case "scene": {
+        if (!text.trim()) fail("Indica el cambio que quieres en la toma.");
+        if (/\b(?:no|nunca|don't|not)\b/.test(normalize(request)))
+          fail(
+            "Indica qué debe quedar en la toma, por ejemplo «con música» o «sin voz».",
+          );
+        const next = suggestScene(
+          edl,
+          catalog,
+          edl.acts.flat()[i].cutId,
+          request,
+        );
+        acts = clean(next);
+        const result = acts.flat()[i];
+        changes.push(
+          "Toma " +
+            shot +
+            " · " +
+            (result.clipId !== cut.clipId || result.inFrame !== cut.inFrame
+              ? "otro fragmento · "
+              : "") +
+            (result.keepOriginalAudio
+              ? "sonido original"
+              : "sin sonido original") +
+            (result.muteMusic ? " · sin música" : " · con música"),
+        );
+        break;
+      }
+      case "hold": {
+        if (amount < 0) fail("Indica cuánto tiempo añadir a la toma.");
+        const clip = catalog.clips.find((c) => c.clipId === cut.clipId)!;
+        const room = handles(cuts, i, clip.frames).after;
+        const scoreRoom =
+          (scoreFor(p.musicId) ? 18000 : (p.musicFrames ?? 0)) -
+          edl.durationFrames;
+        const natural =
+          reading(clip, cut)?.tail ??
+          (i === cuts.length - 1 ? 30 : cut.keepOriginalAudio ? 24 : 18);
+        // Preserve all other takes. A request for some space after an exchange
+        // must not introduce the next recorded sentence or half a gesture.
+        let limit = Math.min(room, scoreRoom);
+        for (const cue of exchanges(clip)) {
+          if (cue.inFrame >= cut.outFrame)
+            limit = Math.min(limit, cue.inFrame - cut.outFrame);
+        }
+        let frames = amount || Math.min(limit, natural);
+        const cues = [
+          ...(clip.moments ?? []),
+          ...(clip.laughter ?? []),
+          ...exchanges(clip),
+        ];
+        for (const cue of cues.sort((a, b) => b.inFrame - a.inFrame)) {
+          if (
+            cue.inFrame < cut.outFrame + frames &&
+            cue.outFrame > cut.outFrame + frames
+          )
+            frames = Math.min(frames, cue.inFrame - cut.outFrame);
+        }
+        if (frames <= 0 || frames > limit || (amount && frames !== amount))
+          fail(
+            "No hay margen suficiente después de la toma sin afectar a otra frase, gesto, pista o corte.",
+          );
+        acts = replaceAt(acts, i, { ...cut, outFrame: cut.outFrame + frames });
+        changes.push(
+          "Toma " +
+            shot +
+            " · " +
+            frames +
+            " fotogramas más al final, sin acortar otras tomas",
+        );
+        break;
+      }
+      case "shorten": {
+        if (amount <= 0 || lengthOf(cut) - amount < 15)
+          fail(
+            "Cada toma necesita al menos medio segundo. Prueba un recorte menor.",
+          );
+        const next = edit(edl, catalog, {
+          action: "edit",
+          change: { op: "shorten", frames: amount },
+          cutId: edl.acts.flat()[i].cutId,
+          projectId: p.id,
+          expectedRevision: p.revision,
+          commandId: "preview",
+        });
+        acts = clean(next);
+        changes.push(
+          "Toma " + shot + " · recorte de " + amount + " fotogramas",
+        );
+        break;
+      }
+      case "roll":
+      case "slip": {
+        const source = catalog.clips.find((c) => c.clipId === cut.clipId)!;
+        const next = (op === "roll" ? roll : slip)(
+          acts,
+          i,
+          amount,
+          source.frames,
+        );
+        if (next === acts || (op === "slip" && source.photo))
+          fail(
+            "No queda margen para mover ese fragmento. Prueba menos fotogramas u otra toma.",
+          );
+        acts = next;
+        changes.push(
+          "Toma " +
+            shot +
+            " · " +
+            (op === "roll" ? "punto de corte" : "fragmento") +
+            " " +
+            (amount > 0 ? "+" : "") +
+            amount +
+            " f",
+        );
+        break;
+      }
+    }
+    if (before === snapshot(acts, finish)) {
+      finish = previousFinish;
+      changes.length = changeIndex;
+      continue;
+    }
+    edl = proposedEdit(p, { acts });
+  }
+  finishMix();
+  const warning = unconfirmed ? { hasUnconfirmedRequests: true } : {};
+  if (!changes.length || original === snapshot(acts, finish))
+    return {
+      ...warning,
+      answer:
+        notices.join("\n") ||
+        plan.reply ||
+        (plan.actions.length
+          ? "El montaje ya tiene esos ajustes."
+          : "¿Qué quieres cambiar en la película?"),
+      changes: [],
+    };
+  const candidate = {
+    acts,
+    finish: S.decodeUnknownSync(Finish, { onExcessProperty: "error" })(finish),
+  };
+  return {
+    ...warning,
+    answer: [
+      previous
+        ? "Actualicé la prueba con tus cambios."
+        : "Preparé una prueba local. Tu versión guardada sigue intacta.",
+      ...notices,
+    ].join("\n"),
+    changes,
+    candidate,
+  };
+}
