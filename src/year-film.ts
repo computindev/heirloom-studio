@@ -1,0 +1,88 @@
+import { scoreFor } from "./scores";
+import type { Project } from "./schemas/commands";
+import type { Sequence } from "./arrange";
+
+// The public edit contains only ordered source intervals and a neutral finish.
+// Rebuild this on approval from the current notebook, never from browser cuts.
+export function photoFilm(p: Project, sources: readonly string[]) {
+  const clips = sources.map((source) =>
+    p.catalog?.clips.find((c) => c.sourceHash === source),
+  );
+  if (
+    clips.length < 2 ||
+    new Set(sources).size !== clips.length ||
+    clips.some((c) => !c)
+  )
+    return { error: "El catálogo cambió. Recarga el proyecto." };
+  if (clips.some((c) => !c?.photo || c.hasAudio))
+    return {
+      error:
+        "Esta idea incluye vídeo o sonido original. Puedes verla aquí. Solo las ideas formadas por fotos se pueden exportar desde esta sección.",
+    };
+  if (p.proposal)
+    return {
+      error:
+        "Revisa o descarta la propuesta pendiente antes de preparar otra versión.",
+    };
+  if (
+    p.run.status !== "succeeded" ||
+    !p.edl ||
+    p.edl.revision !== p.revision ||
+    p.output?.revision !== p.revision ||
+    !p.output.receipt?.final.passed ||
+    !p.grid ||
+    !p.musicFrames ||
+    Object.keys(p.indexErrors ?? {}).length
+  )
+    return {
+      error:
+        "Termina de exportar la película actual antes de comparar otra versión.",
+    };
+  // Whole tenths of a second keep the duration displayed in Studio exact.
+  const frames =
+    3 *
+    Math.floor(
+      Math.min(
+        108,
+        (scoreFor(p.musicId) ? 18000 : Math.min(p.musicFrames, 18000)) /
+          clips.length,
+        ...clips.map((c) => c!.frames),
+      ) / 3,
+    );
+  if (frames < 30)
+    return {
+      error:
+        "No cabe un segundo por foto con la pista y los originales actuales. Elige una pista más larga para incluirlas todas.",
+    };
+  const shots = clips.map((c) => ({
+    clipId: c!.clipId,
+    inFrame: 0,
+    outFrame: frames,
+    keepOriginalAudio: false,
+  }));
+  let acts: Sequence;
+  if (shots.length === 2) {
+    // The last act holds the second still. No restarted frames or effects.
+    const [first, last] = shots;
+    const seam = Math.floor(frames / 2);
+    acts = [
+      [first],
+      [{ ...last, outFrame: seam }],
+      [{ ...last, inFrame: seam }],
+    ];
+  } else {
+    const a = Math.ceil(shots.length / 3),
+      b = Math.ceil((shots.length * 2) / 3);
+    acts = [shots.slice(0, a), shots.slice(a, b), shots.slice(b)];
+  }
+  return {
+    acts,
+    frames: frames * shots.length,
+    finish: {
+      color: "natural" as const,
+      dissolve: false,
+      title: "",
+      credit: "",
+    },
+  };
+}

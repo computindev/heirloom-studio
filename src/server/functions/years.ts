@@ -28,3 +28,10 @@ export const reviewYearDates = createServerFn({ method: "POST" })
     const api = await import("./years.server");
     return api.privateYearDates(data);
   });
+
+export const approveYearFilm = createServerFn({ method: "POST" })
+  .validator((input: import("../editorial/years").FilmApproval) => input)
+  .handler(async ({ data }) => {
+    const api = await import("./years.server");
+    return api.privateResponse(() => api.approvePhotoFilm(data));
+  });

@@ -90,6 +90,19 @@ export const emptyNotes: YearState = {
 };
 export const decodeNotes = S.decodeUnknownSync(State, strict);
 export const ProjectId = text(100);
+export const FilmApproval = S.Struct({
+  projectId: ProjectId,
+  ideaId: digest,
+  revision: S.Natural,
+  notesRevision: S.Natural,
+  runId: text(100),
+  outputId: text(100),
+  catalogHash: digest,
+  musicHash: text(100),
+  frames: S.Natural,
+  clips: S.Array(text(100)).check(S.isBetweenLength(2, mixedAlbumLimit)),
+});
+export type FilmApproval = typeof FilmApproval.Type;
 const Update = S.Struct({
   projectId: ProjectId,
   expectedRevision: S.Natural,

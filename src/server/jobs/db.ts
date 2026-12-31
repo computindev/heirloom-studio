@@ -202,12 +202,26 @@ export function get(id: string): Project {
 
 // Revision rows can also be checkpoints of cancelled jobs. A previous valid
 // output on such a row may still belong to a different edit.
-function previousEdit(p: Project, revision: number, data: unknown) {
-  if (!p.catalog || !p.edl || revision < 1 || revision >= p.revision) return;
+function previousEdit(
+  p: Project,
+  revision: number,
+  data: unknown,
+  current = false,
+) {
+  if (
+    !p.catalog ||
+    !p.edl ||
+    revision < 1 ||
+    (current ? revision !== p.revision : revision >= p.revision)
+  )
+    return;
   try {
     const saved = JSON.parse(String(data)) as Project;
     const { output, edl } = saved;
     if (
+      (current &&
+        hash([output, edl, saved.finish, saved.grid]) !==
+          hash([p.output, p.edl, p.finish, p.grid])) ||
       saved.id !== p.id ||
       saved.revision !== revision ||
       edl?.revision !== revision ||
@@ -433,6 +447,30 @@ function queued(): Run {
   };
 }
 export function command(raw: unknown) {
+  return executeCommand(raw);
+}
+
+// An owner can approve a local comparison without publishing a pending edit
+// or its private context. A normal save can supersede work. A reviewed save
+// must leave concurrent proposals, jobs and the prior verified edit intact.
+export function saveReviewedEdit(
+  p: Project,
+  draft: Extract<Command, { action: "save" }>["draft"],
+  finish: NonNullable<Project["finish"]>,
+) {
+  return executeCommand(
+    {
+      action: "save",
+      projectId: p.id,
+      expectedRevision: p.revision,
+      commandId: randomUUID(),
+      draft,
+      finish,
+    },
+    p,
+  );
+}
+function executeCommand(raw: unknown, reviewed?: Project) {
   const a = S.decodeUnknownSync(Command, { onExcessProperty: "error" })(raw);
   return tx(() => {
     const seen = db
@@ -499,6 +537,23 @@ export function command(raw: unknown) {
         throw Error(limitedUseNotice);
     } else {
       p = get(a.projectId);
+      if (reviewed) {
+        const row = db
+          .prepare("SELECT data FROM revisions WHERE project=? AND rev=?")
+          .get(p.id, p.revision);
+        const music = p.grid && mediaFile(p, p.grid.musicHash);
+        if (!music || !statSync(music).isFile() || !statSync(music).size)
+          throw Error("Falta la pista de la comparación.");
+        if (
+          a.action !== "save" ||
+          p.run.status !== "succeeded" ||
+          p.proposal ||
+          hash(reviewed) !== hash(p) ||
+          !row ||
+          !previousEdit(p, p.revision, row.data, true)
+        )
+          throw Error("Revisa la película guardada antes de exportar.");
+      }
       if (p.revision !== a.expectedRevision)
         throw Error("La edición cambió. Recarga el proyecto.");
       if (

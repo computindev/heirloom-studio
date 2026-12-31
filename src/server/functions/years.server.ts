@@ -2,6 +2,7 @@ import { getRequest, setResponseHeader } from "@tanstack/react-start/server";
 import { Effect, Schema as S } from "effect";
 import {
   applyYearChange,
+  FilmApproval,
   edition,
   matchingIdeas,
   NoteError,
@@ -14,7 +15,8 @@ import {
   readStore,
   writeStore,
 } from "../editorial/year-store";
-import { get, root, sourceDirectory } from "../jobs/db";
+import { photoFilm } from "../../year-film";
+import { get, root, sourceDirectory, saveReviewedEdit } from "../jobs/db";
 import { reviewJpegDates } from "./year-capture.server";
 import { local } from "./local.server";
 
@@ -141,4 +143,54 @@ export async function privateYearDates(input: unknown) {
   } catch {
     throw new Error("No se pudieron consultar las fotos del proyecto.");
   }
+}
+
+// Only the local owner endpoint may resolve a private idea into public cuts.
+// Hold the notebook read transaction until the guarded project save returns.
+export function approvePhotoFilm(input: unknown) {
+  const a = S.decodeUnknownSync(FilmApproval, { onExcessProperty: "error" })(
+    input,
+  );
+  return readStore(root, (db) => {
+    const stale = new NoteError(
+      "La película o las notas cambiaron. Recarga y compara de nuevo.",
+    );
+    if (!db) throw stale;
+    db.exec("BEGIN");
+    const { revision, state } = readRow(a.projectId, db);
+    const p = get(a.projectId);
+    if (
+      revision !== a.notesRevision ||
+      p.revision !== a.revision ||
+      p.run.id !== a.runId ||
+      p.output?.id !== a.outputId ||
+      p.edl?.catalogHash !== a.catalogHash ||
+      p.grid?.musicHash !== a.musicHash ||
+      p.catalog?.projectId !== a.projectId ||
+      state.dismissed.includes(a.ideaId)
+    )
+      throw stale;
+    const idea = matchingIdeas(state.entries, p.catalog).find(
+      (i) => i.id === a.ideaId,
+    );
+    if (!idea) throw stale;
+    const film = photoFilm(p, idea.sources);
+    if (!film.acts) throw new NoteError(film.error);
+    const ids = idea.sources.map(
+      (hash) => p.catalog!.clips.find((c) => c.sourceHash === hash)!.clipId,
+    );
+    if (
+      a.frames !== film.frames ||
+      ids.length !== a.clips.length ||
+      ids.some((id, i) => id !== a.clips[i])
+    )
+      throw stale;
+    try {
+      return saveReviewedEdit(p, { acts: film.acts }, film.finish);
+    } catch {
+      throw new NoteError(
+        "No se pudo guardar la propuesta. Comprueba la versión anterior y la pista, recarga y compara de nuevo.",
+      );
+    }
+  });
 }

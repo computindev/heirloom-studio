@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowUpRight,
   Download,
@@ -11,11 +11,16 @@ import type { Project } from "./schemas/commands";
 import type { Catalog } from "./schemas/contracts";
 import type { YearIdea, YearNote, YearUpdate } from "./server/editorial/years";
 import {
+  approveYearFilm,
   changeYears,
   homeYears,
   projectYears,
   reviewYearDates,
 } from "./server/functions/years";
+import { CompareEdits } from "./compare";
+import { recoveryKey } from "./draft";
+import { scoreFor } from "./scores";
+import { photoFilm } from "./year-film";
 import { Preview } from "./workbench";
 import "./years.css";
 
@@ -161,10 +166,164 @@ function date(note: Pick<YearNote, "year" | "month" | "day" | "approximate">) {
 
 type Support = { clip: Clip; note: YearNote; number: number };
 
+function hasDraft(p: Project) {
+  try {
+    return sessionStorage.getItem(recoveryKey(p)) !== null;
+  } catch {
+    // Without access to the tab's checkpoint, don't displace an unseen draft.
+    return true;
+  }
+}
+
+function FilmProposal({
+  p,
+  idea,
+  revision,
+  busy,
+}: {
+  p: Project;
+  idea: YearIdea;
+  revision: number;
+  busy: boolean;
+}) {
+  const client = useQueryClient();
+  const identity = [
+    p.revision,
+    p.run.id,
+    p.edl?.catalogHash,
+    p.output?.id,
+    p.grid?.musicHash,
+  ].join("/");
+  const [reviewed, review] = useState("");
+  const reviewing = reviewed === identity;
+  const compare = useCallback(
+    (node: HTMLDivElement | null) => {
+      if (!node) return;
+      function toggle(e: Event) {
+        if (
+          e.target instanceof HTMLDetailsElement &&
+          e.target === node!.firstElementChild
+        ) {
+          document.dispatchEvent(new Event("heirloom:pause"));
+          review(e.target.open ? identity : "");
+        }
+      }
+      node.addEventListener("toggle", toggle, true);
+      return () => {
+        node.removeEventListener("toggle", toggle, true);
+        // An intervening job or pending proposal can remove the disclosure
+        // without a closing toggle. Require a fresh comparison on its return.
+        review("");
+      };
+    },
+    [identity],
+  );
+  const [saving, save] = useState(false);
+  const [error, warn] = useState("");
+  const [approved, confirm] = useState<number>();
+  const film = useMemo(() => photoFilm(p, idea.sources), [p, idea]);
+  const preview = "/projects/" + p.id + "/preview";
+  const draftWarning =
+    "Hay un borrador pendiente o no se pudo comprobar. Revísalo en Montaje antes de crear otra versión.";
+  if (approved)
+    return (
+      <p role="status">
+        Versión {approved} aprobada. <a href={preview}>Ver la exportación</a>
+      </p>
+    );
+  if (!film.acts) return <small>{film.error}</small>;
+  if (hasDraft(p)) return <small>{draftWarning}</small>;
+  const seconds = (f: number) => (f / 30).toFixed(1).replace(".", ",") + " s";
+  async function approve() {
+    if (saving || busy || !reviewing || !film.acts) return;
+    if (hasDraft(p)) return warn(draftWarning);
+    save(true);
+    warn("");
+    document.dispatchEvent(new Event("heirloom:pause"));
+    try {
+      const result = await approveYearFilm({
+        data: {
+          projectId: p.id,
+          revision: p.revision,
+          notesRevision: revision,
+          ideaId: idea.id,
+          runId: p.run.id,
+          outputId: p.output!.id,
+          catalogHash: p.edl!.catalogHash,
+          musicHash: p.grid!.musicHash,
+          frames: film.frames,
+          clips: idea.sources.map(
+            (hash) =>
+              p.catalog!.clips.find((c) => c.sourceHash === hash)!.clipId,
+          ),
+        },
+      });
+      if (!result.ok) return warn(result.error);
+      confirm(result.value.revision);
+      void client.invalidateQueries({ queryKey: ["library"] });
+    } catch {
+      warn(
+        "No se pudo confirmar la exportación. Recarga el proyecto antes de volver a intentarlo.",
+      );
+    } finally {
+      save(false);
+    }
+  }
+  return (
+    <section className="yearFilm" aria-label="Propuesta de película">
+      <strong>
+        Crear una versión con estas {idea.sources.length} fotos ·{" "}
+        {seconds(film.frames)}
+      </strong>
+      <small>
+        Solo estas fotos en orden de fecha, con la música del proyecto y cortes
+        directos. Sin audio de cámara, fechas impresas, títulos ni créditos. Las
+        notas siguen privadas.
+      </small>
+      {idea.sources.length === 2 && (
+        <small>
+          La segunda foto continúa hasta el final sin cambiar de imagen entre el
+          segundo y el tercer acto.
+        </small>
+      )}
+      {scoreFor(p.musicId) && film.frames !== p.musicFrames && (
+        <small>
+          La prueba usa la grabación actual. Al exportar, Walzer adaptará la
+          música a la nueva duración en este equipo.
+        </small>
+      )}
+      <div ref={compare} key={identity}>
+        <CompareEdits p={p} acts={film.acts} finish={film.finish} />
+      </div>
+      {reviewing && (
+        <>
+          <small>
+            Al aprobar, se exportará la versión {p.revision + 1} en este equipo.
+            Conservas la versión {p.revision} ({seconds(p.edl!.durationFrames)})
+            en el historial. Cierra la comparación para salir sin cambios.
+          </small>
+          <div className="actions">
+            <button
+              type="button"
+              className="primary"
+              disabled={busy || saving}
+              onClick={() => void approve()}
+            >
+              {saving ? "Guardando…" : "Aprobar y exportar"}
+            </button>
+          </div>
+        </>
+      )}
+      {error && <p role="alert">{error}</p>}
+    </section>
+  );
+}
+
 function Connection({
   p,
   idea,
   sources,
+  revision,
   correct,
   dismiss,
   busy,
@@ -172,6 +331,7 @@ function Connection({
   p: Project;
   idea: YearIdea;
   sources: Support[];
+  revision: number;
   correct: (hash: string) => void;
   dismiss: () => void;
   busy: boolean;
@@ -264,6 +424,7 @@ function Connection({
           Descartar esta idea
         </button>
       </div>
+      <FilmProposal p={p} idea={idea} revision={revision} busy={busy} />
     </section>
   );
 }
@@ -759,6 +920,7 @@ function YearNotebook({ p, initial }: { p: Project; initial: string }) {
         (sources.length === idea.sources.length ? (
           <Connection
             key={idea.id + revision}
+            revision={revision}
             p={p}
             idea={idea}
             sources={sources}
