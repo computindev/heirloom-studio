@@ -1,5 +1,6 @@
 import { DialoguePanel } from "./dialogue-panel";
 import { recover, recoveryKey } from "./draft";
+import { useAudition } from "./music/audition";
 import { scoreFor } from "./scores";
 import { cutawayWindow } from "./cutaway";
 import { clippedSpeech } from "./phrasing";
@@ -108,23 +109,8 @@ export function Preview({
   const proxyTime = (offset: number) => ((cut.inFrame + offset) * rate) / 30;
   const start = cuts.slice(0, at).reduce((n, c) => n + lengthOf(c), 0);
   const total = cuts.reduce((n, x) => n + lengthOf(x), 0);
-  // For a longer Walzer draft, audition the existing score from its
-  // beginning and end. The worker recomposes it on export.
-  const overflow = scoreFor(p.musicId)
-    ? Math.max(0, total - (p.musicFrames ?? total))
-    : 0;
-  const scoreTime = (pos: number) =>
-    Math.max(
-      0,
-      pos -
-        Math.min(
-          overflow,
-          pauses.reduce(
-            (n, w) => n + Math.max(0, Math.min(pos, w.end) - w.start),
-            0,
-          ),
-        ),
-    ) / 30;
+  const audition = useAudition(p.musicId, total, p.musicFrames, playing);
+  const scoreTime = (pos: number) => pos / 30;
   const size = lengthOf(cut),
     pos = start + frame;
   const reportPosition = useEffectEvent((frame: number) => onPosition?.(frame));
@@ -217,7 +203,7 @@ export function Preview({
       } else a?.pause();
       tick = requestAnimationFrame(next);
     };
-    if (playing) {
+    if (playing && audition.ready) {
       if (a) {
         a.currentTime = scoreTime(start + frame);
         a.volume = volume(frame);
@@ -236,7 +222,7 @@ export function Preview({
       v.pause();
       a?.pause();
     };
-  }, [at, draft, playing, loop]);
+  }, [at, draft, playing, loop, audition.ready, audition.url]);
   function locate(n: number) {
     play(false);
     let i = 0;
@@ -279,13 +265,35 @@ export function Preview({
           ref={music}
           muted={mute || !!cut.muteMusic}
           preload="metadata"
-          src={media(p, p.grid.musicHash)}
+          src={audition.recompose ? audition.url : media(p, p.grid.musicHash)}
         />
+      )}
+      {audition.preparing && (
+        <small role="status">Preparando la música para esta duración…</small>
+      )}
+      {audition.failed && (
+        <div role="alert">
+          No se pudo preparar la música para la prueba.{" "}
+          <button
+            type="button"
+            onClick={() => {
+              audition.retry();
+              play(true);
+            }}
+          >
+            Reintentar música
+          </button>
+        </div>
       )}
       <div className="transport">
         <button
           aria-label={playing ? "Pausar montaje" : "Reproducir montaje"}
-          onClick={() => play(!playing)}
+          onClick={() => {
+            if (playing) return play(false);
+            document.dispatchEvent(new Event("heirloom:pause"));
+            if (audition.failed) audition.retry();
+            play(true);
+          }}
         >
           {playing ? <Pause /> : <Play fill="currentColor" />}
         </button>
@@ -631,7 +639,7 @@ export function Workbench({
         <small className="draftStatus">
           Versión ampliada · {seconds(total)}
           {scoreFor(p.musicId)
-            ? " · Al exportar, Walzer adaptará la música a la nueva duración."
+            ? " · Walzer adapta la música a la nueva duración en la prueba y al exportar."
             : ""}
         </small>
       )}
