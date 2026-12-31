@@ -203,6 +203,21 @@ export function projects() {
     .map((row) => readProject(row.data))
     .sort((a, b) => b.updated - a.updated);
 }
+export function cataloguedProjects(limit: number) {
+  return db
+    .prepare(
+      `
+      SELECT data FROM projects
+      WHERE CASE WHEN json_valid(data) THEN
+        json_type(data, '$.catalog.clips') = 'array' AND
+        json_extract(data, '$.mode') IS NOT 'fixture'
+      END
+      ORDER BY json_extract(data, '$.updated') DESC, id ASC LIMIT ?
+    `,
+    )
+    .all(limit)
+    .map((row) => readProject(row.data));
+}
 export function get(id: string): Project {
   const row = db.prepare("SELECT data FROM projects WHERE id=?").get(id);
   if (!row) throw Error("Proyecto inexistente.");
