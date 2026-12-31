@@ -844,6 +844,11 @@ test("el director prepara en local y con Gemini, y el estudio recibe la propuest
     ratio: 0.9,
   });
   expect(await d.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+  await expect(
+    d.getByRole("button", { name: "Pasar a revisión" }),
+  ).toBeInViewport({ ratio: 0.99 });
+  await d.getByText(/Cerrar comparación/).click();
+  await expect(message).toBeInViewport();
   await page.setViewportSize({ width: 1250, height: 820 });
   expect(state()).toEqual(before);
   await d.getByRole("button", { name: "Pasar a revisión" }).click();

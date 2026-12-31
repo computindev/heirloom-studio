@@ -301,6 +301,32 @@ dialog.directorChat:has(video) {
   .directorChat:has(.compareEdits[open]) .chatBody {
     padding-block: 14px;
   }
+  .chatCandidate:has(.compareEdits[open]) > .actions {
+    position: sticky;
+    bottom: -14px;
+    background: #fff;
+    padding-block: 9px;
+    border-top: 1px solid var(--line);
+    gap: 6px;
+  }
+  .chatCandidate:has(.compareEdits[open]) > .actions button {
+    flex: 1;
+    padding-inline: 6px;
+    min-height: 44px;
+  }
+  .chatCandidate:has(.compareEdits[open]) > .actions svg {
+    display: none;
+  }
+  .directorChat:has(.compareEdits[open]) .chatBody {
+    scroll-padding-bottom: 70px;
+  }
+  .chatCandidate .compareEdits[open] summary {
+    position: sticky;
+    top: -14px;
+    background: #fff;
+    padding-block: 9px;
+    z-index: 1;
+  }
 }
 @media (min-width: 960px) {
   dialog.directorChat:has(.compareEdits[open]) {

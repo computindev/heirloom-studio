@@ -74,6 +74,14 @@ export function Preview({
   const cuts = draft.acts.flat(),
     cut = cuts[at],
     clip = p.catalog!.clips.find((c) => c.clipId === cut.clipId)!;
+  // Show only a frame from the active shot while the browser opens a new
+  // proxy. A neighbouring moment in the same recording may be private.
+  const still = clip.photo
+    ? clip.keyframeIds[0]
+    : clip.keyframeIds.find((_, i) => {
+        const t = p.evidence?.[clip.clipId]?.sampleFrames?.[i];
+        return t != null && t >= cut.inFrame && t < cut.outFrame;
+      });
   const start = cuts.slice(0, at).reduce((n, c) => n + lengthOf(c), 0);
   const total = cuts.reduce((n, x) => n + lengthOf(x), 0);
   // For a longer Walzer draft, audition the existing score from its
@@ -209,6 +217,7 @@ export function Preview({
           playsInline
           muted={mute || !cut.keepOriginalAudio}
           preload="auto"
+          poster={still ? media(p, still) : undefined}
           src={media(p, clip.proxyId)}
           aria-label="Prueba de montaje"
         />
