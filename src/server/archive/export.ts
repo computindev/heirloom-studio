@@ -31,13 +31,41 @@ import {
   textHash,
 } from "./files";
 
-function snapshots(path: string, id: string) {
+function snapshots(path: string, id: string, chapterRevision?: number) {
   const db = new DatabaseSync(path, { readOnly: true });
   try {
     db.exec("BEGIN");
     const row = db.prepare("SELECT data FROM projects WHERE id=?").get(id);
     requireArchive(row, "No se encontró el proyecto.");
-    const current = JSON.parse(String(row.data)) as Project;
+    let current = JSON.parse(String(row.data)) as Project;
+    // Only the story command can request an earlier finished project. A
+    // failed edit often carries the previous MP4 alongside unapproved cuts.
+    // Recover the whole saved snapshot, never the failed edit's metadata.
+    if (
+      chapterRevision !== undefined &&
+      current.id === id &&
+      (current.run?.status === "failed" || current.run?.status === "cancelled")
+    ) {
+      const prior = db
+        .prepare(
+          `SELECT rev,data FROM revisions
+        WHERE project=? AND rev>=? AND rev<?
+        AND json_extract(data,'$.run.status')='succeeded'
+        AND json_extract(data,'$.edl.revision')=rev
+        AND json_extract(data,'$.output.revision')=rev
+        ORDER BY rev DESC LIMIT 1`,
+        )
+        .get(id, chapterRevision, current.revision);
+      requireArchive(
+        prior,
+        "Falta una edición terminada para recuperar el capítulo. Conserva el MP4 aprobado y recupera el proyecto desde otra copia.",
+      );
+      current = JSON.parse(String(prior.data)) as Project;
+      requireArchive(
+        current.revision === prior.rev,
+        "La edición guardada no corresponde a la revisión.",
+      );
+    }
     requireArchive(
       current.id === id && current.run?.status === "succeeded",
       "Elige un proyecto con una exportación terminada.",
@@ -75,6 +103,8 @@ function snapshots(path: string, id: string) {
         saved.id === id && saved.revision === row.rev,
         "Una revisión guardada no corresponde al proyecto.",
       );
+      if (chapterRevision !== undefined && saved.run?.status !== "succeeded")
+        continue;
       for (const o of saved.history ?? []) collect(o);
       collect(saved.output);
       // Interrupted and queued checkpoints can refer to an older movie.
@@ -148,13 +178,18 @@ export async function exportProject(
     transcripts: boolean;
     originals: boolean;
     notes?: boolean;
+    chapterRevision?: number;
     expected?: { revision: number; outputId: string; notesRevision?: number };
     progress?: (stage: string, completed: number, total: number) => void;
   },
 ) {
   projectId(id);
   const work = await realpath(options.work);
-  const { data, history } = snapshots(await regular(work, "jobs.sqlite"), id);
+  const { data, history } = snapshots(
+    await regular(work, "jobs.sqlite"),
+    id,
+    options.chapterRevision,
+  );
   const current = data.at(-1)!;
   if (options.expected)
     requireArchive(

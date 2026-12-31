@@ -1,0 +1,625 @@
+import { afterAll, beforeAll, expect, test, vi } from "vitest";
+import { execFileSync, spawnSync } from "node:child_process";
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import type { Chapter } from "../src/chapters";
+import type { Project } from "../src/schemas/commands";
+import { verifyProject } from "../src/server/archive/restore";
+import { sha256, textHash } from "../src/server/archive/files";
+import {
+  decideChapter,
+  proposeChapter,
+  publishedChoices,
+  readStory,
+  resolveChapter,
+} from "../src/server/chapters";
+import { hash } from "../src/server/editorial/bounds";
+import { movieId } from "../src/server/render/identity";
+
+const temp = mkdtempSync(join(tmpdir(), "hs-chapter-archive-"));
+const source = join(temp, "library");
+const work = join(source, "workspace");
+const inputs = join(source, "imports");
+const backup = join(temp, "backup");
+const text = (dir: string, file: string) =>
+  readFileSync(join(dir, file), "utf8");
+const project = (c: Chapter) => "projects/" + c.projectId;
+const movie = (c: Chapter) =>
+  project(c) + "/films/r" + c.revision + "-" + c.movieId;
+let chapters: readonly Chapter[];
+let current: Project;
+let omitted: string;
+
+function cli(...args: string[]) {
+  return spawnSync(
+    process.execPath,
+    ["--import", "tsx", "scripts/chapters.ts", ...args],
+    {
+      encoding: "utf8",
+      timeout: 60000,
+    },
+  );
+}
+function ff(...args: string[]) {
+  execFileSync("ffmpeg", [
+    "-nostdin",
+    "-v",
+    "error",
+    "-xerror",
+    "-filter_threads",
+    "1",
+    "-threads",
+    "1",
+    ...args,
+  ]);
+}
+
+beforeAll(async () => {
+  vi.stubEnv("WORKSPACE_ROOT", work);
+  vi.stubEnv("IMPORT_ROOT", inputs);
+  vi.stubEnv("MEDIA_CONCURRENCY", "1");
+  vi.stubEnv("RENDER_ENGINE", "ffmpeg");
+  vi.stubEnv("HS_TEST_ENV", "1");
+  vi.stubGlobal("fetch", () => {
+    throw Error("Unexpected network request");
+  });
+  mkdirSync(inputs, { recursive: true });
+  ff(
+    "-f",
+    "lavfi",
+    "-i",
+    "sine=frequency=320:duration=4",
+    "-ac",
+    "2",
+    join(inputs, "PRIVATE-tone.wav"),
+  );
+  const db = await import("../src/server/jobs/db");
+  const { processJob } = await import("../src/server/effect/pipeline/run");
+  const render = async (id: string) => {
+    await processJob(db.claim(id)!);
+    const p = db.get(id);
+    expect(p.run.status, p.run.error).toBe("succeeded");
+    return p;
+  };
+  const create = async (name: string, color: string) => {
+    mkdirSync(join(inputs, color));
+    ff(
+      "-f",
+      "lavfi",
+      "-i",
+      "color=c=" + color + ":s=320x180",
+      "-frames:v",
+      "1",
+      "-threads",
+      "1",
+      join(inputs, color, "PRIVATE-photo.png"),
+    );
+    const { projectId } = db.command({
+      action: "create",
+      commandId: color,
+      name,
+      folderId: hash(color),
+      musicId: hash("PRIVATE-tone.wav"),
+      photos: true,
+      targetFrames: 60,
+    });
+    return render(projectId);
+  };
+  const opening = await create("Verano", "teal");
+  const second = await create("Otoño", "maroon");
+  const pending = await create("PRIVATE-draft", "navy");
+  omitted = pending.id;
+  const projectId = opening.id;
+
+  // A second publication of v1 with distinct bytes, absent from both the
+  // edit snapshot and comparison menu. Rewrap without re-encoding.
+  const original = opening.output!;
+  const remux = join(temp, "alternative.mp4");
+  ff(
+    "-i",
+    db.artifact(opening, original.id),
+    "-c",
+    "copy",
+    "-metadata",
+    "comment=otra edición",
+    remux,
+  );
+  const digest = await sha256(remux);
+  const receipt = original.receipt!;
+  const id = movieId(receipt.renderKey!, receipt.backend, digest);
+  const output = {
+    ...original,
+    id,
+    receipt: { ...receipt, final: { ...receipt.final, sha256: digest } },
+  };
+  renameSync(remux, db.artifact(opening, id));
+  const sql = new DatabaseSync(join(work, "jobs.sqlite"));
+  try {
+    sql
+      .prepare("INSERT INTO published_films VALUES(?,?,?,?)")
+      .run(projectId, 1, id, JSON.stringify(output));
+    sql.exec(
+      "CREATE TABLE grants(name TEXT); INSERT INTO grants VALUES('PRIVATE-grant')",
+    );
+  } finally {
+    sql.close();
+  }
+  db.command({
+    action: "edit",
+    projectId,
+    commandId: "later",
+    expectedRevision: 1,
+    cutId: opening.edl!.acts[0][0].cutId,
+    change: { op: "shorten", frames: 1 },
+  });
+  current = await render(projectId);
+  expect(current.revision).toBe(2);
+  const first = {
+    ...publishedChoices(work, projectId).find((f) => f.movieId === id)!,
+    title: "El primer viaje",
+    credit: "Mar",
+  };
+  const next = {
+    ...publishedChoices(work, second.id)[0],
+    title: "La vuelta",
+    credit: "Álex",
+  };
+  const proposal = await proposeChapter(work, {
+    projectId,
+    first,
+    next,
+    expectedVersion: 0,
+  });
+  const empty = join(temp, "unapproved");
+  const premature = cli("export", projectId, empty);
+  expect(premature.stderr).toContain("aprobada");
+  expect(existsSync(empty)).toBe(false);
+  const approved = await decideChapter(work, {
+    projectId,
+    expectedVersion: proposal.version,
+    proposalId: proposal.proposal!.id,
+    decision: "approve",
+  });
+  chapters = approved.chapters;
+  await proposeChapter(work, {
+    projectId,
+    expectedVersion: approved.version,
+    next: {
+      ...publishedChoices(work, pending.id)[0],
+      title: "PRIVATE-title",
+      credit: "PRIVATE-credit",
+    },
+  });
+  db.command({
+    action: "restoreVersion",
+    projectId,
+    expectedRevision: 2,
+    revision: 1,
+    commandId: "PRIVATE-edit",
+  });
+  writeFileSync(join(work, "private-years.sqlite"), "PRIVATE-notes");
+  // A compact story can be saved with the original imports disconnected.
+  renameSync(inputs, inputs + "-offline");
+  const result = cli("export", projectId, backup);
+  expect(result.status, result.stderr).toBe(0);
+  expect(result.stdout).toContain("sin cifrar");
+  expect(result.stdout).toContain("la música y las voces");
+  expect(result.stdout).toContain("Verificando capítulo 2 de 2");
+  expect(result.stdout).not.toContain("PRIVATE");
+  expect(result.stdout).not.toContain(first.title);
+  expect(readStory(work, projectId).proposal?.next.title).toBe("PRIVATE-title");
+  renameSync(source, source + "-offline");
+}, 120000);
+
+afterAll(() => {
+  vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
+  rmSync(temp, { recursive: true, force: true });
+});
+
+test("only credited approved chapters play, each with an independent compact v1 backup", async () => {
+  const check = cli("verify", backup);
+  expect(check.status, check.stderr).toBe(0);
+  expect(existsSync(source)).toBe(false);
+  expect(JSON.parse(text(backup, "story.json")).chapters).toEqual(chapters);
+  expect(text(backup, "HISTORIA.m3u").trim().split("\n")).toEqual(
+    chapters.map(movie),
+  );
+  const command =
+    process.platform === "darwin" ? ["shasum", "-a", "256"] : ["sha256sum"];
+  for (const cwd of [backup, ...chapters.map((c) => join(backup, project(c)))])
+    execFileSync(command[0], [...command.slice(1), "-c", "SHA256SUMS"], {
+      cwd,
+    });
+  const guide = text(backup, "RECUPERAR.txt");
+  for (const c of chapters) {
+    expect(guide).toContain(c.title);
+    expect(guide).toContain(c.credit);
+    expect(guide).toContain(movie(c));
+    expect(await sha256(join(backup, movie(c)))).toBe(c.sha256);
+    const dir = join(backup, project(c));
+    expect((await verifyProject(dir)).notes).toBe(0);
+    expect(JSON.parse(text(dir, "project.json"))).toMatchObject({
+      originals: null,
+      includeTranscripts: false,
+    });
+  }
+  expect(readdirSync(join(backup, "projects")).sort()).toEqual(
+    chapters.map((c) => c.projectId).sort(),
+  );
+  for (const file of readdirSync(backup, {
+    recursive: true,
+    encoding: "utf8",
+  })) {
+    if (file.endsWith(".json") || file.endsWith(".txt")) {
+      const content = text(backup, file);
+      for (const hidden of ["PRIVATE", omitted, "proposal", "consent", temp])
+        expect(content).not.toContain(hidden);
+    }
+  }
+});
+
+test("recover the chosen editions offline, append a film and make another independent copy", async () => {
+  const recovered = join(temp, "recovered");
+  const result = cli("restore", backup, recovered);
+  expect(result.status, result.stderr).toBe(0);
+  expect(result.stdout).toContain("Sin permisos");
+  expect(existsSync(source)).toBe(false);
+
+  vi.stubEnv("WORKSPACE_ROOT", join(recovered, "workspace"));
+  vi.stubEnv("IMPORT_ROOT", join(recovered, "imports"));
+  vi.resetModules();
+  const db = await import("../src/server/jobs/db");
+  const projectId = db.projects().find((p) => p.revision === 2)!.id;
+  expect(result.stdout).toContain(projectId);
+  const restored = readStory(db.root, projectId);
+  const ids = restored.chapters.map((c) => c.projectId);
+  expect(
+    db
+      .projects()
+      .map((p) => p.id)
+      .sort(),
+  ).toEqual([...ids].sort());
+  expect(restored).toEqual({
+    projectId,
+    version: 2,
+    chapters: chapters.map((c, i) => ({ ...c, projectId: ids[i] })),
+  });
+  expect(db.get(projectId).output).toMatchObject({ id: current.output!.id });
+  expect(db.get(projectId).output!.id).not.toBe(chapters[0].movieId);
+  expect(db.editVersions(projectId, 2).map((e) => e.revision)).toEqual([1]);
+  expect(publishedChoices(db.root, projectId)).toHaveLength(3);
+  expect(existsSync(join(db.root, "private-years.sqlite"))).toBe(false);
+  const sql = new DatabaseSync(join(db.root, "jobs.sqlite"), {
+    readOnly: true,
+  });
+  try {
+    expect(
+      sql.prepare("SELECT 1 FROM sqlite_schema WHERE name='grants'").get(),
+    ).toBeUndefined();
+    expect(sql.prepare("SELECT 1 FROM commands").get()).toBeUndefined();
+    const row = sql.prepare("SELECT data FROM chapter_stories").get()!;
+    expect(JSON.parse(String(row.data))).toEqual({
+      format: 1,
+      story: restored,
+    });
+  } finally {
+    sql.close();
+  }
+  const tracks = new Set<string>();
+  for (const [i, id] of ids.entries()) {
+    expect(chapters.map((c) => c.projectId)).not.toContain(id);
+    const local = db.get(id);
+    expect(local).toMatchObject({
+      mode: "manual",
+      consent: false,
+      limitedUse: false,
+    });
+    expect(local.proposal).toBeUndefined();
+    const track = db.sourceTrack(local.musicId)!;
+    tracks.add(track);
+    expect(await sha256(track)).toBe(local.grid!.musicHash.split(".")[0]);
+    const path = await resolveChapter(db.root, projectId, i);
+    expect(path).toBe(db.artifact(local, chapters[i].movieId));
+    expect(await sha256(path)).toBe(chapters[i].sha256);
+    ff("-i", path, "-map", "0:v", "-map", "0:a", "-f", "null", "-");
+  }
+  expect(tracks.size).toBe(2);
+
+  // Use another independent project, recovered with the existing single-film
+  // workflow. Its current export is distinct from the approved opening.
+  const { duplicateProject } = await import("../src/server/archive/restore");
+  const first = join(backup, project(chapters[0]));
+  const extra = await duplicateProject(
+    first,
+    textHash(text(first, "project.json")),
+  );
+  const next = { ...publishedChoices(db.root, extra)[0], title: "El regreso" };
+  const draft = await proposeChapter(db.root, {
+    projectId,
+    expectedVersion: restored.version,
+    next,
+  });
+  const approved = await decideChapter(db.root, {
+    projectId,
+    expectedVersion: draft.version,
+    decision: "approve",
+    proposalId: draft.proposal!.id,
+  });
+  expect(approved.chapters).toEqual([...restored.chapters, next]);
+  // A concurrent approval must not publish an out-of-date sequence.
+  const { exportStory } = await import("../src/server/chapters/backup");
+  const stale = join(temp, "stale");
+  const roots = { work: db.root, inputs: db.imports };
+  const alias = join(temp, "imports-alias");
+  symlinkSync(db.imports, alias, "dir");
+  await expect(
+    exportStory(projectId, join(alias, "misplaced"), roots),
+  ).rejects.toThrow(/fuera/);
+  const writer = new DatabaseSync(join(db.root, "jobs.sqlite"));
+  const update = writer.prepare(
+    "UPDATE chapter_stories SET data=? WHERE project=?",
+  );
+  const saved = writer
+    .prepare("SELECT data FROM chapter_stories WHERE project=?")
+    .get(projectId)!;
+  try {
+    update.run(JSON.stringify({ format: 1, story: restored }), projectId);
+    await expect(
+      exportStory(projectId, stale, roots, (stage, position) => {
+        if (stage === "Verificando" && position === 2)
+          update.run(saved.data, projectId);
+      }),
+    ).rejects.toThrow(/historia cambió/);
+    expect(existsSync(stale)).toBe(false);
+  } finally {
+    writer.close();
+  }
+  const another = join(temp, "new-backup");
+  const exported = cli("export", projectId, another);
+  expect(exported.status, exported.stderr).toBe(0);
+  expect(JSON.parse(text(another, "story.json")).chapters).toEqual(
+    approved.chapters,
+  );
+  expect(JSON.parse(text(backup, "story.json")).chapters).toEqual(chapters);
+  if (process.env.HEIRLOOM_CHAPTER_PROOF) {
+    const proof = process.env.HEIRLOOM_CHAPTER_PROOF;
+    mkdirSync(proof, { mode: 0o700 });
+    for (const [name, dir] of [
+      ["approved", backup],
+      ["extended", another],
+    ])
+      cpSync(dir, join(proof, name), {
+        recursive: true,
+        errorOnExist: true,
+        force: false,
+      });
+  }
+});
+
+test("reject altered metadata and mismatched editions even with regenerated checksums", async () => {
+  const { verifyStory } = await import("../src/server/chapters/backup");
+  const bad = join(temp, "PRIVATE-metadata");
+  cpSync(backup, bad, { recursive: true });
+  function rewrite(file: string, data: string, dir = bad) {
+    writeFileSync(join(dir, file), data);
+    const lines = text(dir, "SHA256SUMS").split("\n");
+    const updated = lines.map((line) =>
+      line.slice(66) === file ? textHash(data) + "  " + file : line,
+    );
+    writeFileSync(join(dir, "SHA256SUMS"), updated.join("\n"));
+  }
+  const original = JSON.parse(text(backup, "story.json"));
+  for (const invalid of [
+    { ...original, proposal: "PRIVATE" },
+    { ...original, chapters: [chapters[0]] },
+    { ...original, chapters: [chapters[0], chapters[0]] },
+    {
+      ...original,
+      chapters: [
+        { ...chapters[0], credit: " ", permissions: true },
+        chapters[1],
+      ],
+    },
+    {
+      ...original,
+      chapters: [{ ...chapters[0], projectId: "../PRIVATE" }, chapters[1]],
+    },
+    {
+      ...original,
+      chapters: [
+        { ...chapters[0], sha256: current.output!.receipt!.final.sha256 },
+        chapters[1],
+      ],
+    },
+  ]) {
+    rewrite("story.json", JSON.stringify(invalid));
+    await expect(verifyStory(bad)).rejects.toThrow();
+  }
+  const failed = cli("restore", bad, join(temp, "wrong-cut"));
+  expect(failed.status).toBe(1);
+  expect(failed.stderr).toContain("capítulo aprobado");
+  expect(failed.stderr).not.toContain("PRIVATE");
+  expect(existsSync(join(temp, "wrong-cut"))).toBe(false);
+  rewrite("story.json", text(backup, "story.json"));
+  rewrite("HISTORIA.m3u", chapters.map(movie).reverse().join("\n") + "\n");
+  await expect(verifyStory(bad)).rejects.toThrow(/lista de reproducción/);
+  rewrite("HISTORIA.m3u", text(backup, "HISTORIA.m3u"));
+  const nested = join(bad, project(chapters[0]));
+  rewrite("RECUPERAR.txt", "PRIVATE", nested);
+  await expect(verifyProject(nested)).resolves.toMatchObject({ revisions: 2 });
+  await expect(verifyStory(bad)).rejects.toThrow(/índice de huellas/);
+  const nestedIndex = project(chapters[0]) + "/SHA256SUMS";
+  const manifest = JSON.parse(text(nested, "project.json"));
+  rewrite(
+    "project.json",
+    JSON.stringify({ ...manifest, includeTranscripts: true }),
+    nested,
+  );
+  rewrite(nestedIndex, text(bad, nestedIndex));
+  await expect(verifyStory(bad)).rejects.toThrow(/datos privados/);
+});
+
+test("a damaged last chapter leaves no partial library and never overwrites a destination", async () => {
+  const { verifyStory } = await import("../src/server/chapters/backup");
+  const dest = join(temp, "partial");
+  const copy = join(temp, "damaged");
+  cpSync(backup, copy, { recursive: true });
+  const last = chapters[1];
+  const path = join(copy, movie(last));
+  writeFileSync(path, "PRIVATE");
+  await expect(verifyStory(copy)).rejects.toThrow(/huella/);
+  const failed = cli("restore", copy, dest);
+  expect(failed.status).toBe(1);
+  expect(failed.stdout).toContain("Recuperando capítulo 2 de 2");
+  expect(failed.stderr).toContain("huella");
+  expect(existsSync(dest)).toBe(false);
+  expect(readdirSync(temp).filter((n) => n.startsWith(".heirloom-"))).toEqual(
+    [],
+  );
+  const folder = join(copy, project(last));
+  rmSync(folder, { recursive: true });
+  symlinkSync(join(backup, project(last)), folder, "dir");
+  await expect(verifyStory(copy)).rejects.toThrow(/enlaces/);
+  writeFileSync(join(copy, "EN-PROCESO.txt"), "");
+  await expect(verifyStory(copy)).rejects.toThrow(/terminado/);
+  mkdirSync(dest);
+  writeFileSync(join(dest, "keep"), "safe");
+  expect(cli("restore", backup, dest).status).toBe(1);
+  expect(text(dest, "keep")).toBe("safe");
+  expect(cli("restore", backup, join(backup, "inside")).status).toBe(1);
+  expect(existsSync(join(backup, "inside"))).toBe(false);
+});
+
+test("failed and cancelled newer edits leave the last complete projects available for the approved story", async () => {
+  const restored = join(temp, "prior-success");
+  const result = cli("restore", backup, restored);
+  expect(result.status, result.stderr).toBe(0);
+  vi.stubEnv("WORKSPACE_ROOT", join(restored, "workspace"));
+  vi.stubEnv("IMPORT_ROOT", join(restored, "imports"));
+  vi.resetModules();
+  const db = await import("../src/server/jobs/db");
+  const { exportStory } = await import("../src/server/chapters/backup");
+  const { exportProject } = await import("../src/server/archive/export");
+  const roots = { work: db.root, inputs: db.imports };
+  const projectId = db.projects().find((p) => p.revision === 2)!.id;
+  const pins = readStory(db.root, projectId).chapters;
+  const dest = join(temp, "approved-before-failure");
+  for (const [i, pin] of pins.entries()) {
+    const p = db.get(pin.projectId);
+    const queued = db.command({
+      action: "edit",
+      projectId: p.id,
+      expectedRevision: p.revision,
+      commandId: "edit-" + i,
+      cutId: p.edl!.acts[0][0].cutId,
+      change: { op: "shorten", frames: 1 },
+    });
+    await expect(exportStory(projectId, dest, roots)).rejects.toThrow(
+      /terminada/,
+    );
+    if (i === 0) {
+      const job = db.claim(p.id)!;
+      job.run.error = "PRIVATE-failed";
+      expect(db.update(job, "failed")).toBe(true);
+    } else {
+      db.command({
+        action: "cancel",
+        projectId: p.id,
+        expectedRevision: queued.revision,
+        runId: queued.runId,
+        commandId: "cancel",
+      });
+    }
+    await expect(
+      exportProject(p.id, dest, {
+        ...roots,
+        originals: false,
+        transcripts: false,
+      }),
+    ).rejects.toThrow(/terminada/);
+  }
+  const before = db.projects();
+  expect(await exportStory(projectId, dest, roots)).toBe(2);
+  expect(db.projects()).toEqual(before);
+  for (const [i, pin] of pins.entries()) {
+    expect(await sha256(join(dest, movie(pin)))).toBe(chapters[i].sha256);
+    const json = text(dest, project(pin) + "/project.json");
+    expect(json).not.toContain("PRIVATE");
+    expect(JSON.parse(json).revisions.at(-1).edl.revision).toBe(
+      i === 0 ? 2 : 1,
+    );
+  }
+  const fresh = join(temp, "complete-only");
+  const recovery = cli("restore", dest, fresh);
+  expect(recovery.status, recovery.stderr).toBe(0);
+  const sql = new DatabaseSync(join(fresh, "workspace", "jobs.sqlite"), {
+    readOnly: true,
+  });
+  try {
+    const saved = sql
+      .prepare("SELECT data FROM projects")
+      .all()
+      .map((row) => JSON.parse(String(row.data)));
+    expect(saved.map((p) => p.revision).sort()).toEqual([1, 2]);
+    expect(
+      saved.every((p) => p.run.status === "succeeded" && !p.proposal),
+    ).toBe(true);
+  } finally {
+    sql.close();
+  }
+  const unavailable = join(temp, "missing-pin");
+  rmSync(db.artifact(db.get(projectId), pins[0].movieId));
+  await expect(exportStory(projectId, unavailable, roots)).rejects.toThrow();
+  expect(existsSync(unavailable)).toBe(false);
+});
+
+test("recovery guide keeps both library roots selected for the next shell export", () => {
+  const guide = text(backup, "RECUPERAR.txt");
+  const recovered = join(temp, "recovered library");
+  const another = join(temp, "recovered copy");
+  expect(guide).toContain("Ctrl+C");
+  const commands = [
+    'export WORKSPACE_ROOT="/ruta/recuperacion-nueva/workspace"',
+    'export IMPORT_ROOT="/ruta/recuperacion-nueva/imports"',
+    'pnpm chapters export ID_NUEVO "/ruta/copia-nueva"',
+    'pnpm chapters verify "/ruta/copia-nueva"',
+  ];
+  for (const line of commands) expect(guide).toContain(line);
+  const result = cli("restore", backup, recovered);
+  expect(result.status, result.stderr).toBe(0);
+  const id = result.stdout.match(/Proyecto de apertura · ([a-f0-9-]{36})/)![1];
+  const script = commands
+    .join("\n")
+    .replaceAll("/ruta/recuperacion-nueva", "$1")
+    .replaceAll("/ruta/copia-nueva", "$2")
+    .replace("ID_NUEVO", '"$3"');
+  const shell = spawnSync(
+    "sh",
+    ["-ec", script, "verify", recovered, another, id],
+    {
+      encoding: "utf8",
+      timeout: 60000,
+      env: { ...process.env, WORKSPACE_ROOT: work, IMPORT_ROOT: inputs },
+    },
+  );
+  expect(shell.status, shell.stderr).toBe(0);
+  expect(shell.stdout).toContain("2 capítulos aprobados");
+  expect(JSON.parse(text(another, "story.json")).chapters[0].projectId).toBe(
+    id,
+  );
+  expect(existsSync(source)).toBe(false);
+});

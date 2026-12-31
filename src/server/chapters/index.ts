@@ -2,6 +2,8 @@
 // project, so earlier approved versions remain available as ordered prefixes.
 // The version advances for previews and dismissals too. Only the most recent
 // decision can be retried, and dismissal forgets the proposed title and credit.
+// The local backup CLI copies only story.chapters and their projects.
+// It remaps IDs on restore. No proposal or permission travels.
 import { isDeepStrictEqual } from "node:util";
 import { Schema as S } from "effect";
 import {

@@ -71,6 +71,7 @@ jobs:
           cd "$RUNNER_TEMP/portable"
           test ! -e imports && test ! -e workspace && test ! -e .env
           node --import tsx scripts/archive.ts --help
+          node --import tsx scripts/chapters.ts --help
           test -s docs/portability.md
           node --import tsx scripts/tv.ts --help
           test -s docs/architecture/television.md
