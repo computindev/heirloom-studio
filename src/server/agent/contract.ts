@@ -30,15 +30,27 @@ const plan = S.Struct({
     }),
   ).check(S.isMaxLength(8)),
 });
+export function containsKey(text: string) {
+  return /(?:sk-[\w.-]{16,}|AIza[\w-]{16,}|GOCSPX-[\w-]{16,})/.test(text);
+}
+// Decoder errors can include the whole input, including private draft data.
+const decodeTurn = S.decodeUnknownOption(turn, { onExcessProperty: "error" });
+const decodePlan = S.decodeUnknownOption(plan, { onExcessProperty: "error" });
 export function readTurn(raw: unknown): Turn {
-  const t = S.decodeUnknownSync(turn, { onExcessProperty: "error" })(raw);
+  const decoded = decodeTurn(raw);
+  if (decoded._tag === "None") throw Error("Mensaje no válido.");
+  const t = decoded.value;
   const previous = t.previous
     ? { acts: t.previous.acts.map((a) => [...a]), finish: t.previous.finish }
     : undefined;
   return { ...t, previous, context: [...t.context] };
 }
 export function readPlan(raw: unknown): Plan {
-  const p = S.decodeUnknownSync(plan, { onExcessProperty: "error" })(raw);
+  const decoded = decodePlan(raw);
+  if (decoded._tag === "None") throw Error("Propuesta no válida.");
+  const p = decoded.value;
+  if (containsKey(p.reply) || p.actions.some((a) => containsKey(a.text)))
+    throw Error("Propuesta no válida.");
   return { reply: p.reply, actions: [...p.actions] };
 }
 // A flat tool language keeps the JSON schema within the common subset of

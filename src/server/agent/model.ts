@@ -1,8 +1,12 @@
 import { chat, type ChatMiddleware } from "@tanstack/ai";
 import type { Project } from "../../schemas/commands";
 import { agentModels, type Turn } from "../../agent/types";
-import { outputSchema, readPlan } from "./contract";
-import { agentSetting, geminiSetting } from "../google/credentials";
+import { containsKey, outputSchema, readPlan } from "./contract";
+import {
+  agentSetting,
+  geminiSetting,
+  parseAgentKey,
+} from "../google/credentials";
 import { proposedEdit } from "./proposal";
 
 const instructions = [
@@ -46,27 +50,66 @@ export function contextFor(p: Project, t: Turn) {
     request: t.message,
   };
 }
-export class ModelProblem extends Error {}
+export class ModelProblem extends Error {
+  constructor(
+    message: string,
+    readonly tokens?: number,
+  ) {
+    super(message);
+  }
+}
 export async function remotePlan(p: Project, turn: Turn, signal: AbortSignal) {
   const provider = turn.provider;
   if (
-    provider === "local" ||
-    !turn.remote ||
+    (provider !== "gemini" && provider !== "openai") ||
+    turn.remote !== true ||
     (turn.useAnalysisKey && provider !== "gemini")
   )
     throw new ModelProblem("Autoriza el envío al proveedor que elegiste.");
+  if (signal.aborted) throw new ModelProblem("Consulta cancelada.");
   const key = (turn.useAnalysisKey ? geminiSetting() : agentSetting(provider))
     .value;
   if (!key)
     throw new ModelProblem(
       "Falta la clave del asistente. Abre Conexiones en Mis proyectos.",
     );
+  try {
+    parseAgentKey(key, provider);
+    if (provider === "gemini" && key.startsWith("sk-")) throw Error();
+  } catch {
+    throw new ModelProblem(
+      "La clave no corresponde al proveedor elegido. Revisa Conexiones.",
+    );
+  }
+  if (
+    [turn.message, ...turn.context].some(
+      (text) => containsKey(text) || text.includes(key),
+    )
+  )
+    throw new ModelProblem(
+      "Guarda las claves en Conexiones. El chat no envía credenciales.",
+    );
   const stop = new AbortController();
   const abort = () => stop.abort();
   const until = AbortSignal.any([signal, AbortSignal.timeout(45000)]);
-  until.throwIfAborted();
   until.addEventListener("abort", abort, { once: true });
   let tokens: number | undefined;
+  // Some adapters lose the HTTP status when turning a provider error into a
+  // stream event. Keep just the number and never replay a billable request.
+  let status: number | undefined,
+    sent = false;
+  const transport: typeof fetch = async (input, init) => {
+    until.throwIfAborted();
+    if (sent) throw Error("Consulta ya enviada.");
+    sent = true;
+    const response = await fetch(input, {
+      ...init,
+      redirect: "error",
+      signal: init?.signal ? AbortSignal.any([until, init.signal]) : until,
+    });
+    status = response.status;
+    return response;
+  };
   const usage: ChatMiddleware = {
     name: "heirloom-agent-usage",
     onUsage: (_ctx, u) => {
@@ -74,25 +117,26 @@ export async function remotePlan(p: Project, turn: Turn, signal: AbortSignal) {
         tokens = (tokens ?? 0) + u.totalTokens;
     },
   };
-  const options = {
-    threadId: crypto.randomUUID(),
-    debug: false,
-    systemPrompts: [instructions],
-    messages: [
-      { role: "user" as const, content: JSON.stringify(contextFor(p, turn)) },
-    ],
-    middleware: [usage],
-    outputSchema,
-    abortController: stop,
-    retry: { maxRetries: 0 },
-  };
   try {
+    const options = {
+      threadId: crypto.randomUUID(),
+      debug: false,
+      systemPrompts: [instructions],
+      messages: [
+        { role: "user" as const, content: JSON.stringify(contextFor(p, turn)) },
+      ],
+      middleware: [usage],
+      outputSchema,
+      abortController: stop,
+      retry: { maxRetries: 0 },
+    };
     let raw: unknown;
     if (provider === "gemini") {
       const { createGeminiChat } = await import("@tanstack/ai-gemini");
       const adapter = createGeminiChat(agentModels.gemini, key, {
         vertexai: false,
         httpOptions: {
+          fetch: transport,
           timeout: 45000,
           retryOptions: { attempts: 1 },
           baseUrl: "https://generativelanguage.googleapis.com",
@@ -107,6 +151,8 @@ export async function remotePlan(p: Project, turn: Turn, signal: AbortSignal) {
     } else {
       const { createOpenaiChat } = await import("@tanstack/ai-openai");
       const adapter = createOpenaiChat(agentModels.openai, key, {
+        fetch: transport,
+        logLevel: "off",
         maxRetries: 0,
         timeout: 45000,
         baseURL: "https://api.openai.com/v1",
@@ -126,19 +172,33 @@ export async function remotePlan(p: Project, turn: Turn, signal: AbortSignal) {
         signal.aborted
           ? "Consulta cancelada."
           : "La consulta superó los 45 segundos. Puedes continuar en local.",
+        tokens,
       );
     // Provider errors may contain request text. Only return fixed messages.
     const reason = e instanceof Error ? e.message : "";
-    if (/429|quota|rate.limit/i.test(reason))
+    if (status === 429)
       throw new ModelProblem(
         "El proveedor alcanzó su límite. Puedes continuar en local.",
+        tokens,
       );
-    if (/401|403|invalid.api.key|API_KEY_INVALID/i.test(reason))
+    if (
+      status === 401 ||
+      status === 403 ||
+      (status === 400 &&
+        /invalid.api.key|API_KEY_INVALID|API key not valid/i.test(reason))
+    )
       throw new ModelProblem(
         "El proveedor rechazó la clave del asistente. Revisa Conexiones.",
+        tokens,
+      );
+    if (sent && (!status || status >= 500))
+      throw new ModelProblem(
+        "No se pudo completar la consulta al proveedor. Puedes continuar en local.",
+        tokens,
       );
     throw new ModelProblem(
       "No recibí una propuesta válida. La versión y el borrador se conservan. Prueba en local o simplifica la petición.",
+      tokens,
     );
   } finally {
     until.removeEventListener("abort", abort);

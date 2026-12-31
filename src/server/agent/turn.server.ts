@@ -1,6 +1,6 @@
 import { Effect } from "effect";
 import type { Turn, AssistantReply, Plan } from "../../agent/types";
-import { readPlan, readTurn } from "./contract";
+import { containsKey, readPlan, readTurn } from "./contract";
 import { get, pending } from "../jobs/db";
 import { applyPlan, report } from "./apply";
 import { localPlan } from "./local";
@@ -38,6 +38,7 @@ export async function askStudio(
   local(req);
   if (req.method !== "POST" || !req.headers.get("origin"))
     throw Error("Abre el estudio local.");
+  if (req.signal.aborted) return failure("Consulta cancelada.");
   let turn: Turn;
   try {
     turn = readTurn(raw);
@@ -45,11 +46,7 @@ export async function askStudio(
     return failure("Revisa los datos del mensaje.");
   }
   if (!turn.message.trim()) return failure("Escribe una petición.");
-  if (
-    [turn.message, ...turn.context].some((x) =>
-      /(?:sk-[\w.-]{16,}|AIza[\w-]{25,})/.test(x),
-    )
-  )
+  if ([turn.message, ...turn.context].some(containsKey))
     return failure(
       "Guarda las claves en Conexiones. El chat no envía credenciales.",
     );
@@ -89,25 +86,20 @@ export async function askStudio(
       const remote = yield* Effect.tryPromise({
         try: (s) => remotePlan(p, turn, AbortSignal.any([s, req.signal])),
         catch: (e) =>
-          failure(
-            e instanceof ModelProblem
-              ? e.message
-              : "No se pudo consultar al asistente.",
-          ),
+          e instanceof ModelProblem
+            ? { ...failure(e.message), tokens: e.tokens }
+            : failure("No se pudo consultar al asistente."),
       });
       plan = remote.plan;
       tokens = remote.tokens;
     }
     const latest = yield* Effect.try({
       try: () => snapshot(turn),
-      catch: () => failure(changed),
+      catch: () => ({ ...failure(changed), tokens }),
     });
-    if (
-      !latest ||
-      pending(latest) ||
-      latest.run.id !== p.run.id ||
-      req.signal.aborted
-    )
+    if (req.signal.aborted)
+      return { ...failure("Consulta cancelada."), tokens };
+    if (!latest || pending(latest) || latest.run.id !== p.run.id)
       return { ...failure(changed), tokens };
     const result = yield* Effect.try({
       try: () => applyPlan(p, plan, turn.previous),
@@ -119,7 +111,10 @@ export async function askStudio(
               ? e.message
               : "";
         const safe =
-          !reason.includes("/") && reason.length > 0 && reason.length < 175;
+          !/[\\/\r\n]/.test(reason) &&
+          !containsKey(reason) &&
+          reason.length > 0 &&
+          reason.length < 175;
         return {
           ...failure(
             safe
@@ -132,8 +127,9 @@ export async function askStudio(
     });
     return { ...result, tokens };
   });
+  // The provider receives req.signal directly. Interrupting the outer effect
+  // too would throw a FiberFailure before its safe reply could reach the UI.
   return Effect.runPromise(
     task.pipe(Effect.catch((reply) => Effect.succeed(reply))),
-    { signal: req.signal },
   );
 }
