@@ -1,5 +1,7 @@
 import { randomBytes, createHash } from "node:crypto";
-import { local } from "./local.server";
+import { local, photosRedirect as redirect } from "./local.server";
+import { photosSetting, type PhotosClient } from "../google/credentials";
+import { openLoopback } from "../google/loopback";
 import {
   PickerError,
   openPicker,
@@ -34,10 +36,26 @@ class Selection {
   result?: Awaited<ReturnType<typeof importSelection>>;
   controller = new AbortController();
   timer = setTimeout(() => this.close(), ttl).unref();
-  constructor(readonly redirect: string) {}
+  // Browser binding and the public PKCE challenge must be independent.
+  readonly binding = random();
+  loopback?: Awaited<ReturnType<typeof openLoopback>>;
+  constructor(
+    readonly redirect: string,
+    public client?: PhotosClient,
+  ) {}
+  get oauthRedirect() {
+    return this.loopback?.uri ?? this.redirect;
+  }
+  stopAuth() {
+    this.client = undefined;
+    this.loopback?.close();
+    this.loopback = undefined;
+    this.verifier = "";
+  }
   release() {
     if (this.session && this.token) void deletePicker(this.session, this.token);
-    this.token = this.session = this.verifier = "";
+    this.stopAuth();
+    this.token = this.session = "";
   }
   close() {
     sessions.delete(this.id);
@@ -102,16 +120,7 @@ class Selection {
 }
 const sessions = new Map<string, Selection>();
 
-function redirect(req: Request) {
-  const host = req.headers.get("host") || new URL(req.url).host;
-  if (!/^(localhost|127\.0\.0\.1)(:\d+)?$/.test(host)) return "";
-  return "http://" + host + "/api/google-photos";
-}
-const cookie = (s: Selection) =>
-  "heirloom_" +
-  s.id +
-  "=" +
-  createHash("sha256").update(s.verifier).digest("hex");
+const cookie = (s: Selection) => "heirloom_" + s.id + "=" + s.binding;
 function browser(req: Request, s: Selection) {
   return (
     redirect(req) === s.redirect &&
@@ -130,9 +139,14 @@ export async function callback(req: Request) {
       headers,
     });
   if (!s || s.step !== "authorize" || !browser(req, s)) return fail();
+  const code = s.loopback
+    ? s.loopback.result(params.get("ticket"))
+    : params.has("error")
+      ? null
+      : params.get("code");
+  if (code === undefined || !s.client) return fail();
   s.step = "connecting";
   try {
-    const code = params.get("code");
     if (!code)
       throw new PickerError(
         "No se autorizó la importación desde Google Fotos.",
@@ -146,19 +160,27 @@ export async function callback(req: Request) {
       redirect: "error",
       signal,
       body: new URLSearchParams({
-        client_id: process.env.GOOGLE_PHOTOS_CLIENT_ID!,
-        client_secret: process.env.GOOGLE_PHOTOS_CLIENT_SECRET!,
-        redirect_uri: s.redirect,
+        client_id: s.client.clientId,
+        ...(s.client.secret ? { client_secret: s.client.secret } : {}),
+        redirect_uri: s.oauthRedirect,
         code,
         code_verifier: s.verifier,
         grant_type: "authorization_code",
       }),
     });
+    s.stopAuth();
     if (!token.ok)
       throw new PickerError(
         "Google rechazó la conexión. Revisa las credenciales OAuth y la URL de redirección.",
       );
-    const data = (await token.json()) as { access_token?: string };
+    const data = (await token.json()) as {
+      access_token?: string;
+      scope?: string;
+    };
+    if (data.scope && !data.scope.split(" ").includes(scope))
+      throw new PickerError(
+        "No se concedió el permiso de selección de Google Fotos.",
+      );
     signal.throwIfAborted();
     if (!data.access_token) throw Error();
     s.token = data.access_token;
@@ -191,28 +213,49 @@ export async function photos(req: Request) {
     !req.headers.get("content-type")?.startsWith("application/json")
   )
     return new Response(null, { status: 403 });
-  const client = process.env.GOOGLE_PHOTOS_CLIENT_ID?.trim();
   const json = (value: unknown) => Response.json(value, { headers });
-  if (!client || !process.env.GOOGLE_PHOTOS_CLIENT_SECRET?.trim())
-    return json({
-      error:
-        "Falta configurar Google Fotos. Añade GOOGLE_PHOTOS_CLIENT_ID y GOOGLE_PHOTOS_CLIENT_SECRET al archivo .env y reinicia Studio.",
-    });
   const { action, id } = (await req.json().catch(() => null)) ?? {};
   if (action === "start") {
+    const { value: client, source } = photosSetting();
+    if (!client)
+      return json({
+        error:
+          source === "locked"
+            ? "Desbloquea el Llavero de tu Mac y vuelve a intentarlo."
+            : "Configura el cliente de Google Fotos en Conexiones.",
+      });
+    const target = redirect(req);
+    if (client.redirects && !client.redirects.includes(target))
+      return json({
+        error:
+          "Añade " +
+          target +
+          " al cliente web y vuelve a elegir el JSON en Conexiones.",
+      });
     if (sessions.size >= 10)
       return json({
         error:
           "Hay demasiadas selecciones abiertas. Cierra una e inténtalo de nuevo.",
       });
-    const s = new Selection(redirect(req));
+    const s = new Selection(target, client);
     sessions.set(s.id, s);
+    if (client.kind === "installed") {
+      try {
+        s.loopback = await openLoopback(s.id, target);
+      } catch {
+        s.close();
+        return json({
+          error:
+            "No se pudo abrir el puerto local de Google Fotos. Vuelve a intentarlo.",
+        });
+      }
+    }
     const query = new URLSearchParams({
-      client_id: client,
+      client_id: client.clientId,
       scope,
       state: s.id,
       response_type: "code",
-      redirect_uri: s.redirect,
+      redirect_uri: s.oauthRedirect,
       access_type: "online",
       code_challenge_method: "S256",
       code_challenge: createHash("sha256")
@@ -235,7 +278,7 @@ export async function photos(req: Request) {
     );
   }
   const s = sessions.get(id);
-  if (!s || s.redirect !== redirect(req))
+  if (!s || !browser(req, s))
     return json({ error: "La conexión caducó. Vuelve a intentarlo." });
   if (action === "cancel" && s.step !== "done") {
     s.close();

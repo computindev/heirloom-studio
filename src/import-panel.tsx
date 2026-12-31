@@ -1,12 +1,16 @@
 import { measureAlbum } from "./album";
 import { useState, useRef } from "react";
 import { GooglePhotos } from "./google-photos";
-import { UploadCloud } from "lucide-react";
+import { Images, UploadCloud } from "lucide-react";
 import { useQueryClient } from "@tanstack/react-query";
 export function ImportPanel({
   onImported,
   onBusy,
+  ready,
+  settings,
 }: {
+  ready: boolean;
+  settings: () => void;
   onImported: (
     folder: string | null,
     track: string | null,
@@ -125,26 +129,34 @@ export function ImportPanel({
         </span>
       </button>
       {error && <p role="alert">{error}</p>}
-      <GooglePhotos
-        disabled={copying}
-        onBusy={(value) => {
-          setCloud(value);
-          onBusy(value);
-          if (value) {
-            setError("");
-            show("");
-          }
-        }}
-        onReady={async (folder, photos, count) => {
-          await q.invalidateQueries({ queryKey: ["library"] });
-          onImported(folder, null, photos);
-          show(
-            "Google Fotos · " +
-              count +
-              (count === 1 ? " archivo" : " archivos"),
-          );
-        }}
-      />
+      {ready ? (
+        <GooglePhotos
+          disabled={copying}
+          onBusy={(value) => {
+            setCloud(value);
+            onBusy(value);
+            if (value) {
+              setError("");
+              show("");
+            }
+          }}
+          onReady={async (folder, photos, count, album) => {
+            await q.invalidateQueries({ queryKey: ["library"] });
+            onImported(folder, null, photos, album);
+            show(
+              "Google Fotos · " +
+                count +
+                (count === 1 ? " archivo" : " archivos"),
+            );
+          }}
+        />
+      ) : (
+        <section className="googlePhotos">
+          <button type="button" disabled={copying} onClick={settings}>
+            <Images size={17} /> Configurar Google Fotos
+          </button>
+        </section>
+      )}
     </div>
   );
 }

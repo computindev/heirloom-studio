@@ -1,41 +1,25 @@
 import { readFileSync, existsSync } from "node:fs";
 import { Effect, Layer, Schema as S } from "effect";
-import { generateObject, jsonSchema, type UserContent, APICallError } from "ai";
-import { createGoogleGenerativeAI } from "@ai-sdk/google";
+import { type UserContent, APICallError } from "ai";
+import { geminiModels, geminiSetting } from "../../google/credentials";
+import {
+  Vision,
+  Audio,
+  requestObject,
+  geminiFailure,
+} from "../../google/gemini";
 import { AiError, AiRateLimitError, AiService, type Asset } from "./index";
 import { artifact, atomic } from "../../jobs/db";
 import { fit } from "../../editorial/direct";
 import { exampleAudio, exampleVision } from "./fixtures";
 import { costUsd, limits } from "./config";
 import { hash, assemble } from "../../editorial/bounds";
-import { Draft, Moments, Intent } from "../../../schemas/contracts";
+import { Draft } from "../../../schemas/contracts";
 import type { Project } from "../../../schemas/commands";
 import { setTimeout as delay } from "node:timers/promises";
 
-const Score = S.Finite.check(S.isBetween({ minimum: 0, maximum: 1 }));
-const Range = S.Struct({ inFrame: S.Natural, outFrame: S.Natural });
-const Audio = S.Struct({
-  transcript: S.NullOr(
-    S.Array(
-      S.Struct({ ...Range.fields, text: S.String, intent: S.optional(Intent) }),
-    ),
-  ),
-  voice: S.NullOr(S.Array(Range)),
-  laughter: S.NullOr(S.Array(Range)),
-});
-const Vision = S.Struct({
-  description: S.String,
-  emotionScore: Score,
-  visualQuality: Score,
-  moments: S.optional(Moments),
-});
 const promptVersion = "v4";
-const google = createGoogleGenerativeAI({
-  apiKey: process.env.GOOGLE_GENERATIVE_AI_API_KEY,
-});
-const vision = process.env.VISION_MODEL || "gemini-2.5-flash";
-const transcription = process.env.TRANSCRIPTION_MODEL || vision;
-const director = process.env.DIRECTOR_MODEL || "gemini-2.5-pro";
+const { vision, audio: transcription, director } = geminiModels();
 
 export function signalModels(mode: Project["mode"], hasAudio: boolean) {
   if (mode !== "automatic" && mode !== "fixture")
@@ -74,10 +58,7 @@ export function AiServiceLive(project: Project) {
       catch: (e) =>
         e instanceof AiRateLimitError || e instanceof AiError
           ? e
-          : new AiError({
-              reason:
-                "El proveedor no devolvió una respuesta válida. Verifica el modelo y las credenciales.",
-            }),
+          : new AiError({ reason: geminiFailure(e) }),
     });
   }
   async function generate<T extends S.ConstraintDecoder<unknown>>(
@@ -124,28 +105,24 @@ export function AiServiceLive(project: Project) {
       });
       return result as T["Type"];
     }
-    if (!project.consent || !process.env.GOOGLE_GENERATIVE_AI_API_KEY)
+    const apiKey =
+      project.mode === "automatic" && project.consent
+        ? geminiSetting().value
+        : undefined;
+    if (!apiKey)
       throw new AiError({
         reason:
           "Configura la clave de Gemini y autoriza el envío al crear el proyecto.",
       });
-    const doc = S.toJsonSchemaDocument(schema);
     for (let attempt = 0; ; attempt++) {
       try {
-        const response = await generateObject({
-          model: google(model),
-          schema: jsonSchema({
-            ...(doc.schema as object),
-            $defs: doc.definitions,
-          } as Parameters<typeof jsonSchema>[0]),
-          messages: [{ role: "user", content }],
-          abortSignal: AbortSignal.any([
-            signal,
-            AbortSignal.timeout(limits.timeout),
-          ]),
-          maxRetries: 0,
-          maxOutputTokens: 8192,
-        });
+        const response = await requestObject(
+          apiKey,
+          model,
+          schema,
+          content,
+          AbortSignal.any([signal, AbortSignal.timeout(limits.timeout)]),
+        );
         const input = response.usage.inputTokens ?? 0,
           output = response.usage.outputTokens ?? 0;
         project.usage!.push({

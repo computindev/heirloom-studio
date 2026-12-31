@@ -63,7 +63,7 @@ export const BeatGrid = S.Struct({
   onsets: S.Array(Frame),
 });
 const Pick = S.Struct({
-  muteMusic: S.optional(S.Boolean),
+  muteMusic: S.optionalKey(S.Boolean),
   clipId: Id,
   inFrame: Frame,
   outFrame: Length,

@@ -1,5 +1,6 @@
 import { scores, scoreFor } from "../../scores";
 import "dotenv/config";
+import { geminiSetting } from "../google/credentials";
 import { suggestScene } from "../editorial/story";
 import { DatabaseSync } from "node:sqlite";
 import {
@@ -13,7 +14,7 @@ import {
   linkSync,
   readFileSync,
 } from "node:fs";
-import { join, resolve, extname, sep } from "node:path";
+import { basename, join, resolve, extname, sep } from "node:path";
 import { randomUUID } from "node:crypto";
 import { Schema as S } from "effect";
 import {
@@ -38,13 +39,26 @@ export function inside(base: string, path: string) {
     throw Error("Ruta no disponible.");
   return real;
 }
+export const pickerMarker = ".heirloom-google-photos";
+export const limitedUseNotice =
+  "Para usar Gemini con Google Fotos, confirma el uso sin entrenamiento al crear el proyecto.";
+export function fromGoogle(dir: string) {
+  // Older batches have the generated name only. The marker survives renames.
+  return (
+    /^Google Fotos [\da-f]{8}-[\da-f]{3}$/.test(basename(dir)) ||
+    existsSync(join(dir, pickerMarker))
+  );
+}
 export function sources() {
   const files = readdirSync(imports, { withFileTypes: true });
   const item = (x: { name: string }) => ({ id: hash(x.name), label: x.name });
   return {
     folders: files
       .filter((x) => x.isDirectory() && !x.name.startsWith("."))
-      .map(item),
+      .map((x) => ({
+        ...item(x),
+        fromGoogle: fromGoogle(join(imports, x.name)),
+      })),
     music: [
       ...files
         .filter((x) => x.isFile() && /\.(wav|mp3)$/i.test(x.name))
@@ -200,10 +214,7 @@ export function command(raw: unknown) {
     if (a.action === "create") {
       if (a.mode === "automatic" && !a.consent)
         throw Error("Se requiere autorización para los proveedores externos.");
-      if (
-        a.mode === "automatic" &&
-        !process.env.GOOGLE_GENERATIVE_AI_API_KEY?.trim()
-      )
+      if (a.mode === "automatic" && !geminiSetting().value)
         throw Error(
           "Configura la clave de Gemini antes de iniciar el modo automático.",
         );
@@ -222,6 +233,7 @@ export function command(raw: unknown) {
           process.env.RENDER_ENGINE === "bloodshot" ? "bloodshot" : "ffmpeg",
         mode: a.mode ?? "manual",
         consent: a.consent ?? false,
+        limitedUse: a.mode === "automatic" && a.limitedUse === true,
         tempo: a.tempo,
         id: randomUUID(),
         name: a.name.trim(),
@@ -234,7 +246,9 @@ export function command(raw: unknown) {
         excluded: [],
       };
       if (!p.name) throw Error("Escribe un nombre.");
-      sourcePaths(p);
+      const { dir } = sourcePaths(p);
+      if (p.mode === "automatic" && fromGoogle(dir) && !p.limitedUse)
+        throw Error(limitedUseNotice);
     } else {
       p = get(a.projectId);
       if (p.revision !== a.expectedRevision)

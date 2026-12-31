@@ -30,6 +30,7 @@ beforeAll(async () => {
   vi.stubEnv("WORKSPACE_ROOT", join(tmp, "data"));
   vi.stubEnv("IMPORT_ROOT", inputs);
   vi.stubEnv("GOOGLE_PHOTOS_CLIENT_ID", "local-test");
+  vi.stubEnv("GOOGLE_PHOTOS_CLIENT_TYPE", "web");
   vi.stubEnv("GOOGLE_PHOTOS_CLIENT_SECRET", "test-only");
   handlers = await import("../src/server/functions/google-photos.server");
   picker = await import("../src/server/functions/picker.server");
@@ -46,12 +47,14 @@ function request(
   action: string,
   id?: string,
   origin = "http://127.0.0.1:3000",
+  cookie = "",
 ) {
   return handlers.photos(
     new Request(base, {
       method: "POST",
       headers: {
         origin,
+        cookie,
         "Content-Type": "application/json",
         "X-Heirloom-Import": "1",
       },
@@ -77,7 +80,8 @@ async function start() {
         headers: { cookie: c, "Sec-Fetch-Site": "cross-site" },
       }),
     );
-  const status = async () => (await request("status", data.id)).json();
+  const status = async () =>
+    (await request("status", data.id, undefined, cookie)).json();
   return { id: data.id, cb, status };
 }
 test("consentimiento local y cancelación sin intercambio de código", async () => {
@@ -147,7 +151,13 @@ test("selector, espera sugerida, páginas, vídeo transcodificado, foto, orden c
   const { sources } = await import("../src/server/jobs/db");
   const entry = sources().folders.find((x) => x.id === done.folderId)!;
   const dir = join(inputs, entry.label);
-  expect(readdirSync(dir)).toEqual(["001.mp4", "002.jpg"]);
+  expect(entry.fromGoogle).toBe(true);
+  expect(done.album).toEqual({ photos: 1, videos: 1, seconds: 4.5 });
+  expect(readdirSync(dir)).toEqual([
+    ".heirloom-google-photos",
+    "001.mp4",
+    "002.jpg",
+  ]);
   expect(readFileSync(join(dir, "001.mp4"), "utf8")).toBe("video");
   expect(readFileSync(join(dir, "002.jpg"), "utf8")).toBe("photo");
 });
@@ -200,3 +210,135 @@ test.each(["processing", "cancel", "unsupported", "empty", "limit", "expired"])(
     if (problem === "limit") expect(mock).toHaveBeenCalledTimes(1);
   },
 );
+
+test("escritorio usa puerto efímero real, PKCE y ticket de un solo uso en el navegador original", async () => {
+  vi.stubEnv("GOOGLE_PHOTOS_CLIENT_TYPE", "installed");
+  let cookie = "",
+    id = "";
+  try {
+    const first = await request("start");
+    cookie = first.headers.get("set-cookie")!.split(";")[0];
+    const data = await first.json();
+    id = data.id;
+    const params = new URL(data.url).searchParams;
+    const uri = params.get("redirect_uri")!;
+    expect(uri).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/$/);
+    expect(params.get("response_type")).toBe("code");
+    expect(params.get("access_type")).toBe("online");
+    expect((await (await request("status", id)).json()).error).toMatch(
+      /caducó/,
+    );
+    // Never contact Google. Exercise the ephemeral HTTP server itself.
+    const back = await fetch(uri + "?state=" + id + "&code=desktop-code", {
+      redirect: "manual",
+    });
+    expect(back.status).toBe(303);
+    const next = back.headers.get("location")!;
+    expect(next).toContain(base + "?state=" + id);
+    expect(next).not.toContain("desktop-code");
+    expect(new URL(next).searchParams.get("ticket")).toBeTruthy();
+    const cb = () =>
+      handlers.callback(new Request(next, { headers: { cookie } }));
+    const transport = vi.fn(async (url: string, init: RequestInit) => {
+      if (url === "https://oauth2.googleapis.com/token") {
+        const form = init.body as URLSearchParams;
+        expect(form.get("code")).toBe("desktop-code");
+        expect(form.get("redirect_uri")).toBe(uri);
+        expect(form.get("client_secret")).toBe("test-only");
+        const { createHash } = await import("node:crypto");
+        expect(
+          createHash("sha256")
+            .update(form.get("code_verifier")!)
+            .digest("base64url"),
+        ).toBe(params.get("code_challenge"));
+        return Response.json({
+          access_token: "local-fake",
+          scope: params.get("scope"),
+        });
+      }
+      if (init.method === "DELETE") return Response.json({});
+      return Response.json({
+        id: "pick",
+        pickerUri: "https://photos.google.com/picker/sample",
+      });
+    });
+    vi.stubGlobal("fetch", transport);
+    expect((await handlers.callback(new Request(next))).status).toBe(400);
+    expect(
+      (
+        await handlers.callback(
+          new Request(base + "?state=" + id + "&code=ignored", {
+            headers: { cookie },
+          }),
+        )
+      ).status,
+    ).toBe(400);
+    expect(transport).not.toHaveBeenCalled();
+    expect((await cb()).headers.get("location")).toBe(
+      "https://photos.google.com/picker/sample/autoclose",
+    );
+    expect((await cb()).status).toBe(400);
+    expect(transport).toHaveBeenCalledTimes(2);
+    expect(
+      await (await request("cancel", id, undefined, cookie)).json(),
+    ).toEqual({ cancelled: true });
+    expect(transport).toHaveBeenCalledTimes(3);
+  } finally {
+    if (id) await request("cancel", id, undefined, cookie);
+    vi.stubEnv("GOOGLE_PHOTOS_CLIENT_TYPE", "web");
+  }
+});
+
+test("cancelar antes de conceder cierra el puerto de escritorio", async () => {
+  vi.stubEnv("GOOGLE_PHOTOS_CLIENT_TYPE", "installed");
+  try {
+    const response = await request("start");
+    const cookie = response.headers.get("set-cookie")!.split(";")[0];
+    const { id, url } = await response.json();
+    const uri = new URL(url).searchParams.get("redirect_uri")!;
+    expect(
+      await (await request("cancel", id, undefined, cookie)).json(),
+    ).toEqual({ cancelled: true });
+    await expect(
+      fetch(uri, { signal: AbortSignal.timeout(1500) }),
+    ).rejects.toThrow();
+  } finally {
+    vi.stubEnv("GOOGLE_PHOTOS_CLIENT_TYPE", "web");
+  }
+});
+
+test("Fotos no inicia Gemini y exige uso limitado incluso si se renombra la selección", async () => {
+  const { command, sources, get } = await import("../src/server/jobs/db");
+  const { mkdirSync, writeFileSync } = await import("node:fs");
+  const dir = join(inputs, "Cambio de nombre");
+  mkdirSync(dir);
+  writeFileSync(join(dir, ".heirloom-google-photos"), "");
+  const { folders, music } = sources();
+  const album = folders.find((x) => x.label === "Cambio de nombre")!;
+  expect(album.fromGoogle).toBe(true);
+  const transport = vi.fn();
+  vi.stubGlobal("fetch", transport);
+  vi.stubEnv("GOOGLE_GENERATIVE_AI_API_KEY", "simulated");
+  const create = {
+    action: "create",
+    mode: "automatic",
+    commandId: "google",
+    name: "Ensayo",
+    folderId: album.id,
+    musicId: music[0].id,
+    targetFrames: 90,
+  };
+  expect(() => command(create)).toThrow(/autorización/);
+  expect(() => command({ ...create, consent: true })).toThrow(
+    /sin entrenamiento/,
+  );
+  expect(
+    get(command({ ...create, consent: true, limitedUse: true }).projectId)
+      .limitedUse,
+  ).toBe(true);
+  expect(
+    get(command({ ...create, mode: "manual", commandId: "manual" }).projectId)
+      .consent,
+  ).toBe(false);
+  expect(transport).not.toHaveBeenCalled();
+});

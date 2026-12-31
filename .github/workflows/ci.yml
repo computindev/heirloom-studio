@@ -73,6 +73,7 @@ jobs:
           node mac/locations.mjs "$RUNNER_TEMP/clean"
           node node_modules/vite/bin/vite.js --version
           node --import tsx --input-type=module -e 'await import("./src/server/jobs/db.ts")'
+          node --import tsx --input-type=module < "$GITHUB_WORKSPACE/scripts/mac-verify-google.mjs"
           hdiutil detach "$RUNNER_TEMP/verify"
       - uses: actions/upload-artifact@v4
         with:

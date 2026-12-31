@@ -1,7 +1,10 @@
 import { useEffect, useRef, useState } from "react";
+import type { measureAlbum } from "./album";
 import { Images } from "lucide-react";
 
+type Album = Awaited<ReturnType<typeof measureAlbum>>;
 type Reply = {
+  album?: Album;
   id?: string;
   url?: string;
   message?: string;
@@ -35,7 +38,12 @@ export function GooglePhotos({
 }: {
   disabled: boolean;
   onBusy: (busy: boolean) => void;
-  onReady: (folder: string, photos: boolean, count: number) => Promise<void>;
+  onReady: (
+    folder: string,
+    photos: boolean,
+    count: number,
+    album?: Album,
+  ) => Promise<void>;
 }) {
   const [status, setStatus] = useState(""),
     [error, setError] = useState(""),
@@ -61,7 +69,7 @@ export function GooglePhotos({
       if (signal.aborted) return;
       setUrl(start.url);
       setStatus(
-        "Solo se copiarán los archivos que elijas. Google entrega vídeos recodificados. Para conservar el HDR de origen, importa los originales directamente.",
+        "Copia en este equipo únicamente lo que elijas para tu película. Google entrega vídeos recodificados. Gemini requiere otra autorización.",
       );
       while (!signal.aborted) {
         await new Promise((r) => setTimeout(r, 1500));
@@ -75,7 +83,12 @@ export function GooglePhotos({
         }
         if (state.folderId) {
           id = undefined;
-          await onReady(state.folderId, !!state.photos, state.count!);
+          await onReady(
+            state.folderId,
+            !!state.photos,
+            state.count!,
+            state.album,
+          );
           return;
         }
         if (!state.authorizing) {
@@ -92,7 +105,12 @@ export function GooglePhotos({
       if (id) {
         const end = await request("cancel", id).catch(() => undefined);
         if (end?.folderId)
-          await onReady(end.folderId, !!end.photos, end.count!).catch(() =>
+          await onReady(
+            end.folderId,
+            !!end.photos,
+            end.count!,
+            end.album,
+          ).catch(() =>
             setError(
               "La copia ya estaba lista. Revisa la carpeta de Google Fotos.",
             ),

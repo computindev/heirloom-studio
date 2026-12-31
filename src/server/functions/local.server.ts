@@ -1,3 +1,4 @@
+import { googleStatus } from "../google/credentials";
 import { whisperSetup } from "../media/transcribe";
 import { getRequest } from "@tanstack/react-start/server";
 import { Effect } from "effect";
@@ -13,6 +14,11 @@ export function local(request: Request) {
   )
     throw Error("Solo acceso local");
 }
+export function photosRedirect(req: Request) {
+  const host = req.headers.get("host") || new URL(req.url).host;
+  if (!/^(localhost|127\.0\.0\.1)(:\d+)?$/.test(host)) return "";
+  return "http://" + host + "/api/google-photos";
+}
 export async function list() {
   local(getRequest());
   const bloodshotIssue = await bloodshotAvailability();
@@ -20,7 +26,7 @@ export async function list() {
     whisper: !!whisperSetup(),
     macScreen: process.platform === "darwin",
     bloodshotIssue: bloodshotIssue ?? null,
-    gemini: !!process.env.GOOGLE_GENERATIVE_AI_API_KEY?.trim(),
+    google: googleStatus(photosRedirect(getRequest())),
     bloodshot: !bloodshotIssue,
     projects: projects(),
     ...sources(),

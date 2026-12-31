@@ -1536,3 +1536,131 @@ dialog:has(.drop) form .audition {
   background: #285441;
   color: white;
 }
+
+.homeActions {
+  flex-wrap: nowrap;
+}
+.homeActions button {
+  white-space: nowrap;
+  min-height: 46px;
+}
+dialog:has(.connections) {
+  width: min(554px, 94vw);
+}
+.connections,
+.connections section {
+  display: grid;
+  gap: 12px;
+}
+.connections {
+  font-size: 14px;
+  line-height: 1.46;
+}
+.connections h2 {
+  margin-right: 34px;
+}
+.connections p,
+.connections footer,
+.connections details {
+  color: #585a54;
+  overflow-wrap: anywhere;
+}
+.connections section {
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  padding: 17px;
+}
+.connections h3,
+.connections .row > span {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.connections h3 {
+  font-size: 19px;
+}
+.connections h3 svg {
+  color: var(--accent);
+  width: 19px;
+}
+.connections .row {
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.connections .row > span {
+  padding: 4px 9px;
+  border-radius: 12px;
+  background: #f0efe9;
+  color: #5f5f55;
+  font-size: 12px;
+  font-weight: 600;
+}
+.connections .row > span[data-ready="true"] {
+  color: #28543c;
+  background: #e8f1ea;
+}
+.connections button {
+  min-height: 38px;
+  padding-inline: 13px;
+  font-size: 13px;
+}
+.connections .remove {
+  border: none;
+  color: #943117;
+  padding-inline: 5px;
+}
+.connections footer,
+.connections details,
+.connections summary {
+  font-size: 13px;
+}
+.connections details p,
+.connections code {
+  display: block;
+  margin-top: 8px;
+}
+.connections a {
+  color: #a63614;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.connections [role="status"] {
+  color: #21593b;
+}
+.connections [role="alert"] {
+  color: #a32916;
+}
+.consent > span > small {
+  display: block;
+  margin-top: 4px;
+  line-height: 1.4;
+  font-size: 12px;
+  color: #61635b;
+}
+@media (max-width: 600px) {
+  .heading:has(.homeActions) {
+    flex-wrap: wrap;
+  }
+  .heading .homeActions {
+    width: 100%;
+    margin-top: 7px;
+  }
+  .heading .homeActions button {
+    flex: 1;
+  }
+  .homeActions {
+    gap: 6px;
+  }
+  .heading {
+    gap: 6px;
+  }
+  .heading .homeActions button {
+    padding-inline: 9px;
+  }
+  .connections section {
+    padding: 13px;
+  }
+  .connections .actions {
+    gap: 6px;
+  }
+}
