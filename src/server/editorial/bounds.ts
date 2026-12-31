@@ -13,6 +13,13 @@ function fail(reason: string): never {
   throw new EdlValidationError({ reason });
 }
 // Adapted from validateClipBounds (Reels) and validateRangeWithinDuration (ProEdit).
+export function respectsMoment(
+  cuts: readonly Edl["acts"][number][number][],
+  c: Catalog,
+  mark: Edl["keptMoment"],
+) {
+  return !mark || (validMoment(mark, c) && momentAt(cuts, mark) >= 0);
+}
 export function validate(e: Edl, c: Catalog) {
   const cuts = e.acts.flat();
   const ids = new Set<string>();
@@ -21,11 +28,7 @@ export function validate(e: Edl, c: Catalog) {
     hash(c) !== e.catalogHash
   )
     fail("El catálogo cambió.");
-  if (
-    e.keptMoment &&
-    (!validMoment(e.keptMoment, c) || momentAt(cuts, e.keptMoment) < 0)
-  )
-    fail(momentConflict);
+  if (!respectsMoment(cuts, c, e.keptMoment)) fail(momentConflict);
   if (cuts.every((c) => c.muteMusic && !c.keepOriginalAudio))
     fail("Activa la música o el sonido original en al menos una toma.");
   let total = 0;

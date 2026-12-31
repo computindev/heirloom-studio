@@ -517,6 +517,16 @@ test("only an owner save may replace or release protection, and approval checks 
     inFrame: 0,
     keepOriginalAudio: true,
   });
+  expect(
+    db.editVersions(current.id, 5).find((v) => v.revision === 1),
+  ).toMatchObject({ protectedConflict: true });
+  expect(
+    await invoke("project", { projectId: current.id }, readOnly),
+  ).toMatchObject({
+    versions: expect.arrayContaining([
+      expect.objectContaining({ revision: 1, protectedConflict: true }),
+    ]),
+  });
   expect(() =>
     db.command({ ...restore, expectedRevision: 5, commandId: "incompatible" }),
   ).toThrow();
@@ -529,6 +539,9 @@ test("only an owner save may replace or release protection, and approval checks 
   });
   publish(db.claim(current.id)!);
   expect(read().edl?.keptMoment).toBeUndefined();
+  expect(
+    db.editVersions(current.id, 6).find((v) => v.revision === 1),
+  ).not.toHaveProperty("protectedConflict");
   db.command({
     ...restore,
     revision: 3,

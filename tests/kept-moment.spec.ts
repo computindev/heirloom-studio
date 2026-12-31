@@ -105,6 +105,19 @@ test("protect, audition alternatives, recover, publish and propose another local
   });
   expect(saved.output?.receipt?.final.passed).toBe(true);
   expect(saved.history?.[0]).toEqual(first.output);
+  // The first version has a different interval and mix. It remains
+  // viewable, but proposing it would break the current protection.
+  await page.getByText("Historial de edición").click();
+  await expect(page.getByLabel("Versión anterior")).toHaveValue("1");
+  await expect(
+    page.getByText(/Esta versión cambia la toma protegida/),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Proponer versión 1" }),
+  ).toBeDisabled();
+  await expect(
+    page.getByText(/reorganiza las tomas en este equipo/),
+  ).toBeVisible();
   await page.getByRole("button", { name: "Proponer otro montaje" }).click();
   await expect(
     page.getByRole("heading", { name: "Propuesta pendiente" }),

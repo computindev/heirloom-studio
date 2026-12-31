@@ -33,7 +33,14 @@ import {
   type Status,
 } from "../../schemas/commands";
 import { Edl } from "../../schemas/contracts";
-import { compile, edit, hash, validate, withMoment } from "../editorial/bounds";
+import {
+  compile,
+  edit,
+  hash,
+  respectsMoment,
+  validate,
+  withMoment,
+} from "../editorial/bounds";
 function localRoot(dir: string) {
   mkdirSync(resolve(dir), { recursive: true, mode: 0o700 });
   return realpathSync(resolve(dir));
@@ -273,6 +280,9 @@ function previousEdit(
         color: finish?.color ?? "natural",
         hasTitles: !!(finish?.title || finish?.credit),
         differentMusic: saved.musicId !== p.musicId,
+        ...(!respectsMoment(exact.acts.flat(), p.catalog, p.edl.keptMoment)
+          ? { protectedConflict: true }
+          : {}),
       },
     };
   } catch {

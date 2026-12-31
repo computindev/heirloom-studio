@@ -20,7 +20,7 @@ import { laughterEvents } from "./dialogue";
 import { ImportPanel } from "./import-panel";
 import { formats, type Format } from "./schemas/formats";
 import { useState, useRef, useEffect, type ReactNode } from "react";
-import { useClipExplorer, ClipPreview } from "./clip-explorer";
+import { ListeningNotice, useClipExplorer, ClipPreview } from "./clip-explorer";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useForm, useStore } from "@tanstack/react-form";
 import {
@@ -986,7 +986,15 @@ const tabs = [
   ["director", "Montaje"],
   ["preview", "Vista previa"],
 ];
-export function ProjectView({ id, view }: { id: string; view: string }) {
+export function ProjectView({
+  id,
+  view,
+  listen = false,
+}: {
+  id: string;
+  view: string;
+  listen?: boolean;
+}) {
   const { data, isError } = useLibrary();
   const p = data?.projects.find((x) => x.id === id);
   useProjectUpdates(p);
@@ -1377,20 +1385,24 @@ export function ProjectView({ id, view }: { id: string; view: string }) {
               ))}
             </select>
           </label>
-          {p.mode === "automatic" && (
+          {p.edl?.keptMoment ? (
             <small>
-              Proponer otro montaje volverá a consultar al Director y puede
-              generar costes.
+              Proponer otro montaje reorganiza las tomas en este equipo y
+              conserva la toma protegida y su sonido. No se envía material al
+              Director.
             </small>
+          ) : (
+            p.mode === "automatic" && (
+              <small>
+                Proponer otro montaje volverá a consultar al Director y puede
+                generar costes.
+              </small>
+            )
           )}
         </section>
       )}
-      {!!p.transcriptionWarnings && (
-        <p className="notice" role="status">
-          No se pudo transcribir el audio de {p.transcriptionWarnings}{" "}
-          {p.transcriptionWarnings === 1 ? "toma" : "tomas"}. Se usaron las
-          pausas de voz. Revisa Whisper antes de volver a procesar.
-        </p>
+      {view === "index" && !pending(p) && (
+        <ListeningNotice p={p} href={url(p, "catalog?escuchar=1#momentos")} />
       )}
       {p.proposal && p.proposalId && !pending(p) && (
         <div className="notice stack">
@@ -1464,7 +1476,9 @@ export function ProjectView({ id, view }: { id: string; view: string }) {
           </div>
         </div>
       )}
-      {view === "catalog" && p.catalog && <ClipTable p={p} />}
+      {view === "catalog" && p.catalog && (
+        <ClipTable key={id + String(listen)} p={p} listen={listen} />
+      )}
       {view === "director" && p.edl && p.catalog && (
         <Director
           key={JSON.stringify([p.id, p.revision, p.edl])}
@@ -1588,7 +1602,7 @@ export function ProjectView({ id, view }: { id: string; view: string }) {
   );
 }
 type Clip = Catalog["clips"][number];
-function ClipTable({ p }: { p: Project }) {
+function ClipTable({ p, listen }: { p: Project; listen: boolean }) {
   const [selected, set] = useState<{
     clip: Clip;
     frame: number;
@@ -1597,7 +1611,7 @@ function ClipTable({ p }: { p: Project }) {
   const { submit, busy, error } = useCommand();
   const open = (clip: Clip, frame = 0, outFrame?: number) =>
     set({ clip, frame, outFrame });
-  const { rows, controls, openClip } = useClipExplorer(p, open);
+  const { rows, controls, openClip } = useClipExplorer(p, open, listen);
   function events(
     clip: Clip,
     kind: "voice" | "laughter" | "transcript",
@@ -1605,11 +1619,19 @@ function ClipTable({ p }: { p: Project }) {
   ) {
     const list = kind === "laughter" ? laughterEvents(clip) : clip[kind];
     if (!clip.hasAudio) return "Sin pista";
+    if (kind === "transcript") {
+      const issue = p.evidence?.[clip.clipId]?.localTranscriptionIssue;
+      if (issue === "unavailable") return "Transcripción no disponible";
+      if (issue === "failed") return "No se pudo transcribir";
+      if (!list?.length)
+        return list ? "Sin texto utilizable" : "Sin texto guardado";
+    }
     if (
       list === null ||
       (kind === "laughter" && !list.length && clip.laughter === null)
     )
       return "Sin analizar";
+
     if (!list.length) return "No detectada";
     return list.map((event, i) => (
       <button
@@ -1667,7 +1689,10 @@ function ClipTable({ p }: { p: Project }) {
     },
     { header: "Emoción", cell: ({ row }) => row.original.emotionScore ?? "—" },
     { header: "Calidad", cell: ({ row }) => row.original.visualQuality ?? "—" },
-    { header: "Voz", cell: ({ row }) => events(row.original, "voice", "Voz") },
+    {
+      header: "Voz",
+      cell: ({ row }) => events(row.original, "voice", "Posible voz"),
+    },
     {
       header: "Risas",
       cell: ({ row }) => events(row.original, "laughter", "Risa"),

@@ -1,6 +1,7 @@
 import { expect, test, vi } from "vitest";
 import { execFileSync } from "node:child_process";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { tmpdir } from "node:os";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { hash } from "../src/server/editorial/bounds";
@@ -249,6 +250,36 @@ test("the protected recording and its central photo move together through approv
     expect(restored.output?.receipt?.final.sha256).toBe(
       moved.output?.receipt?.final.sha256,
     );
+    // Simulate a previously indexed, automatic project after the account
+    // has been disconnected. Asking for a new order is still fully local.
+    const sql = new DatabaseSync(join(work, "jobs.sqlite"));
+    try {
+      sql
+        .prepare("UPDATE projects SET data=? WHERE id=?")
+        .run(
+          JSON.stringify({
+            ...moved,
+            mode: "automatic",
+            fromGooglePhotos: true,
+            limitedUse: false,
+            consent: false,
+          }),
+          projectId,
+        );
+    } finally {
+      sql.close();
+    }
+    db.command({
+      action: "direct",
+      commandId: "other-automatic",
+      projectId,
+      expectedRevision: moved.revision,
+    });
+    const alternative = await render();
+    expect(alternative.proposal?.keptMoment).toEqual(moved.edl?.keptMoment);
+    expect(alternative.proposal?.acts).not.toEqual(moved.edl!.acts);
+    expect(alternative.output).toEqual(moved.output);
+    expect(alternative.usage).toEqual(moved.usage);
   } finally {
     vi.unstubAllGlobals();
     vi.unstubAllEnvs();

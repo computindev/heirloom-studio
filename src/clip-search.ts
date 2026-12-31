@@ -5,7 +5,8 @@ import { laughterEvents } from "./dialogue";
 type Clip = Catalog["clips"][number];
 type Source = Pick<Project, "catalog" | "edl" | "indexErrors" | "evidence">;
 type Span = { inFrame: number; outFrame: number };
-type Event = "voice" | "laughter" | "transcript" | "sonrisa" | "abrazo";
+type Event =
+  "listen" | "voice" | "laughter" | "transcript" | "sonrisa" | "abrazo";
 
 export type ClipFilters = {
   text?: string;
@@ -54,6 +55,15 @@ function occurrences(
   samples?: readonly number[],
 ): ClipHit[] {
   const { clipId, description } = c;
+  // An archive may keep timing-only boundaries for deliberately withheld words.
+  if (
+    moment === "listen" &&
+    (c.photo ||
+      !c.hasAudio ||
+      c.reservedVoice?.length ||
+      c.transcript?.some((line) => line.text.trim()))
+  )
+    return [];
   const lines =
     c.hasAudio && (query || moment === "voice" || moment === "transcript")
       ? (c.transcript ?? []).filter((t) => valid(c, t) && t.text.trim())
@@ -81,7 +91,9 @@ function occurrences(
       });
   }
   if (moment && moment !== "all") {
-    if (moment === "voice" || moment === "transcript") {
+    if (moment === "listen") {
+      for (const span of c.voice ?? []) add("listen", span);
+    } else if (moment === "voice" || moment === "transcript") {
       const voice =
         c.hasAudio && moment === "voice"
           ? (c.voice ?? []).filter((v) => valid(c, v))
@@ -138,6 +150,11 @@ export function searchClips(source: Source, filters: ClipFilters = {}) {
       filters.usage &&
       filters.usage !== "all" &&
       (!source.edl || (index !== undefined) !== (filters.usage === "used"))
+    )
+      return [];
+    if (
+      filters.moment === "listen" &&
+      source.evidence?.[clip.clipId]?.provider === "fixture"
     )
       return [];
     const hits = occurrences(

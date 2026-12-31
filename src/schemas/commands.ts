@@ -200,6 +200,7 @@ export type Project = {
       promptVersion?: string;
       visionModel?: string;
       audioModel?: string;
+      localTranscriptionIssue?: "unavailable" | "failed";
     }
   >;
   proposalChanges?: Project["changes"];
