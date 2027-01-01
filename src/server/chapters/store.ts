@@ -53,6 +53,7 @@ const SavedStory = S.Struct({
   format: S.Literal(1),
   story: LivingStory,
   last: S.optionalKey(DecideChapter),
+  notebookCheck: S.optionalKey(S.String.check(S.isPattern(/^[a-f0-9]{64}$/))),
 });
 type Stored = typeof SavedStory.Type;
 
@@ -90,7 +91,7 @@ export function read(db: DatabaseSync, id: string): Stored {
     strict,
   )(JSON.parse(String(row.data)));
   const { story, last } = data;
-  ensure(story.projectId === id);
+  ensure(story.projectId === id && (!data.notebookCheck || story.proposal));
   if (last)
     ensure(
       last.projectId === id &&
@@ -105,10 +106,11 @@ export function save(
   db: DatabaseSync,
   story: LivingStory,
   last?: DecideChapter,
+  notebookCheck?: string,
 ) {
   db.prepare("INSERT OR REPLACE INTO chapter_stories VALUES(?,?)").run(
     story.projectId,
-    JSON.stringify({ format: 1, story, last }),
+    JSON.stringify({ format: 1, story, last, notebookCheck }),
   );
   return story;
 }

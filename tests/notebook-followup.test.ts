@@ -342,6 +342,29 @@ test("stale decisions fail, dismissal survives another read, and only reviewed p
     readFileSync(join(db.root, b.id, "manifest.json"), "utf8"),
   ).not.toMatch(/sintético|reservada/i);
 
+  const approvePending = {
+    projectId: a.id,
+    expectedVersion: pending.version,
+    proposalId: pending.proposal!.id,
+    decision: "approve" as const,
+  };
+  expect(
+    await chapters.resolveChapter(db.root, a.id, 1, pending.proposal!.id),
+  ).toBe(db.artifact(queued, queued.output!.id));
+  const inFlight = chapters.decideChapter(db.root, approvePending);
+  allow(a, 0, false);
+  await expect(inFlight).rejects.toThrow(/cuaderno|permisos/);
+  for (const i of [0, 1])
+    await expect(
+      chapters.resolveChapter(db.root, a.id, i, pending.proposal!.id),
+    ).rejects.toThrow();
+  await expect(
+    chapters.decideChapter(db.root, approvePending),
+  ).rejects.toThrow();
+  allow(a, 0);
+  await expect(
+    chapters.decideChapter(db.root, approvePending),
+  ).rejects.toThrow();
   await chapters.decideChapter(db.root, {
     projectId: a.id,
     expectedVersion: pending.version,
@@ -384,5 +407,17 @@ test("stale decisions fail, dismissal survives another read, and only reviewed p
     revised.output!.id,
   ]);
   expect(db.get(a.id).output!.id).toBe(later.output!.id);
+  allow(b, 0, false);
+  expect(await chapters.resolveChapter(db.root, a.id, 1)).toBe(
+    db.artifact(revised, revised.output!.id),
+  );
+  expect(
+    await chapters.decideChapter(db.root, {
+      projectId: a.id,
+      expectedVersion: second.version,
+      proposalId: second.proposal!.id,
+      decision: "approve",
+    }),
+  ).toEqual(approved);
   expect(api.featuredFollowup()).toBeNull();
 });

@@ -14,7 +14,7 @@ import {
   decideChapter,
   proposeChapter,
   publishedChoices,
-  readStory,
+  reviewStatus,
 } from "../chapters";
 import { get, projects, root } from "../jobs/db";
 import { local } from "./local.server";
@@ -76,7 +76,8 @@ function editions(p: Project) {
 export function workspace(input: string) {
   const projectId = S.decodeUnknownSync(StoryProject)(input);
   const opening = editions(get(projectId));
-  const story = storySummary(readStory(root, projectId));
+  const review = reviewStatus(root, projectId);
+  const story = storySummary(review.story);
   const occupied = new Set([
     projectId,
     ...story.chapters.map((c) => c.projectId),
@@ -90,7 +91,7 @@ export function workspace(input: string) {
           : [];
       })
     : [];
-  return { story, opening, available };
+  return { story, opening, available, notebook: review.notebook };
 }
 
 export type ChapterWorkspace = ReturnType<typeof workspace>;

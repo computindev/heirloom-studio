@@ -291,6 +291,22 @@ test("desde Inicio se revisan solo las fotos documentadas y se aprueba el capít
       expect(rgb[channel] - rgb[1 - channel]).toBeGreaterThan(35);
       expect(rgb[channel] - rgb[2]).toBeGreaterThan(30);
     }
+    await permit.click();
+    await expect(permit).not.toBeChecked();
+    await expect(room.getByRole("alert")).toContainText(
+      "permisos de los cuadernos",
+    );
+    await expect(room.locator("video")).toHaveCount(0);
+    await expect(
+      room.getByRole("button", { name: "Aprobar capítulo" }),
+    ).toHaveCount(0);
+    expect((await request.get(preview!)).status()).toBe(404);
+    await room.getByRole("button", { name: "Descartar propuesta" }).click();
+    await room.getByLabel("Película de otro proyecto").selectOption(nextId);
+    await room
+      .getByRole("button", { name: "Preparar vista previa", exact: true })
+      .click();
+    await expect(room.locator("video")).toHaveCount(1);
     await room.getByRole("button", { name: "Aprobar capítulo" }).click();
     await expect(
       room.getByRole("heading", { name: "Historia aprobada" }),

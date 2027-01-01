@@ -77,10 +77,23 @@ function ChapterWorkspacePanel({ projectId, title, projects }: Props) {
     queryFn: () => openChapters({ data: projectId }),
     gcTime: 0,
     retry: false,
+    refetchInterval: (q) =>
+      q.state.data?.ok && q.state.data.value.notebook === "active"
+        ? 5000
+        : false,
     refetchOnWindowFocus: false,
     refetchOnReconnect: false,
   });
   const workspace = query.data?.ok ? query.data.value : null;
+  const refresh = query.refetch;
+  useEffect(() => {
+    if (!workspace?.notebook || typeof BroadcastChannel === "undefined") return;
+    const channel = new BroadcastChannel("heirloom-year-notes");
+    channel.onmessage = () => {
+      void refresh();
+    };
+    return () => channel.close();
+  }, [workspace?.notebook, refresh]);
   const [note, notify] = useState("");
   const [opened, expand] = useState(
     () =>
@@ -176,28 +189,38 @@ function ChapterWorkspacePanel({ projectId, title, projects }: Props) {
           {draft && (
             <div className="chapterReview" key={draft.id}>
               <ReviewHeading />
-              <p>
-                Escucha la continuación junto a las películas anteriores. Solo
-                tú puedes verla aquí. Aprobarla fija estas versiones y sus
-                créditos en la historia.
-              </p>
-              <ChapterPlayer
-                projectId={projectId}
-                proposalId={draft.id}
-                entries={[
-                  ...story.chapters,
-                  ...(draft.first ? [draft.first] : []),
-                  draft.next,
-                ]}
-              />
+              {workspace.notebook === "expired" ||
+              (workspace.notebook && query.isError) ? (
+                <p role="alert">
+                  Cambiaron las notas o los permisos de los cuadernos. Descarta
+                  esta propuesta y vuelve a revisar las fotos.
+                </p>
+              ) : (
+                <>
+                  <p>
+                    Escucha la continuación junto a las películas anteriores.
+                    Solo tú puedes verla aquí. Aprobarla fija estas versiones y
+                    sus créditos en la historia.
+                  </p>
+                  <ChapterPlayer
+                    projectId={projectId}
+                    proposalId={draft.id}
+                    entries={[
+                      ...story.chapters,
+                      ...(draft.first ? [draft.first] : []),
+                      draft.next,
+                    ]}
+                  />
+                  <button
+                    className="primary"
+                    disabled={busy}
+                    onClick={() => review("approve")}
+                  >
+                    Aprobar capítulo
+                  </button>
+                </>
+              )}
               <div className="actions">
-                <button
-                  className="primary"
-                  disabled={busy}
-                  onClick={() => review("approve")}
-                >
-                  Aprobar capítulo
-                </button>
                 <button disabled={busy} onClick={() => review("dismiss")}>
                   Descartar propuesta
                 </button>
