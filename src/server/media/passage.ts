@@ -5,13 +5,17 @@ const exec = promisify(execFile);
 
 // Each input is a project-validated, normalized local artifact. Seek to
 // the preceding whole second first, then trim on the 30 fps / 48 kHz grid.
+export type PassageInput = {
+  audio?: string;
+  video?: string;
+  from: number;
+  to: number;
+  importedScoreEnd?: number;
+  photo?: boolean;
+};
 export async function renderPassage(
-  audio: string,
-  video: string | undefined,
-  from: number,
-  to: number,
+  { audio, video, from, to, importedScoreEnd, photo }: PassageInput,
   signal: AbortSignal,
-  importedScoreEnd?: number,
 ) {
   // Imported MP3s can lack a precise seek index. Count score samples from
   // movie zero; the normalized recording proxy can seek by whole seconds.
@@ -33,7 +37,7 @@ export async function renderPassage(
     "-i",
     path,
   ];
-  const separateAudio = video && audio !== video;
+  const separateAudio = audio && video && audio !== video;
   const { stdout, stderr } = await exec(
     process.env.FFMPEG_PATH || "ffmpeg",
     [
@@ -52,7 +56,7 @@ export async function renderPassage(
       "-filter_threads",
       "1",
       ...(video ? input(video, "mov") : []),
-      ...(!video || separateAudio
+      ...(audio && (!video || separateAudio)
         ? input(audio, audio.endsWith(".mp3") ? "mp3" : "wav")
         : []),
       ...(video
@@ -60,7 +64,7 @@ export async function renderPassage(
             "-map",
             "0:v:0",
             "-vf",
-            `trim=start=${first / 30}:end=${end / 30},setpts=PTS-STARTPTS`,
+            `${photo ? "fps=30," : ""}trim=start=${first / 30}:end=${end / 30},setpts=PTS-STARTPTS`,
             "-c:v",
             "libx264",
             "-threads",
@@ -77,18 +81,22 @@ export async function renderPassage(
             "3000k",
           ]
         : []),
-      "-map",
-      separateAudio ? "1:a:0" : "0:a:0",
-      "-af",
-      `aresample=48000,${tail}atrim=start_sample=${first * 1600}:end_sample=${end * 1600},asetpts=PTS-STARTPTS`,
-      "-stats_enc_pre:a",
-      "pipe:2",
-      "-stats_enc_pre_fmt:a",
-      "samples={sn}+{samp}",
-      "-c:a",
-      "aac",
-      "-b:a",
-      "160k",
+      ...(audio
+        ? [
+            "-map",
+            separateAudio ? "1:a:0" : "0:a:0",
+            "-af",
+            `aresample=48000,${tail}atrim=start_sample=${first * 1600}:end_sample=${end * 1600},asetpts=PTS-STARTPTS`,
+            "-stats_enc_pre:a",
+            "pipe:2",
+            "-stats_enc_pre_fmt:a",
+            "samples={sn}+{samp}",
+            "-c:a",
+            "aac",
+            "-b:a",
+            "160k",
+          ]
+        : ["-an"]),
       "-map_metadata",
       "-1",
       "-map_chapters",
@@ -107,7 +115,10 @@ export async function renderPassage(
       killSignal: "SIGKILL",
     },
   );
-  if (!stdout.length || !completePassage(stderr.toString(), to - from, !!video))
+  if (
+    !stdout.length ||
+    !completePassage(stderr.toString(), to - from, !!video, !!audio)
+  )
     throw Error("No se pudo preparar el fragmento.");
   return stdout;
 }
@@ -115,13 +126,19 @@ export async function renderPassage(
 // FFmpeg 6 can report frame=0 immediately, even with a long stats period.
 // Only the completed progress record can confirm the final picture count.
 // The last audio encoder input counts PCM samples before AAC adds padding.
-export function completePassage(stats: string, frames: number, video: boolean) {
+export function completePassage(
+  stats: string,
+  frames: number,
+  video: boolean,
+  audio = true,
+) {
   const audioCount = /^samples=(\d+)\+(\d+)\r?$/m.exec(
     stats.slice(stats.lastIndexOf("samples=")),
   );
   if (
-    !audioCount ||
-    Number(audioCount[1]) + Number(audioCount[2]) !== frames * 1600
+    audio &&
+    (!audioCount ||
+      Number(audioCount[1]) + Number(audioCount[2]) !== frames * 1600)
   )
     return false;
 

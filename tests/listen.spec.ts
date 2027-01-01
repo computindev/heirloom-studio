@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { copyFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
@@ -30,7 +31,20 @@ test("del resumen sin palabras a escuchar un fragmento local por su tiempo", asy
   delete project.edl;
   const dir = join(WORKSPACE_ROOT, project.id, "artifacts");
   mkdirSync(dir, { recursive: true });
-  copyFileSync(join(IMPORT_ROOT, "Prueba", "B.mp4"), join(dir, "b.mp4"));
+  // Store a 30 fps proxy as the indexer does for this 25 fps source.
+  execFileSync("ffmpeg", [
+    "-loglevel",
+    "error",
+    "-i",
+    join(IMPORT_ROOT, "Prueba", "B.mp4"),
+    "-vf",
+    "fps=30",
+    "-threads",
+    "1",
+    "-c:a",
+    "copy",
+    join(dir, "b.mp4"),
+  ]);
   copyFileSync(
     "public/demo/1470071459604-3b5ec3a7fe05.jpg",
     join(dir, "c.jpg"),
@@ -119,13 +133,14 @@ test("del resumen sin palabras a escuchar un fragmento local por su tiempo", asy
   );
   const player = dialog.locator("video");
   const start = Number(await player.getAttribute("data-first-playback-time"));
-  expect(start).toBeGreaterThanOrEqual(2.49);
-  expect(start).toBeLessThan(2.75);
+  expect(start).toBeGreaterThanOrEqual(0);
+  expect(start).toBeLessThan(0.25);
+  await expect(player).toHaveAttribute("src", /^blob:/);
   await expect(player).toHaveJSProperty("muted", false);
   await expect(player).toHaveJSProperty("paused", true);
   expect(
     await player.evaluate((v: HTMLVideoElement) => v.currentTime),
-  ).toBeCloseTo(3, 1);
+  ).toBeCloseTo(0.5, 1);
   await page.keyboard.press("Escape");
   await expect(dialog).toHaveCount(0);
   await finder.getByRole("button", { name: "Restablecer" }).click();

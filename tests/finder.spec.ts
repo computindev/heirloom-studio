@@ -1,16 +1,46 @@
 import { expect, test, type Page } from "@playwright/test";
 import { execFileSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { copyFileSync, mkdirSync, renameSync } from "node:fs";
+import {
+  copyFileSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  renameSync,
+  unlinkSync,
+} from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { Project } from "../src/schemas/commands";
+import { momentUrl } from "../src/clip-search";
+import { capturePassage } from "./passage-capture";
+import { hash } from "../src/server/editorial/bounds";
 import { writeStore } from "../src/server/editorial/year-store";
 import { emptyNotes } from "../src/server/editorial/years";
 
 const privateWords =
   "Esta frase privada tiene café anturio y palabras reservadas";
 const privateNote = "Celebración de Índigo";
+
+function streamFrames(bytes: Buffer) {
+  return JSON.parse(
+    execFileSync(
+      "ffprobe",
+      [
+        "-v",
+        "error",
+        "-count_frames",
+        "-show_entries",
+        "stream=codec_type,nb_read_frames",
+        "-of",
+        "json",
+        "-i",
+        "pipe:0",
+      ],
+      { input: bytes, encoding: "utf8" },
+    ),
+  ).streams;
+}
 
 function seedProjects() {
   const { WORKSPACE_ROOT: root } = JSON.parse(process.env.HS_TEST_ENV!);
@@ -22,11 +52,11 @@ function seedProjects() {
     "-f",
     "lavfi",
     "-i",
-    "testsrc2=s=320x180:r=30:d=4",
+    "color=lime:s=160x90:r=30:d=4,drawbox=color=red:t=fill:enable='lt(n,4)',drawbox=color=blue:t=fill:enable='gte(n,32)'",
     "-f",
     "lavfi",
     "-i",
-    "sine=frequency=450:d=4",
+    "aevalsrc='0.35*sin(2*PI*t*if(lt(n,4*1600),2600,if(lt(n,32*1600),900,4200)))':s=48000:d=4",
     "-threads",
     "1",
     "-c:v",
@@ -271,11 +301,9 @@ test("buscar un recuerdo en privado y escuchar su instante en Clips", async ({
     player.getByRole("heading", { name: "Paseo en el lago" }),
   ).toBeVisible();
   const video = player.locator("video");
-  await expect
-    .poll(() =>
-      video.evaluate((element: HTMLVideoElement) => element.currentTime),
-    )
-    .toBeGreaterThanOrEqual(2.39);
+  await expect(video).toHaveAttribute("src", /^blob:/);
+  await expect(player.getByRole("status")).toContainText("2,40 s – 3,20 s");
+  await expect(video).toBeFocused({ timeout: 2200 });
   if (await video.evaluate((element: HTMLVideoElement) => element.paused))
     await player.getByRole("button", { name: "Repetir" }).click();
   await expect
@@ -289,7 +317,7 @@ test("buscar un recuerdo en privado y escuchar su instante en Clips", async ({
   await expect(player.getByText(/Fin del momento/)).toBeVisible();
   expect(
     await video.evaluate((element: HTMLVideoElement) => element.currentTime),
-  ).toBeCloseTo(3.2, 1);
+  ).toBeCloseTo(0.8, 1);
   expect(
     await video.evaluate((element: HTMLVideoElement) => element.paused),
   ).toBe(true);
@@ -299,6 +327,9 @@ test("buscar un recuerdo en privado y escuchar su instante en Clips", async ({
   });
   await page.keyboard.press("Escape");
   await expect(player).toHaveCount(0);
+  await expect(
+    page.getByRole("searchbox", { name: "Buscar en descripciones y frases" }),
+  ).toBeFocused({ timeout: 2200 });
   await page.goBack();
   await expect(page).toHaveURL(/\/$/);
   await expect(toggle).toHaveAttribute("aria-expanded", "false");
@@ -346,12 +377,20 @@ for (const clue of ["abrazo", "barrio", "topacio"]) {
         }
       });
       const found = await searchFor(page, clue, clue === "topacio");
+      const picture = page.waitForResponse((resp) =>
+        new URL(resp.url()).searchParams.has("still"),
+      );
       await found.getByRole("button", { name: /en Clips/ }).click();
       const dialog = page.getByRole("dialog");
       await expect(
         dialog.getByRole("heading", { name: "Café anturio del barrio" }),
       ).toBeVisible();
+      expect(streamFrames(await (await picture).body())).toEqual([
+        { codec_type: "video", nb_read_frames: "1" },
+      ]);
       const video = dialog.locator("video");
+      await expect(dialog.getByText(/audio reservado/i)).toBeVisible();
+      await expect(video).toHaveAttribute("src", /^blob:/);
       await expect
         .poll(() =>
           video.evaluate(
@@ -359,33 +398,69 @@ for (const clue of ["abrazo", "barrio", "topacio"]) {
           ),
         )
         .toBe(true);
-      await expect(dialog.getByText(/audio reservado/i)).toBeVisible({
-        timeout: 2000,
+      const still = await video.evaluate((v: HTMLVideoElement) => [
+        v.paused,
+        v.currentTime,
+        v.duration,
+      ]);
+      expect(still[0]).toBe(true);
+      expect(still[1]).toBe(0);
+      // A one-frame fragmented video can expose its only timestamp as 0.
+      expect(still[2]).toBeLessThanOrEqual(1 / 30 + 0.001);
+      const pixel = await video.evaluate((v: HTMLVideoElement) => {
+        const canvas = document.createElement("canvas");
+        canvas.width = canvas.height = 1;
+        const ctx = canvas.getContext("2d")!;
+        ctx.drawImage(v, 0, 0, 1, 1);
+        return Array.from(ctx.getImageData(0, 0, 1, 1).data);
       });
-      const start = clue === "abrazo" ? 43 / 30 : 0;
-      const end = clue === "abrazo" ? 89 / 30 : 4;
-      const snapshot = await video.evaluate((v: HTMLVideoElement) => ({
-        src: v.currentSrc,
-        paused: v.paused,
-        time: v.currentTime,
-      }));
-      expect(snapshot.src).toMatch(/0002\/[^/]+\.mp4$/);
-      expect(snapshot.paused).toBe(true);
-      expect(snapshot.time).toBeCloseTo(start, 2);
+      expect(pixel[clue === "abrazo" ? 2 : 0]).toBeGreaterThan(220);
+      await expect(video).toHaveJSProperty("controls", false);
       expect(events).toEqual([]);
+      if (clue === "abrazo") {
+        const stillUrl = new URL((await picture).url());
+        const { WORKSPACE_ROOT: root } = JSON.parse(process.env.HS_TEST_ENV!);
+        const db = new DatabaseSync(join(root, "jobs.sqlite"), {
+          readOnly: true,
+        });
+        try {
+          const p: Project = JSON.parse(
+            String(
+              db
+                .prepare("SELECT data FROM projects WHERE id=?")
+                .get("20200000-0000-4000-8000-000000000002")!.data,
+            ),
+          );
+          const clip = p.catalog!.clips[0],
+            path = momentUrl(stillUrl.pathname, clip.clipId, 58, 59);
+          const denied = await page.request.get(path, {
+            headers: { "X-Heirloom-Selection": hash([path, hash(clip)]) },
+          });
+          expect(denied.status()).toBe(404);
+          expect((await denied.body()).length).toBe(0);
+        } finally {
+          db.close();
+        }
+      }
       await dialog
         .getByRole("button", { name: /Reproducir con audio/ })
         .click();
+      const timed = clue === "abrazo";
+      const expectedSource = timed ? /^blob:/ : /0002\/[^/]+\.mp4\?continuous=/;
+      await expect(video).toHaveAttribute("src", expectedSource);
+      await expect(video).toBeFocused({ timeout: 2400 });
+      await expect
+        .poll(() => events.some((e) => e.type === "playing"))
+        .toBe(true);
+      const source = await video.evaluate((v: HTMLVideoElement) => v.src);
       await expect
         .poll(() => events)
-        .toContainEqual({ type: "playing", src: snapshot.src });
+        .toContainEqual({ type: "playing", src: source });
       await expect(video).toHaveJSProperty("paused", true);
       expect(
         await video.evaluate((v: HTMLVideoElement) => v.currentTime),
-      ).toBeCloseTo(end, 2);
-      expect([...new Set(events.map((event) => event.src))]).toEqual([
-        snapshot.src,
-      ]);
+      ).toBeCloseTo(timed ? 46 / 30 : 4, 1);
+      expect([...new Set(events.map((event) => event.src))]).toEqual([source]);
       // Buffering may emit another playing event without a new play request.
       expect(
         events.map((e) => e.type).filter((type) => type !== "playing"),
@@ -406,28 +481,30 @@ test("escucha dos resultados en su origen sin repetir la búsqueda", async ({
   });
   const video = preview.locator("video");
   await expect(preview).toContainText("Lago");
-  await expect(video).toHaveAttribute("src", /0001\//);
+  await expect(video).toHaveAttribute("src", /^blob:/);
+  const firstUrl = await video.getAttribute("src");
   await expect
     .poll(() => video.evaluate((v: HTMLVideoElement) => v.currentTime))
-    .toBeGreaterThanOrEqual(4 / 30);
+    .toBeGreaterThan(0);
   await expect(preview.getByText(/Fin del momento/)).toBeVisible();
   expect(
     await video.evaluate((v: HTMLVideoElement) => v.currentTime),
-  ).toBeCloseTo(32 / 30, 1);
+  ).toBeCloseTo(28 / 30, 1);
   await found
     .getByRole("listitem")
     .filter({ hasText: "Barrio" })
     .getByRole("button", { name: /aquí/ })
     .click();
   await expect(preview).toContainText("Barrio");
-  await expect(video).toHaveAttribute("src", /0002\//);
+  await expect(video).toHaveAttribute("src", /^blob:/);
   await expect
     .poll(() => video.evaluate((v: HTMLVideoElement) => v.currentTime))
-    .toBeGreaterThanOrEqual(92 / 30);
+    .toBeGreaterThan(0);
+  expect(await video.getAttribute("src")).not.toBe(firstUrl);
   await expect(preview.getByText(/Fin del momento/)).toBeVisible();
   expect(
     await video.evaluate((v: HTMLVideoElement) => v.currentTime),
-  ).toBeCloseTo(117 / 30, 1);
+  ).toBeCloseTo(25 / 30, 1);
   await page.getByRole("button", { name: "Cerrar vista previa" }).click();
   await expect(found.getByRole("listitem")).toHaveCount(2);
   const privateState = await page.evaluate(() =>
@@ -464,32 +541,271 @@ test("avisa cuando la copia de reproducción desaparece", async ({ page }) => {
   } finally {
     renameSync(file + ".held", file);
   }
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("button", { name: "Reintentar fragmento" }).click();
+  await expect(dialog.getByRole("status")).toContainText("Fin del momento");
 });
 
 test("la frase con risa reproduce las palabras en el segundo uno", async ({
   page,
 }) => {
+  const fullRequests: string[] = [];
+  page.on("request", (req) => {
+    const u = new URL(req.url());
+    if (
+      u.pathname.includes("0002/") &&
+      u.pathname.endsWith(".mp4") &&
+      !u.searchParams.has("moment")
+    )
+      fullRequests.push(req.url());
+  });
   const found = await searchFor(page, "Mi risa se escucha en el pasillo");
   await expect(found).toContainText("Frase transcrita");
   await found.getByRole("button", { name: /Escuchar en Clips/ }).click();
   const dialog = page.getByRole("dialog");
   const video = dialog.locator("video");
-  await expect(video).toHaveAttribute("src", /0002\//);
+  await expect(video).toHaveAttribute("src", /^blob:/);
   await expect
     .poll(() =>
       video.evaluate(
         (v: HTMLVideoElement) =>
           !v.muted &&
           !v.paused &&
-          v.currentTime >= 1 &&
-          v.currentTime < 53 / 30,
+          v.currentTime >= 0 &&
+          v.currentTime < 23 / 30,
       ),
     )
     .toBe(true);
   await expect(dialog.getByText(/Fin del momento/)).toBeVisible();
   expect(
     await video.evaluate((v: HTMLVideoElement) => v.currentTime),
-  ).toBeCloseTo(53 / 30, 1);
+  ).toBeCloseTo(23 / 30, 1);
+  await dialog.getByRole("button", { name: "Seguir con el clip" }).click();
+  await expect(
+    dialog.getByText(/Este clip contiene audio reservado/),
+  ).toBeVisible();
+  await expect(video).toHaveAttribute("src", /^blob:/);
+  await expect(video).toHaveJSProperty("controls", false);
+  expect(fullRequests).toEqual([]);
+  await dialog.getByRole("button", { name: "Reproducir con audio" }).click();
+  await expect(video).toHaveAttribute("src", /0002\/[^/]+\.mp4\?continuous=/);
+  await expect
+    .poll(() => video.evaluate((v: HTMLVideoElement) => v.currentTime))
+    .toBeGreaterThan(53 / 30);
+  await expect(dialog.getByRole("status")).toContainText("Clip completo");
+  await dialog.getByRole("button", { name: "Repetir" }).click();
+  await expect(video).toHaveAttribute("src", /^blob:/);
+  await expect(dialog.getByRole("status")).toContainText("Fin del momento");
+  await dialog.getByRole("button", { name: "Seguir con el clip" }).click();
+  await expect(
+    dialog.getByRole("button", { name: "Reproducir con audio" }),
+  ).toBeEnabled();
+  await expect(video).toHaveJSProperty("paused", true);
+});
+
+test("busca una frase entre dos líneas en un proyecto fuera del límite", async ({
+  page,
+}, testInfo) => {
+  const id = "20200000-0000-4000-8000-000000000002";
+  const { WORKSPACE_ROOT: root } = JSON.parse(process.env.HS_TEST_ENV!);
+  const db = new DatabaseSync(join(root, "jobs.sqlite"));
+  db.exec("PRAGMA busy_timeout=5000");
+  const saved = String(
+    db.prepare("SELECT data FROM projects WHERE id=?").get(id)!.data,
+  );
+  const old: Project = JSON.parse(saved);
+  const duplicateName = "Álbum de prueba · Pasillo";
+  const renamed = JSON.stringify({ ...old, name: duplicateName });
+  const remove = db.prepare("DELETE FROM projects WHERE id=?");
+  const recentIds = Array.from({ length: 4 }, () => randomUUID());
+  const clip = old.catalog!.clips[0];
+  const insert = db.prepare("INSERT INTO projects(id,data) VALUES (?,?)");
+  try {
+    db.prepare("UPDATE projects SET data=? WHERE id=?").run(renamed, id);
+    for (const [index, recentId] of recentIds.entries()) {
+      insert.run(
+        recentId,
+        JSON.stringify({
+          ...old,
+          id: recentId,
+          name: duplicateName,
+          updated: old.updated + 86_400_000 * (Math.floor(index / 2) + 1),
+          catalog: {
+            ...old.catalog,
+            projectId: recentId,
+            clips: Array.from({ length: 1_150 }, (_, n) => ({
+              ...clip,
+              clipId: String(n),
+              description: "",
+              transcript: null,
+              reservedVoice: undefined,
+              moments: undefined,
+            })),
+          },
+        }),
+      );
+    }
+    await page.setViewportSize({ width: 375, height: 814 });
+    const sentence = "Mi risa se escucha en el pasillo";
+    const found = await searchFor(page, sentence);
+    await expect(page.getByRole("status")).toContainText(
+      "No encontramos coincidencias",
+    );
+    await expect(page.getByRole("status")).toContainText(
+      "una parte de los proyectos recientes",
+    );
+    await expect(found).toHaveCount(0);
+    const search = page.getByRole("search", {
+      name: "Buscar en la biblioteca local",
+    });
+    const scope = search.getByRole("combobox", {
+      name: "Buscar en",
+      exact: true,
+    });
+    const submit = search.getByRole("button", { name: "Buscar", exact: true });
+    await expect(scope).toHaveValue("", { timeout: 3_000 });
+    const options = scope.locator("option").filter({ hasText: duplicateName });
+    expect(new Set(await options.allTextContents()).size).toBe(5);
+    await scope.selectOption(id);
+    await expect(search.getByRole("searchbox")).toHaveValue(sentence);
+    await expect(search.getByRole("checkbox")).not.toBeChecked();
+    const reply = page.waitForResponse(
+      (response) =>
+        response.request().method() === "POST" &&
+        !!response.request().postData()?.includes(id),
+    );
+    await submit.click();
+    const response = await reply;
+    expect(response.headers()["cache-control"]).toContain("no-store");
+    expect(new URL(response.url()).search).toBe("");
+    expect(await response.text()).not.toMatch(
+      /Mi risa se escucha|en el pasillo/,
+    );
+    await expect(found.getByRole("listitem")).toHaveCount(1);
+    await expect(found).toContainText("Frase transcrita");
+    await expect(found).toContainText("0:01,00");
+
+    // Let the positive response arrive after the owner changes the project.
+    let release!: () => void;
+    let fetched!: () => void;
+    let completed!: () => void;
+    const fetchedOld = new Promise<void>((resolve) => (fetched = resolve));
+    const delay = new Promise<void>((resolve) => (release = resolve));
+    const completedOld = new Promise<void>((resolve) => (completed = resolve));
+    await page.route(response.url(), async (route) => {
+      if (!route.request().postData()?.includes(id)) return route.continue();
+      const oldResponse = await route.fetch();
+      fetched();
+      await delay;
+      await route.fulfill({ response: oldResponse }).catch(() => {});
+      completed();
+    });
+    await submit.click();
+    await fetchedOld;
+    await scope.selectOption(recentIds[0]);
+    await expect(found).toHaveCount(0);
+    await submit.click();
+    await expect(page.getByRole("status")).toContainText(
+      "No encontramos coincidencias",
+    );
+    release();
+    await completedOld;
+    await expect(found).toHaveCount(0);
+    await page.unroute(response.url());
+
+    // Removing the recent fixtures puts "Dos cometas" from the lake project
+    // inside the library-wide scan. The removed scope stays unavailable.
+    for (const recentId of recentIds) remove.run(recentId);
+    await scope.selectOption(id);
+    remove.run(id);
+    await search.getByRole("searchbox").fill("Dos cometas");
+    await submit.click();
+    await expect(scope).toHaveValue(id);
+    await expect(page.getByRole("alert")).toContainText(
+      "Este proyecto ya no tiene clips disponibles para la búsqueda.",
+    );
+    await expect(found).toHaveCount(0);
+
+    insert.run(id, renamed);
+    await search.getByRole("searchbox").fill(sentence);
+    await submit.click();
+    await expect(found.getByRole("listitem")).toHaveCount(1);
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth),
+    ).toBe(375);
+    await testInfo.attach("finder-scope-mobile", {
+      body: await page.screenshot(),
+      contentType: "image/png",
+    });
+
+    await found.getByRole("button", { name: /Escuchar en Clips/ }).click();
+    await expect(page).toHaveURL("/projects/" + id + "/catalog");
+    expect(
+      await page.evaluate(() => JSON.stringify(history.state)),
+    ).not.toMatch(/pasillo|inFrame|outFrame|clipId/i);
+    const dialog = page.getByRole("dialog");
+    await expect(dialog.locator("video")).toHaveAttribute("src", /^blob:/);
+    await expect(dialog.getByRole("status")).toContainText("1,00 s – 1,77 s");
+  } finally {
+    db.prepare("INSERT OR REPLACE INTO projects(id,data) VALUES (?,?)").run(
+      id,
+      saved,
+    );
+    for (const recentId of recentIds) remove.run(recentId);
+    db.close();
+  }
+});
+
+test("ofrece un proyecto aunque haya más de 48 catálogos recientes", async ({
+  page,
+}) => {
+  const oldId = "20200000-0000-4000-8000-000000000002";
+  const { WORKSPACE_ROOT: root } = JSON.parse(process.env.HS_TEST_ENV!);
+  const db = new DatabaseSync(join(root, "jobs.sqlite"));
+  db.exec("PRAGMA busy_timeout=5000");
+  const old: Project = JSON.parse(
+    String(db.prepare("SELECT data FROM projects WHERE id=?").get(oldId)!.data),
+  );
+  const ids = Array.from({ length: 48 }, () => randomUUID());
+  const insert = db.prepare("INSERT INTO projects(id,data) VALUES (?,?)");
+  const clip = {
+    ...old.catalog!.clips[0],
+    description: "",
+    transcript: null,
+    moments: undefined,
+  };
+  try {
+    for (const id of ids)
+      insert.run(
+        id,
+        JSON.stringify({
+          ...old,
+          id,
+          name: "Catálogo reciente",
+          updated: old.updated + 60_000,
+          catalog: { ...old.catalog, projectId: id, clips: [clip] },
+        }),
+      );
+    const found = await searchFor(page, "Mi risa se escucha en el pasillo");
+    await expect(page.getByRole("status")).toContainText(
+      "una parte de los proyectos recientes",
+    );
+    await expect(found).toHaveCount(0);
+    const search = page.getByRole("search", {
+      name: "Buscar en la biblioteca local",
+    });
+    await search
+      .getByRole("combobox", { name: "Buscar en" })
+      .selectOption(oldId);
+    await search.getByRole("button", { name: "Buscar", exact: true }).click();
+    await expect(found.getByRole("listitem")).toHaveCount(1);
+    await expect(found).toContainText("Frase transcrita");
+    await expect(page.getByRole("status")).toHaveText("1 coincidencia");
+  } finally {
+    const remove = db.prepare("DELETE FROM projects WHERE id=?");
+    for (const id of ids) remove.run(id);
+    db.close();
+  }
 });
 
 test("te quiero sin comillas recupera la frase", async ({ page }) => {
@@ -517,4 +833,519 @@ test("un resultado protegido solo ofrece la escucha en Clips", async ({
   await expect(
     protectedRow.getByRole("button", { name: /Abrir en Clips/ }),
   ).toBeVisible();
+});
+
+const lakeId = "20200000-0000-4000-8000-000000000001";
+const lakeClip = createHash("sha256").update(lakeId).digest("hex");
+const lakeMedia = "/api/media/" + lakeId + "/" + lakeClip + ".mp4";
+
+async function stallExcerpt(page: Page, selector: string) {
+  await page.waitForFunction(
+    (selector) => {
+      const video = document.querySelector<HTMLVideoElement>(selector);
+      if (!video || video.paused || video.currentTime < 0.2) return false;
+      const until = performance.now() + 1600;
+      while (performance.now() < until) {
+        /* The audio render thread keeps running. */
+      }
+      return true;
+    },
+    selector,
+    { timeout: 5000 },
+  );
+  await expect(page.getByText(/Fin del momento/)).toBeVisible();
+  const measure = await page.evaluate(() => window.readPassage());
+  await test.info().attach("audio-" + selector, {
+    contentType: "application/json",
+    body: JSON.stringify(measure),
+  });
+  expect(measure.amps[7]).toBeLessThan(0.02);
+  expect(measure.amps[5]).toBeLessThan(0.02);
+  expect(measure.tail).toBeLessThan(0.001);
+  return measure;
+}
+
+test("un instante no deja oír el marcador siguiente aunque se bloquee la página", async ({
+  page,
+}) => {
+  const found = await searchFor(page, "Dos cometas");
+  const lake = found.getByRole("listitem").filter({ hasText: "Lago" });
+  await page.evaluate(capturePassage, ".memoryPreview");
+  const fullRequests: string[] = [];
+  page.on("request", (req) => {
+    if (
+      new URL(req.url()).pathname === lakeMedia &&
+      !new URL(req.url()).searchParams.has("moment")
+    )
+      fullRequests.push(req.url());
+  });
+  const reply = page.waitForResponse((resp) =>
+    new URL(resp.url()).searchParams.has("moment"),
+  );
+  await lake.getByRole("button", { name: /aquí/ }).click();
+  const bounded = await reply;
+  const measure = await stallExcerpt(page, ".memoryPreview video");
+  expect(measure.amps[1]).toBeGreaterThan(0.07);
+  expect(bounded.headers()["x-heirloom-passage"]).toBe("1");
+  expect(bounded.headers()["cache-control"]).toContain("no-store");
+  const rgb = execFileSync(
+    "ffmpeg",
+    [
+      "-v",
+      "error",
+      "-i",
+      "pipe:0",
+      "-map",
+      "0:v",
+      "-vf",
+      "scale=1:1",
+      "-pix_fmt",
+      "rgb24",
+      "-f",
+      "rawvideo",
+      "pipe:1",
+    ],
+    { input: await bounded.body() },
+  );
+  expect(rgb.length).toBe(28 * 3);
+  for (let n = 0; n < rgb.length; n += 3) {
+    expect(rgb[n + 1]).toBeGreaterThan(220);
+    expect(rgb[n] + rgb[n + 2]).toBeLessThan(30);
+  }
+  const preview = page.getByRole("region", {
+    name: "Vista previa del recuerdo",
+  });
+  await expect(preview.locator("track")).toHaveCount(0);
+  await expect(
+    preview.getByRole("button", { name: /Seguir con el clip/ }),
+  ).toHaveCount(0);
+  await page.evaluate(() => window.resetPassage());
+  await preview.getByRole("button", { name: "Repetir" }).click();
+  expect(
+    (await stallExcerpt(page, ".memoryPreview video")).amps[1],
+  ).toBeGreaterThan(0.07);
+  expect(fullRequests).toEqual([]);
+});
+
+test("Clips repite el WAV acotado, muestra sus subtítulos y continúa desde la fuente al pedirlo", async ({
+  page,
+}) => {
+  const { WORKSPACE_ROOT: root } = JSON.parse(process.env.HS_TEST_ENV!);
+  const wav = join(root, lakeId, "artifacts", lakeClip + ".wav");
+  execFileSync("ffmpeg", [
+    "-v",
+    "error",
+    "-f",
+    "lavfi",
+    "-i",
+    "aevalsrc='0.35*sin(2*PI*t*if(lt(n,4*1600),2600,if(lt(n,32*1600),400,4200)))':s=48000:d=4",
+    wav,
+  ]);
+  const inventory = () => {
+    const db = new DatabaseSync(join(root, "jobs.sqlite"), { readOnly: true });
+    try {
+      const dir = join(root, lakeId, "artifacts");
+      return [
+        db.prepare("SELECT data FROM projects WHERE id=?").get(lakeId)!.data,
+        readdirSync(dir)
+          .sort()
+          .map((file) => [
+            file,
+            createHash("sha256")
+              .update(readFileSync(join(dir, file)))
+              .digest("hex"),
+          ]),
+      ];
+    } finally {
+      db.close();
+    }
+  };
+  const before = inventory();
+  try {
+    await page.goto("/projects/" + lakeId + "/catalog");
+    await page.evaluate(capturePassage, "dialog");
+    const fullRequests: string[] = [];
+    page.on("request", (req) => {
+      if (
+        new URL(req.url()).pathname === lakeMedia &&
+        !new URL(req.url()).searchParams.has("moment")
+      )
+        fullRequests.push(req.url());
+    });
+    await page.getByRole("button", { name: /Dos cometas ·/ }).click();
+    const dialog = page.getByRole("dialog");
+    const video = dialog.locator("video");
+    const measure = await stallExcerpt(page, "dialog video");
+    expect(measure.amps[0]).toBeGreaterThan(0.07);
+    expect(measure.amps[1]).toBeLessThan(0.02);
+    const bounded = await video.getAttribute("src");
+    const lines = await video.evaluate(async (v: HTMLVideoElement) => {
+      const track = v.querySelector("track")!;
+      const ready = new Promise((resolve) =>
+        track.addEventListener("load", resolve, { once: true }),
+      );
+      track.track.mode = "showing";
+      if (track.readyState !== HTMLTrackElement.LOADED) await ready;
+      return Array.from(track.track.cues!, (cue) => [
+        cue.startTime,
+        cue.endTime,
+        (cue as VTTCue).text,
+      ]);
+    });
+    expect(lines).toEqual([[0, 0.933, "Dos cometas"]]);
+    expect(fullRequests).toEqual([]);
+    await page.evaluate(() => {
+      document.addEventListener(
+        "playing",
+        (e) => {
+          if (e.target instanceof HTMLVideoElement)
+            e.target.dataset.startTime ??= String(e.target.currentTime);
+        },
+        true,
+      );
+    });
+    await dialog.getByRole("button", { name: "Seguir con el clip" }).click();
+    await expect(video).toHaveAttribute("src", /\.mp4\?continuous=/);
+    await expect(video).toBeFocused({ timeout: 2200 });
+    await expect
+      .poll(() => video.evaluate((v: HTMLVideoElement) => v.currentTime))
+      .toBeGreaterThan(32 / 30);
+    await expect
+      .poll(() => page.evaluate(() => window.readPassage().amps[7]))
+      .toBeGreaterThan(0.07);
+    expect(fullRequests.length).toBeGreaterThan(0);
+    await expect
+      .poll(() =>
+        video.evaluate((v: HTMLVideoElement) => v.textTracks[0]?.mode),
+      )
+      .toBe("showing");
+    const start = Number(await video.getAttribute("data-start-time"));
+    expect(start).toBeGreaterThanOrEqual(32 / 30 - 0.001);
+    expect(start).toBeLessThan(32 / 30 + 0.1);
+    const full = await video.elementHandle();
+    await video.evaluate((v: HTMLVideoElement) => {
+      v.volume = 0.5;
+      v.muted = true;
+      v.playbackRate = 1.25;
+    });
+    await dialog.getByRole("button", { name: "Repetir" }).click();
+    await expect(video).toHaveAttribute("src", /^blob:/);
+    expect(await video.getAttribute("src")).not.toBe(bounded);
+    expect(await full!.evaluate((v: HTMLVideoElement) => v.paused)).toBe(true);
+    expect(
+      await video.evaluate((v: HTMLVideoElement) => [
+        v.muted,
+        v.volume,
+        v.playbackRate,
+      ]),
+    ).toEqual([true, 0.5, 1.25]);
+    await video.evaluate((v: HTMLVideoElement) => {
+      v.volume = 1;
+      v.muted = false;
+      v.playbackRate = 1;
+    });
+    // The output device has already queued part of the deliberately played
+    // full clip. Start the next measurement inside the repeated passage.
+    await expect
+      .poll(() => video.evaluate((v: HTMLVideoElement) => v.currentTime), {
+        intervals: [10],
+      })
+      .toBeGreaterThan(0.12);
+    await page.evaluate(() => window.resetPassage());
+    expect((await stallExcerpt(page, "dialog video")).amps[0]).toBeGreaterThan(
+      0.07,
+    );
+    const current = await video.getAttribute("src");
+    await dialog.getByRole("button", { name: "Repetir" }).click();
+    await expect(video).toHaveJSProperty("paused", false);
+    const hidden = await video.evaluate((v: HTMLVideoElement) => {
+      v.playbackRate = 2;
+      Object.defineProperty(document, "hidden", {
+        configurable: true,
+        value: true,
+      });
+      document.dispatchEvent(new Event("visibilitychange"));
+      const paused = v.paused;
+      Reflect.deleteProperty(document, "hidden");
+      document.dispatchEvent(new Event("visibilitychange"));
+      v.currentTime = 99;
+      return { paused, position: v.currentTime };
+    });
+    expect(hidden.paused).toBe(true);
+    expect(hidden.position).toBeCloseTo(28 / 30, 1);
+    await expect(video).toHaveJSProperty("paused", true);
+    expect(await video.getAttribute("src")).toBe(current);
+    expect(inventory()).toEqual(before);
+    await page.keyboard.press("Escape");
+    expect(
+      await page.evaluate(
+        (url) =>
+          fetch(url!).then(
+            () => false,
+            () => true,
+          ),
+        bounded,
+      ),
+    ).toBe(true);
+  } finally {
+    unlinkSync(wav);
+  }
+});
+
+test("una copia completa o una selección anterior nunca sustituye el fragmento", async ({
+  page,
+}) => {
+  const found = await searchFor(page, "Dos cometas");
+  const here = (name: string) =>
+    found
+      .getByRole("listitem")
+      .filter({ hasText: name })
+      .getByRole("button", { name: /aquí/ });
+  const reply = page.waitForResponse((resp) =>
+    new URL(resp.url()).searchParams.has("moment"),
+  );
+  await here("Lago").click();
+  const old = await reply;
+  await expect(page.getByText(/Fin del momento/)).toBeVisible();
+  let attempt = 0;
+  await page.route(
+    (url) => url.pathname.includes("0002/") && url.searchParams.has("moment"),
+    async (route) => {
+      if (++attempt === 1) {
+        await route.fulfill({
+          status: old.status(),
+          headers: old.headers(),
+          body: await old.body(),
+        });
+      } else if (attempt === 2) {
+        const { WORKSPACE_ROOT: root } = JSON.parse(process.env.HS_TEST_ENV!);
+        await route.fulfill({
+          contentType: "video/mp4",
+          body: readFileSync(
+            join(root, lakeId, "artifacts", lakeClip + ".mp4"),
+          ),
+        });
+      } else await route.continue();
+    },
+  );
+  await here("Barrio").click();
+  const preview = page.getByRole("region", {
+    name: "Vista previa del recuerdo",
+  });
+  for (let i = 1; i <= 2; i++) {
+    await expect(preview.getByRole("alert")).toBeVisible();
+    await expect(preview.locator("video")).not.toHaveAttribute("src", /.+/);
+    await preview.getByRole("button", { name: "Reintentar fragmento" }).click();
+  }
+  await expect(preview.getByText(/Fin del momento/)).toBeVisible();
+  expect(attempt).toBe(3);
+  // An encode that is still in flight as the listener switches results.
+  let release!: () => void;
+  let fetched!: () => void;
+  let completed!: () => void;
+  const fetchedOld = new Promise<void>((r) => {
+    fetched = r;
+  });
+  const releasedOld = new Promise<void>((r) => {
+    completed = r;
+  });
+  const delayed = new Promise<void>((r) => {
+    release = r;
+  });
+  await page.route(
+    (url) => url.pathname === lakeMedia && url.searchParams.has("moment"),
+    async (route) => {
+      const response = await route.fetch();
+      fetched();
+      await delayed;
+      await route.fulfill({ response }).catch(() => {});
+      completed();
+    },
+  );
+  await here("Lago").click();
+  await expect(preview.getByText("Preparando el fragmento…")).toBeVisible();
+  await fetchedOld;
+  await here("Barrio").click();
+  await expect(preview.getByText(/Fin del momento/)).toBeVisible();
+  const current = await preview.locator("video").getAttribute("src");
+  release();
+  await releasedOld;
+  await expect(preview).toContainText("Barrio");
+  await expect(preview.locator("video")).toHaveAttribute("src", current!);
+});
+
+test("una coincidencia caducada no reproduce el clip que la reemplazó", async ({
+  page,
+}) => {
+  const found = await searchFor(page, "Dos cometas");
+  await expect(found.getByRole("listitem")).toHaveCount(2);
+  const { WORKSPACE_ROOT: root } = JSON.parse(process.env.HS_TEST_ENV!);
+  const db = new DatabaseSync(join(root, "jobs.sqlite"));
+  const saved = String(
+    db.prepare("SELECT data FROM projects WHERE id=?").get(lakeId)!.data,
+  );
+  try {
+    const changed: Project = JSON.parse(saved);
+    const clip = changed.catalog!.clips[0];
+    changed.catalog = {
+      ...changed.catalog!,
+      clips: [
+        {
+          ...clip,
+          transcript: [{ text: "Otra frase", inFrame: 4, outFrame: 32 }],
+        },
+      ],
+    };
+    db.prepare("UPDATE projects SET data=? WHERE id=?").run(
+      JSON.stringify(changed),
+      lakeId,
+    );
+    const lake = found.getByRole("listitem").filter({ hasText: "Lago" });
+    await lake.getByRole("button", { name: /aquí/ }).click();
+    const preview = page.getByRole("region", {
+      name: "Vista previa del recuerdo",
+    });
+    await expect(preview.getByRole("alert")).toBeVisible();
+    await expect(preview.locator("video")).not.toHaveAttribute("src", /.+/);
+    await lake.getByRole("button", { name: /en Clips/ }).click();
+    await expect(page.getByRole("dialog").getByRole("alert")).toBeVisible();
+    await expect(page.getByRole("dialog").locator("video")).not.toHaveAttribute(
+      "src",
+      /.+/,
+    );
+    // A valid audition can also become stale while the owner is listening.
+    db.prepare("UPDATE projects SET data=? WHERE id=?").run(saved, lakeId);
+    await page.goto("/projects/" + lakeId + "/catalog");
+    await page.getByRole("button", { name: /Dos cometas ·/ }).click();
+    const dialog = page.getByRole("dialog");
+    await expect(dialog.getByText(/Fin del momento/)).toBeVisible();
+    db.prepare("UPDATE projects SET data=? WHERE id=?").run(
+      JSON.stringify(changed),
+      lakeId,
+    );
+    const response = page.waitForResponse((r) =>
+      new URL(r.url()).searchParams.has("continuous"),
+    );
+    await dialog.getByRole("button", { name: "Seguir con el clip" }).click();
+    expect((await response).status()).toBe(404);
+    await expect(dialog.getByRole("alert")).toBeVisible();
+  } finally {
+    db.prepare("UPDATE projects SET data=? WHERE id=?").run(saved, lakeId);
+    db.close();
+  }
+});
+
+test("solo devuelve imágenes para una foto de 1 fps o un clip sin pista declarada", async ({
+  page,
+  request,
+}) => {
+  const { WORKSPACE_ROOT: root } = JSON.parse(process.env.HS_TEST_ENV!);
+  const db = new DatabaseSync(join(root, "jobs.sqlite"));
+  const base: Project = JSON.parse(
+    String(
+      db.prepare("SELECT data FROM projects WHERE id=?").get(lakeId)!.data,
+    ),
+  );
+  const id = randomUUID();
+  const dir = join(root, id, "artifacts");
+  mkdirSync(dir, { recursive: true });
+  try {
+    const proxy = "c-6.mp4";
+    const file = join(dir, proxy);
+    execFileSync("ffmpeg", [
+      "-v",
+      "error",
+      "-f",
+      "lavfi",
+      "-i",
+      "color=red:s=160x90:r=1:d=4",
+      "-c:v",
+      "libx264",
+      "-threads",
+      "1",
+      file,
+    ]);
+    for (const photo of [true, false]) {
+      if (!photo)
+        copyFileSync(join(root, lakeId, "artifacts", lakeClip + ".mp4"), file);
+      const clip = {
+        ...base.catalog!.clips[0],
+        hasAudio: false,
+        proxyId: proxy,
+        photo,
+        moments: [
+          { kind: "abrazo" as const, inFrame: 50, outFrame: 51 },
+          { kind: "abrazo" as const, inFrame: 100, outFrame: 101 },
+        ],
+        transcript: null,
+      };
+      const p = {
+        ...base,
+        id,
+        catalog: { ...base.catalog!, projectId: id, clips: [clip] },
+      };
+      db.prepare("INSERT OR REPLACE INTO projects(id,data) VALUES (?,?)").run(
+        id,
+        JSON.stringify(p),
+      );
+      const path = "/api/media/" + id + "/" + proxy;
+      const fetchMoment = async (from: number, to: number) => {
+        const url = momentUrl(path, clip.clipId, from, to);
+        return request.get(url, {
+          headers: { "X-Heirloom-Selection": hash([url, hash(clip)]) },
+        });
+      };
+      const res = await fetchMoment(100, 101);
+      expect(res.status()).toBe(200);
+      expect(streamFrames(await res.body())).toEqual([
+        { codec_type: "video", nb_read_frames: "35" },
+      ]);
+      if (photo) {
+        await page.goto("/projects/" + id + "/catalog");
+        const search = page.getByRole("search", {
+          name: "Buscar momentos en los clips",
+        });
+        await search
+          .getByLabel("Momento", { exact: true })
+          .selectOption("abrazo");
+        await search.getByRole("button", { name: /Clip 1 · Abrazo/ }).click();
+        const dialog = page.getByRole("dialog");
+        await expect(dialog.getByRole("status")).toHaveText(
+          "Fin del momento · 1,17 s – 2,70 s",
+        );
+        await page.evaluate(() =>
+          document.addEventListener(
+            "playing",
+            (e) => {
+              if (e.target instanceof HTMLVideoElement)
+                e.target.dataset.startTime = String(e.target.currentTime);
+            },
+            { once: true, capture: true },
+          ),
+        );
+        await dialog
+          .getByRole("button", { name: "Seguir con el clip" })
+          .click();
+        await expect(dialog.locator("video")).toHaveAttribute(
+          "data-start-time",
+          /.+/,
+        );
+        const start = Number(
+          await dialog.locator("video").getAttribute("data-start-time"),
+        );
+        expect(start).toBeGreaterThanOrEqual(81 / 30 - 0.001);
+        expect(start).toBeLessThan(81 / 30 + 0.1);
+        await page.keyboard.press("Escape");
+      }
+      for (const [from, to] of [
+        [-1, 2],
+        [1, 1],
+        [1, 121],
+      ])
+        expect((await fetchMoment(from, to)).status()).toBe(404);
+    }
+  } finally {
+    db.prepare("DELETE FROM projects WHERE id=?").run(id);
+    db.close();
+  }
 });

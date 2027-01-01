@@ -792,7 +792,7 @@ test("a stalled owner tab plays only the shared picture, microphone and score", 
       await review
         .getByText("Comparar cortes y sonido", { exact: true })
         .click();
-      await page.evaluate(capturePassage);
+      await page.evaluate(capturePassage, ".compareEdits");
       const compare = review.getByRole("region", {
         name: "Comparación de montaje",
       });

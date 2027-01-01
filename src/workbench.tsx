@@ -23,7 +23,7 @@ import { recover, recoveryKey } from "./draft";
 import { keepShot, momentAt, momentConflict, sameMoment } from "./kept-moment";
 import type { KeptMoment } from "./schemas/contracts";
 import { useAudition } from "./music/audition";
-import { useLevelMedia, type LevelPassage } from "./level-audition";
+import { usePassageMedia, type LevelPassage } from "./passage-media";
 import { scoreFor } from "./scores";
 import { cutawayWindow } from "./cutaway";
 import { clippedSpeech } from "./phrasing";
@@ -220,7 +220,7 @@ export function Preview({
         from: String(passage.level.sourceInFrame),
         to: String(passage.level.sourceOutFrame),
       });
-  const levelMedia = useLevelMedia(
+  const levelMedia = usePassageMedia(
     excerptUrl,
     excerptUrl && hasScore && !audition.recompose
       ? excerptUrl + "&score=" + passage!.side

@@ -1,10 +1,11 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { ChevronDown, Play, Search } from "lucide-react";
 import {
   clipForCue,
   finderInput,
   finderLimits,
+  hasFinderCatalog,
   type FinderResult,
   type MemoryMatch,
   type MemoryReason,
@@ -29,6 +30,34 @@ const reasons: Record<MemoryReason, string> = {
 function cueTime(frame: number) {
   const seconds = frame / 30;
   return `${Math.floor(seconds / 60)}:${(seconds % 60).toFixed(2).padStart(5, "0").replace(".", ",")}`;
+}
+
+const scopeUnavailable =
+  "Este proyecto ya no tiene clips disponibles para la búsqueda. Elige otro.";
+
+function projectChoices(projects: readonly Project[]) {
+  const eligible = projects.filter(hasFinderCatalog);
+  const byName = new Map<string, number>();
+  for (const { name } of eligible)
+    byName.set(name, (byName.get(name) ?? 0) + 1);
+  const duplicates = new Map<string, number>();
+  return eligible.map((project) => {
+    const { name, catalog, updated } = project;
+    if (byName.get(name) === 1) return { project, label: name };
+    const date = new Date(updated).toLocaleDateString("es-ES", {
+      day: "numeric",
+      month: "short",
+      year: "numeric",
+    });
+    const count = catalog.clips.length;
+    const detail = `${name} · ${count} ${count === 1 ? "clip" : "clips"} · ${date}`;
+    const occurrence = (duplicates.get(detail) ?? 0) + 1;
+    duplicates.set(detail, occurrence);
+    return {
+      project,
+      label: occurrence > 1 ? `${detail} (${occurrence})` : detail,
+    };
+  });
 }
 
 type LibraryProps = { projects: readonly Project[] };
@@ -61,15 +90,28 @@ export function LibraryFinder({ projects }: LibraryProps) {
 function FinderForm({ projects }: LibraryProps) {
   const [preview, setPreview] = useState<MemoryMatch>();
   const [query, setQuery] = useState("");
+  const [projectId, setProjectId] = useState("");
+  const [searchedCatalog, setSearchedCatalog] = useState<Project["catalog"]>();
   const [includeYearNotes, setIncludeYearNotes] = useState(false);
-  const [result, setResult] = useState<FinderResult>();
+  const [searchResult, setResult] = useState<FinderResult>();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const request = useRef<AbortController>(null);
   const navigate = useNavigate();
-  const input = finderInput({ query, includeYearNotes });
+  const choices = useMemo(() => projectChoices(projects), [projects]);
+  const catalog = choices.find(({ project }) => project.id === projectId)
+    ?.project.catalog;
+  const scopeMissing = !!projectId && !catalog;
+  const input = scopeMissing
+    ? undefined
+    : finderInput({ query, includeYearNotes, ...(projectId && { projectId }) });
+  const current = !scopeMissing && catalog === searchedCatalog;
+  const result = current ? searchResult : undefined;
 
   useEffect(() => () => request.current?.abort(), []);
+  useEffect(() => {
+    if (!current) resetResult();
+  }, [catalog, current]);
 
   function resetResult() {
     request.current?.abort();
@@ -84,6 +126,7 @@ function FinderForm({ projects }: LibraryProps) {
     event.preventDefault();
     if (!input || request.current) return;
     resetResult();
+    setSearchedCatalog(catalog);
     const controller = new AbortController();
     request.current = controller;
     setBusy(true);
@@ -93,8 +136,10 @@ function FinderForm({ projects }: LibraryProps) {
         signal: controller.signal,
       });
       if (!controller.signal.aborted) {
-        if (response) setResult(response);
-        else setError("Escribe una palabra, un año o una pista del recuerdo.");
+        if (!response)
+          setError("Escribe una palabra, un año o una pista del recuerdo.");
+        else if ("scopeUnavailable" in response) setError(scopeUnavailable);
+        else setResult(response);
       }
     } catch {
       if (!controller.signal.aborted)
@@ -113,9 +158,17 @@ function FinderForm({ projects }: LibraryProps) {
     inFrame,
     outFrame,
     reviewAudio,
+    clipSnapshot,
   }: MemoryMatch) {
     setPreview(undefined);
-    sendMemoryCue({ projectId, clipId, inFrame, outFrame, reviewAudio });
+    sendMemoryCue({
+      projectId,
+      clipId,
+      inFrame,
+      outFrame,
+      reviewAudio,
+      clipSnapshot,
+    });
     void navigate({
       to: "/projects/$projectId/catalog",
       params: { projectId },
@@ -157,6 +210,30 @@ function FinderForm({ projects }: LibraryProps) {
             Buscar
           </button>
         </div>
+        {!!(choices.length || scopeMissing) && (
+          <label className="memoryFinderScope">
+            Buscar en
+            <select
+              value={projectId}
+              onChange={(event) => {
+                setProjectId(event.currentTarget.value);
+                resetResult();
+              }}
+            >
+              <option value="">Todos los proyectos</option>
+              {scopeMissing && (
+                <option value={projectId} disabled>
+                  Proyecto no disponible
+                </option>
+              )}
+              {choices.map(({ project, label }) => (
+                <option key={project.id} value={project.id}>
+                  {label}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
         <label className="memoryFinderOptIn">
           <input
             type="checkbox"
@@ -170,7 +247,13 @@ function FinderForm({ projects }: LibraryProps) {
         </label>
       </form>
       <div role="status" aria-live="polite" aria-atomic="true">
-        {busy && <p>Buscando en tus proyectos…</p>}
+        {current && busy && (
+          <p>
+            {projectId
+              ? "Buscando en este proyecto…"
+              : "Buscando en tus proyectos…"}
+          </p>
+        )}
         {result && (
           <>
             <p>
@@ -182,8 +265,9 @@ function FinderForm({ projects }: LibraryProps) {
             </p>
             {result.scanLimit && (
               <p>
-                Se consultó una parte de los proyectos recientes con clips
-                guardados.
+                {projectId
+                  ? "Se consultó una parte de los clips de este proyecto."
+                  : "Se consultó una parte de los proyectos recientes con clips guardados. Elige un proyecto para buscar solo allí."}
               </p>
             )}
             {result.resultLimit && (
@@ -201,10 +285,14 @@ function FinderForm({ projects }: LibraryProps) {
           </>
         )}
       </div>
-      {error && <p role="alert">{error}</p>}
+      {scopeMissing && <p role="alert">{scopeUnavailable}</p>}
+      {current && error && <p role="alert">{error}</p>}
       {!!result?.matches.length && (
         <ul className="memoryFinderResults" aria-label="Recuerdos encontrados">
           {result.matches.map((hit) => {
+            const projectLabel =
+              choices.find(({ project }) => project.id === hit.projectId)
+                ?.label ?? hit.projectName;
             const source = `${hit.photo ? "Foto" : "Clip"} ${hit.clipNumber}`;
             const cue =
               hit.outFrame === undefined ? "" : ` · ${cueTime(hit.inFrame)}`;
@@ -217,7 +305,7 @@ function FinderForm({ projects }: LibraryProps) {
                 key={`${hit.projectId}:${hit.clipId}:${hit.inFrame}:${hit.outFrame}`}
               >
                 <div>
-                  <strong>{hit.projectName}</strong>
+                  <strong>{projectLabel}</strong>
                   <p>
                     {source}
                     {cue}
@@ -244,7 +332,7 @@ function FinderForm({ projects }: LibraryProps) {
                   )}
                   <button
                     type="button"
-                    aria-label={`${action}: ${hit.projectName}, ${source}${cue}`}
+                    aria-label={`${action}: ${projectLabel}, ${source}${cue}`}
                     onClick={() => openMatch(hit)}
                   >
                     <Play aria-hidden /> {action}
@@ -256,7 +344,7 @@ function FinderForm({ projects }: LibraryProps) {
                     aria-label="Vista previa del recuerdo"
                   >
                     <strong>
-                      {hit.projectName} · {source}
+                      {projectLabel} · {source}
                       {cue}
                     </strong>
                     <InlinePreview
@@ -302,6 +390,7 @@ function InlinePreview({
       src={`/api/media/${hit.projectId}/${clip.proxyId}`}
       frame={hit.inFrame}
       outFrame={hit.outFrame}
+      clipSnapshot={hit.clipSnapshot}
       excerptOnly
     />
   );

@@ -1,9 +1,13 @@
 import { getRequest, setResponseHeader } from "@tanstack/react-start/server";
-import { finderInput, finderLimits } from "../../library-finder-contract";
+import {
+  finderInput,
+  finderLimits,
+  hasFinderCatalog,
+} from "../../library-finder-contract";
 import { findMemories } from "../editorial/finder";
 import { readRow, readStore } from "../editorial/year-store";
 import type { YearNote } from "../editorial/years";
-import { cataloguedProjects, mediaFile, root } from "../jobs/db";
+import { cataloguedProjects, findProject, mediaFile, root } from "../jobs/db";
 import { local } from "./local.server";
 
 export function searchOwnerLibrary(raw: unknown) {
@@ -11,9 +15,18 @@ export function searchOwnerLibrary(raw: unknown) {
   setResponseHeader("Cache-Control", "private, no-store");
   const input = finderInput(raw);
   if (!input) return null;
-  const projects = cataloguedProjects(finderLimits.projects + 1);
+  const { projectId, ...clue } = input;
+  const scoped = projectId ? findProject(projectId) : undefined;
+  if (
+    projectId &&
+    (!scoped || scoped.id !== projectId || !hasFinderCatalog(scoped))
+  )
+    return { scopeUnavailable: true } as const;
+  const projects = scoped
+    ? [scoped]
+    : cataloguedProjects(finderLimits.projects + 1);
   const search = (notes?: (projectId: string) => readonly YearNote[]) =>
-    findMemories(projects, input, notes, (project, clip) => {
+    findMemories(projects, clue, notes, (project, clip) => {
       try {
         return !!mediaFile(project, clip.proxyId);
       } catch {

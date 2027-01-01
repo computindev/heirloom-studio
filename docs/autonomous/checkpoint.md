@@ -2,9 +2,9 @@
 
 Read the [job ledger](execution-ledger.md) for states, the [product inventory](../product/current-state.md) for boundaries and the [quality review](../validation/quality.md) for evidence and confidence. Keep this page short enough to resume after a lost session. Confirm the active branch and remote checks before starting another run.
 
-## Daily briefing · 12:37 UTC
+## Daily briefing · 12:47 UTC
 
-- Main reached 3b7f28c. PRs 23–67 passed both merge gates. Main passed after PR 66. Check [first start](../validation/first-start.md) if either runtime fails on a new library. The [editable cost model](../product/unit-economics.md) separates the streaming subscription from full-resolution storage.
+- Main reached 442d92d. PRs 23–68 passed both merge gates. Main passed after PR 67. Check [first start](../validation/first-start.md) if either runtime fails on a new library. The [editable cost model](../product/unit-economics.md) separates the streaming subscription from full-resolution storage.
 - After the host changed, the [new showcase](../validation/rehearsal.md) produced five downloadable cuts, a stand-alone player, a verified editable project and a source kit. Use its hashes for the current downloads. No media or credentials belong in the repository.
 - Restoring the first five cuts enabled [scene protection](../validation/protected-shot.md). The following [two edits](../validation/laughter.md) moved a reaction and lowered the chord just before it. Compare the evening close and the returning laugh. Audience response remains unknown.
 - [The second collection](../validation/decade.md) covers museum photographs, recurring birthdays, readable dates, six recovered edits and two renderers. [A separate recording](../validation/hidden-voice.md) exercises a late voice in a long fictional scene.
@@ -19,6 +19,8 @@ Read the [job ledger](execution-ledger.md) for states, the [product inventory](.
 - [Choose the files first](../validation/album-start.md) shows the local selection above the music controls. [Reopening the folder](../validation/reopen-album.md) retained the intended 1,150 items. The Google denial, cancellation and success paths ran with synthetic responses.
 
 - [Compare two approved films](../validation/compare-exports.md) in the same player. One browser trial caught the wrong download action on a narrow screen. Another exposed old text over the other cut. Check that only the edition on screen owns the download and captions. A larger album has since suggested two distinct days. The owner could correct the list before opening the first film.
+
+- [Listen to a search result](../validation/finder-listen.md) before opening the full recording. The browser now receives only the chosen passage during that first listen. Use [one project](../validation/finder-scope.md) when an older film falls outside the recent scans. Search terms stay off URLs.
 
 ## Resume in order of dependency
 
