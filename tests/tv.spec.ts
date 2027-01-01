@@ -524,6 +524,9 @@ test("Select and Enter reconnect from the offline screen without starting playba
       await expect(
         tv.getByRole("heading", { name: "Sin conexión" }),
       ).toBeVisible();
+      await expect(
+        tv.getByText(/equipo donde vinculaste esta pantalla/),
+      ).toBeVisible();
       await expect(tv.locator("video,img")).toHaveCount(0);
       await expect(button(tv, "Reintentar")).toBeFocused();
       offline = false;

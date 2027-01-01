@@ -14,6 +14,15 @@ export function subtitles(language?: "es" | "en") {
   if (language === "en") return "Subtítulos en inglés";
   return "Subtítulos";
 }
+export const localDate = (t: number) =>
+  new Date(t).toLocaleString("es", {
+    year: "numeric",
+    month: "short",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+
 export function clock(seconds: number) {
   const n = Math.max(0, Math.floor(seconds));
   return Math.floor(n / 60) + ":" + String(n % 60).padStart(2, "0");
