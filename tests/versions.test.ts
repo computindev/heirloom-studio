@@ -1,3 +1,5 @@
+import { captionProject } from "./caption-project";
+import { exportStatus } from "../src/export-state";
 import { test, expect, vi, onTestFinished } from "vitest";
 import {
   mkdtempSync,
@@ -561,4 +563,30 @@ test("only an owner save may replace or release protection, and approval checks 
   });
   expect(read().proposal).toBeDefined();
   expect(read().proposal?.keptMoment).toBeUndefined();
+});
+
+test("solo una exportación terminada de la edición visible puede anunciarse como lista", () => {
+  const p = captionProject(null);
+  expect(exportStatus(p, false)).toBe("Lista para ver");
+  expect(exportStatus(p, true)).toBe("Sin el borrador");
+  for (const status of ["running", "queued", "failed", "cancelled"] as const) {
+    const next = { ...p, run: { ...p.run, status } };
+    expect(exportStatus(next, false)).toBe("Última exportación");
+    expect(exportStatus({ ...next, revision: 4 }, false)).toBe(
+      "Exportación anterior",
+    );
+  }
+  expect(exportStatus({ ...p, revision: 4 }, false)).toBe(
+    "Exportación anterior",
+  );
+  expect(exportStatus({ ...p, edl: { ...p.edl!, revision: 2 } }, false)).toBe(
+    "Última exportación",
+  );
+  const receipt = p.output!.receipt!;
+  receipt.final = { ...receipt.final, passed: false };
+  expect(exportStatus(p, false)).toBe("Última exportación");
+  delete p.output!.receipt;
+  expect(exportStatus(p, false)).toBe("Última exportación");
+  delete p.output;
+  expect(exportStatus(p, false)).toBeUndefined();
 });

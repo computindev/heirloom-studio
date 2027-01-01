@@ -10,7 +10,12 @@ import { join, resolve, sep } from "node:path";
 import { once } from "node:events";
 import { Schema as S } from "effect";
 import { bundle } from "./assets";
-import { ownerAction, remoteAction, type Dashboard } from "./contract";
+import {
+  CaptionReviewChanged,
+  ownerAction,
+  remoteAction,
+  type Dashboard,
+} from "./contract";
 import { day, guestSetupSeconds, House, secret } from "./house";
 import { localDirectory, receivingShelf, receive } from "./viewing-copy";
 import { libraryProof, ownerAddress, port, studioPath } from "./ports";
@@ -137,6 +142,9 @@ export async function start(receiving?: { home: string; shelf?: string }) {
         };
         return json(res, data);
       }
+      case "review-captions":
+        if (!studio) throw Error();
+        return json(res, await studio.reviewCaptions(input));
       case "approve":
         return json(res, {
           id: house.approve(input.code, input.name, input.guest),
@@ -354,9 +362,14 @@ export async function start(receiving?: { home: string; shelf?: string }) {
           await manage(req, res);
         else if (!local && req.url.startsWith("/watch/")) await watch(req, res);
         else throw Error();
-      } catch {
+      } catch (error) {
         if (res.headersSent) res.destroy();
-        else res.writeHead(404).end();
+        else
+          res
+            .writeHead(
+              local && error instanceof CaptionReviewChanged ? 409 : 404,
+            )
+            .end();
       }
     };
   }

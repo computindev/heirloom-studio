@@ -37,6 +37,11 @@ async function openReview(page: Page, info: TestInfo, seconds = 10) {
   await page
     .getByRole("button", { name: "Crear con una nota de voz y fotos" })
     .click();
+  await expect(
+    page
+      .getByRole("dialog", { name: "Una historia en voz propia" })
+      .getByLabel("Nombre de la película"),
+  ).toBeFocused();
   await page.getByLabel("Nombre de la película").fill("La merienda");
   await page.getByLabel("¿De quién es la voz?").fill("Julia");
   await page.getByLabel("Grabación · WAV").setInputFiles(memo);

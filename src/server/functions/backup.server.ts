@@ -9,6 +9,7 @@ import { verifyProject, duplicateProject } from "../archive/restore";
 import { root, imports } from "../jobs/db";
 import { duplicateStory, exportStory, inspectStory } from "../chapters/backup";
 import { ChapterError } from "../chapters";
+import type { ArchiveProgress, BackupProgress } from "../../backup-progress";
 import type { StoryCopy, BackupChoice } from "./backup";
 
 async function privateDirectory() {
@@ -39,11 +40,8 @@ async function privateDirectory() {
   return { dir, home };
 }
 
-const working = new Set<string>();
-const counts = new Map<
-  string,
-  { stage: string; completed: number; total: number }
->();
+const recovering = new Set<string>();
+const counts = new Map<string, BackupProgress>();
 export function backupProgress(id: string) {
   return counts.get(id) ?? null;
 }
@@ -57,11 +55,14 @@ export async function availableNotes(id: string) {
 }
 export async function saveBackup(choice: BackupChoice) {
   projectId(choice.projectId);
-  if (working.has(choice.projectId))
+  if (counts.has(choice.projectId))
     return { error: "Ya hay una copia en curso para este proyecto." };
-  working.add(choice.projectId);
-  const progress = (stage: string, completed: number, total: number) =>
-    counts.set(choice.projectId, { stage, completed, total });
+  counts.set(choice.projectId, { kind: "project" });
+  const progress: ArchiveProgress = (stage, completed, total) =>
+    counts.set(choice.projectId, {
+      kind: "project",
+      items: { stage, completed, total },
+    });
   let written = false;
   try {
     const { home, dir } = await privateDirectory();
@@ -126,7 +127,6 @@ export async function saveBackup(choice: BackupChoice) {
     };
   } finally {
     counts.delete(choice.projectId);
-    working.delete(choice.projectId);
   }
 }
 
@@ -135,9 +135,10 @@ export async function saveStoryBackup(choice: StoryCopy) {
   projectId(id);
   if (!Number.isSafeInteger(expectedVersion) || expectedVersion < 1)
     return { error: "Revisa la historia antes de guardarla." };
-  if (working.has(id))
+  if (counts.has(id))
     return { error: "Ya hay una copia en curso para este proyecto." };
-  working.add(id);
+  counts.set(id, { kind: "story" });
+  let chapter: BackupProgress["chapter"];
   try {
     const { home, dir } = await privateDirectory();
     const folder =
@@ -151,8 +152,20 @@ export async function saveStoryBackup(choice: StoryCopy) {
       id,
       path,
       { work: root, inputs: imports },
-      (stage, completed, total) => counts.set(id, { stage, completed, total }),
-      { expectedVersion },
+      (stage, position, total) => {
+        chapter = { stage, position, total };
+        counts.set(id, { kind: "story", chapter });
+      },
+      {
+        expectedVersion,
+        itemProgress(stage, completed, total) {
+          counts.set(id, {
+            kind: "story",
+            chapter,
+            items: { stage, completed, total },
+          });
+        },
+      },
     );
     return {
       count,
@@ -179,7 +192,6 @@ export async function saveStoryBackup(choice: StoryCopy) {
     };
   } finally {
     counts.delete(id);
-    working.delete(id);
   }
 }
 
@@ -253,9 +265,9 @@ export async function backupSummary(folder: string) {
 }
 
 export async function recoverBackup(folder: string, digest: string) {
-  const key = "restore-" + folder;
-  if (working.has(key)) return { error: "Esta copia ya se está recuperando." };
-  working.add(key);
+  if (recovering.has(folder))
+    return { error: "Esta copia ya se está recuperando." };
+  recovering.add(folder);
   try {
     const dir = await archiveFolder(folder);
     if ((await backupKind(dir)) === "story")
@@ -276,6 +288,6 @@ export async function recoverBackup(folder: string, digest: string) {
         "No se pudo verificar y recuperar la copia completa. Revisa el disco o elige otro respaldo. Tus proyectos siguen intactos.",
     };
   } finally {
-    working.delete(key);
+    recovering.delete(folder);
   }
 }

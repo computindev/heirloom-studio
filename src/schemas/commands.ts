@@ -15,6 +15,7 @@ export const Finish = S.Struct({
   crossfade: S.optional(S.Boolean),
   softenAmbience: S.optional(S.Boolean),
   largeCards: S.optional(S.Boolean),
+  lowerTitle: S.optional(S.Boolean),
   quietEnding: S.optional(S.Boolean),
   musicBridge: S.optional(S.Boolean),
   quietReturn: S.optional(S.Boolean),
@@ -149,8 +150,10 @@ export type Source = {
 export type Status =
   "queued" | "running" | "failed" | "cancelled" | "succeeded";
 export type Run = {
+  otherCutNotice?: "continuous" | "exhausted" | "repeated";
   operation?: string;
   retryClipId?: string;
+  availableFrames?: number;
   completedClips?: number;
   totalClips?: number;
   fallback?: string;
@@ -225,6 +228,7 @@ export type Project = {
       localTranscriptionIssue?: "unavailable" | "failed";
     }
   >;
+  otherCuts?: { revision: number; seen: string[] };
   proposalChanges?: Project["changes"];
   proposal?: Edl;
   proposalId?: string;
@@ -264,6 +268,14 @@ export type Project = {
   edl?: Edl;
   qa?: QaReport;
   excluded: string[];
+  // Technical stream choices survive a failed refresh before the first cut.
+  refreshAudio?: Record<string, { clipId: string; audioStream?: number }>;
+  selectionSummary?: {
+    files: number;
+    distinct: number;
+    duplicates: number;
+    excluded: number;
+  };
   output?: {
     revision: number;
     id: string;

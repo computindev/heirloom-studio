@@ -1000,10 +1000,10 @@ test("originals needed only by a different edit don't count toward the current a
   const { selectionFiles } = await import("../src/server/jobs/selection");
   const folder = join(tmp, "two-edits");
   mkdirSync(folder);
-  const past = Array.from({ length: 30 }, (_, i) => hash(["other", i]));
+  const past = Array.from({ length: 150 }, (_, i) => hash(["other", i]));
   for (const name of [...past, "today"])
     writeFileSync(join(folder, name + ".mp4"), "test");
-  expect(() => selectionFiles(folder)).toThrow(/30/);
+  expect(() => selectionFiles(folder)).toThrow(/150/);
   expect(
     selectionFiles(folder, false, {
       archive: {
