@@ -484,7 +484,7 @@ function concat(kind: "a" | "r" | "v", segments: readonly unknown[]) {
   );
 }
 
-function trackEncoder(p: Project, tmp: string) {
+export function trackEncoder(p: Project, tmp: string) {
   const file = (id: string) => artifact(p, id);
   return encodeTrack;
   async function encodeTrack(
@@ -657,7 +657,13 @@ function trackEncoder(p: Project, tmp: string) {
     const reference =
       reducedMic || anchorBed ? join(tmp, "reference.wav") : undefined;
     const original =
-      ":v=0:a=1,volume=" + attenuation(p.finish?.sourceReduction ?? 0);
+      ":v=0:a=1,volume=" +
+      attenuation(p.finish?.sourceReduction ?? 0) +
+      // Keep filter state across technical act boundaries. Only the
+      // original recording enters this filter, before mixing and mastering.
+      (p.finish?.reduceWind
+        ? ",aformat=sample_fmts=fltp,highpass=f=220:p=2"
+        : "");
     ag.push(
       concat("a", cuts) +
         original +
@@ -720,6 +726,40 @@ function trackEncoder(p: Project, tmp: string) {
       ],
       signal,
     );
+    if (p.finish?.reduceWind && !reference) {
+      // A gust can be much louder than the sound underneath it. Use a
+      // sample-compensated limiter on this single recording, keeping the
+      // same 48 kHz timeline. Accept only the decoded delivery levels.
+      const input = await meter(mix, loud, signal);
+      const level = Number(input.input_i);
+      if (Number.isFinite(level)) {
+        let gain = -14.5 - level;
+        for (let attempt = 0; attempt < 2; attempt++) {
+          const filter =
+            "volume=" +
+            gain.toFixed(2) +
+            "dB," +
+            "aresample=192000,alimiter=limit=0.82:attack=5:release=60:level=false:latency=true," +
+            "aresample=48000,apad,atrim=end_sample=" +
+            total * 1600 +
+            ",asetpts=N/SR/TB";
+          await ff(["-i", mix, "-af", filter, ...aac, track], signal);
+          const result = await meter(track, loud, signal);
+          if (mixPasses(Number(result.input_i), Number(result.input_tp)))
+            return;
+          const measured = Number(result.input_i);
+          if (
+            !Number.isFinite(measured) ||
+            measured >= -15 ||
+            Number(result.input_tp) > -1
+          )
+            break;
+          // Compensate only the measured deficit. Avoid pumping a quiet
+          // recording through a series of increasingly hard limiters.
+          gain += Math.min(3, -14 - measured);
+        }
+      }
+    }
     try {
       await encodeMix(mix, track, total, signal, reference);
     } catch (error) {

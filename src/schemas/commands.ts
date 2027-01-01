@@ -15,6 +15,7 @@ export const Finish = S.Struct({
   dissolve: S.Boolean,
   crossfade: S.optional(S.Boolean),
   softenAmbience: S.optional(S.Boolean),
+  reduceWind: S.optionalKey(S.Literal(true)),
   largeCards: S.optional(S.Boolean),
   lowerTitle: S.optional(S.Boolean),
   quietEnding: S.optional(S.Boolean),
@@ -81,6 +82,7 @@ export const AgentCommand = S.Union([
   S.Struct({
     ...base,
     action: S.Literal("chooseStory"),
+    reduceWind: S.optionalKey(S.Literal(true)),
     storyId: Id,
     photoChoices: S.optionalKey(
       S.Array(S.Struct({ cutId: Id, clipId: Id })).check(
@@ -219,6 +221,8 @@ export type Project = {
   stories?: StoryOption[];
   firstStoryExport?: { runId: string; edlHash: string; options: StoryOption[] };
   chosenStory?: StoryOption["kind"];
+  // Verified preview and microphone of the single, reviewed field take.
+  fieldRecording?: string;
   fromGooglePhotos?: boolean;
   localAssembly?: boolean;
   localOnly?: true;

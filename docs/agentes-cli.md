@@ -68,6 +68,8 @@ Una ejecución terminada con `stories` espera tu elección. En `project` revisa 
 {"action":"chooseStory","projectId":"ID","expectedRevision":1,"commandId":"seleccion-01","storyId":"HISTORIA","runId":"EJECUCION"}
 ```
 
+Si una historia de ambiente devuelve `canReduceWind: true`, ofrece escuchar ambas mezclas en Studio. Solo si la persona quiere filtrar los graves, añade `"reduceWind":true` a `chooseStory`. Cuando la opción está desactivada se omite el campo. Una grabación puede contener palabras que el detector pasó por alto. Pide revisar el sonido antes de compartir. En una edición filtrada verás `finish.reduceWind`. Al recortar, quitar sonido o proteger parte de la toma, compara de nuevo la mezcla sin filtro.
+
 Si la persona ya comparó las imágenes y eligió otra foto para esa historia, añade `"photoChoices":[{"cutId":"0-0","clipId":"FOTO"}]` a la orden. Usa el `cutId` de la toma de la historia y consulta en `catalog` el identificador de la foto elegida (por ejemplo, `c2` para «Foto 2»). Cada sustitución requiere una foto parecida que no aparezca ya en la historia, tampoco sobre una voz. La duración y el sonido se mantienen. Sin una elección expresa, omite el campo.
 
 El comando requiere la ejecución que generó las historias. Una segunda elección con una ejecución antigua se rechaza. Si hay `frameProgress`, los campos `done` y `total` son fotogramas de la etapa actual. El valor puede reiniciarse al pasar de exportar a verificar. Antes de entregar el resultado confirma que `output.current` sea verdadero y que el estado sea `succeeded`.

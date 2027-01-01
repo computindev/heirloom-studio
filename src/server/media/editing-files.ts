@@ -21,6 +21,17 @@ export function editingFiles(c: Recording) {
   ];
 }
 
+// Only the two files that can be heard and seen in a matched audition.
+// The full editing receipt still checks all files at import and export.
+export function auditionDigest(c: Recording, read: (id: string) => string) {
+  return hash([
+    c.clipId,
+    c.sourceHash,
+    read(c.proxyId),
+    read(c.clipId + ".wav"),
+  ]);
+}
+
 // Keep one small local receipt per clip, outside prompts and editorial hashes.
 // Names bind each digest to its role. Directory, project ID, transcript and
 // display labels may change when the family recovers a copy.

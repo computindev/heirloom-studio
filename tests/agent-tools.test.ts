@@ -1896,3 +1896,153 @@ test("chooseStory conserva la grabación protegida y solo sustituye una foto par
   Object.assign(expected.acts[0][0], { clipId: "favorite" });
   expect(db.get(projectId).edl).toEqual(expected);
 });
+
+async function windStudio() {
+  const { db, p, env, projectId } = await workspace();
+  const recording = {
+    ...clip("alpha"),
+    voice: [],
+    laughter: [],
+    transcript: null,
+  };
+  p.catalog = { ...p.catalog!, clips: [recording] };
+  p.protectVoices = true;
+  p.discover = true;
+  p.editingDigests = { alpha: hash("all files") };
+  p.fieldRecording = hash("recording");
+  p.edl = undefined;
+  const draft = {
+    acts: [0, 30, 60].map((inFrame) => [
+      {
+        clipId: "alpha",
+        inFrame,
+        outFrame: inFrame + 30,
+        keepOriginalAudio: true,
+        muteMusic: true,
+      },
+    ]),
+  };
+  const edl = compile(draft, p.catalog, 1, false);
+  const option = {
+    id: "listen",
+    kind: "ambience" as const,
+    title: "El viento privado",
+    detail: "",
+    edl,
+    soundExcerpt: {
+      clipId: "alpha",
+      inFrame: 0,
+      outFrame: 90,
+      clipSnapshot: hash(recording),
+    },
+  };
+  p.stories = [
+    { ...option, id: "first", kind: "sequence", soundExcerpt: undefined },
+    option,
+  ];
+  db.update(p, "succeeded");
+  return {
+    db,
+    p,
+    env,
+    projectId,
+    draft,
+    order: {
+      action: "chooseStory",
+      projectId,
+      expectedRevision: 1,
+      commandId: "wind",
+      runId: p.run.id,
+      storyId: option.id,
+      reduceWind: true,
+    },
+  };
+}
+
+test("CLI limits wind to the checked recording, preserves opt-in on retries and keeps labels local", async () => {
+  const { db, env, projectId, order } = await windStudio();
+  const read = () => cli(env, ["project"], { projectId });
+  const state = read();
+  expect(state.stories[0]).not.toHaveProperty("canReduceWind");
+  expect(state.stories[1]).toMatchObject({
+    canReduceWind: true,
+    reviewOriginalSound: true,
+    undetectedSpeechPossible: true,
+  });
+  expect(JSON.stringify(state)).not.toMatch(privateData);
+  expect(() => db.command({ ...order, storyId: "first" })).toThrow(/viento/);
+  expect(() => db.command({ ...order, runId: "old" })).toThrow(/selección/);
+  const applied = cli(env, ["command", "--write"], order);
+  expect(applied.ok).toBe(true);
+  expect(db.command(order)).toEqual(applied.receipt);
+  expect(read().finish.reduceWind).toBe(true);
+  expect(() => db.command({ ...order, reduceWind: undefined })).toThrow();
+});
+
+test.each(["edit", "save"] as const)(
+  "wind clears when a shot card changes the approved take via %s",
+  async (action) => {
+    const { db, projectId, draft, order } = await windStudio();
+    db.command(order);
+    const chosen = db.claim(projectId)!;
+    db.update(chosen, "succeeded");
+    const [a, b, c] = draft.acts;
+    db.command({
+      action,
+      projectId,
+      expectedRevision: 1,
+      commandId: "change",
+      ...(action === "edit"
+        ? { cutId: "0-0", change: { op: "audio", keep: false } }
+        : { draft: { acts: [b, a, c] } }),
+    });
+    const edited = db.get(projectId);
+    expect(edited.finish).not.toHaveProperty("reduceWind");
+    expect(edited.finish?.title).toBe("Título privado");
+    expect(edited.revision).toBe(2);
+  },
+);
+
+test("a similar manual timeline cannot turn on wind without a reviewed story", async () => {
+  const { db, projectId, p, draft, order } = await windStudio();
+  const { reduceWind, ...plain } = order;
+  db.command({ ...plain, storyId: "first" });
+  const chosen = db.claim(projectId)!;
+  db.update(chosen, "succeeded");
+  expect(() =>
+    db.command({
+      action: "save",
+      projectId,
+      expectedRevision: 1,
+      commandId: "fake",
+      draft,
+      finish: { ...p.finish, reduceWind: true },
+    }),
+  ).toThrow(/viento/);
+});
+
+test("a new mix in a scene shows wind off for approval and preserves the current mix until accepted", async () => {
+  const { db, projectId, order } = await windStudio();
+  db.command(order);
+  const chosen = db.claim(projectId)!;
+  db.update(chosen, "succeeded");
+  const base = { projectId, expectedRevision: 1 };
+  db.command({
+    ...base,
+    action: "scene",
+    commandId: "onward",
+    cutId: "0-0",
+    instruction: "sin audio",
+  });
+  const review = db.get(projectId);
+  expect(review.finish?.reduceWind).toBe(true);
+  expect(review.proposalFinish).toMatchObject({ color: "sun" });
+  expect(review.proposalFinish).not.toHaveProperty("reduceWind");
+  db.command({
+    ...base,
+    action: "accept",
+    commandId: "accept",
+    proposalId: review.proposalId,
+  });
+  expect(db.get(projectId).finish).not.toHaveProperty("reduceWind");
+});

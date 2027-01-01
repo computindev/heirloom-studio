@@ -1,3 +1,4 @@
+import { windOption } from "./wind";
 import { archivalSilence } from "./archival-silence";
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Clapperboard, Volume2, Check, Expand, X } from "lucide-react";
@@ -233,13 +234,17 @@ export function StoryPicker({
 }: {
   p: Project;
   busy: boolean;
-  onChoose: (id: string, photos: PhotoChoice[]) => void;
+  onChoose: (id: string, photos: PhotoChoice[], reduceWind?: boolean) => void;
 }) {
   const [selected, select] = useState(0);
   const [at, jump] = useState(0);
   const audition = useRef<((shot: number) => void) | null>(null);
   const ideas = p.stories!;
   const story = ideas[selected];
+  const [reduceWind, setReduceWind] = useState(false);
+  const [ready, setReady] = useState(false);
+  const compareWind =
+    windOption(p, story) && !!p.editingDigests?.[story.soundExcerpt!.clipId];
   const [byStory, setByStory] = useState<Record<string, PhotoChoice[]>>({});
   const choices = byStory[story.id] ?? unchanged;
   const pendingStories = ideas
@@ -405,6 +410,8 @@ export function StoryPicker({
               aria-describedby={s.soundExcerpt ? "storySoundNotice" : undefined}
               onClick={() => {
                 if (i !== selected) {
+                  setReduceWind(false);
+                  setReady(false);
                   select(i);
                   jump(0);
                 }
@@ -434,6 +441,11 @@ export function StoryPicker({
                 frame={excerpt.inFrame}
                 outFrame={excerpt.outFrame}
                 clipSnapshot={excerpt.clipSnapshot}
+                recording={
+                  compareWind
+                    ? { runId: p.run.id, reduceWind, ready: setReady }
+                    : undefined
+                }
                 excerptOnly
               />
             ) : (
@@ -452,6 +464,27 @@ export function StoryPicker({
         )}
         <div className="storyNote" aria-live="polite">
           <h3>{story.title}</h3>
+          {compareWind && canAudition && (
+            <div>
+              <label className="ambienceCheck">
+                <input
+                  type="checkbox"
+                  checked={reduceWind}
+                  disabled={busy}
+                  aria-describedby="windNotice"
+                  onChange={(e) => {
+                    setReady(false);
+                    setReduceWind(e.currentTarget.checked);
+                  }}
+                />
+                Reducir viento
+              </label>
+              <small id="windNotice">
+                Atenúa los graves y puede cambiar otros sonidos. Escucha las dos
+                opciones antes de elegir.
+              </small>
+            </div>
+          )}
           <p>{story.detail}</p>
           <small>
             {continuous ? (
@@ -514,16 +547,22 @@ export function StoryPicker({
           <button
             className="primary"
             type="button"
-            disabled={busy || (!!excerpt && !canAudition)}
-            onClick={() => onChoose(story.id, choices)}
+            disabled={
+              busy || (!!excerpt && !canAudition) || (reduceWind && !ready)
+            }
+            onClick={() =>
+              onChoose(story.id, choices, compareWind && reduceWind)
+            }
           >
             <Clapperboard size={18} /> Crear esta película
           </button>
           <small>
             Podrás editarla después.{" "}
-            {p.musicId === archivalSilence
-              ? "Las transiciones se aplican al exportar."
-              : "La mezcla final y las transiciones se aplican al exportar."}
+            {compareWind
+              ? "El sonido de la prueba es el de la película."
+              : p.musicId === archivalSilence
+                ? "Las transiciones se aplican al exportar."
+                : "La mezcla final y las transiciones se aplican al exportar."}
           </small>
         </div>
       </div>

@@ -1,3 +1,4 @@
+import { compatibleFinish, checkWind, windOption, withWind } from "../../wind";
 import { archivalSilence, archivalSoundNotice } from "../../archival-silence";
 import { audioRequest } from "../../arrange";
 import { voiceSilence } from "../../voice-note";
@@ -574,7 +575,15 @@ function save(p: Project, checkpoint = false) {
   }
   if (p.proposalSource !== "history") {
     p.proposalFromRevision = undefined;
-    if (p.proposalSource !== "agent") p.proposalFinish = undefined;
+    // A scene or local recut inherits the existing look. Recompute the
+    // optional microphone treatment from the actual proposed shots so that
+    // comparison and acceptance agree, including after reopening Studio.
+    if (p.proposalSource !== "agent") {
+      p.proposalFinish =
+        p.proposal && p.finish?.reduceWind
+          ? compatibleFinish(p, p.proposal)
+          : undefined;
+    }
   }
   // Preserve edition-bound child rows on ordinary project updates.
   db.prepare(
@@ -891,6 +900,8 @@ function runCommand(
     }
     let p: Project;
     if (a.action === "create") {
+      if (a.finish?.reduceWind)
+        throw Error("Elige primero una grabación para reducir el viento.");
       if (a.mode === "automatic" && !a.consent)
         throw Error("Se requiere autorización para los proveedores externos.");
       if (a.mode === "automatic" && !geminiSetting().value)
@@ -1006,6 +1017,7 @@ function runCommand(
         }));
         p.edl = undefined;
         p.chosenStory = undefined;
+        if (p.finish?.reduceWind) p.finish = withWind(p.finish, false);
         p.qa = undefined;
         p.changes = undefined;
         p.run = {
@@ -1045,6 +1057,8 @@ function runCommand(
               mark,
             );
           }
+          if (a.action === "edit" || !a.finish)
+            p.finish = compatibleFinish(p, p.edl);
           if (p.edl.durationFrames > editFrameLimit(p))
             throw Error("La selección supera la duración de la pista.");
           p.edl = { ...p.edl, beatsHash: hash(p.grid ?? []) };
@@ -1090,6 +1104,19 @@ function runCommand(
               : edl,
             p.catalog,
           );
+          if (a.reduceWind) {
+            if (!windOption(p, choice))
+              throw Error("No se puede reducir el viento en esta historia.");
+            p.finish = withWind(
+              p.finish ?? {
+                color: "natural",
+                dissolve: false,
+                title: "",
+                credit: "",
+              },
+              true,
+            );
+          }
           p.chosenStory = choice.kind;
         }
         if (a.action === "scene") {
@@ -1111,6 +1138,8 @@ function runCommand(
               "Acepta o descarta la propuesta pendiente antes de recuperar otra versión.",
             );
           const previous = versionForProposal(p, a.revision);
+          if (previous.finish?.reduceWind)
+            checkWind(p, previous.edl, previous.finish);
           p.proposal = previous.edl;
           p.proposalId = randomUUID();
           p.proposalSource = "history";
@@ -1126,7 +1155,8 @@ function runCommand(
           p.proposal = proposedEdit(p, a.draft);
           if (p.edl && reorderedShots(p, p.proposal))
             rememberOtherCut(p, p.proposal);
-          p.proposalFinish = a.finish ?? p.finish;
+          p.proposalFinish = a.finish ?? compatibleFinish(p, p.proposal);
+          checkWind(p, p.proposal, p.proposalFinish);
           p.proposalId = randomUUID();
           p.proposalSource = "agent";
           p.proposalChanges = undefined;
@@ -1239,6 +1269,7 @@ function runCommand(
           p.selectionSummary = undefined;
           p.stories = undefined;
           p.chosenStory = undefined;
+          p.fieldRecording = undefined;
           p.localAssembly = undefined;
           p.indexErrors = undefined;
           p.evidence = undefined;
@@ -1260,6 +1291,8 @@ function runCommand(
             p.finish = p.proposalFinish;
           } else if (p.proposalSource === "agent" && p.proposalFinish) {
             p.finish = p.proposalFinish;
+          } else if (p.finish?.reduceWind) {
+            p.finish = compatibleFinish(p, p.proposal);
           }
           if (!p.edl || !p.catalog) throw Error("Falta el montaje.");
           const comparing =
@@ -1276,6 +1309,9 @@ function runCommand(
           p.qa = undefined;
         }
         if (a.action === "discard") p.proposal = undefined;
+        if (!p.edl && p.finish?.reduceWind)
+          p.finish = withWind(p.finish, false);
+        checkWind(p, p.edl);
         if (pending(p)) {
           transition(p.run, "cancelled");
           saveRun(p.run);
@@ -1406,6 +1442,8 @@ export function startReimportedEdit(p: Project) {
     p.changes = undefined;
     p.stories = undefined;
     p.chosenStory = undefined;
+    p.fieldRecording = undefined;
+    if (p.finish?.reduceWind) p.finish = withWind(p.finish, false);
     p.proposal = undefined;
     p.localAssembly = undefined;
     p.run.operation = undefined;

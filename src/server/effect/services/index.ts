@@ -25,6 +25,7 @@ export class StorageError extends Data.TaggedError("StorageError")<Detail> {}
 
 export const Asset = S.Struct({
   editingDigest: S.optionalKey(S.String),
+  auditionDigest: S.optionalKey(S.String),
   clipId: S.NonEmptyString,
   sourceHash: S.NonEmptyString,
   vertical: S.optional(S.Boolean),

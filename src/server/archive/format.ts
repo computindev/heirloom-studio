@@ -1,3 +1,5 @@
+import { auditionDigest } from "../media/editing-files";
+import { checkWind } from "../../wind";
 import { editingFiles } from "../media/editing-files";
 export { masterId } from "../media/editing-files";
 import { archivalSilence } from "../../archival-silence";
@@ -59,6 +61,7 @@ const Revision = S.Struct({
   musicFrames: length,
   scoreId: S.optionalKey(token),
   finish: S.optionalKey(Finish),
+  fieldRecording: S.optionalKey(S.String.check(S.isPattern(/^[0-9a-f]{64}$/))),
   photos: S.Boolean,
   protectVoices: S.Boolean,
   speechLanguage: S.optionalKey(S.Literals(["en", "es"])),
@@ -190,6 +193,7 @@ export function readManifest(value: unknown) {
         "La copia no corresponde a un proyecto local con originales sin audio.",
       );
     validate(edl, catalog);
+    if (r.finish?.reduceWind) checkWind(recovered(m, r), edl);
     for (const c of catalog.clips) {
       requireArchive(
         digestPattern.test(c.clipId) &&
@@ -306,6 +310,21 @@ export function portableOutput(output: Project["output"]) {
   checkOutput(result);
   return result;
 }
+// Check this binding on both sides. A successful backup must pass the
+// same microphone check before the owner moves it off this machine.
+export function checkAuditions(m: Manifest, sums: ReadonlyMap<string, string>) {
+  for (const r of m.revisions) {
+    if (!r.fieldRecording) continue;
+    const [clip] = r.catalog.clips;
+    requireArchive(
+      r.catalog.clips.length === 1 &&
+        !!clip.hasAudio &&
+        r.fieldRecording ===
+          auditionDigest(clip, (id) => sums.get("media/" + id)!),
+      "La prueba de sonido no coincide con esta grabación.",
+    );
+  }
+}
 export function captureRevision(
   p: Project,
   selectedTranscripts: Set<string>,
@@ -383,6 +402,12 @@ export function captureRevision(
       ? { scoreId: p.musicId }
       : {}),
     ...(p.finish ? { finish: p.finish } : {}),
+    ...(p.fieldRecording &&
+    p.chosenStory === "ambience" &&
+    catalog.clips.length === 1 &&
+    catalog.clips[0].hasAudio
+      ? { fieldRecording: p.fieldRecording }
+      : {}),
     photos: !!p.photos,
     protectVoices: !!p.protectVoices,
     ...(captioned && p.speechLanguage !== undefined
@@ -426,6 +451,9 @@ export function recovered(m: Manifest, r: Revision): Project {
     photos: r.photos,
     protectVoices: r.protectVoices,
     finish: r.finish,
+    ...(r.fieldRecording
+      ? { fieldRecording: r.fieldRecording, chosenStory: "ambience" as const }
+      : {}),
     ...(r.speechLanguage !== undefined
       ? { speechLanguage: r.speechLanguage }
       : {}),
