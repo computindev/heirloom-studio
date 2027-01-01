@@ -1,0 +1,41 @@
+# Let two recordings speak for themselves
+
+H120 · STORY-004 and STORY-010 · IMPLEMENTED · AUTOMATED_TESTS_PASSED · REAL_MEDIA_VERIFIED · VISUALLY_INSPECTED · AUDIO_VERIFIED · HUMAN_VALIDATION_PENDING
+
+Someone remembers two occasions when the same words were spoken. They want to see those two moments together, without implying that one person answered the other. A timed transcript is a starting point. Only two fragments marked by the owner can become this film.
+
+## Watch and keep a pair
+
+1. Follow [listening across years](hear-the-years.md) to confirm one year and mark one excerpt on each of two different recordings. A mark can span up to 30 seconds. Select the words carefully. Play the two originals separately and check their surroundings.
+2. In **Buscar recuerdos en mis proyectos**, authorize the cross-year phrase search and enter the shared phrase. Choose **Ver juntos** under **Dos grabaciones, dos años**. With more than two eligible years, choose the first and second year in chronological order. No playback starts automatically.
+3. Play through the two excerpts. The 45-frame silent card reads **Otro año** and **Otra grabación**. It gives the first speaker a distinct ending. The player shows the confirmed years beside the picture. The file includes neither year notes nor the text you entered. Any words, faces and dates already in the picture or sound remain there.
+4. After a partial viewing choose **Volver a ver desde el principio**. The Studio download action appears after the player reports full coverage. **Descargar estos fragmentos · MP4** rechecks the pair and offers the very bytes you reviewed. You can also close the film without downloading. Preparing this preview supplies the video to the local browser. The playback check helps a viewer review the material. Browser controls cannot enforce secrecy or recall a delivered copy.
+
+## Integrity and withdrawal
+
+The server repeats the permitted search and requires two matching owner selections from distinct originals in increasing years. A newer transcript-only hit in one year used to hide an eligible marked recording. Finder now prefers the eligible mark. An older library that has no digest for the editing files allows separate listening. Making the pair requires a verified editing copy.
+
+The processor checks the editing files against the saved digests, uses the exact ranges from the normalized picture and audio and checks for changes before returning the preview. The two tracks have no crossfade, music, inferred relationship or new name. Two portrait projects use 720 × 1280. The other combinations fit within 1280 × 720, with padding. Withdrawing a selection before a fresh request prevents a new preparation or download through Studio. A browser can still hold a previously authorized preview. The private search, year notes and authorizations are local. Preparing the film does not add an edit or grant access to a TV.
+
+## Real speech in two different years
+
+The [NASA source records and input digests](hear-the-years.md) document two different missions and crews. Each input pairs a public-domain NASA radio recording with a date card made for the test. The word “Houston” connects the two. A transcription had missed the first occurrence. These recordings exercise repeated words. They supply no evidence about relatives or the identity of a returning speaker. Credit NASA for both recordings. No endorsement is implied.
+
+| Picture and sound | Source, 30 fps | Film, 30 fps | Mono correlation at 48 kHz | Worst frame mean absolute luma difference |
+| --- | ---: | ---: | ---: | ---: |
+| Apollo 11, 20 July 1969 | [15, 161) | [0, 146) | 0.999945 | 0.202 |
+| Added separator | — | [146, 191) | intentional silence | — |
+| Apollo 13, 14 April 1970 | [134, 209) | [191, 266) | 0.999827 | 0.569 |
+
+All endpoints exclude the final frame. The luma comparison decodes both sources and the result to 176 × 99 gray pixels. The 266-frame H.264 result is 8.867 seconds at 1280 × 720 with stereo AAC, 425,600 timeline samples per channel. SHA-256 of the reviewed MP4 was `c2705c78395ebedce303c6a17341412240453700898572829e2dfcbe6686bd37`. A separate Spanish WebVTT is an editorial aid for this rehearsal. The product omits notebook text.
+
+Chromium played to the end at normal speed with two reported dropped frames. The result fit at 320, 390 and 1280 px. With the film prepared in one profile I withdrew a mark in another. A fresh search no longer returned the pair, the old download request returned 409, and re-marking the excerpt restored the comparison. Browser traffic stayed local. The separate automated journey also exercised seeking to the end, replay and equality of the preview and download. A portrait exercise used a six-frame excerpt and another ending exactly on the original's last frame.
+
+The interruption between recordings was helpful to my ear. Ending one radio call cleanly makes the change of voice easier to follow. The date cards do not test whether faces stay legible in a moving family scene. Family reactions, physical phones, Safari and Firefox remain untested.
+
+```sh
+pnpm exec vitest run tests/two-recordings.test.ts tests/finder.test.ts --maxWorkers=1
+pnpm exec playwright test tests/finder.spec.ts --workers=1
+pnpm typecheck
+```
+

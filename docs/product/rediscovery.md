@@ -138,3 +138,7 @@ In the Director, submit either question and select **Comparar lugares entre año
 For CLI and MCP, use the project's current revision and catalog hash with the `director` request. A match returns a `nextStep` of kind `open_place_history` with a relative `href`, `requiresConfirmation: true` and `readOnly: true`. Show the link to the person for confirmation in their local Studio. Following it opens the existing notebook. Any edits to notes still require the notebook's save controls.
 
 See the [two summers rehearsal](../validation/place-history.md) for the four public-domain records, correction, review in a second tab and playback results.
+
+## Two recordings with the same words
+
+From a [private phrase search](../validation/hear-the-years.md), mark the part you want heard on each original. **Ver juntos** offers a [short film in chronological order](../validation/two-recordings.md) with a silent card between the two voices. Review both recordings before keeping the MP4. A shared phrase gives the owner a reason to listen. It cannot establish who is speaking. Each year and mark needs its own source. Withdrawing a mark stops a new Studio download. A browser that already received the preview can still hold a copy.
