@@ -496,10 +496,10 @@ function save(p: Project, checkpoint = false) {
     p.proposalFromRevision = undefined;
     if (p.proposalSource !== "agent") p.proposalFinish = undefined;
   }
-  db.prepare("INSERT OR REPLACE INTO projects VALUES(?,?)").run(
-    p.id,
-    JSON.stringify(p),
-  );
+  // Preserve edition-bound child rows on ordinary project updates.
+  db.prepare(
+    "INSERT INTO projects VALUES(?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data",
+  ).run(p.id, JSON.stringify(p));
   db.prepare("INSERT OR REPLACE INTO runs VALUES(?,?)").run(
     p.run.id,
     JSON.stringify(p.run),

@@ -10,12 +10,12 @@ import {
   captionFile,
   captionTimestamp,
   searchCaptions,
-  type Caption,
+  type FilmCue,
 } from "./captions";
 import { captionLabel } from "./caption-language";
 import "./captions.css";
 
-function fileUrl(cues: readonly Caption[], format: "srt" | "vtt") {
+function fileUrl(cues: readonly FilmCue[], format: "srt" | "vtt") {
   const type = format === "vtt" ? "text/vtt" : "application/x-subrip";
   return URL.createObjectURL(
     new Blob([captionFile(cues, format)], { type: type + ";charset=utf-8" }),
@@ -27,11 +27,13 @@ export function CaptionControls({
   cues,
   revision,
   language,
+  local = false,
 }: {
   video: RefObject<HTMLVideoElement | null>;
-  cues: readonly Caption[];
+  cues: readonly FilmCue[];
   revision: number;
   language?: "en" | "es";
+  local?: boolean;
 }) {
   const panel = useId();
   const [enabled, enable] = useState(false);
@@ -85,7 +87,7 @@ export function CaptionControls({
     };
   }, [video, open]);
 
-  function seek(cue?: Caption) {
+  function seek(cue?: FilmCue) {
     const player = video.current;
     if (!player || !cue) return;
     // Land inside the frame even when WebVTT rounds its time up to a millisecond.
@@ -96,7 +98,12 @@ export function CaptionControls({
   function download(format: "vtt" | "srt") {
     const link = document.createElement("a");
     link.href = fileUrl(cues, format);
-    link.download = ["heirloom-v" + revision, language, format]
+    link.download = [
+      "heirloom-v" + revision,
+      local ? "local" : undefined,
+      language,
+      format,
+    ]
       .filter(Boolean)
       .join(".");
     link.click();
@@ -134,8 +141,9 @@ export function CaptionControls({
         {open && (
           <div className="captionPanel">
             <small>
-              Solo se incluyen frases completas del audio original. Se omiten
-              las conversaciones detectadas como delicadas.
+              {local
+                ? "Frases y sonidos escritos por ti para esta película."
+                : "Solo se incluyen frases completas del audio original. Se omiten las conversaciones detectadas como delicadas."}
             </small>
             <div className="captionSearch">
               <input

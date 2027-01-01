@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Airplay, Maximize2, Tv, X } from "lucide-react";
 import { CaptionControls } from "./caption-controls";
+import { OwnerCaptions } from "./owner-captions";
+import { editableCaptionEdition } from "./owner-caption-track";
 import { captionsFor } from "./captions";
 import { activateTV, screenFilm, tvManager } from "./server/functions/api";
 import type { Manager } from "./tv/ports";
@@ -16,7 +18,20 @@ export function Screening({
   native: boolean;
 }) {
   const output = p.output!;
-  const captions = useMemo(() => captionsFor(p), [p]);
+  const edition = editableCaptionEdition(p);
+  const captions = useMemo(() => {
+    const archived = p.archive?.films?.some(
+      (f) => f.id === output.id && f.revision === output.revision,
+    );
+    if (
+      archived &&
+      !p.archive?.captionFilms?.includes(
+        "r" + output.revision + "-" + output.id,
+      )
+    )
+      return [];
+    return captionsFor(p);
+  }, [p, output]);
   const dialog = useRef<HTMLDialogElement>(null),
     video = useRef<HTMLVideoElement>(null);
   const [status, say] = useState(""),
@@ -105,14 +120,30 @@ export function Screening({
           say("Revisa el archivo o vuelve a exportar la película.")
         }
       />
-      {captions.length > 0 && (
-        <CaptionControls
-          key={"cc-" + output.id}
-          cues={captions}
-          language={p.speechLanguage}
+      {edition ? (
+        <OwnerCaptions
+          key={[
+            edition.projectId,
+            edition.revision,
+            edition.artifactId,
+            edition.sha256,
+          ].join("/")}
+          edition={edition}
+          frames={output.frames}
+          studioCues={captions}
+          studioLanguage={p.speechLanguage}
           video={video}
-          revision={output.revision}
         />
+      ) : (
+        captions.length > 0 && (
+          <CaptionControls
+            key={"cc-" + output.id}
+            cues={captions}
+            language={p.speechLanguage}
+            video={video}
+            revision={output.revision}
+          />
+        )
       )}
       {verified ? (
         <button
