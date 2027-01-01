@@ -479,11 +479,18 @@ test("a short piano phrase survives AAC delivery at the original sample position
   const dir = mkdtempSync(join(tmpdir(), "short-aac-"));
   const signal = new AbortController().signal;
   try {
-    for (const frames of [65, 73, 135]) {
+    // The eight-second Nostalgia phrase on FFmpeg 6 and 7 reaches a
+    // correctable level only on the third loudness profile.
+    for (const [frames, mood] of [
+      [65, scores[0]],
+      [73, scores[0]],
+      [135, scores[0]],
+      [240, scores[2]],
+    ] as const) {
       const original = join(dir, frames + ".wav");
       const mix = join(dir, "mix.wav");
       const output = join(dir, "short.m4a");
-      await writeScore(scores[0], frames, original, signal);
+      await writeScore(mood, frames, original, signal);
       execFileSync("ffmpeg", [
         "-y",
         "-v",
@@ -491,7 +498,10 @@ test("a short piano phrase survives AAC delivery at the original sample position
         "-i",
         original,
         "-af",
-        "afade=t=in:ss=0:ns=960,afade=t=out:ss=" +
+        // Match the editor's floating-point bed before the fades. Applying
+        // afade to the score's integer samples changes AAC reconstruction.
+        (frames === 240 ? "aformat=sample_fmts=fltp," : "") +
+          "afade=t=in:ss=0:ns=960,afade=t=out:ss=" +
           (frames * 1600 - 9600) +
           ":ns=9600",
         "-c:a",
@@ -500,23 +510,48 @@ test("a short piano phrase survives AAC delivery at the original sample position
       ]);
       await encodeMix(mix, output, frames, signal);
       const source = (path: string) => {
-        const b = execFileSync("ffmpeg", [
-          "-v",
-          "error",
-          "-i",
-          path,
-          "-f",
-          "f32le",
-          "-ac",
-          "1",
-          "-ar",
-          "48000",
-          "-",
-        ]);
+        const b = execFileSync(
+          "ffmpeg",
+          [
+            "-v",
+            "error",
+            "-i",
+            path,
+            "-f",
+            "f32le",
+            "-ac",
+            "1",
+            "-ar",
+            "48000",
+            "-",
+          ],
+          { maxBuffer: (frames * 1600 + 2048) * 4 },
+        );
         return new Float32Array(b.buffer, b.byteOffset, b.length / 4);
       };
       const a = source(mix),
         b = source(output);
+      if (frames === 240) {
+        const { ff } = await import("../src/server/media/process");
+        const { err } = await ff(
+          [
+            "-i",
+            output,
+            "-af",
+            "loudnorm=I=-14:TP=-2.1:LRA=11:print_format=json",
+            "-f",
+            "null",
+            "-",
+          ],
+          signal,
+        );
+        const level = Number(err.match(/"input_i"\s*:\s*"([^"]+)"/)?.[1]);
+        const peak = Number(err.match(/"input_tp"\s*:\s*"([^"]+)"/)?.[1]);
+        expect(level).toBeGreaterThanOrEqual(-15);
+        expect(level).toBeLessThanOrEqual(-13);
+        expect(Number.isFinite(peak)).toBe(true);
+        expect(peak).toBeLessThanOrEqual(-1);
+      }
       expect(b.length).toBeGreaterThanOrEqual(frames * 1600 - 1);
       expect(b.length).toBeLessThan(frames * 1600 + 1024);
       // The limiter uses lookahead. Its delay must be compensated at both ends.
