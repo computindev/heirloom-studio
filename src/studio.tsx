@@ -1727,6 +1727,17 @@ export function ProjectView({
               <Download /> Descargar MP4 del proyecto · Versión{" "}
               {p.output.revision}
             </a>
+            <a
+              className="btn"
+              href="/ver-en-familia.html"
+              download="ver-en-familia.html"
+            >
+              <Download /> Descargar visor familiar
+            </a>
+            <small>
+              Entrega el visor junto al MP4 para que tu familia pueda marcar
+              momentos sin conexión.
+            </small>
             <Portable key={p.id + "-" + p.output.id + "-" + p.revision} p={p} />
           </div>
         </section>
