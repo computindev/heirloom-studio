@@ -20,6 +20,7 @@ const Segment = S.Struct({
   intent: S.optional(Intent),
   // A rejected line breaks exact quotations, even if its timing was brief.
   omissionBefore: S.optionalKey(S.Boolean),
+  omissionAfter: S.optionalKey(S.Boolean),
 });
 const Events = S.NullOr(
   S.Array(S.Struct({ inFrame: Frame, outFrame: Length })),

@@ -175,7 +175,12 @@ export function interpretSpanish(raw: string, hints: Tone[] = []): Tone {
 export function interpretLines(lines: NonNullable<Clip["transcript"]>): Tone {
   const groups: Array<Array<(typeof lines)[number]>> = [];
   for (const line of lines) {
-    if (!groups.length || line.omissionBefore) groups.push([]);
+    if (
+      !groups.length ||
+      line.omissionBefore ||
+      groups.at(-1)?.at(-1)?.omissionAfter
+    )
+      groups.push([]);
     groups.at(-1)!.push(line);
   }
   const tones = groups.map((group) =>
@@ -185,12 +190,19 @@ export function interpretLines(lines: NonNullable<Clip["transcript"]>): Tone {
     ),
   );
   if (tones.includes("delicate")) return "delicate";
-  return tones.length === 1 && !lines[0].omissionBefore ? tones[0] : "unknown";
+  return tones.length === 1 &&
+    !lines[0].omissionBefore &&
+    !lines.at(-1)?.omissionAfter
+    ? tones[0]
+    : "unknown";
 }
 
 export function quoteText(line: NonNullable<Clip["transcript"]>[number]) {
   const words = line.text.trim();
-  return words && line.omissionBefore ? "… " + words : words;
+  if (!words) return "";
+  return (
+    (line.omissionBefore ? "… " : "") + words + (line.omissionAfter ? " …" : "")
+  );
 }
 
 export function reading(clip: Clip, window: Span) {

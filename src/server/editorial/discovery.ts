@@ -125,7 +125,7 @@ function singleRecordingVoice(cat: Catalog) {
 
   // Older transcripts may have no intent annotations. Check the words for
   // privacy as well as the labels, including a request split across lines.
-  if (lines.some((l) => l.omissionBefore)) return;
+  if (lines.some((l) => l.omissionBefore || l.omissionAfter)) return;
   const tones = new Set([
     interpretLines(lines),
     ...lines.flatMap((line) => [

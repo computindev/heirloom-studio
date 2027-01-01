@@ -157,8 +157,26 @@ export function alignTranscript(
       prev.outFrame = Math.max(prev.outFrame, guard.outFrame);
     else reservedVoice.push(guard);
   }
-  let omittedEnd: number | undefined;
   const lines: NonNullable<Clip["transcript"]>[number][] = [];
+  let omitted: { start: number; end: number } | undefined;
+  // Mark a middle gap once, on the following line. With no more words
+  // in this exchange the surviving quote needs its own trailing marker.
+  function finishGap(nextStart?: number) {
+    if (!omitted) return false;
+    const previous = lines.at(-1);
+    const leading =
+      nextStart !== undefined && connected(omitted.end, nextStart);
+    if (
+      previous &&
+      connected(previous.outFrame, omitted.start) &&
+      (!leading ||
+        nextStart === undefined ||
+        !connected(previous.outFrame, nextStart))
+    )
+      lines[lines.length - 1] = { ...previous, omissionAfter: true };
+    omitted = undefined;
+    return leading;
+  }
   for (const { supported, inFrame, outFrame, text } of candidates) {
     if (
       !supported ||
@@ -166,7 +184,7 @@ export function alignTranscript(
     ) {
       // An omitted first line may be a negation. Treat the next
       // interpretation as uncertain even when no earlier quote survived.
-      omittedEnd = outFrame;
+      omitted = { start: omitted?.start ?? inFrame, end: outFrame };
       continue;
     }
     lines.push({
@@ -174,12 +192,10 @@ export function alignTranscript(
       outFrame,
       text,
       intent: "unknown",
-      ...(omittedEnd !== undefined && connected(omittedEnd, inFrame)
-        ? { omissionBefore: true }
-        : {}),
+      ...(finishGap(inFrame) ? { omissionBefore: true } : {}),
     });
-    omittedEnd = undefined;
   }
+  finishGap();
   return { lines, ...(reservedVoice.length ? { reservedVoice } : {}) };
 }
 

@@ -524,3 +524,15 @@ test("a discarded phrase breaks a literal quote without silencing the recording"
     1,
   );
 });
+
+test("a trailing omission ends a literal match even without a subsequent leading marker", () => {
+  const film = project("summer", {
+    ...base,
+    transcript: [
+      { inFrame: 0, outFrame: 20, text: "We went", omissionAfter: true },
+      { inFrame: 21, outFrame: 40, text: "home together" },
+    ],
+  });
+  expect(findMemories([film], input("«we went home»")).matches).toHaveLength(0);
+  expect(findMemories([film], input("«we went»")).matches).toHaveLength(1);
+});

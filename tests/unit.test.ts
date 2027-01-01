@@ -2180,3 +2180,74 @@ test("el final exclusivo de una reserva puede coincidir con el inicio de otra re
   expect(canUseOriginalAudio(scanned, voiceSpan(110, 160))).toBe(true);
   expect(canUseOriginalAudio(scanned, voiceSpan(109, 160))).toBe(false);
 });
+
+test("una coletilla descartada no transforma una broma en celebración", () => {
+  const p = captionProject(null, { voice: [voiceSpan(40, 104)] });
+  const audio = p.catalog!.clips[0];
+  const aligned = alignTranscript(
+    {
+      transcription: [
+        timedText(1350, 2360, "Lo logramos", [0.97, 0.99]),
+        timedText(2500, 3370, "era broma", [0.11, 0.89]),
+      ],
+    },
+    audio,
+    true,
+  );
+  Object.assign(audio, { transcript: aligned.lines });
+  const catalog = S.decodeUnknownSync(Catalog)(
+    JSON.parse(JSON.stringify(p.catalog)),
+  );
+  expect(catalog.clips[0].transcript).toEqual([
+    {
+      inFrame: 40,
+      outFrame: 71,
+      text: "Lo logramos",
+      intent: "unknown",
+      omissionAfter: true,
+    },
+  ]);
+  expect(highlights(catalog.clips[0])).toMatchObject([
+    { quote: "Lo logramos …", tone: "unknown", score: null },
+  ]);
+  expect(
+    suggestedScore(
+      p.edl!.acts.map((a) => [...a]),
+      catalog,
+    ),
+  ).toBeUndefined();
+  expect(captionsFor(p).map((c) => c.text)).toEqual(["Lo logramos …"]);
+});
+
+test("la coletilla dudosa se queda en su intercambio aunque haya otra respuesta más tarde", () => {
+  const clip = {
+    ...clips[1],
+    voice: [voiceSpan(0, 123), voiceSpan(200, 299)],
+    frames: 310,
+  };
+  const { lines } = alignTranscript(
+    {
+      transcription: [
+        timedText(0, 700, "Lo logramos", [0.98, 0.95]),
+        timedText(2600, 3400, "tal vez", [0.04, 0.98]),
+        timedText(6800, 8990, "Cuando naciste", [0.9, 0.96]),
+        timedText(9000, 9650, "salió el sol", [0.99, 0.96, 0.97]),
+      ],
+    },
+    clip,
+    true,
+  );
+  expect(lines.map((l) => l.text)).toEqual([
+    "Lo logramos",
+    "Cuando naciste",
+    "salió el sol",
+  ]);
+  expect(reading({ ...clip, transcript: lines }, clip.voice[0])).toMatchObject({
+    quote: "Lo logramos …",
+    tone: "unknown",
+  });
+  expect(reading({ ...clip, transcript: lines }, clip.voice[1])).toMatchObject({
+    quote: "Cuando naciste salió el sol",
+    tone: "memory",
+  });
+});

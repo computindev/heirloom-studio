@@ -44,6 +44,12 @@ A second fixture used a 51-frame hesitation within one continuous detection. The
 
 A separate check exported and verified a small synthetic project with and without transcript opt-in. A fresh process opened each restored library, duplicated the project and captured another revision. The reserved interval survived all three steps. The uncertain words stayed out of both project files, and the independent accepted line traveled only with opt-in. These checks limit automatic use. They do not guarantee detection of every private utterance or redact speech from a family-approved recording.
 
+### When the ending is unclear
+
+The first review caught a missing final qualification. Keeping “Lo logramos” while dropping a doubtful “era broma” suggested a celebration. Two regressions failed on that edit. The catalog now retains a trailing omission on the last supported line of that exchange, even when a later exchange follows. The visible caption is “Lo logramos …”. No celebration score is selected. A separate memory retains its own interpretation. Captions, spoken phrase matching, the agent catalog and authorized search carry the boundary.
+
+A final replay of the same 46 inputs changed only the trailing marker after “Really?” in 078. The other words, voice windows and all three proposed shot sequences stayed the same. This check compared decisions. The two MP4s above were exported before the last transcript correction. Their saved caption choices do not update retroactively.
+
 ## Browser observations
 
 One protected preview produced several playback events after a single click. A trace showed two extra seeks to the same start time. The player now uses the cued position when it is already correct. The protection checks passed three repetitions, including a separate delayed mobile load with early confirmation, scrubbing and replay.

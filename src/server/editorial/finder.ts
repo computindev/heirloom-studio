@@ -151,6 +151,7 @@ function spokenPhrase(clip: Clip, phrase: string) {
       if (last?.inFrame !== start || last.outFrame !== end)
         matches.push({ kind: "transcript", inFrame: start, outFrame: end });
     }
+    if (line.omissionAfter) window.length = 0;
   }
   return matches;
 }
