@@ -1,6 +1,6 @@
 import { test, expect } from "vitest";
 import { join } from "node:path";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, renameSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { fieldMix, windOption } from "../src/wind";
 import { hash } from "../src/server/editorial/bounds";
@@ -25,7 +25,7 @@ test("a shorter first cut and a return to the original still have a matched audi
     "1",
     join(dir, "Uno.mp4"),
   ]);
-  const { command, claim, get, sources } =
+  const { command, claim, get, sources, artifact } =
     await import("../src/server/jobs/db");
   const { processJob } = await import("../src/server/effect/pipeline/run");
   const { projectId } = command({
@@ -156,9 +156,51 @@ test("a shorter first cut and a return to the original still have a matched audi
   save(current.revision, true);
   const approved = await run();
   expect(approved.run.status, approved.run.error).toBe("succeeded");
+  // Both sound choices depend on the auditioned microphone. Swapping a
+  // perfectly valid recording must block a cache hit and a new audition.
+  async function replaceThenRecover(p: typeof approved, reduce: boolean) {
+    const wav = artifact(p, clip.clipId + ".wav");
+    const replay = (step: string) =>
+      command({
+        projectId,
+        expectedRevision: p.revision,
+        commandId: step + "-" + reduce,
+        action: "render",
+      });
+    renameSync(wav, wav + ".old");
+    try {
+      execFileSync("ffmpeg", [
+        "-v",
+        "error",
+        "-f",
+        "lavfi",
+        "-i",
+        "sine=f=187:d=7.2:r=48000",
+        "-ac",
+        "2",
+        wav,
+      ]);
+      const response = await listen(p.run.id, Number(reduce));
+      expect(response.ok).toBe(false);
+      replay("swap");
+      const fail = await run();
+      expect(fail.run.status).toBe("failed");
+      expect(fail.run.error).toContain("huella");
+      expect(fail.output).toEqual(p.output);
+    } finally {
+      renameSync(wav + ".old", wav);
+    }
+    replay("recover");
+    const verified = await run();
+    expect(verified.run.status, verified.run.error).toBe("succeeded");
+    expect(verified.output?.id).toBe(p.output!.id);
+    expect(verified.run.reuse).toBe(true);
+    return verified;
+  }
+  const again = await replaceThenRecover(approved, true);
   command({
     projectId,
-    expectedRevision: approved.revision,
+    expectedRevision: again.revision,
     action: "index",
     commandId: "incompatible",
   });
@@ -166,7 +208,7 @@ test("a shorter first cut and a return to the original still have a matched audi
   expect(veto.run.status).toBe("failed");
   expect(veto.run.error).toMatch(/Reducir viento/);
   expect(veto.catalog).toEqual(approved.catalog);
-  expect(veto.output).toEqual(approved.output);
+  expect(veto.output).toEqual(again.output);
   expect((await listen(approved.run.id, 1)).status).toBe(404);
   const replay = await listen(veto.run.id, 1);
   expect(replay.status).toBe(200);
@@ -174,6 +216,7 @@ test("a shorter first cut and a return to the original still have a matched audi
   save(approved.revision, false);
   const plain = await run();
   expect(plain.run.status, plain.run.error).toBe("succeeded");
+  await replaceThenRecover(plain, false);
   command({
     projectId,
     expectedRevision: plain.revision,
