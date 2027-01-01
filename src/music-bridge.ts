@@ -1,6 +1,7 @@
 import type { Piece } from "./arrange";
+import type { Project } from "./schemas/commands";
 import type { Catalog } from "./schemas/contracts";
-import { attenuation } from "./mix";
+import { attenuation, endingGain, endingRamp } from "./mix";
 
 // An unscanned microphone might carry words. A detected exchange, a
 // deliberate music pause and a laugh keep the original edge treatment.
@@ -153,4 +154,80 @@ export function bridgeGain(
     );
   }
   return attenuation(depth * reduction);
+}
+
+// An ordinary recording releases the duck in 150 ms. If the closing
+// photographs have already reached the quiet ending, let one chord bloom
+// gently instead. Only the music changes. A spoken or unscanned interval,
+// an overlay, an explicit music pause and a softened exit stay independent.
+export function closingPhotos(
+  cuts: readonly Piece[],
+  clips: readonly Catalog["clips"][number][],
+  depth = 14,
+) {
+  if (!depth || !cuts.length) return;
+  const byId = new Map(clips.map((clip) => [clip.clipId, clip]));
+  let before = cuts.length - 1;
+  let length = 0;
+  for (; before >= 0; before--) {
+    const cut = cuts[before];
+    if (!byId.get(cut.clipId)?.photo) break;
+    if (cut.keepOriginalAudio || cut.muteMusic || cut.cutawayPhotoId) return;
+    length += cut.outFrame - cut.inFrame;
+  }
+  if (!length || before < 0) return;
+  const anchor = cuts[before],
+    clip = byId.get(anchor.clipId);
+  if (!clip?.hasAudio || anchor.cutawayPhotoId || !ambientEdge(anchor, clip))
+    return;
+  const total = cuts.reduce((t, c) => t + c.outFrame - c.inFrame, 0);
+  const start = total - length;
+  const ramp = endingRamp(total);
+  const level = attenuation(depth);
+  if (start < ramp.start || endingGain(total, start) <= level) return;
+  // After the closing ramp a deeper duck can still release by up to 6 dB.
+  // Continue its lower level for the rest of the film without a new lift.
+  if (start >= ramp.end) return { before, start, end: total, level, lift: 0 };
+  // Never compress a four-decibel swell into a fraction of a second.
+  const rise = Math.min(4, (ramp.end - start) / 12);
+  return {
+    before,
+    start,
+    end: ramp.end,
+    level,
+    lift: attenuation(Math.max(0, depth - rise)) - level,
+  };
+}
+
+export function closingMix(
+  finish: Project["finish"],
+  cuts: readonly Piece[],
+  clips: readonly Catalog["clips"][number][],
+) {
+  return finish?.quietEnding && finish.photoEnding
+    ? closingPhotos(cuts, clips, finish.duckDb)
+    : undefined;
+}
+
+export function closingCue(
+  finish: Project["finish"],
+  cuts: readonly Piece[],
+  clips: readonly Catalog["clips"][number][],
+) {
+  const closing = closingMix(finish, cuts, clips);
+  if (!closing) return;
+  const shot = cuts[closing.before];
+  return closing.start - Math.min(45, shot.outFrame - shot.inFrame);
+}
+
+export function closingGain(
+  photos: ReturnType<typeof closingPhotos>,
+  frame: number,
+) {
+  if (!photos || frame < photos.start) return 1;
+  const phase = Math.min(
+    1,
+    (frame - photos.start) / (photos.end - photos.start),
+  );
+  return photos.level + photos.lift * Math.sin(Math.PI * phase) ** 2;
 }

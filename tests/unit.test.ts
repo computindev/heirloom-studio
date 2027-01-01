@@ -2524,3 +2524,85 @@ test("slide a continuous silent recording by time without changing the cuts", ()
     }),
   ).toBeUndefined();
 });
+
+test("a quiet photographic ending never unducks the score over the final stills", async () => {
+  const { closingPhotos, closingGain } = await import("../src/music-bridge");
+  const { captionProject } = await import("./caption-project");
+  const source = { ...captionProject(null).catalog!.clips[0], voice: [] };
+  const photo = { ...source, clipId: "photo", photo: true, hasAudio: false };
+  const first = {
+    clipId: photo.clipId,
+    inFrame: 0,
+    outFrame: 100,
+    keepOriginalAudio: false,
+  };
+  const field = {
+    clipId: source.clipId,
+    inFrame: 15,
+    outFrame: 96,
+    keepOriginalAudio: true,
+  };
+  const one = { ...first, outFrame: 60 },
+    two = { ...first, outFrame: 59 };
+  const cuts = [first, field, one, two];
+  const clips = [source, photo];
+  const tail = closingPhotos(cuts, clips, 18)!;
+  expect(tail).toMatchObject({ before: 1, start: 181, end: 240 });
+  expect(closingGain(tail, 180.99)).toBe(1);
+  expect(closingGain(tail, 181)).toBeCloseTo(10 ** (-18 / 20), 9);
+  expect(closingGain(tail, 210.5)).toBeCloseTo(10 ** (-14 / 20), 9);
+  expect(closingGain(tail, 241)).toBeCloseTo(10 ** (-18 / 20), 9);
+  expect(closingGain(undefined, 200)).toBe(1);
+  // The last four seconds can already be at the closing level. A 20 dB
+  // duck is still quieter than that plateau, even for a one-frame still.
+  for (const length of [120, 90, 1]) {
+    const late = [
+      { ...first, outFrame: 519 },
+      field,
+      { ...two, outFrame: length },
+    ];
+    const plateau = closingPhotos(late, clips, 20);
+    expect(plateau).toMatchObject({ start: 600, end: 600 + length, lift: 0 });
+    expect(closingGain(plateau, 600)).toBeCloseTo(0.1, 10);
+    expect(closingGain(plateau, 600 + length - 1)).toBeCloseTo(0.1, 10);
+    expect(closingPhotos(late, clips, 18)).toBeUndefined();
+  }
+  for (const change of [
+    { voice: null },
+    { hasAudio: false },
+    { transcript: [{ inFrame: 12, outFrame: 16, text: "Eh" }] },
+    { voice: [{ inFrame: 95, outFrame: 97 }] },
+    { laughter: [{ inFrame: 80, outFrame: 93 }] },
+    { reservedVoice: [{ inFrame: 21, outFrame: 58 }] },
+  ])
+    expect(
+      closingPhotos(cuts, [{ ...source, ...change }, photo], 18),
+    ).toBeUndefined();
+  for (const replacement of [
+    { ...field, muteMusic: true },
+    { ...field, keepOriginalAudio: false },
+    { ...field, cutawayPhotoId: photo.clipId },
+  ])
+    expect(
+      closingPhotos([first, replacement, one, two], clips, 18),
+    ).toBeUndefined();
+  for (const edit of [
+    [first, field, { ...one, muteMusic: true }, two],
+    [first, field, one, { ...two, muteMusic: true }],
+    [first, field, one, { ...two, clipId: "unindexed" }],
+    [first, field, one, field],
+    [first, one, two],
+    [first, field, { ...two, outFrame: 300 }],
+    [first, field, { ...two, outFrame: 12 }],
+  ])
+    expect(closingPhotos(edit, clips, 18)).toBeUndefined();
+  expect(closingPhotos(cuts, clips, 0)).toBeUndefined();
+  expect(closingPhotos(cuts, clips, 7)).toMatchObject({ before: 1 });
+  expect(
+    closingPhotos(
+      cuts,
+      [{ ...source, voice: [{ inFrame: 96, outFrame: 110 }] }, photo],
+      18,
+    ),
+  ).toEqual(tail);
+});

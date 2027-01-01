@@ -2,9 +2,9 @@
 
 Read the [job ledger](execution-ledger.md) for states, the [product inventory](../product/current-state.md) for boundaries and the [quality review](../validation/quality.md) for evidence and confidence. Keep this page short enough to resume after a lost session. Confirm the active branch and remote checks before starting another run.
 
-## Daily briefing · 16:24 UTC
+## Daily briefing · 16:36 UTC
 
-- Main reached 6b7ef35. PRs 23–78 passed both merge gates. Main passed after PR 77. Check [first start](../validation/first-start.md) if either runtime fails on a new library. The [editable cost model](../product/unit-economics.md) separates the streaming subscription from full-resolution storage.
+- Main reached 944966b. PRs 23–79 passed both merge gates. Main passed after PR 78. Check [first start](../validation/first-start.md) if either runtime fails on a new library. The [editable cost model](../product/unit-economics.md) separates the streaming subscription from full-resolution storage.
 - After the host changed, the [new showcase](../validation/rehearsal.md) produced five downloadable cuts, a stand-alone player, a verified editable project and a source kit. Use its hashes for the current downloads. No media or credentials belong in the repository.
 - Restoring the first five cuts enabled [scene protection](../validation/protected-shot.md). The following [two edits](../validation/laughter.md) moved a reaction and lowered the chord just before it. Compare the evening close and the returning laugh. Audience response remains unknown.
 - [The second collection](../validation/decade.md) covers museum photographs, recurring birthdays, readable dates, six recovered edits and two renderers. [A separate recording](../validation/hidden-voice.md) exercises a late voice in a long fictional scene.
@@ -28,6 +28,7 @@ Read the [job ledger](execution-ledger.md) for states, the [product inventory](.
 - [Private backup checks](../validation/original-checks.md) now exercise same-length substitutions and changes during verification. Older editing files without a prior identity remain a separate case.
 - [Recovery after a failed edit](../validation/last-good-copy.md) kept all four editions. In a second rehearsal with an earlier film missing, the owner rescued the last complete edit. An [earlier approved chapter](../validation/keep-edition.md) continued to play in order after both recoveries.
 - The first museum film stopped at 70% on the built-in Nostalgia track. [The AAC rehearsal](../validation/piano-headroom.md) reproduced the failure on two FFmpeg versions. The same project now produces the full eight-second film with its requested soundtrack.
+- [Compare expressions](../validation/favorite-expression.md) before accepting the opening picture. The new [last-photo audition](../validation/quiet-photograph.md) keeps a piano chord from jumping out when the field recording ends. The start of that passage measured 11.81 dB lower over 160 ms.
 
 ## Resume in order of dependency
 
