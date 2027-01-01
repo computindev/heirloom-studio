@@ -742,9 +742,18 @@ test("ajuste a un fotograma, bucle, mezcla y recuperación en la misma pestaña"
   await expect(page.locator(".sourceReadout")).toContainText("00:00:05");
   await expect(page.getByLabel("Mezcla de la película")).toHaveValue("20");
   await expect(score).toHaveAttribute("aria-pressed", "false");
+  const publication = page.getByRole("status", { name: "Película exportada" });
+  await expect(publication).toContainText("Sin el borrador");
+  const previous = publication.getByRole("link", { name: "Ver versión 1" });
+  await expect(previous).toBeVisible();
   await page.getByRole("button", { name: "Guardar y exportar" }).click();
   await expect(page.getByText("Versión 2", { exact: true })).toBeVisible();
-  await page.getByText("Vista previa", { exact: true }).click();
+  await expect(publication).toContainText("Lista para ver", { timeout: 70000 });
+  await expect(previous).toHaveCount(0);
+  await publication.getByRole("link", { name: "Ver versión 2" }).click();
+  await expect(
+    page.getByRole("heading", { name: "Versión 2", exact: true }),
+  ).toBeVisible();
   await expect(page.getByText(/180 frames/)).toBeVisible({ timeout: 70000 });
   await expect(page.getByText("Ver en TV", { exact: true })).toBeVisible();
 });

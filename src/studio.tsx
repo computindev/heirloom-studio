@@ -5,6 +5,7 @@ import { DirectorChat } from "./agent/director-chat";
 import { projectSignal } from "./agent/project-signal";
 import { editSignal } from "./server/functions/assistant";
 import { readyForAssembly } from "./assembly";
+import { exportStatus } from "./export-state";
 import { recoveryKey } from "./draft";
 import { momentAt, sameMoment } from "./kept-moment";
 import { configured, type GoogleAction } from "./schemas/google";
@@ -2081,13 +2082,23 @@ function Director({
   };
   return (
     <>
-      <div className="row">
+      <div className="row actions">
         <h2>Tres actos · {(p.edl!.durationFrames / 30).toFixed(1)} s</h2>
-        {p.output && (
-          <a className="btn primary" href={url(p, "preview")}>
-            <Play /> Ver vídeo
-          </a>
-        )}
+        <div
+          className="actions"
+          role="status"
+          aria-label="Película exportada"
+          aria-atomic="true"
+        >
+          {p.output && (
+            <>
+              <small>{exportStatus(p, drafting)}</small>
+              <a className="btn primary" href={url(p, "preview")}>
+                <Play aria-hidden="true" /> Ver versión {p.output.revision}
+              </a>
+            </>
+          )}
+        </div>
       </div>
       <Workbench
         p={p}
