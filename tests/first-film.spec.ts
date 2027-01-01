@@ -16,6 +16,7 @@ test("elegir antes de crear y cambiar la foto sin perder el sonido", async ({
       join(IMPORT_ROOT, "Prueba", "B.mp4"),
       "public/demo/1476514525535-07fb3b4ae5f1.jpg",
       "public/demo/1518837695005-2083093ee35b.jpg",
+      "public/demo/1470071459604-3b5ec3a7fe05.jpg",
     ]);
   await expect(page.getByText(/Importación lista/)).toBeVisible();
   await page.getByLabel("Duración en segundos").fill("10");
@@ -24,6 +25,11 @@ test("elegir antes de crear y cambiar la foto sin perder el sonido", async ({
   await page.getByRole("button", { name: "Descubrir historias" }).click();
   const stories = page.getByRole("region", { name: "Historias del álbum" });
   await expect(stories).toBeVisible({ timeout: 90000 });
+  const copies = page.getByText(
+    /Agrupamos 1 copia idéntica entre los 5 archivos/,
+  );
+  await expect(copies).toBeVisible();
+  await expect(stories).toContainText("4 archivos distintos");
   await expect(
     page.getByRole("heading", { name: "Procesamiento" }),
   ).toHaveCount(0);
@@ -32,6 +38,25 @@ test("elegir antes de crear y cambiar la foto sin perder el sonido", async ({
     stories.getByRole("group").getByRole("button").nth(1),
   ).toBeVisible();
   await page.setViewportSize({ width: 375, height: 780 });
+  const storyURL = page.url();
+  await page.goto("/");
+  // Another owner tab can legitimately update a project before this one
+  // reopens Home. Follow the same project's story action in either layout.
+  const path = new URL(storyURL).pathname;
+  const hero = page
+    .locator(".hero")
+    .filter({ has: page.locator('a[href="' + path + '"]') });
+  const tile = page.locator('a.tile[href="' + path + '"]');
+  const card = hero.or(tile);
+  await expect(card).toContainText("Pasos en el bosque");
+  await expect(card).toContainText("3 fotos · 1 vídeo", { timeout: 5000 });
+  await expect(card).not.toContainText("00:10");
+  const resume = hero
+    .getByRole("link", { name: "Elegir historia" })
+    .or(tile.filter({ hasText: "Elige una historia" }));
+  await expect(resume).toHaveAttribute("href", path);
+  await resume.click();
+  await expect(page).toHaveURL(storyURL);
   await stories.getByRole("group").getByRole("button").nth(1).click();
   await expect(
     stories.getByRole("group").getByRole("button").nth(1),
@@ -45,6 +70,7 @@ test("elegir antes de crear y cambiar la foto sin perder el sonido", async ({
   await expect(
     page.getByRole("heading", { name: "Listo", exact: true }),
   ).toBeVisible({ timeout: 90000 });
+  await expect(copies).toBeVisible();
   await page.setViewportSize({ width: 1260, height: 920 });
   await page.getByRole("link", { name: "Montaje", exact: true }).click();
   const film = page.locator(".filmstrip");

@@ -160,6 +160,11 @@ test("explicitly opted-in notes can narrow a saved cue by documented year or fin
       { ...note, sourceHash: "other-original" },
     ]).matches,
   ).toEqual([]);
+  const probable = { ...note, year: { from: 1925, to: 1927 } };
+  for (const query of ["1925", "1926", "1927", "2020", "Patio del Olmo"])
+    expect(
+      findMemories([newer], input(query, true), () => [probable]).matches,
+    ).toEqual([]);
   expect(
     findMemories([newer], input("confirmación", true), () => [note]).matches,
   ).toEqual([]);
@@ -203,9 +208,17 @@ test("rejects empty and malformed requests, and bounds catalog and response work
     input("   "),
     input("x".repeat(finderLimits.query + 1)),
     { query: "lago", includeYearNotes: "true" },
+    ...["", null, undefined, ["antiguo"], "../../antiguo", "x".repeat(129)].map(
+      (projectId) => ({ ...input("café"), projectId }),
+    ),
+    { ...input("café"), album: "antiguo" },
   ])
     expect(finderInput(invalid)).toBeUndefined();
   expect(finderInput(input("  café  "))).toEqual(input("café"));
+  expect(finderInput({ ...input("  café  "), projectId: "antiguo" })).toEqual({
+    ...input("café"),
+    projectId: "antiguo",
+  });
   const load = vi.fn(() => []);
   expect(findMemories([newer], input("¿De la…?", true), load).matches).toEqual(
     [],

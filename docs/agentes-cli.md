@@ -68,6 +68,8 @@ Una ejecución terminada con `stories` espera tu elección. En `project` revisa 
 {"action":"chooseStory","projectId":"ID","expectedRevision":1,"commandId":"seleccion-01","storyId":"HISTORIA","runId":"EJECUCION"}
 ```
 
+Si la persona ya comparó las imágenes y eligió otra foto para esa historia, añade `"photoChoices":[{"cutId":"0-0","clipId":"FOTO"}]` a la orden. Usa el `cutId` de la toma de la historia y consulta en `catalog` el identificador de la foto elegida (por ejemplo, `c2` para «Foto 2»). Cada sustitución requiere una foto parecida que no aparezca ya en la historia, tampoco sobre una voz. La duración y el sonido se mantienen. Sin una elección expresa, omite el campo.
+
 El comando requiere la ejecución que generó las historias. Una segunda elección con una ejecución antigua se rechaza. Si hay `frameProgress`, los campos `done` y `total` son fotogramas de la etapa actual. El valor puede reiniciarse al pasar de exportar a verificar. Antes de entregar el resultado confirma que `output.current` sea verdadero y que el estado sea `succeeded`.
 
 Una toma puede tener `cutawayPhotoId` cuando la foto aparece sobre la grabación. Conserva ese campo al proponer otros cambios. Para retirar la imagen puedes pedir «Quita la foto de la segunda escena». La voz sigue activa. La propuesta íntima también puede incluir `finish.softenAmbience`.
@@ -108,6 +110,18 @@ Pedir una voz o una risa en una escena requiere `--transcripts`. Para elegir un 
 Entrega el objeto `command` de la respuesta a `pnpm --silent agent command --propose-only` por la entrada estándar. En MCP, envíalo a `heirloom_command` dentro de `{"command":...}`. Esto deja una propuesta para revisar en el estudio. Aceptarla es un paso posterior.
 
 Para recuperar cortes y acabado de una edición anterior, elige una revisión de `project.versions`. Por ejemplo, la orden `{"action":"restoreVersion","projectId":"ID","commandId":"recuperar-1","expectedRevision":3,"revision":1}` crea una propuesta con `proposalSource: "history"`. Se mantiene la pista actual. Una versión sin acabado restaura los valores predeterminados, incluidos los títulos vacíos. Revisa la propuesta antes de aceptar o descartar.
+
+### Escuchar el paso a la última foto
+
+En `director`, pide «Mantener la música baja al pasar a las fotos» o «Keep the piano low over the last photo». La propuesta de cierre tranquilo conserva la grabación y los cortes. Comprueba `proposal.finish.quietEnding` y `proposal.finish.photoEnding`. Las versiones anteriores sin el segundo campo conservan su mezcla. «Recupera la música del final» quita el cierre tranquilo y mantiene las pausas.
+
+Se necesita una foto o una serie de fotos en el cierre con música, justo después de una toma de ambiente analizada y con micrófono activo. El ajuste se oye cuando esa toma tiene sonido y la salida no lleva ya una reducción de ambiente. Si la solicitud no encaja en el montaje, revisa las tomas antes de proponer otro ajuste. Usa la comparación de Studio para oír la transición antes de aprobar.
+
+### Elegir un tramo de la grabación
+
+En una película continua de un vídeo más largo sin pista de audio, fotos intercaladas ni toma protegida, `project.recordingWindow` muestra el inicio actual, la duración y el último inicio permitido en fotogramas a 30 fps. Si hay una propuesta pendiente o un trabajo en curso, revísalo antes de mover el tramo.
+
+Envía a `director` una petición independiente como «Empieza la grabación en 1:09,40» o «Start the recording at 69.4 seconds». La operación `passage` mueve las tomas juntas a partir del fotograma 2082 y conserva sus duraciones. Es un tiempo absoluto del original. Para desplazar una sola toma se mantiene `slip`. Compara la primera y la última imagen en Studio antes de aprobar el cambio.
 
 ## Revisar una propuesta desde la CLI
 
@@ -150,6 +164,7 @@ JSON
 - `discard` descarta la propuesta con su `proposalId`. `cancel` y `retry` requieren el `runId` visto por el cliente.
 - `catalog` devuelve hasta 50 clips por página. Usa `nextOffset` y `catalogHash` para continuar en el mismo catálogo. El alias `c1` identifica el primer clip de esa lista. Envía el `clipId` completo en las órdenes.
 - `create` emplea `folderId` y `musicId` de `sources`. Elige una duración con `targetFrames`. Para un montaje local usa `mode: "manual"`.
+- Si el material distinto o la pista no alcanzan para el primer montaje, `project` y `wait` pueden devolver `shorterTargetFrames`. Propón ese valor a la persona. Con su autorización, envía `shorterTarget` con ese número de fotogramas como `targetFrames`, una orden nueva y la revisión actual. Se conservan los permisos del proyecto. El modo automático puede iniciar análisis de pago.
 - `edit` y `save` crean una revisión y exportan. `qa` revisa fotogramas, `render` exporta de nuevo y `music` cambia de pista. Si aparece `canAssembleLocally: true`, `localAssembly` permite terminar el primer montaje con el análisis guardado.
 - El campo `commandSchema` de `capabilities` procede del mismo contrato Effect que valida las órdenes. Al enviar un borrador conserva solo los campos de corte admitidos. Omite `finish` para mantener los títulos y el acabado actuales.
 

@@ -1,7 +1,13 @@
 import { canUseOriginalAudio, reading } from "./dialogue";
-import { scoreFor } from "./scores";
+import { editFrameLimit } from "./scores";
 import { clippedSpeech, phrase } from "./phrasing";
-import { lengthOf, similar, type Piece, type Sequence } from "./arrange";
+import {
+  continuousVideo,
+  lengthOf,
+  similar,
+  type Piece,
+  type Sequence,
+} from "./arrange";
 import { editableFrames } from "./photo-time";
 import { momentAt } from "./kept-moment";
 import type { KeptMoment } from "./schemas/contracts";
@@ -155,8 +161,7 @@ export function review(
       );
     else {
       const duration = cuts.reduce((n, c) => n + lengthOf(c), 0);
-      const room =
-        (scoreFor(p.musicId) ? 18000 : (p.musicFrames ?? 0)) - duration;
+      const room = editFrameLimit(p) - duration;
       if (room <= 0) continue;
       const extended = phrase(acts, p.catalog!, gap.at, room);
       if (!extended.flat()[gap.at].keepOriginalAudio) continue;
@@ -243,7 +248,12 @@ export function review(
     )
       continue;
     const before = byId.get(cuts[i - 1].clipId)!;
-    if (!similar(before, clip)) continue;
+    if (
+      !similar(before, clip) ||
+      continuousVideo(cuts[i - 1], c, clip) ||
+      (cuts[i + 1] && continuousVideo(c, cuts[i + 1], clip))
+    )
+      continue;
     const candidate = unused.find(
       (x) =>
         editableFrames(x) >= length &&
@@ -267,7 +277,7 @@ export function review(
     const { originalReduction, ...previous } = c;
     add(
       "Variar dos planos parecidos",
-      "Prueba otra toma del álbum sin cambiar la duración ni la música.",
+      "Prueba otra toma del álbum de la misma duración.",
       i,
       replaceAt(acts, i, {
         ...previous,
@@ -366,4 +376,65 @@ export function review(
       );
   }
   return recommendations;
+}
+
+// An edit spanning several acts can still be a single camera take.
+// A new start is safe only if it keeps every boundary and every mix
+// decision, without moving a protected shot or revealing other audio.
+export function recordingWindow(
+  acts: readonly (readonly Piece[])[],
+  clip: Clip,
+  kept?: KeptMoment,
+) {
+  const cuts = acts.flat();
+  if (
+    kept ||
+    clip.photo ||
+    clip.hasAudio ||
+    !Number.isSafeInteger(clip.frames) ||
+    !cuts.length ||
+    cuts.some(
+      (c, i) =>
+        c.clipId !== clip.clipId ||
+        c.keepOriginalAudio ||
+        c.cutawayPhotoId ||
+        !Number.isSafeInteger(c.inFrame) ||
+        !Number.isSafeInteger(c.outFrame) ||
+        c.inFrame < 0 ||
+        c.outFrame <= c.inFrame ||
+        c.outFrame > clip.frames ||
+        (i > 0 && !continuousVideo(cuts[i - 1], c, clip)),
+    )
+  )
+    return;
+  const startFrame = cuts[0].inFrame;
+  const durationFrames = cuts.at(-1)!.outFrame - startFrame;
+  const lastStartFrame = clip.frames - durationFrames;
+  if (lastStartFrame <= 0) return;
+  return { startFrame, durationFrames, lastStartFrame };
+}
+
+export function shiftRecording(
+  acts: Sequence,
+  clip: Clip,
+  start: number,
+  kept?: KeptMoment,
+): Sequence | undefined {
+  const range = recordingWindow(acts, clip, kept);
+  if (
+    !range ||
+    !Number.isSafeInteger(start) ||
+    start < 0 ||
+    start > range.lastStartFrame ||
+    start === range.startFrame
+  )
+    return;
+  const shift = start - range.startFrame;
+  return acts.map((a) =>
+    a.map((c) => ({
+      ...c,
+      inFrame: c.inFrame + shift,
+      outFrame: c.outFrame + shift,
+    })),
+  );
 }

@@ -1,5 +1,6 @@
 import { expect, test } from "vitest";
 import { clean } from "../src/arrange";
+import { archivalSilence } from "../src/archival-silence";
 import {
   readDraftFile,
   writeDraftFile,
@@ -80,6 +81,29 @@ test("an explicitly included undo step has its own selection, finish and source-
       finish: previous.edit.finish,
     },
   });
+});
+
+test("an extended archival edit and its shorter prior decision reopen without a music track", () => {
+  const { p, current } = fixture();
+  p.musicId = archivalSilence;
+  const previous = {
+    ...current,
+    edit: {
+      ...current.edit,
+      acts: current.edit.acts.map((act) =>
+        act.map((cut) => ({ ...cut, keepOriginalAudio: false })),
+      ),
+    },
+  };
+  const extended = structuredClone(previous);
+  extended.edit.acts[2][0].outFrame += 15;
+  const raw = writeDraftFile(p, extended, previous);
+  const restored = readDraftFile(p, raw);
+  expect(restored.current.edit.acts).toEqual(extended.edit.acts);
+  expect(restored.previous?.edit.acts).toEqual(previous.edit.acts);
+  expect(() =>
+    readDraftFile({ ...p, musicId: "track", musicFrames: 120 }, raw),
+  ).toThrow(invalidDraftFile);
 });
 
 test("the file belongs to exactly one project, catalog and revision in either direction", () => {

@@ -6,14 +6,17 @@ import {
 import {
   finderInput,
   finderLimits,
-  type FinderInput,
+  hasFinderCatalog,
+  type FinderClue,
   type FinderResult,
   type MemoryMatch,
   type MemoryReason,
 } from "../../library-finder-contract";
+import { hash } from "./bounds";
 import { exchangePauseFrames } from "../../dialogue";
 import type { Project } from "../../schemas/commands";
 import type { Catalog } from "../../schemas/contracts";
+import { isConfirmedNote } from "../../year-date";
 import type { YearNote } from "./years";
 
 type Clip = Catalog["clips"][number];
@@ -158,7 +161,7 @@ function spokenPhrase(clip: Clip, phrase: string) {
 
 export function findMemories<A extends SavedProject>(
   projects: readonly A[],
-  raw: FinderInput,
+  raw: FinderClue,
   loadNotes?: (projectId: string) => readonly YearNote[],
   canOpen?: (project: A, clip: Clip) => boolean,
 ): FinderResult {
@@ -185,6 +188,7 @@ export function findMemories<A extends SavedProject>(
   // page in evidence order, alternating projects within each tier.
   type Ranked = {
     match: MemoryMatch;
+    clip: Clip;
     tier: number;
     occurrence: number;
     source: number;
@@ -202,9 +206,8 @@ export function findMemories<A extends SavedProject>(
       : undefined);
   let scanned = 0;
   for (const project of projects.slice(0, finderLimits.projects)) {
+    if (!hasFinderCatalog(project)) continue;
     const { id, catalog } = project;
-    if (!catalog || catalog.projectId !== id || project.mode === "fixture")
-      continue;
     const remaining = finderLimits.clips - scanned;
     if (catalog.clips.length > remaining) response.scanLimit = true;
     if (!remaining) break;
@@ -212,8 +215,7 @@ export function findMemories<A extends SavedProject>(
     if (!speechOnly && input.includeYearNotes && loadNotes) {
       try {
         for (const note of loadNotes(id))
-          if (!note.exclude && !note.approximate)
-            notes.set(note.sourceHash, note);
+          if (isConfirmedNote(note)) notes.set(note.sourceHash, note);
       } catch {
         response.notesUnavailable = true;
       }
@@ -289,6 +291,7 @@ export function findMemories<A extends SavedProject>(
         const key = `${inFrame}:${outFrame}`;
         if (seen.has(key)) continue;
         const entry: Ranked = {
+          clip: saved,
           tier,
           source: sourceOrder,
           occurrence: seen.size,
@@ -318,7 +321,9 @@ export function findMemories<A extends SavedProject>(
       }
     }
   }
-  response.matches = page.sort(order).map((entry) => entry.match);
+  response.matches = page
+    .sort(order)
+    .map(({ match, clip }) => ({ ...match, clipSnapshot: hash(clip) }));
   response.suggestionsNeeded =
     speechOnly && !page.length && !response.mediaUnavailable;
   return response;

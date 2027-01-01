@@ -1,6 +1,11 @@
-import { photoRuns } from "../../music-bridge";
+import { closingMix, photoRuns } from "../../music-bridge";
 import { firstReturnShot, hasScoredEnding, musicPauses } from "../../mix";
-import { movieId, matchesMovie } from "./identity";
+import {
+  movieId,
+  matchesMovie,
+  mixIdentity,
+  validateAudioPlan,
+} from "./identity";
 import { existsSync, readFileSync, linkSync } from "node:fs";
 import type { Project } from "../../schemas/commands";
 import type { RenderPlan } from "../../schemas/contracts";
@@ -18,7 +23,8 @@ export function sampleHit(p: Project, cached: boolean) {
 function renderKey(p: Project, plan: RenderPlan, version: string) {
   // Keep approved render receipts reusable, including after turning the
   // option back off or when the final pause runs through the credits.
-  const { quietReturn, musicBridge, lowerTitle, ...look } = p.finish ?? {};
+  const { quietReturn, musicBridge, lowerTitle, photoEnding, ...look } =
+    p.finish ?? {};
   const cuts = plan.edl.acts.flat();
   const reducedMic = cuts.some(
     (c) => c.originalReduction && c.keepOriginalAudio,
@@ -26,6 +32,7 @@ function renderKey(p: Project, plan: RenderPlan, version: string) {
   const returnChangesMix = quietReturn && firstReturnShot(cuts) >= 0;
   return hash([
     "export-9",
+    ...(plan.archivalSilence ? ["archival-silence-1"] : []),
     ...(reducedMic ? ["relative-mic-1"] : []),
     ...(p.finish ? ["finish-4", look] : []),
     ...(lowerTitle && p.finish?.title.trim() ? ["lower-title-1"] : []),
@@ -33,6 +40,9 @@ function renderKey(p: Project, plan: RenderPlan, version: string) {
     p.finish?.duckDb !== 0 &&
     photoRuns(cuts, p.catalog?.clips ?? []).length
       ? ["music-bridge-1", plan.edl.catalogHash]
+      : []),
+    ...(photoEnding && closingMix(p.finish, cuts, p.catalog?.clips ?? [])
+      ? ["closing-photos-1", plan.edl.catalogHash]
       : []),
     ...(returnChangesMix
       ? [reducedMic ? "quiet-return-1" : "quiet-return-2"]
@@ -96,6 +106,7 @@ export async function findRender(
   plan: RenderPlan,
   signal: AbortSignal,
 ) {
+  validateAudioPlan(p, plan);
   const version = (await ff(["-version"], signal)).out.match(
     /^ffmpeg version (\S+)/,
   )?.[1];
@@ -189,7 +200,7 @@ export async function previousPicture(
   // Rebuild the old key with today's renderer, sources and encoder choices.
   // This keeps an older implementation or a differently prepared asset from
   // being mistaken for the current finish.
-  const mixId = hash([saved.musicId, saved.edl.acts]);
+  const mixId = mixIdentity(saved.score, saved.musicId, saved.edl.acts);
   if (
     mixId !== r.mixId ||
     !renderKeys(

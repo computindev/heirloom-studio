@@ -1,3 +1,4 @@
+import { cueTime, sourceTime } from "../../clip-search";
 import type { Action, Operation, Plan } from "../../agent/types";
 import { keepLaughterRequest } from "../../arrange";
 
@@ -170,6 +171,15 @@ function actionFor(
     )
   )
     return a("ending", "", 1);
+  if (
+    /^(?:manten|mantener|deja) (?:la musica baja|el piano bajo) (?:al pasar a las fotos|en la (?:ultima foto|foto final))$/.test(
+      s,
+    ) ||
+    /^keep (?:the )?(?:music|piano) (?:low|quiet) (?:on|over|for|during) (?:the )?(?:last|final) photos?$/.test(
+      s,
+    )
+  )
+    return a("ending", "foto", 1);
   if (
     /^(?:(?:recupera|restaura) la musica del final|restore (?:the )?ending music)$/.test(
       s,
@@ -425,6 +435,28 @@ export const reviewMovement =
   "Pide primero el movimiento. Después elige una toma en el nuevo orden.";
 
 export function localPlan(raw: string, focus: number, count: number): Plan {
+  // Require an absolute, unambiguous source time and a standalone request.
+  // A timestamp in a question, caption or instruction about one shot must
+  // never move an entire film.
+  const passage = normalize(raw).match(
+    /^(?:(?:empieza|inicia|comienza) la grabacion en|start the recording at) (\d+:\d{2}(?:[.,]\d{1,3})?|\d+(?:[.,]\d{1,3})?\s*(?:s|segundos?|seconds?))[.!]?$/,
+  );
+  if (passage) {
+    const start = sourceTime(
+      passage[1].replace(/\s*(?:s|segundos?|seconds?)$/, ""),
+    );
+    if (start === undefined)
+      return {
+        actions: [],
+        reply: "Comprueba el inicio, por ejemplo 1:09,40.",
+      };
+    return {
+      reply: "",
+      actions: [
+        { op: "passage", shot: focus, amount: 0, text: cueTime(start) },
+      ],
+    };
+  }
   if (
     /^(?:make (?:a|the) shorter,? (?:and )?less repetitive (?:version|film)|(?:haz|crea|prepara) una version mas (?:corta|breve) y menos repetitiva)[.!]?$/.test(
       normalize(raw),

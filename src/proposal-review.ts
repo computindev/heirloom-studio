@@ -3,7 +3,12 @@ import { indexTimeline } from "./comparison";
 import { creditTiming, finalImageFrames } from "./credit";
 import { endingRamp, hasScoredEnding, musicPauses } from "./mix";
 import type { Catalog } from "./schemas/contracts";
-import { bridgeAudition, photoRuns } from "./music-bridge";
+import {
+  bridgeAudition,
+  photoRuns,
+  closingMix,
+  closingCue,
+} from "./music-bridge";
 import type { Project } from "./schemas/commands";
 
 type Look = NonNullable<Project["finish"]>;
@@ -85,6 +90,47 @@ export function selectionChange(saved: Version, proposal: Version) {
     after = picture(proposal);
   const equal = (a: string[], b: string[]) =>
     a.length === b.length && a.every((v, i) => v === b[i]);
+  if (before.length === after.length && before[0] !== after[0]) {
+    const changed = saved.timeline.shots.flatMap(({ cut }, i) =>
+      cut.clipId === proposal.timeline.shots[i].cut.clipId ? [] : [i],
+    );
+    const other = changed[1];
+    const shots = saved.timeline.shots;
+    const sameTiming = shots.every(({ cut }, i) => {
+      const b = proposal.timeline.shots[i].cut;
+      return (
+        cut.inFrame === b.inFrame &&
+        cut.outFrame === b.outFrame &&
+        cut.keepOriginalAudio === b.keepOriginalAudio &&
+        cut.originalReduction === b.originalReduction &&
+        !!cut.muteMusic === !!b.muteMusic &&
+        cut.cutawayPhotoId === b.cutawayPhotoId
+      );
+    });
+    if (
+      sameTiming &&
+      changed.length === 2 &&
+      changed[0] === 0 &&
+      other < before.length - 1 &&
+      changed.every(
+        (i, j) =>
+          saved.clips.get(shots[i].cut.clipId)?.photo &&
+          shots[i].cut.clipId ===
+            proposal.timeline.shots[changed[1 - j]].cut.clipId,
+      )
+    ) {
+      const sound = saved.audio.length
+        ? "Las grabaciones empiezan en el mismo instante. "
+        : "";
+      return (
+        "La primera foto cambia de lugar con la de la toma " +
+        (other + 1) +
+        ". " +
+        sound +
+        "Se conserva la imagen final."
+      );
+    }
+  }
   if (!equal(before, after))
     return equal(before.sort(), after.sort())
       ? "Cambia el orden de las tomas."
@@ -240,7 +286,8 @@ export function recordingLevelChanges(saved: Timeline, proposal: Timeline) {
 }
 
 export function finishChanges(saved: Version, proposal: Version) {
-  function settings(f: Look) {
+  function settings(v: Version) {
+    const f = v.finish;
     const yes = (on?: boolean) => (on ? "Sí" : "No");
     return {
       Título: f.title || "Sin título",
@@ -258,13 +305,15 @@ export function finishChanges(saved: Version, proposal: Version) {
       "Música bajo el original": recordingDb(f.duckDb ?? 14),
       "Nivel del original": recordingDb(f.sourceReduction ?? 0),
       "Ambiente suave": yes(f.softenAmbience),
-      "Cierre tranquilo": yes(f.quietEnding),
+      "Cierre tranquilo": closingMix(f, v.acts.flat(), [...v.clips.values()])
+        ? "Sí, también al pasar a las fotos"
+        : yes(f.quietEnding),
       "Vuelta suave de la música": yes(f.quietReturn),
       "Música suave entre las tomas": yes(f.musicBridge),
     };
   }
-  const before = settings(saved.finish),
-    after = settings(proposal.finish);
+  const before = settings(saved),
+    after = settings(proposal);
   return (Object.keys(before) as (keyof typeof before)[])
     .filter((k) => before[k] !== after[k])
     .map((label) => ({ label, saved: before[label], proposal: after[label] }));
@@ -443,8 +492,15 @@ export function reviewStops(
       );
     }
   }
-  if (!!saved.finish.quietEnding !== !!proposal.finish.quietEnding) {
-    const version = proposal.finish.quietEnding ? proposal : saved;
+  if (
+    !!saved.finish.quietEnding !== !!proposal.finish.quietEnding ||
+    !!saved.finish.photoEnding !== !!proposal.finish.photoEnding
+  ) {
+    const version =
+      proposal.finish.quietEnding &&
+      (!saved.finish.quietEnding || proposal.finish.photoEnding)
+        ? proposal
+        : saved;
     if (hasScoredEnding(version.frames, version.pauseWindows)) {
       const ramp = endingRamp(version.frames, version.pauseWindows).start;
       const scored = version.timeline.shots.find(
@@ -455,7 +511,9 @@ export function reviewStops(
           "ending",
           "Música del cierre",
           version,
-          Math.max(scored.start, ramp),
+          closingCue(version.finish, version.acts.flat(), [
+            ...version.clips.values(),
+          ]) ?? Math.max(scored.start, ramp),
         );
     }
   }

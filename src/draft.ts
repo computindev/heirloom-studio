@@ -1,6 +1,6 @@
 import { editableFrames } from "./photo-time";
 import { cutawayWindow } from "./cutaway";
-import { scoreFor } from "./scores";
+import { editFrameLimit } from "./scores";
 import { Schema as S } from "effect";
 import { Finish, type Project } from "./schemas/commands";
 import { Draft, KeptMoment } from "./schemas/contracts";
@@ -15,6 +15,14 @@ export type DraftEdit = {
   missing: string[];
 };
 export type EditStep = { edit: DraftEdit; selection: number };
+
+export const sameDraftDecisions = S.toEquivalence(
+  S.Struct({
+    acts: Draft.fields.acts,
+    keptMoment: S.optional(KeptMoment),
+    finish: Finish,
+  }),
+);
 
 // A tab-local recovery point contains only edit decisions and captions.
 // Never apply it automatically or transfer decisions to another source set.
@@ -55,7 +63,7 @@ export function checkedDraft(
   if (
     duration !== p.edl.durationFrames &&
     ((!reviewOlder && duration < p.edl.durationFrames) ||
-      duration > (scoreFor(p.musicId) ? 18000 : (p.musicFrames ?? 0)))
+      duration > editFrameLimit(p))
   )
     return;
   if (

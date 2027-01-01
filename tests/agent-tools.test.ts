@@ -8,6 +8,7 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 import { ResourceUpdatedNotificationSchema } from "@modelcontextprotocol/sdk/types.js";
 import { assemble, compile, hash } from "../src/server/editorial/bounds";
 import type { Project } from "../src/schemas/commands";
+import { keepShot } from "../src/kept-moment";
 import { captionProject } from "./caption-project";
 
 const entry = ["--import", "tsx", "scripts/agent.ts"];
@@ -423,6 +424,82 @@ test("MCP conserva recibos, protege revisiones y permite operaciones locales sin
   expect(db.projects()).toHaveLength(2);
 });
 
+test("MCP can request and exhaust protected local orders on a disconnected automatic project", async () => {
+  const { db, p, env, projectId } = await workspace();
+  p.mode = "automatic";
+  p.consent = false;
+  p.fromGooglePhotos = true;
+  p.edl = { ...p.edl!, keptMoment: keepShot(p.edl!.acts[0][0], p.catalog!) };
+  db.update(p, "succeeded");
+  const { call, send } = await connect(env, "--write");
+  const { processJob } = await import("../src/server/effect/pipeline/run");
+  const base = { projectId, expectedRevision: p.revision };
+  const direct = { ...base, action: "direct", commandId: "another" };
+  expect(await send(direct)).toMatchObject({ ok: true });
+  await processJob(db.claim(projectId)!);
+  const first = await call("project", { projectId });
+  expect(first.status).toBe("succeeded");
+  expect(first.proposalId).toBeTruthy();
+  expect(first.requests).toBe(0);
+  expect(
+    await send({
+      ...base,
+      action: "discard",
+      commandId: "discard",
+      proposalId: first.proposalId,
+    }),
+  ).toMatchObject({ ok: true });
+  expect(await send({ ...direct, commandId: "again" })).toMatchObject({
+    ok: true,
+  });
+  await processJob(db.claim(projectId)!);
+  const next = await call("project", { projectId });
+  expect(next.status).toBe("succeeded");
+  expect(next.requests).toBe(0);
+  expect(next.proposalId).toBeUndefined();
+  expect(next.otherCutNotice).toMatch(/Ya viste/);
+  expect(db.get(projectId).edl).toEqual(p.edl);
+});
+
+test("el agente reconoce la opción local del dueño sin poder imponerla", async () => {
+  const { db, p, env, projectId } = await workspace();
+  p.mode = "automatic";
+  p.consent = true;
+  p.edl = undefined;
+  p.grid = {
+    musicHash: "track",
+    method: "none",
+    beats: [],
+    onsets: [],
+    confidence: null,
+  };
+  p.musicFrames = 90;
+  db.update(p, "failed");
+  const { send, call } = await connect(env, "--write", "--allow-external");
+  const order = {
+    action: "finishHere",
+    commandId: "choose",
+    expectedRevision: 1,
+    runId: p.run.id,
+    projectId,
+  };
+  expect(
+    JSON.stringify((await call("capabilities")).commandSchema),
+  ).not.toContain("finishHere");
+  expect(await call("project", { projectId })).toMatchObject({
+    canFinishHereInStudio: true,
+    canAssembleLocally: true,
+  });
+  expect(await send(order)).toMatchObject(rejected("invalid_input"));
+  expect(db.get(projectId).mode).toBe("automatic");
+  db.command(order);
+  expect(await call("project", { projectId })).toMatchObject({
+    localOnly: true,
+    canFinishHereInStudio: false,
+    mode: "manual",
+  });
+});
+
 test("el permiso externo no suple los consentimientos de Gemini ni de Google Fotos", async () => {
   const { db, p, env, create, projectId } = await workspace();
   p.mode = "automatic";
@@ -775,6 +852,64 @@ test("el director local prepara sin escribir, preserva títulos privados y exige
     color: "silver",
     credit: "Dirección",
   });
+});
+
+test("discarding an agent proposal advances the next local choice across chat and MCP", async () => {
+  const { db, p, projectId, env } = await workspace();
+  p.catalog = {
+    ...p.catalog!,
+    clips: [clip("alpha"), clip("beta"), clip("gamma")],
+  };
+  p.edl = compile(
+    {
+      acts: p.catalog.clips.map(({ clipId }) => [
+        { clipId, inFrame: 0, outFrame: 60, keepOriginalAudio: false },
+      ]),
+    },
+    p.catalog,
+    p.revision,
+  );
+  db.update(p, "succeeded");
+  const { call, send } = await connect(env, "--write");
+  const message = "Give me a completely different interpretation.";
+  const base = { projectId, expectedRevision: p.revision };
+  const request = { ...base, expectedCatalogHash: p.edl.catalogHash, message };
+  const propose = async (id: string) => {
+    const r = await call("director", request);
+    expect(r.ok).toBe(true);
+    const cmd = r.command as Record<string, unknown>;
+    expect(await send({ ...cmd, commandId: id })).toMatchObject({ ok: true });
+    return db.get(projectId);
+  };
+  const first = await propose("first");
+  const saved = first.proposal!;
+  expect(
+    await send({
+      ...base,
+      action: "discard",
+      commandId: "discard",
+      proposalId: first.proposalId,
+    }),
+  ).toMatchObject({ ok: true });
+  const { applyPlan } = await import("../src/server/agent/apply");
+  const { localPlan } = await import("../src/server/agent/local");
+  const chat = applyPlan(db.get(projectId), localPlan(message, 1, 3));
+  const second = await propose("second");
+  const order = (draft: { acts: readonly (readonly { clipId: string }[])[] }) =>
+    draft.acts.flat().map((c) => c.clipId);
+  expect(order(chat.candidate!)).not.toEqual(order(saved));
+  expect(order(second.proposal!)).toEqual(order(chat.candidate!));
+  expect(second.edl).toEqual(p.edl);
+  expect(
+    await send({
+      ...base,
+      action: "accept",
+      commandId: "accept",
+      proposalId: second.proposalId,
+    }),
+  ).toMatchObject({ ok: true });
+  expect(db.get(projectId).otherCuts).toMatchObject({ revision: 2 });
+  expect(db.get(projectId).otherCuts?.seen).toHaveLength(3);
 });
 
 test("director MCP alternates without semantic permissions, and checks voice access before illustrating", async () => {
@@ -1401,6 +1536,69 @@ test("MCP proposes the music bridge without changing the approved revision", asy
   expect(db.get(projectId).revision).toBe(p.revision);
 });
 
+test("MCP can propose and inspect the new photo ending on an existing quiet cut", async () => {
+  const { p, env, projectId, db } = await workspace();
+  const field = { ...clip("field"), transcript: null, voice: [], moments: [] };
+  p.catalog = {
+    ...p.catalog!,
+    clips: [
+      field,
+      {
+        ...field,
+        clipId: "photo",
+        sourceHash: "photo",
+        photo: true,
+        hasAudio: false,
+      },
+    ],
+  };
+  const still = {
+    clipId: "photo",
+    inFrame: 0,
+    outFrame: 30,
+    keepOriginalAudio: false,
+  };
+  p.edl = compile(
+    {
+      acts: [
+        [still],
+        [{ ...still, clipId: "field", keepOriginalAudio: true }],
+        [{ ...still, inFrame: 30, outFrame: 60 }],
+      ],
+    },
+    p.catalog,
+    p.revision,
+  );
+  p.finish = {
+    ...p.finish!,
+    title: "",
+    credit: "",
+    duckDb: 18,
+    quietEnding: true,
+  };
+  db.update(p, "succeeded");
+  const { call, send } = await connect(env, "--propose-only");
+  const proposal = await call("director", {
+    projectId,
+    expectedRevision: p.revision,
+    expectedCatalogHash: p.edl.catalogHash,
+    message: "Mantener la música baja al pasar a las fotos",
+  });
+  expect(proposal).toMatchObject({
+    ok: true,
+    operations: ["ending"],
+    command: {
+      action: "propose",
+      finish: { quietEnding: true, photoEnding: true },
+    },
+  });
+  expect(await send(proposal.command)).toMatchObject({ ok: true });
+  const state = await call("project", { projectId });
+  expect(state).toHaveProperty("proposal.finish.photoEnding", true);
+  expect(state).not.toHaveProperty("finish.photoEnding");
+  expect(db.get(projectId).revision).toBe(p.revision);
+});
+
 test("read-only project inspection exposes the same local listening coordinates without labels or transcripts", async () => {
   const { db, p, env, projectId } = await workspace();
   const shot = (clipId: string, inFrame: number, outFrame: number) => ({
@@ -1486,4 +1684,215 @@ test("el catálogo autorizado conserva ambas omisiones, incluso al buscar una fr
   expect(await call("captions", { projectId })).toMatchObject({
     cues: [{ text: "… Diálogo privado …" }],
   });
+});
+
+test("el agente puede advertir sobre voces sin leer el nombre del archivo ni la transcripción", async () => {
+  const { db, p, projectId } = await workspace();
+  const { invoke } = await import("../src/server/agent/headless");
+  const edl = p.edl!;
+  p.stories = [
+    {
+      id: "inicio",
+      kind: "sequence",
+      title: "Inicio privado",
+      detail: "Detalle privado",
+      edl,
+    },
+    {
+      id: "aire",
+      kind: "ambience",
+      title: "Título privado",
+      detail: "Detalle privado",
+      edl,
+    },
+  ];
+  p.edl = undefined;
+  db.update(p, "succeeded");
+  const permissions = {
+    write: false,
+    transcripts: false,
+    labels: false,
+    allowExternal: false,
+  };
+  const item = {
+    id: "aire",
+    kind: "ambience",
+    reviewOriginalSound: true,
+    undetectedSpeechPossible: true,
+  };
+  const detail = await invoke("project", { projectId }, permissions);
+  expect(detail).toMatchObject({
+    ok: true,
+    stories: [{ kind: "sequence" }, item],
+  });
+  const summary = await invoke("projects", {}, permissions);
+  expect(summary).toMatchObject({
+    ok: true,
+    projects: [{ stories: [{ kind: "sequence" }, item] }],
+  });
+  expect(JSON.stringify([detail, summary])).not.toMatch(
+    /privado|privada|bytes-privados/,
+  );
+});
+
+test("MCP discovers and proposes one whole passage without exporting or disclosing labels", async () => {
+  const { p, env, projectId, db } = await workspace();
+  p.catalog = {
+    ...p.catalog!,
+    clips: [
+      {
+        ...clip("scan"),
+        frames: 3600,
+        hasAudio: false,
+        transcript: null,
+        moments: [],
+      },
+    ],
+  };
+  p.edl = compile(assemble(p.catalog), p.catalog, p.revision);
+  db.update(p, "succeeded");
+  const { call, send } = await connect(env, "--propose-only");
+  const state = await call("project", { projectId });
+  expect(state).toHaveProperty("recordingWindow", {
+    startFrame: 0,
+    lastStartFrame: 3510,
+    durationFrames: 90,
+  });
+  const request = {
+    projectId,
+    expectedRevision: p.revision,
+    expectedCatalogHash: p.edl!.catalogHash,
+  };
+  expect(
+    await call("director", {
+      ...request,
+      message: "Empieza la grabación en 2:00",
+    }),
+  ).toMatchObject({
+    ok: false,
+    recovery: { effect: "unchanged", next: { kind: "read_project" } },
+  });
+  const response = await call("director", {
+    ...request,
+    message: "Empieza la grabación en 1:09,40",
+  });
+  expect(response).toMatchObject({
+    ok: true,
+    operations: ["passage"],
+    command: { action: "propose" },
+  });
+  expect(JSON.stringify(response)).not.toContain("privad");
+  expect(await send(response.command)).toMatchObject({ ok: true });
+  const result = await call("project", { projectId });
+  expect(result).toHaveProperty("proposal.acts.0.0.inFrame", 2082);
+  expect(result).toHaveProperty("acts.0.0.inFrame", 0);
+  expect(result).not.toHaveProperty("recordingWindow");
+  expect(db.get(projectId).revision).toBe(p.revision);
+});
+
+test("chooseStory conserva la grabación protegida y solo sustituye una foto parecida libre con autorización", async () => {
+  const { db, p, env, projectId } = await workspace();
+  const photo = (id: string) => ({
+    ...clip(id),
+    photo: true,
+    transcript: null,
+    sourceHash: id,
+    hasAudio: false,
+    signature: "07".repeat(108),
+  });
+  p.catalog = {
+    ...p.catalog!,
+    targetFrames: 120,
+    clips: [
+      photo("first"),
+      photo("favorite"),
+      photo("cutaway"),
+      photo("last"),
+      { ...photo("duplicate"), sourceHash: "first" },
+      { ...photo("short"), frames: 15 },
+      { ...photo("other"), signature: "01".repeat(108) },
+      { ...photo("invalid"), hasAudio: true },
+      { ...clip("voice"), signature: "07".repeat(108) },
+    ],
+  };
+  const cut = { inFrame: 0, outFrame: 30, keepOriginalAudio: false };
+  const voice = {
+    ...cut,
+    clipId: "voice",
+    outFrame: 60,
+    keepOriginalAudio: true,
+    cutawayPhotoId: "cutaway",
+    muteMusic: true,
+    originalReduction: 6 as const,
+  };
+  const edl = {
+    ...compile(
+      {
+        acts: [
+          [{ ...cut, clipId: "first" }],
+          [voice],
+          [{ ...cut, clipId: "last" }],
+        ],
+      },
+      p.catalog,
+      1,
+      false,
+    ),
+    keptMoment: { ...voice, sourceHash: "huella" },
+  };
+  p.targetFrames = 120;
+  p.discover = true;
+  p.edl = undefined;
+  p.stories = [{ id: "idea", kind: "voice", title: "Voz", detail: "", edl }];
+  db.update(p, "succeeded");
+  const order = {
+    projectId,
+    commandId: "prefer",
+    expectedRevision: 1,
+    action: "chooseStory",
+    runId: p.run.id,
+    storyId: "idea",
+    photoChoices: [{ cutId: "0-0", clipId: "favorite" }],
+  };
+  for (const clipId of [
+    "first",
+    "cutaway",
+    "last",
+    "duplicate",
+    "short",
+    "other",
+    "invalid",
+    "voice",
+    "missing",
+  ])
+    expect(() =>
+      db.command({ ...order, photoChoices: [{ cutId: "0-0", clipId }] }),
+    ).toThrow(/foto/i);
+  for (const cutId of ["1-0", "unknown"])
+    expect(() =>
+      db.command({ ...order, photoChoices: [{ cutId, clipId: "favorite" }] }),
+    ).toThrow(/foto/i);
+  for (const cutId of ["0-0", "2-0"])
+    expect(() =>
+      db.command({
+        ...order,
+        photoChoices: [...order.photoChoices, { cutId, clipId: "favorite" }],
+      }),
+    ).toThrow(/foto/i);
+  expect(() => db.command({ ...order, runId: "old" })).toThrow(/selección/);
+  expect(cli(env, ["command"], order)).toMatchObject(rejected("read_only"));
+  expect(cli(env, ["command", "--propose-only"], order)).toMatchObject(
+    rejected("proposal_only"),
+  );
+  expect(db.get(projectId).stories?.[0].edl).toEqual(edl);
+  const applied = cli(env, ["command", "--write"], order);
+  expect(applied).toMatchObject({
+    ok: true,
+    receipt: { projectId, revision: 1 },
+  });
+  expect(db.command(order)).toEqual(applied.receipt);
+  expect(() => db.command({ ...order, commandId: "again" })).toThrow();
+  const expected = structuredClone(edl);
+  Object.assign(expected.acts[0][0], { clipId: "favorite" });
+  expect(db.get(projectId).edl).toEqual(expected);
 });

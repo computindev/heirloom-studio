@@ -1,3 +1,4 @@
+import { archivalSilence } from "../archival-silence";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
@@ -18,7 +19,7 @@ import type { ReviewSide } from "../comparison";
 import { CompareEdits } from "../compare";
 import { albumPhotos, canIllustrate } from "../cutaway";
 import { clean } from "../arrange";
-import { photoRuns } from "../music-bridge";
+import { closingPhotos, photoRuns } from "../music-bridge";
 import { firstReturnShot } from "../mix";
 import { review } from "../cutting";
 import type { Project } from "../schemas/commands";
@@ -57,7 +58,9 @@ export function DirectorChat({
   const bottom = useRef<HTMLDivElement>(null);
   const active = useRef<AbortController | null>(null);
   const [open, show] = useState(false);
-  const [provider, choose] = useState<Provider>("local");
+  const [selectedProvider, choose] = useState<Provider>("local");
+  const localOnly = p.familyLocal || p.localOnly;
+  const provider = localOnly ? "local" : selectedProvider;
   const [remote, authorize] = useState(false);
   const [useAnalysisKey, reuse] = useState(false);
   const [session, switchSession] = useState(0);
@@ -88,6 +91,7 @@ export function DirectorChat({
   const outdated = log.some((entry) => entry.base !== edit);
   const candidateIndex = log.findLastIndex((entry) => entry.candidate);
   const candidate = outdated ? undefined : log[candidateIndex]?.candidate;
+  const mix = candidate?.finish ?? p.finish;
   const cuts = (candidate?.acts ?? p.edl!.acts).flat();
   const selected = Math.min(shot, cuts.length);
   const clip = p.catalog!.clips.find(
@@ -396,21 +400,37 @@ export function DirectorChat({
                 <div className="actions">
                   {[
                     "Revisa el montaje",
-                    "Quita la música",
-                    ...(p.finish?.quietEnding
-                      ? ["Recupera la música del final"]
-                      : ["Un final más tranquilo"]),
-                    ...(p.finish?.quietReturn
-                      ? ["Recupera la entrada habitual de la música"]
-                      : firstReturnShot(cuts) >= 0
-                        ? ["Suaviza la vuelta de la música"]
-                        : []),
-                    ...((candidate?.finish ?? p.finish)?.musicBridge
-                      ? ["Recupera la música habitual entre las tomas"]
-                      : (candidate?.finish ?? p.finish)?.duckDb !== 0 &&
-                          photoRuns(cuts, p.catalog!.clips).length
-                        ? ["Suaviza la música entre las tomas"]
-                        : []),
+                    ...(p.musicId === archivalSilence
+                      ? []
+                      : [
+                          "Quita la música",
+                          ...(mix?.quietEnding
+                            ? [
+                                ...(!mix.photoEnding &&
+                                closingPhotos(
+                                  cuts,
+                                  p.catalog!.clips,
+                                  mix.duckDb,
+                                )
+                                  ? [
+                                      "Mantener la música baja al pasar a las fotos",
+                                    ]
+                                  : []),
+                                "Recupera la música del final",
+                              ]
+                            : ["Un final más tranquilo"]),
+                          ...(mix?.quietReturn
+                            ? ["Recupera la entrada habitual de la música"]
+                            : firstReturnShot(cuts) >= 0
+                              ? ["Suaviza la vuelta de la música"]
+                              : []),
+                          ...(mix?.musicBridge
+                            ? ["Recupera la música habitual entre las tomas"]
+                            : mix?.duckDb !== 0 &&
+                                photoRuns(cuts, p.catalog!.clips).length
+                              ? ["Suaviza la música entre las tomas"]
+                              : []),
+                        ]),
                     ...(photos.some(
                       ({ c }) =>
                         !cuts.some(
@@ -564,11 +584,13 @@ export function DirectorChat({
                     inform("");
                   }}
                 >
-                  <option value="local">Local · sin clave</option>
-                  <option value="gemini" disabled={p.familyLocal}>
+                  <option value="local">
+                    {p.localOnly ? "Local" : "Local · sin clave"}
+                  </option>
+                  <option value="gemini" disabled={localOnly}>
                     Gemini
                   </option>
-                  <option value="openai" disabled={p.familyLocal}>
+                  <option value="openai" disabled={localOnly}>
                     OpenAI
                   </option>
                 </select>
@@ -690,7 +712,9 @@ export function DirectorChat({
                 placeholder={
                   problem
                     ? "P. ej. Muéstrame cómo ha cambiado este lugar con los años."
-                    : "P. ej. Conserva su voz y quita la música"
+                    : p.musicId === archivalSilence
+                      ? "P. ej. Deja más tiempo para la última foto."
+                      : "P. ej. Conserva su voz y quita la música"
                 }
                 ref={input}
                 value={waiting ? "" : message}

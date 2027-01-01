@@ -35,6 +35,9 @@ export type Track = {
   sample_aspect_ratio?: string;
   nb_frames: string;
   duration: string;
+  duration_ts?: number;
+  time_base?: string;
+  start_pts?: number;
   avg_frame_rate: string;
   color_transfer: string;
   start_time: string;

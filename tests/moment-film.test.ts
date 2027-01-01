@@ -316,10 +316,48 @@ test("the protected recording and its central photo move together through approv
       projectId,
       expectedRevision: moved.revision,
     });
+    // These three cuts are one unbroken take. The centre photograph
+    // changes the visible frame while the recording continues.
+    const continuous = await render();
+    expect(continuous.proposal).toBeUndefined();
+    expect(continuous.run.otherCutNotice).toBe("continuous");
+    expect(continuous.edl).toEqual(moved.edl);
+    expect(continuous.output).toEqual(moved.output);
+    expect(continuous.usage).toEqual(moved.usage);
+    // With a separate final photograph a different order is possible.
+    // Exercise it on the same disconnected automatic project.
+    const end = {
+      clipId: cutawayPhotoId,
+      inFrame: 0,
+      outFrame: 90 - start,
+      keepOriginalAudio: false,
+    };
+    const separate = draft(start);
+    db.command({
+      ...base,
+      action: "save",
+      commandId: "photo-ending",
+      expectedRevision: continuous.revision,
+      draft: { acts: [separate.acts[0], separate.acts[1], [end]] },
+    });
+    const withPhoto = await render();
+    db.command({
+      action: "direct",
+      commandId: "automatic-separate",
+      projectId,
+      expectedRevision: withPhoto.revision,
+    });
     const alternative = await render();
+    expect(
+      alternative.proposal!.acts.flat().map((c) => [c.clipId, c.inFrame]),
+    ).toEqual([
+      [cutawayPhotoId, 0],
+      [clipId, 60 - start],
+      [clipId, 60],
+    ]);
     expect(alternative.proposal?.keptMoment).toEqual(moved.edl?.keptMoment);
-    expect(alternative.proposal?.acts).not.toEqual(moved.edl!.acts);
-    expect(alternative.output).toEqual(moved.output);
+    expect(alternative.proposal?.acts).not.toEqual(withPhoto.edl!.acts);
+    expect(alternative.output).toEqual(withPhoto.output);
     expect(alternative.usage).toEqual(moved.usage);
   } finally {
     vi.unstubAllGlobals();

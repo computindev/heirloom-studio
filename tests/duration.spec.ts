@@ -48,3 +48,68 @@ test("una medición tardía de la pista respeta la selección mientras escribo",
     finish();
   }
 });
+
+test("conservar el silencio original mantiene la elección al importar fotos, elegir un estilo y editar", async ({
+  page,
+}) => {
+  const { execFileSync } = await import("node:child_process");
+  const { archivalSilence } = await import("../src/archival-silence");
+  await page.goto("/");
+  await page.getByText("Nuevo proyecto").click();
+  const soundtrack = page.getByLabel("Pista musical");
+  await expect(soundtrack).not.toHaveValue(archivalSilence);
+  await soundtrack.selectOption({ label: "Conservar el silencio original" });
+  await expect(
+    page.getByText(/Studio comprueba toda la selección/),
+  ).toBeVisible();
+  await expect(
+    page
+      .getByRole("combobox", { name: "Modo", exact: true })
+      .locator('option[value="automatic"]'),
+  ).toBeDisabled();
+  await expect(page.getByLabel(/Cuidar las voces/)).toHaveCount(0);
+  await page.getByRole("button", { name: "Festivo", exact: true }).click();
+  await expect(soundtrack).toHaveValue(archivalSilence);
+  await expect(page.getByRole("dialog").locator("audio")).toHaveCount(0);
+  await page.getByLabel("Seleccionar archivos").setInputFiles({
+    name: "ventana.png",
+    mimeType: "image/png",
+    buffer: execFileSync("ffmpeg", [
+      "-v",
+      "error",
+      "-f",
+      "lavfi",
+      "-i",
+      "testsrc2=s=128x72",
+      "-frames:v",
+      "1",
+      "-threads",
+      "1",
+      "-c:v",
+      "png",
+      "-f",
+      "image2pipe",
+      "-",
+    ]),
+  });
+  await expect(page.getByText(/Importación lista/)).toBeVisible();
+  await expect(soundtrack).toHaveValue(archivalSilence);
+  await page.getByLabel("Nombre del proyecto").fill("Ventana sin sonido");
+  await page.getByLabel("Duración en segundos").fill("2");
+  await page.getByRole("button", { name: "Crear montaje" }).click();
+  await expect(page.getByText("Editar montaje", { exact: true })).toBeVisible();
+  await expect(
+    page.getByLabel("Cambiar pista y volver a exportar"),
+  ).toHaveCount(0);
+  await page.getByText("Editar montaje", { exact: true }).click();
+  await expect(
+    page.getByText("Silencio original · Película sin banda sonora."),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: /Música en toma/ }),
+  ).toHaveCount(0);
+  await expect(page.locator("audio")).toHaveCount(0);
+  await page.getByText("Vista previa", { exact: true }).click();
+  await expect(page.getByText(/Silencio original verificado/)).toBeVisible();
+  await expect(page.getByText(/LUFS|dBTP/)).toHaveCount(0);
+});

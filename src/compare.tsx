@@ -1,4 +1,10 @@
-import { bridgeAudition, photoRuns } from "./music-bridge";
+import { archivalSilence } from "./archival-silence";
+import {
+  bridgeAudition,
+  photoRuns,
+  closingMix,
+  closingCue,
+} from "./music-bridge";
 import {
   useEffect,
   useEffectEvent,
@@ -21,14 +27,18 @@ import type { DraftEdit } from "./draft";
 import type { Project } from "./schemas/commands";
 import { Preview } from "./workbench";
 import type { RecordingLevelChange } from "./proposal-review";
-import type { LevelPassage } from "./level-audition";
+import type { LevelPassage } from "./passage-media";
 import { momentAt } from "./kept-moment";
 import { timecode } from "./trim";
 
 type Look = NonNullable<Project["finish"]>;
 const base: Look = { color: "natural", dissolve: false, title: "", credit: "" };
 
-function finishDescription(look: Look, onlyPhotos = false) {
+function finishDescription(
+  look: Look,
+  onlyPhotos = false,
+  photoEnding = false,
+) {
   const reduction = (db: number) => (db ? "−" + db : "0") + " dB";
   return [
     { natural: "Color natural", sun: "Color cálido", silver: "Blanco y negro" }[
@@ -46,7 +56,10 @@ function finishDescription(look: Look, onlyPhotos = false) {
     !onlyPhotos && "Música bajo el original " + reduction(look.duckDb ?? 14),
     !onlyPhotos && "Sonido original " + reduction(look.sourceReduction ?? 0),
     look.softenAmbience && "Ambiente suave al exportar",
-    look.quietEnding && "Cierre tranquilo",
+    look.quietEnding &&
+      (photoEnding
+        ? "Cierre tranquilo al pasar a las fotos"
+        : "Cierre tranquilo"),
     look.musicBridge && "Música suave entre las tomas",
     look.quietReturn && "Vuelta suave de la música",
   ]
@@ -114,7 +127,9 @@ export function CompareEdits({
       (cardSizeChanged && !!finish?.credit.trim() && !finish?.title.trim())) &&
     (finish?.title ?? "") === (openFinish?.title ?? "") &&
     (!finish?.title || !!finish.lowerTitle === !!openFinish?.lowerTitle);
-  const endingChanged = !!finish?.quietEnding !== !!openFinish?.quietEnding;
+  const endingChanged =
+    !!finish?.quietEnding !== !!openFinish?.quietEnding ||
+    !!finish?.photoEnding !== !!openFinish?.photoEnding;
   const pauses = useMemo(() => musicPauses(acts.flat()), [acts]);
   const firstReturn =
     !!finish?.quietReturn !== !!openFinish?.quietReturn
@@ -137,7 +152,9 @@ export function CompareEdits({
     (creditOnly
       ? after.shots.at(-1)!.start
       : endingChanged
-        ? endingRamp(after.frames, pauses).start
+        ? (closingCue(finish, acts.flat(), p.catalog!.clips) ??
+          closingCue(openFinish, current.flat(), p.catalog!.clips) ??
+          endingRamp(after.frames, pauses).start)
         : 0);
   const [open, setOpen] = useState(false);
   const [useNew, select] = useState(first < after.frames);
@@ -247,6 +264,7 @@ export function CompareEdits({
   );
   const selected = Math.min(position, cuts.length - 1);
   const seconds = (timeline.frames / 30).toFixed(1);
+  const archival = p.musicId === archivalSilence;
   const onlyPhotos =
     (!!savedPreview || !!fileReview) &&
     cuts.every((c) => photos.has(c.clipId) && !c.keepOriginalAudio);
@@ -357,7 +375,11 @@ export function CompareEdits({
               cuts[selected].originalReduction &&
               ` · −${cuts[selected].originalReduction} dB`}
             {!onlyPhotos && " · "}
-            {cuts[selected].muteMusic ? "Sin música" : "Con música"}
+            {archival
+              ? "Silencio original"
+              : cuts[selected].muteMusic
+                ? "Sin música"
+                : "Con música"}
             {cuts[selected].cutawayPhotoId && " · Foto sobre la grabación"}
             {side === "saved" &&
               cursor &&
@@ -384,7 +406,11 @@ export function CompareEdits({
           />
           <small>
             {seconds} s · {cuts.length} {onlyPhotos ? "fotos" : "tomas"} ·{" "}
-            {finishDescription(look, onlyPhotos)}
+            {finishDescription(
+              look,
+              onlyPhotos || archival,
+              !!closingMix(look, cuts, p.catalog!.clips),
+            )}
           </small>
           <small>
             Prueba con copias ligeras. Las transiciones y el acabado final se

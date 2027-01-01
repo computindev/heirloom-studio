@@ -1,3 +1,4 @@
+import type { PhotoDetail } from "../voice-note";
 import { familyLimit } from "../family-contribution";
 import { Schema as S } from "effect";
 import {
@@ -17,6 +18,8 @@ export const Finish = S.Struct({
   largeCards: S.optional(S.Boolean),
   lowerTitle: S.optional(S.Boolean),
   quietEnding: S.optional(S.Boolean),
+  // Earlier quiet endings retain their original release on replay.
+  photoEnding: S.optional(S.Literal(true)),
   musicBridge: S.optional(S.Boolean),
   quietReturn: S.optional(S.Boolean),
   sourceReduction: S.optional(S.Literals([0, 6, 12, 18])),
@@ -37,7 +40,7 @@ const propose = S.Struct({
   expectedCatalogHash: Id,
 });
 export const ProposalCommand = S.Union([propose, restoreVersion]);
-export const Command = S.Union([
+export const AgentCommand = S.Union([
   S.Struct({
     action: S.Literal("create"),
     protectVoices: S.optional(S.Boolean),
@@ -79,6 +82,11 @@ export const Command = S.Union([
     ...base,
     action: S.Literal("chooseStory"),
     storyId: Id,
+    photoChoices: S.optionalKey(
+      S.Array(S.Struct({ cutId: Id, clipId: Id })).check(
+        S.isBetweenLength(1, 1200),
+      ),
+    ),
     runId: Id,
   }),
   S.Struct({
@@ -124,7 +132,7 @@ export const Command = S.Union([
   }),
   S.Struct({
     ...base,
-    action: S.Literals(["cancel", "retry"]),
+    action: S.Literals(["cancel", "retry", "reopenStories"]),
     runId: Id,
   }),
   S.Struct({
@@ -140,6 +148,12 @@ export const Command = S.Union([
     ]),
   }),
 ]);
+export type AgentCommand = typeof AgentCommand.Type;
+// The permanent project privacy choice belongs to the owner in Studio.
+export const Command = S.Union([
+  ...AgentCommand.members,
+  S.Struct({ ...base, action: S.Literal("finishHere"), runId: Id }),
+]);
 export type Command = typeof Command.Type;
 export type Source = {
   id: string;
@@ -150,8 +164,10 @@ export type Source = {
 export type Status =
   "queued" | "running" | "failed" | "cancelled" | "succeeded";
 export type Run = {
+  otherCutNotice?: "continuous" | "exhausted" | "repeated";
   operation?: string;
   retryClipId?: string;
+  availableFrames?: number;
   completedClips?: number;
   totalClips?: number;
   fallback?: string;
@@ -174,23 +190,38 @@ export type Run = {
   attempt?: string;
   lease?: number;
 };
+type StoryExcerpt = {
+  clipId: string;
+  inFrame: number;
+  outFrame: number;
+  clipSnapshot: string;
+};
 export type StoryOption = {
   id: string;
-  kind: "sequence" | "voice" | "photos" | "pulse" | "years";
+  kind: "sequence" | "voice" | "ambience" | "photos" | "pulse" | "years";
   title: string;
   detail: string;
   edl: Edl;
+  voiceExcerpt?: StoryExcerpt;
+  soundExcerpt?: StoryExcerpt;
 };
 export type Project = {
-  voiceNote?: { photos: number; original?: string; cuts?: readonly number[] };
+  voiceNote?: {
+    detail?: PhotoDetail & { sourceHash: string };
+    photos: number;
+    original?: string;
+    cuts?: readonly number[];
+  };
   familyLocal?: boolean;
   familyFiles?: readonly string[];
   discover?: boolean;
   speechLanguage?: "es" | "en";
   stories?: StoryOption[];
+  firstStoryExport?: { runId: string; edlHash: string; options: StoryOption[] };
   chosenStory?: StoryOption["kind"];
   fromGooglePhotos?: boolean;
   localAssembly?: boolean;
+  localOnly?: true;
   protectVoices?: boolean;
   interpretDialogue?: boolean;
   adaptScore?: boolean;
@@ -208,6 +239,7 @@ export type Project = {
     captionHashes?: Record<string, string>;
   };
   indexErrors?: Record<string, string>;
+  editingDigests?: Record<string, string>;
   evidence?: Record<
     string,
     {
@@ -226,6 +258,7 @@ export type Project = {
       localTranscriptionIssue?: "unavailable" | "failed";
     }
   >;
+  otherCuts?: { revision: number; seen: string[] };
   proposalChanges?: Project["changes"];
   proposal?: Edl;
   proposalId?: string;
@@ -265,6 +298,21 @@ export type Project = {
   edl?: Edl;
   qa?: QaReport;
   excluded: string[];
+  // Source-hash keyed stream pins also carry withheld audio timings for local-only projects.
+  refreshAudio?: Record<
+    string,
+    {
+      clipId: string;
+      audioStream?: number;
+      reservedVoice?: NonNullable<Catalog["clips"][number]["reservedVoice"]>;
+    }
+  >;
+  selectionSummary?: {
+    files: number;
+    distinct: number;
+    duplicates: number;
+    excluded: number;
+  };
   output?: {
     revision: number;
     id: string;

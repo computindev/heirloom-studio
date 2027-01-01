@@ -16,6 +16,7 @@ import { suggestScene } from "../src/server/editorial/story";
 import type { Project } from "../src/schemas/commands";
 import { matchingIdeas, readSidecar } from "../src/server/editorial/years";
 import type { Catalog } from "../src/schemas/contracts";
+import { noteDateLabel } from "../src/year-date";
 
 function source(n: number) {
   return {
@@ -107,6 +108,97 @@ test("solo las fechas documentadas de fuentes distintas respaldan una idea", () 
   ).toEqual([]);
 });
 
+test("year labels keep the precision of older notes as well as ranges", () => {
+  const single = entry(1, 1912);
+  expect(noteDateLabel(single)).toBe("1912");
+  expect(noteDateLabel({ ...single, approximate: true })).toBe("Aprox. 1912");
+  expect(noteDateLabel({ ...single, month: 3 })).toBe("marzo de 1912");
+  expect(noteDateLabel({ ...single, month: 3, day: 2 })).toBe(
+    "2 de marzo de 1912",
+  );
+  expect(noteDateLabel({ year: { from: 1925, to: 1927 } })).toBe(
+    "Probablemente entre 1925 y 1927",
+  );
+});
+
+test("a probable filming interval survives a private note round trip without becoming a confirmed year", async () => {
+  const { p, other, years, read, change } = await setup();
+  const { invoke } = await import("../src/server/agent/headless");
+  const publicCatalog = () =>
+    invoke(
+      "catalog",
+      { projectId: p.id },
+      { labels: true, transcripts: true, write: false, allowExternal: false },
+    );
+  const baseline = await publicCatalog();
+  expect(baseline.ok).toBe(true);
+  const interval = {
+    ...entry(1, 1925),
+    year: { from: 1925, to: 1927 },
+    event: "Baile en la plaza",
+    evidence:
+      "Catálogo: probablemente entre 1925 y 1927. Posiblemente en Irlanda.",
+  };
+  expect(readSidecar(json(interval))).toEqual([interval]);
+  for (const invalid of [
+    { year: { from: 1927, to: 1925 } },
+    { year: { from: 1925, to: 1925 } },
+    { year: { from: 1925 } },
+    { year: { from: 999, to: 1927 } },
+    { year: { from: 1925, to: 10000 } },
+    { year: { from: 1925.5, to: 1927 } },
+    { year: { from: 1925, to: "1927" } },
+    { month: 1 },
+    { day: 1 },
+    { approximate: false },
+    { approximate: true },
+  ])
+    expect(() => readSidecar(json({ ...interval, ...invalid }))).toThrow();
+  const exact = { ...entry(2, 1928), event: interval.event };
+  change({ kind: "import", json: json(interval, exact) });
+  change({ kind: "home", show: true });
+  expect(read().entries).toEqual([interval, exact]);
+  expect(read().ideas).toEqual([]);
+  expect(years.featuredYearIdea()).toBeNull();
+  expect(() =>
+    change({
+      kind: "albumEvent",
+      sourceHash: interval.sourceHash,
+      enabled: true,
+    }),
+  ).toThrow(/confirmada/);
+  const confirmed = { ...interval, year: 1925 };
+  change({ kind: "save", entry: confirmed });
+  expect(read().ideas[0]?.years).toEqual([1925, 1928]);
+  change({
+    kind: "albumEvent",
+    sourceHash: confirmed.sourceHash,
+    enabled: true,
+  });
+  years.editYears({
+    projectId: other.id,
+    expectedRevision: 0,
+    action: { kind: "save", entry: exact },
+  });
+  years.editYears({
+    projectId: other.id,
+    expectedRevision: 1,
+    action: { kind: "albumEvent", sourceHash: exact.sourceHash, enabled: true },
+  });
+  expect(
+    years.firstAlbumTradition(p.id)?.sources.map((source) => source.year),
+  ).toEqual([1925, 1928]);
+  change({ kind: "save", entry: interval });
+  expect(years.firstAlbumTradition(p.id)).toBeNull();
+  expect(read().albumEvents).toEqual([]);
+  const exported = json(...read().entries);
+  change({ kind: "clear" });
+  change({ kind: "import", json: exported });
+  expect(read().entries).toEqual([interval, exact]);
+  expect(read().ideas).toEqual([]);
+  expect(await publicCatalog()).toEqual(baseline);
+});
+
 test("un día requiere un mes y las fechas imposibles, duplicados y datos extra se rechazan", () => {
   const a = entry(1, 2000);
   expect(readSidecar(json({ ...a, month: 2, day: 29 }))).toHaveLength(1);
@@ -164,7 +256,7 @@ async function setup() {
   const read = () => years.getYearNotes(p.id);
   const change = (action: unknown, expectedRevision = read().revision) =>
     years.editYears({ projectId: p.id, expectedRevision, action });
-  return { db, p, other, years, path, read, change };
+  return { db, p, other, years, path, read, change, addProject };
 }
 
 test("el regreso respeta el consentimiento, la apertura, el descarte y la corrección", async () => {
@@ -351,4 +443,136 @@ test("un lugar confirmado conecta años independientemente del evento o tema", (
   expect(group([a, { ...onlyPlace, place: c.place }])).toEqual([]);
   expect(group([a, { ...onlyPlace, year: a.year }])).toEqual([]);
   expect(group([a, { ...onlyPlace, sourceHash: hash(90) }])).toEqual([]);
+});
+
+test("dos álbumes comparan solo notas autorizadas y descartan la pareja exacta", async () => {
+  const { p, other, years, read, change, db } = await setup();
+  const first = { ...entry(1, 1991), month: 4, day: 7 };
+  const second = {
+    ...entry(2, 2005),
+    month: 5,
+    day: 9,
+    event: "Mi  FERIA de otoño",
+  };
+  const peer = (action: unknown) =>
+    years.editYears({
+      projectId: other.id,
+      expectedRevision: years.getYearNotes(other.id).revision,
+      action,
+    });
+  const approve = (sourceHash: string, enabled = true) => ({
+    kind: "albumEvent",
+    sourceHash,
+    enabled,
+  });
+  const compare = () => years.firstAlbumTradition(p.id);
+  change({ kind: "save", entry: first });
+  peer({ kind: "save", entry: second });
+  change({ kind: "home", show: true });
+  expect(read().ideas).toEqual([]);
+  expect(years.featuredYearIdea()).toBeNull();
+  expect(compare()).toBeNull();
+  change(approve(first.sourceHash));
+  expect(compare()).toBeNull();
+  peer(approve(second.sourceHash));
+  const idea = compare()!;
+  expect(
+    idea.sources.map((s) => [s.album, s.year, s.month, s.day, s.evidence]),
+  ).toEqual([
+    [p.name, 1991, 4, 7, first.evidence],
+    [other.name, 2005, 5, 9, second.evidence],
+  ]);
+  expect(JSON.stringify(idea)).not.toContain("Alex");
+  const decline = {
+    kind: "dismissAlbumEvent",
+    id: idea.id,
+    peer: other.id,
+    review: idea.review,
+  };
+  peer({ kind: "save", entry: { ...second, year: 2004 } });
+  expect(compare()).toBeNull();
+  expect(() => change(decline)).toThrow();
+  peer(approve(second.sourceHash));
+  expect(compare()!.sources[1].year).toBe(2004);
+  expect(() => change(decline)).toThrow();
+  change({ ...decline, review: compare()!.review });
+  expect(compare()).toBeNull();
+  expect(years.firstAlbumTradition(other.id)).toBeNull();
+  change({ kind: "restore" });
+  expect(compare()!.id).toBe(idea.id);
+  peer(approve(second.sourceHash, false));
+  expect(compare()).toBeNull();
+  peer({ kind: "save", entry: { ...first, year: 2001 } });
+  peer(approve(first.sourceHash));
+  expect(compare()).toBeNull(); // The same original cannot support both dates.
+  peer({ kind: "save", entry: { ...second, approximate: true } });
+  expect(() => peer(approve(second.sourceHash))).toThrow();
+  peer({ kind: "save", entry: { ...second, exclude: true } });
+  expect(() => peer(approve(second.sourceHash))).toThrow();
+  peer({ kind: "save", entry: second });
+  peer(approve(second.sourceHash));
+  expect(compare()).toBeNull(); // A conflicting year on the same bytes also disqualifies that source beside another photo.
+  peer({ kind: "remove", sourceHash: first.sourceHash });
+  expect(compare()!.sources.map((s) => s.year)).toEqual([1991, 2005]);
+  const updated = db.get(other.id);
+  updated.catalog = { ...updated.catalog!, clips: [source(3)] };
+  const sql = new DatabaseSync(join(db.root, "jobs.sqlite"));
+  sql
+    .prepare("UPDATE projects SET data=? WHERE id=?")
+    .run(JSON.stringify(updated), other.id);
+  sql.close();
+  expect(compare()).toBeNull();
+  expect(read().entries).toEqual([first]);
+});
+
+test("una tercera ficha tiene su propio permiso y un descarte afecta solo a los dos álbumes", async () => {
+  const { p, other, addProject, db, years } = await setup();
+  const third = addProject("C");
+  const { invoke } = await import("../src/server/agent/headless");
+  const { candidates } = await import("../src/tv/library");
+  const publicView = async () => ({
+    tv: candidates(),
+    agent: await invoke(
+      "catalog",
+      { projectId: p.id },
+      { write: false, allowExternal: false, labels: true, transcripts: true },
+    ),
+    manifest: readFileSync(join(db.folder(p), "manifest.json"), "utf8"),
+  });
+  const before = await publicView();
+  expect(before.agent.ok).toBe(true);
+  const edit = (projectId: string, action: unknown) =>
+    years.editYears({
+      projectId,
+      expectedRevision: years.getYearNotes(projectId).revision,
+      action,
+    });
+  for (const [i, album] of [p, other, third].entries()) {
+    const note = entry(i + 1, 1980 + i);
+    edit(album.id, { kind: "save", entry: note });
+    if (album !== third)
+      edit(album.id, {
+        kind: "albumEvent",
+        sourceHash: note.sourceHash,
+        enabled: true,
+      });
+  }
+  expect(years.firstAlbumTradition(third.id)).toBeNull();
+  const idea = years.firstAlbumTradition(p.id)!;
+  expect(idea.peer).toBe(other.id);
+  edit(p.id, {
+    kind: "dismissAlbumEvent",
+    peer: other.id,
+    id: idea.id,
+    review: idea.review,
+  });
+  expect(years.firstAlbumTradition(p.id)).toBeNull();
+  edit(third.id, { kind: "albumEvent", sourceHash: hash(3), enabled: true });
+  expect(years.firstAlbumTradition(p.id)?.peer).toBe(third.id);
+  expect(years.firstAlbumTradition(other.id)?.peer).toBe(third.id);
+  expect(await publicView()).toEqual(before);
+  edit(third.id, { kind: "clear" });
+  edit(third.id, { kind: "import", json: json(entry(3, 1982)) });
+  expect(years.firstAlbumTradition(p.id)).toBeNull();
+  expect(years.getYearNotes(third.id).albumEvents).toEqual([]);
 });

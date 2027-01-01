@@ -1,18 +1,22 @@
 declare global {
   interface Window {
+    resetPassage: () => Promise<void>;
     readPassage: () => { amps: number[]; tail: number; seconds: number };
   }
 }
 // Installed in Chromium before starting the paired audition. The render
 // thread keeps collecting decoded speaker samples while the page is blocked.
-export async function capturePassage() {
+export async function capturePassage(selector: string) {
   const ctx = new AudioContext({ sampleRate: 48000 });
   const script = URL.createObjectURL(
     new Blob(
       [
         `
     class SpeakerTap extends AudioWorkletProcessor {
-      constructor() { super(); this.block = new Float32Array(2048); this.at = 0; }
+      constructor() {
+        super(); this.block = new Float32Array(2048); this.at = 0;
+        this.port.onmessage = () => {this.at = 0; this.port.postMessage(null);};
+      }
       process(inputs, outputs) {
         const out = outputs[0][0];
         if (inputs[0][0]) out.set(inputs[0][0]);
@@ -40,7 +44,14 @@ export async function capturePassage() {
   });
   tap.connect(ctx.destination);
   const chunks: Float32Array[] = [];
-  tap.port.onmessage = (e) => chunks.push(e.data);
+  let reset: (() => void) | undefined;
+  tap.port.onmessage = (e) => {
+    if (e.data === null) {
+      chunks.length = 0;
+      reset?.();
+      reset = undefined;
+    } else chunks.push(e.data);
+  };
   const connected = new WeakSet<HTMLMediaElement>();
   document.addEventListener(
     "play",
@@ -48,7 +59,7 @@ export async function capturePassage() {
       const el = e.target;
       if (
         el instanceof HTMLMediaElement &&
-        el.closest(".compareEdits") &&
+        el.closest(selector) &&
         !connected.has(el)
       ) {
         connected.add(el);
@@ -59,6 +70,11 @@ export async function capturePassage() {
   );
   await ctx.resume();
   Object.assign(window, {
+    resetPassage: () =>
+      new Promise<void>((done) => {
+        reset = done;
+        tap.port.postMessage("reset");
+      }),
     readPassage: () => {
       const pcm = new Float32Array(2048 * chunks.length);
       chunks.forEach((chunk, i) => pcm.set(chunk, i * 2048));

@@ -53,6 +53,8 @@ const SavedStory = S.Struct({
   format: S.Literal(1),
   story: LivingStory,
   last: S.optionalKey(DecideChapter),
+  expiredNotebookDismissal: S.optionalKey(S.Literal(true)),
+  notebookCheck: S.optionalKey(S.String.check(S.isPattern(/^[a-f0-9]{64}$/))),
 });
 type Stored = typeof SavedStory.Type;
 
@@ -90,7 +92,8 @@ export function read(db: DatabaseSync, id: string): Stored {
     strict,
   )(JSON.parse(String(row.data)));
   const { story, last } = data;
-  ensure(story.projectId === id);
+  ensure(story.projectId === id && (!data.notebookCheck || story.proposal));
+  if (data.expiredNotebookDismissal) ensure(last?.decision === "dismiss");
   if (last)
     ensure(
       last.projectId === id &&
@@ -104,11 +107,14 @@ export function read(db: DatabaseSync, id: string): Stored {
 export function save(
   db: DatabaseSync,
   story: LivingStory,
-  last?: DecideChapter,
+  review: Pick<
+    Stored,
+    "last" | "notebookCheck" | "expiredNotebookDismissal"
+  > = {},
 ) {
   db.prepare("INSERT OR REPLACE INTO chapter_stories VALUES(?,?)").run(
     story.projectId,
-    JSON.stringify({ format: 1, story, last }),
+    JSON.stringify({ format: 1, story, ...review }),
   );
   return story;
 }

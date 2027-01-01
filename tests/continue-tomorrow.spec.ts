@@ -2,7 +2,6 @@ import { expect, test, type BrowserContext, type Page } from "@playwright/test";
 import { createHash, randomUUID } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import {
-  copyFileSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -38,10 +37,22 @@ function film(pendingProposal = false) {
   const root = join(WORKSPACE_ROOT, p.id);
   const dir = join(root, "artifacts");
   mkdirSync(dir, { recursive: true });
-  const picture = "public/demo/1476514525535-07fb3b4ae5f1.jpg";
   const still = "a".repeat(64) + ".jpg";
   const proxy = "a".repeat(64) + ".mp4";
-  copyFileSync(picture, join(dir, still));
+  const picture = join(dir, still);
+  execFileSync("ffmpeg", [
+    "-v",
+    "error",
+    "-f",
+    "lavfi",
+    "-i",
+    "testsrc2=size=320x180:rate=1",
+    "-frames:v",
+    "1",
+    "-threads",
+    "1",
+    picture,
+  ]);
   execFileSync("ffmpeg", [
     "-v",
     "error",
@@ -266,6 +277,50 @@ test("reopen the same browser profile on a phone, review a private copy and undo
   } finally {
     await browser?.close();
     rmSync(profile, { recursive: true, force: true });
+    f.close();
+  }
+});
+
+test("undo the only decision in a file and return to the original selected shot", async ({
+  page,
+}, info) => {
+  const f = film();
+  try {
+    await page.goto(f.path);
+    await showTitles(page);
+    const shots = page.locator(".filmstrip a");
+    await shots.nth(1).click();
+    await title(page).fill(durableTitle);
+    await shots.nth(2).click();
+    await showFile(page);
+    await panel(page)
+      .getByRole("checkbox", { name: /Incluir el paso anterior/ })
+      .check();
+    const download = page.waitForEvent("download");
+    await panel(page)
+      .getByRole("button", { name: "Descargar copia del borrador" })
+      .click();
+    const path = info.outputPath("una-decision.json");
+    await (await download).saveAs(path);
+    await page.getByRole("button", { name: "Volver al original" }).click();
+    await choose(page).setInputFiles(path);
+    await panel(page)
+      .getByRole("button", { name: "Usar como borrador" })
+      .click();
+    await expect(shots.nth(2)).toHaveAttribute("aria-current", "true");
+    const undo = page.getByRole("button", { name: "Deshacer", exact: true });
+    await undo.click();
+    await expect(title(page)).toHaveValue("");
+    await expect(shots.nth(1)).toHaveAttribute("aria-current", "true");
+    await expect(undo).toBeDisabled();
+    expect(
+      await page.evaluate(() =>
+        Object.keys(sessionStorage).some((key) =>
+          key.startsWith("heirloom:edit:"),
+        ),
+      ),
+    ).toBe(false);
+  } finally {
     f.close();
   }
 });

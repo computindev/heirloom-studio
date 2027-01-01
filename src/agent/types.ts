@@ -25,6 +25,7 @@ export const operations = [
   "deduplicate",
   "shorterFilm",
   "hold",
+  "passage",
   "slip",
   "roll",
   "arrange",
