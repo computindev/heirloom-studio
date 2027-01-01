@@ -210,7 +210,12 @@ function Create({
   // person starts typing. The form and consent belong to this selection.
   const [defaults] = useState(() => ({
     name: "",
-    folderId: data.folders[0]?.id || "",
+    // An accepted family return can sort before a person's usual albums.
+    // Do not silently change the initial project to a restricted selection.
+    folderId:
+      data.folders.find((folder) => !folder.familyLocal)?.id ??
+      data.folders[0]?.id ??
+      "",
     musicId: data.music[0]?.id || "",
     seconds: data.music[0]?.label === "Prueba · Ambiente.wav" ? 6 : 30,
   }));

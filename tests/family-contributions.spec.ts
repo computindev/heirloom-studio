@@ -129,7 +129,16 @@ test("una invitación sin conexión devuelve solo lo que el familiar y el organi
   ).toBeDisabled();
   await page.getByRole("button", { name: "Cerrar", exact: true }).click();
   await page.getByText("Nuevo proyecto", { exact: true }).click();
-  await page.getByLabel("Carpeta de vídeos").selectOption({ label: folder! });
+  const reopened = page.getByLabel("Carpeta de vídeos");
+  await expect(reopened.locator("option:checked")).not.toHaveText(folder!);
+  const mode = page.getByRole("combobox", { name: "Modo", exact: true });
+  await expect(mode.locator('option[value="automatic"]')).toBeEnabled();
+  await mode.selectOption("automatic");
+  await page.getByLabel(/Autorizo enviar muestras/).check();
+  await reopened.selectOption({ label: folder! });
+  await expect(mode).toHaveValue("manual");
+  await expect(mode.locator('option[value="automatic"]')).toBeDisabled();
+  await expect(page.getByLabel(/Autorizo enviar muestras/)).toHaveCount(0);
   await page.getByText("Elegir originales de la carpeta familiar (2)").click();
   const savedPhoto = page.getByRole("checkbox", { name: /Foto 1 · Tía Julia/ });
   const savedVideo = page.getByRole("checkbox", {
@@ -255,7 +264,11 @@ test("una invitación sin conexión devuelve solo lo que el familiar y el organi
     return readFileSync(join(dir, "project.json"), "utf8");
   };
   const ordinary = await bundleIndex();
+  const editsOnly = (await backup.locator("code").innerText())
+    .split("/")
+    .at(-1)!;
   expect(JSON.parse(ordinary).familyLocal).toBe(true);
+  expect(JSON.parse(ordinary).originals).toBeNull();
   expect(JSON.parse(ordinary).contributions).toBeUndefined();
   expect(ordinary).not.toMatch(/Tía Julia|La feria de mayo|Fue en junio/);
   await backup.getByLabel("Incluir los archivos importados").check();
@@ -282,6 +295,35 @@ test("una invitación sin conexión devuelve solo lo que el familiar y el organi
   });
   const saved = (await backup.locator("code").innerText()).split("/").at(-1)!;
   await page.goto("/");
+  await page.getByText("Recuperar una copia", { exact: true }).click();
+  await page.getByLabel("Copia guardada").selectOption({ label: editsOnly });
+  const editsReview = page.getByRole("region", { name: "Recuperación local" });
+  await editsReview
+    .getByRole("button", { name: "Recuperar como proyecto nuevo" })
+    .click();
+  await editsReview
+    .getByRole("link", { name: "Ver película recuperada" })
+    .click();
+  const restored = page.url().match(/projects\/([a-f0-9-]+)/)![1];
+  const editsFolder = "Fuentes recuperadas " + restored;
+  const editsReceipt = JSON.parse(
+    readFileSync(
+      join(IMPORT_ROOT, editsFolder, ".heirloom-family-local"),
+      "utf8",
+    ),
+  );
+  expect(editsReceipt).toEqual({ version: 1, files: [], entries: null });
+  expect(readdirSync(join(IMPORT_ROOT, editsFolder))).toContain(
+    ".heirloom-edits-only",
+  );
+  await page.goto("/");
+  await page.getByText("Nuevo proyecto", { exact: true }).click();
+  await expect(
+    page
+      .getByLabel("Carpeta de vídeos")
+      .locator("option", { hasText: editsFolder }),
+  ).toHaveCount(0);
+  await page.getByRole("button", { name: "Cerrar", exact: true }).click();
   await page.getByText("Recuperar una copia", { exact: true }).click();
   await page.getByLabel("Copia guardada").selectOption({ label: saved });
   const recovery = page.getByRole("region", { name: "Recuperación local" });
