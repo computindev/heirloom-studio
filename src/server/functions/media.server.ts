@@ -1,3 +1,5 @@
+import { delivery } from "../media/delivery";
+import { unchangedFile, sha256 } from "../archive/files";
 import { createReadStream, existsSync, statSync } from "node:fs";
 import { Readable } from "node:stream";
 import { basename } from "node:path";
@@ -272,7 +274,7 @@ export async function listen(req: Request, projectId: string, proxyId: string) {
   }
 }
 
-export function stream(req: Request, projectId: string, id: string) {
+export async function stream(req: Request, projectId: string, id: string) {
   try {
     local(req);
     const p = get(projectId),
@@ -293,6 +295,31 @@ export function stream(req: Request, projectId: string, id: string) {
     }
     const path = mediaFile(p, id);
     if (!path) throw Error();
+    const approved = (project: Project) =>
+      [
+        project.output,
+        ...(project.history ?? []),
+        ...(project.archive?.films ?? []),
+      ].find((f) => f?.id === id);
+    const movie = approved(p);
+    if (movie) {
+      // Projects from before publication receipts retain local playback.
+      // Pin this read only. Never grant an old file a durable approval.
+      const same = unchangedFile(path);
+      const digest = movie.receipt
+        ? movie.receipt.final.sha256
+        : await sha256(path, req.signal);
+      const checked = await delivery(path, digest, req.signal);
+      const now = approved(get(projectId));
+      if (
+        !now ||
+        now.revision !== movie.revision ||
+        now.receipt?.final.sha256 !== movie.receipt?.final.sha256
+      )
+        throw Error();
+      same();
+      return sendMedia(req, checked, noStore);
+    }
     return sendMedia(req, path, full !== null ? noStore : {});
   } catch {
     return new Response(null, { status: 404, headers: noStore });

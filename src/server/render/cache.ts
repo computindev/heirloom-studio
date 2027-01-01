@@ -11,7 +11,8 @@ import type { Project } from "../../schemas/commands";
 import type { RenderPlan } from "../../schemas/contracts";
 import { artifact, atomic, lastPublishedEdit, mediaFile } from "../jobs/db";
 import { fingerprint } from "../media/ingest";
-import { ff } from "../media/process";
+import { ff, probe } from "../media/process";
+import { viewingTags } from "../media/metadata";
 import { hash } from "../editorial/bounds";
 
 export function sampleHit(p: Project, cached: boolean) {
@@ -138,6 +139,9 @@ export async function findRender(
       (await fingerprint(file, signal)) !== cached.sha256
     )
       continue;
+    // A legacy hit may include the first phone's GPS even with a valid
+    // digest. Keep the old publication intact and remux on the next export.
+    if (!viewingTags(await probe(file, signal))) continue;
     p.run.renderKey = key;
     p.run.reuse = true;
     p.run.backend = cached.backend;

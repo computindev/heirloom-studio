@@ -208,6 +208,7 @@ export async function resolveChapter(
   projectId: string,
   index: number,
   proposalId?: string,
+  deliver?: (file: string, sha: string) => Promise<string>,
 ): Promise<string> {
   const select = () =>
     library(work, false, (db) => {
@@ -224,6 +225,8 @@ export async function resolveChapter(
     });
   const film = select();
   const recheck = await verify(work, [film]);
+  const ready = deliver && (await deliver(safe(recheck), film.sha256));
   ensure(isDeepStrictEqual(film, select()));
-  return safe(recheck);
+  const path = safe(recheck);
+  return ready ?? path;
 }

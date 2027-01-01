@@ -972,10 +972,16 @@ export async function processJob(p: Project, stop = new AbortController()) {
       return yield* (yield* WorkspaceStorage).localFile(id);
     }).pipe(Effect.provide(WorkspaceStorageLive(p)));
     const final = yield* Effect.promise((s) =>
-      verify(path, edl.durationFrames, s, plan, (done) => {
-        p.run.frameProgress = { done, total: edl.durationFrames };
-        p.run.progress = 92 + Math.floor((7 * done) / edl.durationFrames);
-      }),
+      verify(
+        path,
+        edl.durationFrames,
+        s,
+        { ...plan, checkMetadata: true },
+        (done) => {
+          p.run.frameProgress = { done, total: edl.durationFrames };
+          p.run.progress = 92 + Math.floor((7 * done) / edl.durationFrames);
+        },
+      ),
     );
     p.qa = S.decodeUnknownSync(QaReport)({ ...p.qa, final });
     if (!final.passed)
