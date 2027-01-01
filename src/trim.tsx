@@ -1,6 +1,6 @@
 import { setOriginalReduction } from "./mix";
 import { editableFrames } from "./photo-time";
-import { useMemo, useState } from "react";
+import { useMemo, useState, type Ref } from "react";
 import {
   ChevronLeft,
   ChevronRight,
@@ -96,7 +96,13 @@ function Steps({
     </div>
   );
 }
-export function Trim({ p, acts, at, apply }: { at: number } & Editor) {
+export function Trim({
+  p,
+  acts,
+  at,
+  apply,
+  levelRef,
+}: { at: number; levelRef?: Ref<HTMLSelectElement> } & Editor) {
   const cuts = acts.flat(),
     c = cuts[at],
     clip = p.catalog!.clips.find((x) => x.clipId === c.clipId)!;
@@ -213,6 +219,7 @@ export function Trim({ p, acts, at, apply }: { at: number } & Editor) {
           <label>
             Nivel original de esta toma
             <select
+              ref={levelRef}
               value={c.originalReduction ?? 0}
               onChange={(e) =>
                 apply(
