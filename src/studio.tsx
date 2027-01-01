@@ -1794,6 +1794,7 @@ function ClipTable({ p, listen }: { p: Project; listen: boolean }) {
     frame: number;
     outFrame?: number;
     reviewAudio?: boolean;
+    clipSnapshot?: string;
   }>();
   const { submit, busy, error } = useCommand();
   const open = (clip: Clip, frame = 0, outFrame?: number) =>
@@ -1908,6 +1909,7 @@ function ClipTable({ p, listen }: { p: Project; listen: boolean }) {
       frame: cue.inFrame,
       outFrame: cue.outFrame,
       reviewAudio: cue.reviewAudio,
+      clipSnapshot: cue.clipSnapshot,
     });
   }, [p]);
   return (
@@ -1958,7 +1960,15 @@ function ClipTable({ p, listen }: { p: Project; listen: boolean }) {
         {selected && (
           <Modal close={() => set(undefined)}>
             <h2>{selected.clip.description}</h2>
-            <ClipPreview src={media(p, selected.clip.proxyId)} {...selected} />
+            <ClipPreview
+              src={media(p, selected.clip.proxyId)}
+              {...selected}
+              captions={
+                p.mode !== "fixture" &&
+                p.evidence?.[selected.clip.clipId]?.provider !== "fixture" &&
+                !p.indexErrors?.[selected.clip.clipId]
+              }
+            />
             {p.mode === "fixture" && (
               <small>
                 Los eventos son simulados. Estás escuchando el clip original.

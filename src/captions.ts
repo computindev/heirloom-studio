@@ -3,7 +3,9 @@ import {
   exchanges,
   interpretLines,
   quoteText,
+  sensitiveAudio,
 } from "./dialogue";
+import type { Catalog } from "./schemas/contracts";
 import type { Project } from "./schemas/commands";
 
 export type Caption = {
@@ -18,6 +20,44 @@ const clean = (text: string) =>
     .normalize("NFC")
     .replace(/[\p{Cc}\s]+/gu, " ")
     .trim();
+
+// Clip auditions run on a local clock starting at zero. A line crossing
+// either edge has no reliable word timing, so keep only complete lines.
+export function clipCaptions(
+  clip: Catalog["clips"][number],
+  start: number,
+  end: number,
+): Caption[] {
+  if (!clip.hasAudio || clip.photo || !clip.transcript?.length) return [];
+  const privateExchanges = exchanges(clip).filter((span) =>
+    sensitiveAudio(clip, span),
+  );
+  return clip.transcript
+    .flatMap((line) => {
+      if (
+        !line.text.trim() ||
+        !Number.isSafeInteger(line.inFrame) ||
+        !Number.isSafeInteger(line.outFrame) ||
+        line.inFrame < start ||
+        line.outFrame > end ||
+        line.inFrame >= line.outFrame ||
+        privateExchanges.some(
+          (span) =>
+            span.inFrame < line.outFrame && span.outFrame > line.inFrame,
+        )
+      )
+        return [];
+      return [
+        {
+          inFrame: line.inFrame - start,
+          outFrame: line.outFrame - start,
+          cutId: clip.clipId,
+          text: quoteText(line),
+        },
+      ];
+    })
+    .sort((a, b) => a.inFrame - b.inFrame);
+}
 
 // Never use a proposal, a proxy, or the last QA run as proof of what the
 // published film contains. A later QA-only run can have no final report.

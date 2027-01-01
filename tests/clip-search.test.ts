@@ -4,6 +4,7 @@ import {
   previewRange,
   type ClipFilters,
 } from "../src/clip-search";
+import { clipCaptions } from "../src/captions";
 import type { Catalog, Edl } from "../src/schemas/contracts";
 
 type Clip = Catalog["clips"][number];
@@ -319,4 +320,33 @@ test("Clips indica las omisiones en las coincidencias y en las frases de una tom
     const result = searchClips(p, query);
     expect(result.hits[0]?.text).toBe("… te quiero.");
   }
+});
+
+test("subtítulos completos en el reloj del fragmento y sin palabras de un intercambio reservado", () => {
+  const source = {
+    ...base,
+    frames: 400,
+    voice: null,
+    reservedVoice: [{ inFrame: 260, outFrame: 278 }],
+    transcript: [
+      { text: "Entrada cortada", inFrame: 30, outFrame: 50 },
+      { text: "Aquí", inFrame: 55, outFrame: 65, omissionAfter: true },
+      { text: "Salida cortada", inFrame: 70, outFrame: 85 },
+      { text: "Palabras del mismo intercambio", inFrame: 245, outFrame: 257 },
+    ],
+  };
+  expect(clipCaptions(source, 45, 75)).toEqual([
+    { inFrame: 10, outFrame: 20, text: "Aquí …", cutId: base.clipId },
+  ]);
+  expect(clipCaptions(source, 0, source.frames).map((c) => c.text)).toEqual([
+    "Entrada cortada",
+    "Aquí …",
+    "Salida cortada",
+  ]);
+  expect(clipCaptions({ ...source, photo: true }, 0, source.frames)).toEqual(
+    [],
+  );
+  expect(
+    clipCaptions({ ...source, hasAudio: false }, 0, source.frames),
+  ).toEqual([]);
 });

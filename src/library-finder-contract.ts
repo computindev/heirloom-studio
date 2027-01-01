@@ -23,6 +23,7 @@ export type MemoryCue = {
   inFrame: number;
   outFrame?: number;
   reviewAudio?: true;
+  clipSnapshot?: string;
 };
 export type MemoryMatch = MemoryCue & {
   projectName: string;

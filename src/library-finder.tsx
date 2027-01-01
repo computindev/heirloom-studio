@@ -113,9 +113,17 @@ function FinderForm({ projects }: LibraryProps) {
     inFrame,
     outFrame,
     reviewAudio,
+    clipSnapshot,
   }: MemoryMatch) {
     setPreview(undefined);
-    sendMemoryCue({ projectId, clipId, inFrame, outFrame, reviewAudio });
+    sendMemoryCue({
+      projectId,
+      clipId,
+      inFrame,
+      outFrame,
+      reviewAudio,
+      clipSnapshot,
+    });
     void navigate({
       to: "/projects/$projectId/catalog",
       params: { projectId },
@@ -302,6 +310,7 @@ function InlinePreview({
       src={`/api/media/${hit.projectId}/${clip.proxyId}`}
       frame={hit.inFrame}
       outFrame={hit.outFrame}
+      clipSnapshot={hit.clipSnapshot}
       excerptOnly
     />
   );

@@ -11,6 +11,7 @@ import {
   type MemoryMatch,
   type MemoryReason,
 } from "../../library-finder-contract";
+import { hash } from "./bounds";
 import { exchangePauseFrames } from "../../dialogue";
 import type { Project } from "../../schemas/commands";
 import type { Catalog } from "../../schemas/contracts";
@@ -185,6 +186,7 @@ export function findMemories<A extends SavedProject>(
   // page in evidence order, alternating projects within each tier.
   type Ranked = {
     match: MemoryMatch;
+    clip: Clip;
     tier: number;
     occurrence: number;
     source: number;
@@ -289,6 +291,7 @@ export function findMemories<A extends SavedProject>(
         const key = `${inFrame}:${outFrame}`;
         if (seen.has(key)) continue;
         const entry: Ranked = {
+          clip: saved,
           tier,
           source: sourceOrder,
           occurrence: seen.size,
@@ -318,7 +321,9 @@ export function findMemories<A extends SavedProject>(
       }
     }
   }
-  response.matches = page.sort(order).map((entry) => entry.match);
+  response.matches = page
+    .sort(order)
+    .map(({ match, clip }) => ({ ...match, clipSnapshot: hash(clip) }));
   response.suggestionsNeeded =
     speechOnly && !page.length && !response.mediaUnavailable;
   return response;
