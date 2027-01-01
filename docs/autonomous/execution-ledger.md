@@ -4,7 +4,7 @@ Read [current state](../product/current-state.md) before resuming. Reconcile the
 
 Each row has a stable ID. Priority follows the job, not row order. A row inherits the dated branch and owner in its heading unless stated. COMPLETE requires the contract, integrated checks and stated evidence. A technical pass cannot establish family preference.
 
-## 2027-01-01 18:35 UTC · Studio maintainer · per-row branches
+## 2027-01-01 18:53 UTC · Studio maintainer · per-row branches
 
 | ID · priority · job | User story and acceptance contract | Dependency, files and responsible role | State, evidence, uncertainty and next action |
 | --- | --- | --- | --- |
@@ -112,14 +112,15 @@ Each row has a stable ID. Priority follows the job, not row order. A row inherit
 
 | H102 · P4 · 06 | Keep the viewer’s subtitle choice predictable across two films and withdrawal. | H61, H84. Paired browser and grant lifecycle. | COMPLETE on PR 84 (ffbd719). [Two films](../validation/screen-captions.md) kept the viewer’s choice. The withdrawn grant could no longer open the track. EMULATOR_VERIFIED. |
 | H103 · P0 · 02, 12 | Finish the first film with the included Nostalgia soundtrack at eight seconds. | H91. PCM and AAC mastering. | COMPLETE on PR 79 (944966b). [Measured correction](../validation/piano-headroom.md). Retried the original eight-second project. All 93 score samples passed. |
-| H104 · P4 · 06, 07 | Choose a short program on a paired TV. | H102. TV controls and grants. | REVIEW on codex/family-night. [Noche en familia](../validation/family-night.md) ran both museum films with captions in order. Withdrawal stopped a replay. EMULATOR_VERIFIED. PHYSICAL_DEVICE_VERIFICATION_PENDING. |
+| H104 · P4 · 06, 07 | Choose a short program on a paired TV. | H102. TV controls and grants. | COMPLETE on PR 85 (4b71214). [Noche en familia](../validation/family-night.md) played both credited museum films in order with captions. Withdrawal stopped replay. Physical TV check pending. |
 | H105 · P1 · 06 | Move captions off the subject on phones. | H58, H66. Studio and offline copies. | COMPLETE on PR 84 (ffbd719). [Upper captions](../validation/read-the-photo.md) moved during a pause and survived an offline screening. CI caught two similarly named controls. Eight owner and caption tests passed after selecting the exact button. |
-| H106 · P3 · 01, 04 | Discover a possible exchange left out of a completed film. | H19, H87, H101. Finder and timeline checks. | IN_PROGRESS on codex/unheard-exchange. The 230-source archive yielded a second 4.37 s outdoor exchange. Closed a stale media request after dismissal. |
-| H107 · P5 · 08, 10 | Return a relative’s contribution film to the right story. | H28, H101. Contribution review and chapter forms. | IN_PROGRESS on codex/returned-chapter. Two simultaneous edits retained the intended colour export and an empty initial credit. |
+| H106 · P3 · 01, 04 | Discover a possible exchange left out of a completed film. | H19, H87, H101. Finder and timeline checks. | REVIEW on codex/unheard-exchange. [A voice outside the film](../validation/unheard.md) recovered a 4.37 s exchange in a restored three-minute edit and withdrew its bounded player on dismissal. |
+| H107 · P5 · 08, 10 | Return a relative’s contribution film to the right story. | H28, H101. Contribution review and chapter forms. | IN_PROGRESS on codex/returned-chapter. One contribution added to the chosen film without its private note. An authentic phone clip exposed H112 on direct download. The viewing kit already strips GPS. |
 | H108 · P2 · 01, 03 | Listen to the sound of a short phone recording before choosing the film. | H94. Story selection and local audio. | IN_PROGRESS on codex/phone-recording. The complete phone video now loops in the audition. AAC preflight and separate channel checks veto harmful alternatives. |
 | H109 · P0 · 02, 03 | Align the microphone on a phone clip without changing existing edits. | H108. Source preparation. | IN_PROGRESS on codex/phone-recording. Corrected the 336-sample Opus offset. Five microphone checks passed at zero lag and the H.264 picture was unchanged. |
-| H110 · P2 · 03, 05 | Compare the wind and the calls without changing the original. | H108, H109. Sound and director. | IN_PROGRESS. Five matched listening trials. Try a reversible 220 Hz filter on the actual film. |
-| H111 · P3 · 01, 03, 05 | Bring a missed reply into the edit after hearing it. | H106. Home and Montaje. | IN_PROGRESS on codex/keep-the-reply. After two independent restores, 131 extra frames survived approval at F1842 and the whole delivery matched. Four editions reopened. |
+| H110 · P2 · 03, 05 | Compare the wind and the calls without changing the original. | H108, H109. Sound and director. | IN_PROGRESS on codex/less-wind. The first matched audition passed in Chromium with synthetic sound. The licensed recording failed AAC checks after filtering. Keep the option off while testing. |
+| H111 · P3 · 01, 03, 05 | Bring a missed reply into the edit after hearing it. | H106. Home and Montaje. | IN_PROGRESS on codex/keep-the-reply. Two restores preserved the revised 3 min 4.37 s film, four editions and the original source digests. |
+| H112 · P0 · 07, 08, 10 | Keep embedded GPS and camera details out of family downloads and local paired TV. | H107 exposed the problem. Independent from chapter navigation. | IN_PROGRESS on codex/keep-location-private and codex/private-tv. Direct FFmpeg download retained GPS. The offline viewing copy already removed it. Check previously approved editions and live streams. |
 
 ## Merge and verification
 
