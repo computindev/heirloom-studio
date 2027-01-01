@@ -25,7 +25,7 @@ TV_TEST_OWNER_PORT=4381 TV_TEST_PORT=4382 pnpm exec vitest run tests/tv-caption-
 TV_TEST_OWNER_PORT=4371 TV_TEST_PORT=4372 pnpm exec playwright test --config tests/tv.config.ts tests/tv.spec.ts --grep "share one restored cut|review a recovered film's saved|explain a failed caption fetch" --workers=1
 ```
 
-The Chromium tests use separate browser contexts on one Linux host. Physical TV hardware and cross-device LAN playback remain unverified here.
+The full TV file passed all 13 scenarios in 2 minutes 30 seconds, including interrupted delivery and changing the caption choice after a failed fetch. The Chromium tests use separate browser contexts on one Linux host. Physical TV hardware and cross-device LAN playback remain unverified here.
 
 ## Second household rehearsal with a restored film
 
