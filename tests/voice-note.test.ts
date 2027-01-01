@@ -66,7 +66,10 @@ test("the owner can carry a locally credited, uninterrupted photo story into a s
       "-f",
       "lavfi",
       "-i",
-      "color=" + color + ":s=160x90",
+      "color=" +
+        color +
+        ":s=162x90" +
+        (color === "lime" ? ",drawbox=108:60:54:30:red:t=fill" : ""),
       "-frames:v",
       "1",
       "-threads",
@@ -188,6 +191,25 @@ test("the owner can carry a locally credited, uninterrupted photo story into a s
   expect(readdirSync(inputs).sort()).toEqual(beforeInvalid);
   body.set("reviewFrames", "275");
   body.set("cuts", JSON.stringify(cutsAt));
+  // The cue at 201 is valid in both lengths. The center of the last
+  // photograph moved. It still needs a fresh listen.
+  body.set("detail", JSON.stringify({ photo: 3, cell: 7 }));
+  expect((await post()).status).toBe(409);
+  for (const bad of [
+    "null",
+    "broken",
+    '{"photo":4,"cell":8}',
+    '{"photo":2,"cell":9}',
+    '{"photo":1,"cell":4,"sourceHash":"unexpected"}',
+  ]) {
+    body.set("detail", bad);
+    expect((await post()).status, bad).toBe(400);
+  }
+  body.set("detail", JSON.stringify({ photo: 2, cell: 8 }));
+  body.delete("reviewFrames");
+  expect((await post()).status).toBe(400);
+  expect(readdirSync(inputs).sort()).toEqual(beforeInvalid);
+  body.set("reviewFrames", "275");
   const result = await post();
   expect(result.status, await result.clone().text()).toBe(200);
   const { projectId: id } = await result.json();
@@ -204,6 +226,17 @@ test("the owner can carry a locally credited, uninterrupted photo story into a s
   expect(p.familyLocal).toBe(true);
   expect(db.canSendAi(p)).toBe(false);
   expect(p.voiceNote?.cuts).toEqual(cutsAt);
+  const detail = p.voiceNote!.detail!;
+  expect(detail).toMatchObject({ photo: 2, cell: 8 });
+  const derived = p.catalog!.clips.find(
+    (c) => c.sourceHash === detail.sourceHash,
+  )!;
+  expect(derived.description).toBe("Detalle de la foto 2");
+  expect(p.edl!.acts.flat().map((c) => c.cutawayPhotoId)).toEqual([
+    undefined,
+    derived.clipId,
+    undefined,
+  ]);
   const cuts = p.edl!.acts.flat();
   expect(cuts.map(({ inFrame, outFrame }) => ({ inFrame, outFrame }))).toEqual([
     { inFrame: 0, outFrame: 70 },
@@ -297,7 +330,9 @@ test("the owner can carry a locally credited, uninterrupted photo story into a s
   for (const [i, cut] of cuts.entries())
     for (let n = cut.inFrame; n < cut.outFrame; n++) {
       const rgb = [...pixels.subarray(n * 3, n * 3 + 3)];
-      expect(rgb.indexOf(Math.max(...rgb)), "frame " + n).toBe(i);
+      expect(rgb.indexOf(Math.max(...rgb)), "frame " + n).toBe(
+        n >= 103 && n < 168 ? 0 : i,
+      );
     }
   const bundle = join(base, "bundle"),
     restored = join(base, "restored");
@@ -327,6 +362,22 @@ test("the owner can carry a locally credited, uninterrupted photo story into a s
     readFileSync(join(compact, "project.json"), "utf8"),
   );
   expect(compactManifest.voiceNote.cuts).toEqual(cutsAt);
+  for (const source of [compactManifest, manifest]) {
+    expect(source.voiceNote.detail).toEqual(detail);
+    for (const bad of [
+      { ...detail, photo: 4 },
+      { ...detail, cell: -1 },
+      { ...detail, sourceHash: "e".repeat(64) },
+    ])
+      expect(() =>
+        parseManifest(
+          JSON.stringify({
+            ...source,
+            voiceNote: { ...source.voiceNote, detail: bad },
+          }),
+        ),
+      ).toThrow();
+  }
   expect(manifest.voiceNote.cuts).toEqual(cutsAt);
   for (const cuts of [[70], [70, 213], [70.5, 201]]) {
     expect(() =>
@@ -397,6 +448,9 @@ test("the owner can carry a locally credited, uninterrupted photo story into a s
         "-e",
         `const db = await import("./src/server/jobs/db.ts");
        const p = db.get(process.argv[1]);
+       const still=p.catalog.clips.find(c=>c.clipId===p.edl.acts.flat()[1].cutawayPhotoId);
+       if (!still || still.sourceHash!==p.voiceNote.detail.sourceHash || still.description!=="Detalle de la foto 2")
+         throw Error("Missing photograph detail on restore");
        if (JSON.stringify(p.voiceNote.cuts) !== "[70,201]" || p.edl.acts.flat()[1].inFrame !== 70)
          throw Error("Lost reviewed changes on restore");`,
         id,

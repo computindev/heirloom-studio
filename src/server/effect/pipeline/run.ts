@@ -1,4 +1,4 @@
-import { voiceSilence, voiceRanges } from "../../../voice-note";
+import { detailLabel, voiceSilence, voiceRanges } from "../../../voice-note";
 import { familyLocalNotice } from "../../../family-contribution";
 import { isFamilyDirectory, stageFamilyOriginals } from "../../family/source";
 import { selectionFiles } from "../../jobs/selection";
@@ -378,7 +378,9 @@ export async function processJob(p: Project, stop = new AbortController()) {
               keyframeIds: a.keyframeIds,
               description: p.voiceNote
                 ? a.photo
-                  ? "Fotografía " + i
+                  ? p.voiceNote.detail?.sourceHash === a.sourceHash
+                    ? detailLabel(p.voiceNote.detail)
+                    : "Fotografía " + i
                   : "Grabación con el álbum completo"
                 : automatic || p.localOnly
                   ? (saved?.description ?? "Clip " + (i + 1))
@@ -539,10 +541,17 @@ export async function processJob(p: Project, stop = new AbortController()) {
     const cat = S.decodeUnknownSync(Catalog)(p.catalog);
     if (!p.edl && p.voiceNote) {
       const clip = cat.clips.find((c) => !c.photo && c.hasAudio);
+      const detail = p.voiceNote.detail;
+      const insert =
+        detail &&
+        cat.clips.find(
+          (c) => c.photo && !c.hasAudio && c.sourceHash === detail.sourceHash,
+        );
       if (
         !clip ||
         clip.frames !== p.targetFrames ||
-        cat.clips.length !== p.voiceNote.photos + 1
+        (detail && !insert) ||
+        cat.clips.length !== p.voiceNote.photos + (detail ? 2 : 1)
       )
         throw Error(
           "No se pudo preparar la grabación completa con todas sus fotos.",
@@ -551,8 +560,10 @@ export async function processJob(p: Project, stop = new AbortController()) {
         clip.frames,
         p.voiceNote.photos,
         p.voiceNote.cuts,
-      ).map((range) => ({
+      ).map((range, i) => ({
         ...range,
+        ...(insert &&
+          i + 1 === detail?.photo && { cutawayPhotoId: insert.clipId }),
         clipId: clip.clipId,
         muteMusic: true,
         keepOriginalAudio: true,

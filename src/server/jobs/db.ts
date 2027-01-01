@@ -663,6 +663,7 @@ export function createVoiceNote(
   const saved = get(receipt.projectId).voiceNote;
   if (
     saved?.original !== voiceNote.original ||
+    JSON.stringify(saved?.detail) !== JSON.stringify(voiceNote.detail) ||
     JSON.stringify(saved?.cuts) !== JSON.stringify(voiceNote.cuts)
   )
     throw Error(
