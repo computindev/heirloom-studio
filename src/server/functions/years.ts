@@ -45,3 +45,9 @@ export const familyFolderChoices = createServerFn({ method: "POST" })
       return familyChoices(data);
     });
   });
+export const previewFamilyOriginal = createServerFn({ method: "POST" })
+  .validator((data: { folderId: string; sourceHash: string }) => data)
+  .handler(async ({ data }) => {
+    const { familyPlayback } = await import("./years.server");
+    return familyPlayback(data);
+  });

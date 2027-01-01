@@ -129,6 +129,22 @@ export function applyFolderCredits(
   });
 }
 
+// A project's private edits cannot serve as the baseline for another
+// project. Reconstruct that baseline from the submitted names first.
+export function currentFolderCredits(
+  db: DatabaseSync | undefined,
+  folderId: string,
+  entries: readonly FamilyEntry[],
+): Record<string, string> {
+  const claims = entries.map((e) => ({
+    sourceHash: e.sourceHash,
+    credit: e.submittedCredit ?? e.credit,
+    context: "",
+  }));
+  const effective = applyFolderCredits(db, "main", folderId, claims) ?? [];
+  return Object.fromEntries(effective.map((e) => [e.sourceHash, e.credit]));
+}
+
 export function setFolderCredit(
   db: DatabaseSync,
   folderId: string,

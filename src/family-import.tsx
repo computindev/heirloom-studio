@@ -2,9 +2,18 @@ import { useEffect, useRef, useState } from "react";
 import { measureAlbum } from "./album";
 import { familyFormat, familyPhoto } from "./family-contribution";
 import { reviewFamilyFiles, type ReviewRow } from "./family-review";
+import { previewFamilyOriginal } from "./server/functions/years";
 import "./family.css";
 
-function LocalPreview({ file }: { file: File }) {
+function LocalPreview({
+  file,
+  name,
+  photo,
+}: {
+  file: Blob;
+  name: string;
+  photo: boolean;
+}) {
   const [url, useUrl] = useState("");
   const [failed, fail] = useState(false);
   useEffect(() => {
@@ -21,11 +30,11 @@ function LocalPreview({ file }: { file: File }) {
         local antes de decidir.
       </small>
     );
-  return familyPhoto.test(file.name) ? (
+  return photo ? (
     <img
       className="familyPreview"
       src={url}
-      alt={file.name}
+      alt={name}
       onError={() => fail(true)}
     />
   ) : (
@@ -35,10 +44,50 @@ function LocalPreview({ file }: { file: File }) {
       controls
       preload="metadata"
       playsInline
-      aria-label={file.name}
+      aria-label={name}
       onError={() => fail(true)}
     />
   );
+}
+
+// Fetch only the original the owner asks to review. Keep the blob out
+// of the query cache and release its URL on close or selection change.
+export function FolderPreview({
+  folderId,
+  sourceHash,
+  name,
+  photo,
+}: {
+  folderId: string;
+  sourceHash: string;
+  name: string;
+  photo: boolean;
+}) {
+  const [media, setMedia] = useState<Blob | null>();
+  useEffect(() => {
+    const controller = new AbortController();
+    const { signal } = controller;
+    void previewFamilyOriginal({ data: { folderId, sourceHash }, signal })
+      .then(async (response) => {
+        if (!response.ok) throw Error();
+        const blob = await response.blob();
+        if (!signal.aborted) setMedia(blob);
+      })
+      .catch(() => {
+        if (!signal.aborted) setMedia(null);
+      });
+    return () => controller.abort();
+  }, [folderId, sourceHash]);
+  if (media === undefined)
+    return <small role="status">Comprobando el original…</small>;
+  if (!media)
+    return (
+      <small role="alert">
+        No pude comprobar este original. Recupera el archivo aceptado o déjalo
+        fuera de la selección.
+      </small>
+    );
+  return <LocalPreview file={media} name={name} photo={photo} />;
 }
 
 export function FamilyImport({
@@ -264,7 +313,11 @@ export function FamilyImport({
                       · {claim.name}
                     </button>
                     {preview === claim.sourceHash && (
-                      <LocalPreview file={file} />
+                      <LocalPreview
+                        file={file}
+                        photo={familyPhoto.test(file.name)}
+                        name={file.name}
+                      />
                     )}
                   </>
                 )}

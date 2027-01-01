@@ -121,6 +121,7 @@ const Update = S.Struct({
       text: familyContext,
       credit: S.optionalKey(familyCredit),
       reuseCredit: S.optionalKey(S.Boolean),
+      expectedFolderCredit: S.optionalKey(familyCredit),
     }),
     S.Struct({ kind: S.Literal("import"), json: S.String }),
     S.Struct({ kind: S.Literal("remove"), sourceHash: digest }),

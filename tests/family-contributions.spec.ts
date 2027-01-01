@@ -137,6 +137,34 @@ test("una invitación sin conexión devuelve solo lo que el familiar y el organi
   });
   await expect(savedPhoto).toBeChecked();
   await expect(savedVideo).toBeChecked();
+  const pickerPanel = page
+    .locator(".familyPanel")
+    .filter({ hasText: "Elegir originales de la carpeta familiar" });
+  const watch = page.getByRole("button", { name: "Ver original · Vídeo 2" });
+  await page.getByRole("button", { name: "Ver original · Foto 1" }).click();
+  await expect
+    .poll(() =>
+      pickerPanel
+        .locator("img")
+        .evaluate((img: HTMLImageElement) => img.naturalWidth),
+    )
+    .toBeGreaterThan(0);
+  await watch.click();
+  await expect(pickerPanel.locator("img")).toHaveCount(0);
+  const film = pickerPanel.locator("video");
+  await film.evaluate(async (v: HTMLVideoElement) => {
+    v.muted = false;
+    await v.play();
+  });
+  await expect
+    .poll(() => film.evaluate((v: HTMLVideoElement) => v.currentTime))
+    .toBeGreaterThan(0);
+  await expect(film).toHaveJSProperty("muted", false);
+  await pickerPanel.locator("summary").click();
+  await expect(film).toHaveCount(0);
+  await pickerPanel.locator("summary").click();
+  await expect(savedPhoto).toBeChecked();
+  await expect(savedVideo).toBeChecked();
   await savedVideo.uncheck();
   await expect(page.getByLabel("Duración en segundos")).toHaveValue("3");
   await savedVideo.check();

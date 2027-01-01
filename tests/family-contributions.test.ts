@@ -208,6 +208,11 @@ test("racing identical approvals make one immutable batch; project identity, per
   expect(() =>
     db.command({ ...order, mode: "automatic", consent: true }),
   ).toThrow(/uso local/);
+  const opened = db.familyPreview(order.folderId, first.sourceHash);
+  expect(opened.type).toBe("image/jpeg");
+  expect(opened.bytes).toEqual(Buffer.from(await photo.arrayBuffer()));
+  expect(() => db.familyPreview(order.folderId, "1".repeat(64))).toThrow();
+  expect(() => db.familyPreview(order.folderId, "wrong")).toThrow();
   const result = db.command(order);
   const p = db.get(result.projectId);
   expect(p.photos).toBe(true);
@@ -480,7 +485,14 @@ test("a folder credit requires opt-in, affects only future projects from the sam
         sourceHash: original.sourceHash,
         text: "Aclaración privada del proyecto",
         credit,
-        ...(reuse ? { reuseCredit: true } : {}),
+        ...(reuse
+          ? {
+              reuseCredit: true,
+              expectedFolderCredit:
+                getYearNotes(owner).folderCredits[original.sourceHash] ??
+                original.credit,
+            }
+          : {}),
       },
     });
   apply("Solo aquí");
@@ -488,6 +500,26 @@ test("a folder credit requires opt-in, affects only future projects from the sam
   expect(read(create("folder-credit-no-consent")).credit).toBe(original.credit);
   const stale = db.familyChoices(folderId)[0].creditReview;
   apply("Nombre corregido", true);
+  const otherBefore = getYearNotes(existing);
+  const staleCorrection = {
+    projectId: existing,
+    expectedRevision: otherBefore.revision,
+    action: {
+      kind: "clarify",
+      sourceHash: original.sourceHash,
+      text: "Un detalle",
+      credit: original.credit,
+      reuseCredit: true,
+      expectedFolderCredit: original.credit,
+    },
+  };
+  expect(() => editYears(staleCorrection)).toThrow(
+    /crédito de la carpeta cambió/,
+  );
+  expect(getYearNotes(existing)).toEqual(otherBefore);
+  expect(otherBefore.folderCredits[original.sourceHash]).toBe(
+    "Nombre corregido",
+  );
   const count = db.projects().length;
   expect(() =>
     db.command({

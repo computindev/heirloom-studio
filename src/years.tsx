@@ -1320,6 +1320,7 @@ export function FamilyCredits({ p }: { p: Project }) {
     revision: number;
     credit: string;
     reuseCredit: boolean;
+    folderCredit?: string;
     text: string;
   }>();
   const query = useQuery({
@@ -1435,17 +1436,22 @@ export function FamilyCredits({ p }: { p: Project }) {
                               esta carpeta
                             </label>
                             <small>
-                              Las aclaraciones quedan en este proyecto. Las
+                              En proyectos nuevos figura «
+                              {data.folderCredits[entry.sourceHash]}». Las
+                              aclaraciones quedan en este proyecto. Las
                               películas ya creadas conservan sus créditos. Para
                               restablecer el crédito recibido en proyectos
                               nuevos, escríbelo y marca esta opción.
                             </small>
                           </>
                         )}
-                        {draft.revision !== data.revision && (
+                        {(draft.revision !== data.revision ||
+                          (draft.reuseCredit &&
+                            draft.folderCredit !==
+                              data.folderCredits[entry.sourceHash])) && (
                           <p role="status">
-                            Las notas cambiaron. Cancela y vuelve a editar con
-                            la versión actual.
+                            Las notas o el crédito cambiaron. Cancela y vuelve a
+                            editar con la versión actual.
                           </p>
                         )}
                         <button
@@ -1453,6 +1459,9 @@ export function FamilyCredits({ p }: { p: Project }) {
                           disabled={
                             editing.busy ||
                             !draft.credit.trim() ||
+                            (draft.reuseCredit &&
+                              draft.folderCredit !==
+                                data.folderCredits[entry.sourceHash]) ||
                             draft.revision !== data.revision
                           }
                           onClick={async () => {
@@ -1464,6 +1473,12 @@ export function FamilyCredits({ p }: { p: Project }) {
                                   text: draft.text,
                                   credit: draft.credit,
                                   reuseCredit: draft.reuseCredit,
+                                  ...(draft.reuseCredit && draft.folderCredit
+                                    ? {
+                                        expectedFolderCredit:
+                                          draft.folderCredit,
+                                      }
+                                    : {}),
                                 },
                                 "Corrección guardada.",
                               )
@@ -1492,6 +1507,7 @@ export function FamilyCredits({ p }: { p: Project }) {
                             text: entry.clarification ?? "",
                             credit: entry.credit,
                             reuseCredit: false,
+                            folderCredit: data.folderCredits[entry.sourceHash],
                           })
                         }
                       >

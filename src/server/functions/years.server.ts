@@ -15,12 +15,14 @@ import {
   readStore,
   writeStore,
   setFolderCredit,
+  currentFolderCredits,
 } from "../editorial/year-store";
 import { hash } from "../editorial/bounds";
 import { choosingFirstFilm, photoFilm } from "../../year-film";
 import {
   get,
   acceptedFamilyFolder,
+  familyPreview,
   checkSubmittedCredit,
   mediaFile,
   root,
@@ -39,14 +41,48 @@ function currentCatalog(id: string) {
   return catalog;
 }
 
+export function familyPlayback(input: {
+  folderId: string;
+  sourceHash: string;
+}) {
+  local(getRequest());
+  const headers = new Headers({
+    "Cache-Control": "private, no-store",
+    "X-Content-Type-Options": "nosniff",
+    "Content-Security-Policy": "default-src 'none'",
+    "Cross-Origin-Resource-Policy": "same-origin",
+  });
+  try {
+    const { bytes, type } = familyPreview(input.folderId, input.sourceHash);
+    headers.set("Content-Type", type);
+    return new Response(new Uint8Array(bytes), { headers });
+  } catch {
+    return new Response(null, { status: 404, headers });
+  }
+}
 export function getYearNotes(input: unknown) {
   const id = S.decodeUnknownSync(ProjectId)(input);
   const catalog = currentCatalog(id);
-  const { revision, state } = readStore(root, (db) => readRow(id, db));
+  const { revision, state, folderCredits } = readStore(root, (db) => {
+    const row = readRow(id, db);
+    const folder = row.state.contributions?.length
+      ? acceptedFamilyFolder(get(id))
+      : undefined;
+    const selected =
+      row.state.contributions?.filter((entry) =>
+        catalog.clips.some((c) => c.sourceHash === entry.sourceHash),
+      ) ?? [];
+    return {
+      ...row,
+      folderCredits: folder
+        ? currentFolderCredits(db, folder.id, selected)
+        : ({} as Record<string, string>),
+    };
+  });
   return {
     revision,
-    canReuseCredit:
-      !!state.contributions?.length && !!acceptedFamilyFolder(get(id)),
+    canReuseCredit: Object.keys(folderCredits).length > 0,
+    folderCredits,
     entries: state.entries,
     contributions:
       state.contributions?.filter((entry) =>
@@ -76,6 +112,16 @@ export function editYears(input: unknown) {
       )!;
       const submitted = current.submittedCredit ?? current.credit;
       checkSubmittedCredit(project, action.sourceHash, submitted);
+      const baseline = currentFolderCredits(db, project.folderId, [current])[
+        current.sourceHash
+      ];
+      if (
+        !action.expectedFolderCredit ||
+        baseline !== action.expectedFolderCredit
+      )
+        throw new NoteError(
+          "El crédito de la carpeta cambió en otro proyecto. Revisa el nombre para los proyectos nuevos y vuelve a editar.",
+        );
       setFolderCredit(db, project.folderId, current, submitted);
     }
     if (next === state) return revision;

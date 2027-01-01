@@ -1,6 +1,7 @@
 import {
   familyLocalNotice,
   familyPhoto,
+  familyExtension,
   type FamilyEntry,
 } from "../../family-contribution";
 import {
@@ -186,12 +187,34 @@ export function checkSubmittedCredit(
 }
 const creditReviewId = (folderId: string, sourceHash: string, credit: string) =>
   hash([folderId, sourceHash, credit]);
-export function familyChoices(id: string) {
+function acceptedSource(id: string) {
   if (typeof id !== "string" || !/^[0-9a-f]{64}$/.test(id))
     throw Error("Vuelve a elegir la carpeta familiar.");
   const source = sources().folders.find((f) => f.id === id && f.familyLocal);
   if (!source) throw Error("Vuelve a elegir la carpeta familiar.");
-  const { files, entries: submitted } = familyFolder(source);
+  return familyFolder(source);
+}
+export function familyPreview(id: string, sourceHash: string) {
+  const { dir, files } = acceptedSource(id);
+  const file = files.find((f) => f.split(".")[0] === sourceHash);
+  if (!file) throw Error("Este original no está en la selección familiar.");
+  const types: Record<string, string> = {
+    jpg: "image/jpeg",
+    png: "image/png",
+    webp: "image/webp",
+    mp4: "video/mp4",
+    m4v: "video/mp4",
+    mov: "video/quicktime",
+    webm: "video/webm",
+    mkv: "video/x-matroska",
+  };
+  return {
+    type: types[familyExtension(file)],
+    bytes: verifiedFamilyBytes(dir, file),
+  };
+}
+export function familyChoices(id: string) {
+  const { files, entries: submitted } = acceptedSource(id);
   const entries = submitted?.length
     ? readStore(root, (sql) => applyFolderCredits(sql, "main", id, submitted))
     : undefined;

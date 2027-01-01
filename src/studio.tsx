@@ -6,6 +6,7 @@ import { readyForAssembly } from "./assembly";
 import { recoveryKey } from "./draft";
 import { momentAt, sameMoment } from "./kept-moment";
 import { configured, type GoogleAction } from "./schemas/google";
+import { FolderPreview } from "./family-import";
 import { familyFolderChoices } from "./server/functions/years";
 import { moods, albumLength, type measureAlbum } from "./album";
 import { scoreFor } from "./scores";
@@ -273,6 +274,8 @@ function Create({
     id: "",
     hashes: [],
   });
+  const [watching, watch] = useState("");
+  useEffect(() => watch(""), [folderId]);
   const familyQuery = useQuery({
     queryKey: ["familyFolder", folderId],
     enabled: familyLocal,
@@ -496,7 +499,13 @@ function Create({
           }}
         </form.Subscribe>
         {familyLocal ? (
-          <details className="familyPanel">
+          <details
+            key={folderId}
+            className="familyPanel"
+            onToggle={(e) => {
+              if (!e.currentTarget.open) watch("");
+            }}
+          >
             <summary>
               Elegir originales de la carpeta familiar ({familyItems.length})
             </summary>
@@ -519,26 +528,50 @@ function Create({
                   nuevo proyecto.
                 </p>
                 {familyOptions.map((item, i) => (
-                  <label className="familyChoice" key={item.sourceHash}>
-                    <input
-                      type="checkbox"
-                      checked={familyItems.includes(item)}
-                      onChange={(e) => {
-                        const hashes =
-                          omitted.id === folderId ? omitted.hashes : [];
-                        omit({
-                          id: folderId,
-                          hashes: e.target.checked
-                            ? hashes.filter((h) => h !== item.sourceHash)
-                            : [...hashes, item.sourceHash],
-                        });
-                        setAlbum(undefined);
-                      }}
-                    />
-                    {item.photo ? "Foto" : "Vídeo"} {i + 1}
-                    {item.credit && " · " + item.credit}
-                    {item.context && " · " + item.context}
-                  </label>
+                  <div className="familyRow" key={item.sourceHash}>
+                    <label className="familyChoice">
+                      <input
+                        type="checkbox"
+                        checked={familyItems.includes(item)}
+                        onChange={(e) => {
+                          const hashes =
+                            omitted.id === folderId ? omitted.hashes : [];
+                          omit({
+                            id: folderId,
+                            hashes: e.target.checked
+                              ? hashes.filter((h) => h !== item.sourceHash)
+                              : [...hashes, item.sourceHash],
+                          });
+                          setAlbum(undefined);
+                        }}
+                      />
+                      {item.photo ? "Foto" : "Vídeo"} {i + 1}
+                      {item.credit && " · " + item.credit}
+                      {item.context && " · " + item.context}
+                    </label>
+                    <button
+                      type="button"
+                      aria-expanded={watching === item.sourceHash}
+                      onClick={() =>
+                        watch(
+                          watching === item.sourceHash ? "" : item.sourceHash,
+                        )
+                      }
+                    >
+                      {watching === item.sourceHash
+                        ? "Cerrar vista previa"
+                        : "Ver original"}{" "}
+                      · {item.photo ? "Foto" : "Vídeo"} {i + 1}
+                    </button>
+                    {watching === item.sourceHash && (
+                      <FolderPreview
+                        folderId={folderId}
+                        sourceHash={item.sourceHash}
+                        name={(item.photo ? "Foto " : "Vídeo ") + (i + 1)}
+                        photo={item.photo}
+                      />
+                    )}
+                  </div>
                 ))}
               </>
             )}
