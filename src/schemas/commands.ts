@@ -149,6 +149,7 @@ export type Source = {
 export type Status =
   "queued" | "running" | "failed" | "cancelled" | "succeeded";
 export type Run = {
+  otherCutNotice?: "continuous" | "exhausted" | "repeated";
   operation?: string;
   retryClipId?: string;
   availableFrames?: number;
@@ -226,6 +227,7 @@ export type Project = {
       localTranscriptionIssue?: "unavailable" | "failed";
     }
   >;
+  otherCuts?: { revision: number; seen: string[] };
   proposalChanges?: Project["changes"];
   proposal?: Edl;
   proposalId?: string;

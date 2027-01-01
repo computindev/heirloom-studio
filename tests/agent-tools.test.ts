@@ -8,6 +8,7 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 import { ResourceUpdatedNotificationSchema } from "@modelcontextprotocol/sdk/types.js";
 import { assemble, compile, hash } from "../src/server/editorial/bounds";
 import type { Project } from "../src/schemas/commands";
+import { keepShot } from "../src/kept-moment";
 import { captionProject } from "./caption-project";
 
 const entry = ["--import", "tsx", "scripts/agent.ts"];
@@ -421,6 +422,43 @@ test("MCP conserva recibos, protege revisiones y permite operaciones locales sin
   expect(db.projects()).toHaveLength(2);
 });
 
+test("MCP can request and exhaust protected local orders on a disconnected automatic project", async () => {
+  const { db, p, env, projectId } = await workspace();
+  p.mode = "automatic";
+  p.consent = false;
+  p.fromGooglePhotos = true;
+  p.edl = { ...p.edl!, keptMoment: keepShot(p.edl!.acts[0][0], p.catalog!) };
+  db.update(p, "succeeded");
+  const { call, send } = await connect(env, "--write");
+  const { processJob } = await import("../src/server/effect/pipeline/run");
+  const base = { projectId, expectedRevision: p.revision };
+  const direct = { ...base, action: "direct", commandId: "another" };
+  expect(await send(direct)).toMatchObject({ ok: true });
+  await processJob(db.claim(projectId)!);
+  const first = await call("project", { projectId });
+  expect(first.status).toBe("succeeded");
+  expect(first.proposalId).toBeTruthy();
+  expect(first.requests).toBe(0);
+  expect(
+    await send({
+      ...base,
+      action: "discard",
+      commandId: "discard",
+      proposalId: first.proposalId,
+    }),
+  ).toMatchObject({ ok: true });
+  expect(await send({ ...direct, commandId: "again" })).toMatchObject({
+    ok: true,
+  });
+  await processJob(db.claim(projectId)!);
+  const next = await call("project", { projectId });
+  expect(next.status).toBe("succeeded");
+  expect(next.requests).toBe(0);
+  expect(next.proposalId).toBeUndefined();
+  expect(next.otherCutNotice).toMatch(/Ya viste/);
+  expect(db.get(projectId).edl).toEqual(p.edl);
+});
+
 test("el permiso externo no suple los consentimientos de Gemini ni de Google Fotos", async () => {
   const { db, p, env, create, projectId } = await workspace();
   p.mode = "automatic";
@@ -770,6 +808,64 @@ test("el director local prepara sin escribir, preserva títulos privados y exige
     color: "silver",
     credit: "Dirección",
   });
+});
+
+test("discarding an agent proposal advances the next local choice across chat and MCP", async () => {
+  const { db, p, projectId, env } = await workspace();
+  p.catalog = {
+    ...p.catalog!,
+    clips: [clip("alpha"), clip("beta"), clip("gamma")],
+  };
+  p.edl = compile(
+    {
+      acts: p.catalog.clips.map(({ clipId }) => [
+        { clipId, inFrame: 0, outFrame: 60, keepOriginalAudio: false },
+      ]),
+    },
+    p.catalog,
+    p.revision,
+  );
+  db.update(p, "succeeded");
+  const { call, send } = await connect(env, "--write");
+  const message = "Give me a completely different interpretation.";
+  const base = { projectId, expectedRevision: p.revision };
+  const request = { ...base, expectedCatalogHash: p.edl.catalogHash, message };
+  const propose = async (id: string) => {
+    const r = await call("director", request);
+    expect(r.ok).toBe(true);
+    const cmd = r.command as Record<string, unknown>;
+    expect(await send({ ...cmd, commandId: id })).toMatchObject({ ok: true });
+    return db.get(projectId);
+  };
+  const first = await propose("first");
+  const saved = first.proposal!;
+  expect(
+    await send({
+      ...base,
+      action: "discard",
+      commandId: "discard",
+      proposalId: first.proposalId,
+    }),
+  ).toMatchObject({ ok: true });
+  const { applyPlan } = await import("../src/server/agent/apply");
+  const { localPlan } = await import("../src/server/agent/local");
+  const chat = applyPlan(db.get(projectId), localPlan(message, 1, 3));
+  const second = await propose("second");
+  const order = (draft: { acts: readonly (readonly { clipId: string }[])[] }) =>
+    draft.acts.flat().map((c) => c.clipId);
+  expect(order(chat.candidate!)).not.toEqual(order(saved));
+  expect(order(second.proposal!)).toEqual(order(chat.candidate!));
+  expect(second.edl).toEqual(p.edl);
+  expect(
+    await send({
+      ...base,
+      action: "accept",
+      commandId: "accept",
+      proposalId: second.proposalId,
+    }),
+  ).toMatchObject({ ok: true });
+  expect(db.get(projectId).otherCuts).toMatchObject({ revision: 2 });
+  expect(db.get(projectId).otherCuts?.seen).toHaveLength(3);
 });
 
 test("director MCP alternates without semantic permissions, and checks voice access before illustrating", async () => {

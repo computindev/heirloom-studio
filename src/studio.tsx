@@ -4,7 +4,12 @@ import { GoogleConnections } from "./google-connections";
 import { DirectorChat } from "./agent/director-chat";
 import { projectSignal } from "./agent/project-signal";
 import { editSignal } from "./server/functions/assistant";
-import { readyForAssembly, shorterTarget } from "./assembly";
+import {
+  localOtherCut,
+  otherCutNotices,
+  readyForAssembly,
+  shorterTarget,
+} from "./assembly";
 import { recoveryKey } from "./draft";
 import { momentAt, sameMoment } from "./kept-moment";
 import { configured, type GoogleAction } from "./schemas/google";
@@ -1785,6 +1790,7 @@ export function ProjectView({
               disabled={
                 busy ||
                 drafting ||
+                !!p.proposal ||
                 !p.catalog ||
                 !!Object.keys(p.indexErrors ?? {}).length
               }
@@ -1828,11 +1834,15 @@ export function ProjectView({
               ))}
             </select>
           </label>
-          {p.edl?.keptMoment ? (
+          {!p.proposal && p.run.otherCutNotice && (
+            <p role="status">{otherCutNotices[p.run.otherCutNotice]}</p>
+          )}
+          {localOtherCut(p) ? (
             <small>
               Proponer otro montaje reorganiza las tomas en este equipo y
-              conserva la toma protegida y su sonido. No se envía material al
-              Director.
+              conserva sus imágenes, su sonido y la duración.
+              {p.proposal &&
+                " Acepta o descarta la propuesta antes de pedir otra."}
             </small>
           ) : (
             p.mode === "automatic" && (

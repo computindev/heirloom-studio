@@ -2,10 +2,9 @@ import { voiceSilence, voiceRanges } from "../../../voice-note";
 import { familyLocalNotice } from "../../../family-contribution";
 import { isFamilyDirectory, stageFamilyOriginals } from "../../family/source";
 import { selectionFiles } from "../../jobs/selection";
-import { clean, ideas } from "../../../arrange";
-import { proposedEdit } from "../../agent/proposal";
+import { nextLocalCut, rememberOtherCut } from "../../editorial/other-cut";
 import { suggestedScore } from "../../../dialogue";
-import { readyForAssembly } from "../../../assembly";
+import { localOtherCut, readyForAssembly } from "../../../assembly";
 import { transcribe } from "../../media/transcribe";
 import { phrase } from "../../../phrasing";
 import { localVoices } from "../../media/speech";
@@ -88,6 +87,22 @@ export async function processJob(p: Project, stop = new AbortController()) {
     if (!update(p)) stop.abort();
   }, 800);
   const work = Effect.gen(function* () {
+    const operation = p.run.operation;
+    if (operation === "direct" && localOtherCut(p)) {
+      if (!p.catalog) throw Error("Falta el catálogo del montaje.");
+      if (Object.keys(p.indexErrors ?? {}).length)
+        throw Error("Completa el análisis de los clips antes de dirigir.");
+      validate(S.decodeUnknownSync(Edl)(p.edl), p.catalog);
+      stage("Buscando otro montaje", 43);
+      const candidate = nextLocalCut(p);
+      if (candidate) {
+        p.proposal = candidate;
+        p.proposalId = randomUUID();
+        p.proposalSource = "director";
+        p.proposalChanges = undefined;
+      }
+      return;
+    }
     const { path: tmp } = yield* Effect.acquireRelease(
       Effect.sync(() => jobScratch(p)),
       (scratch) => Effect.sync(() => scratch.release()),
@@ -148,7 +163,6 @@ export async function processJob(p: Project, stop = new AbortController()) {
         );
       music = pinned && existsSync(pinned) ? pinned : sourceTrack(p.musicId)!;
     }
-    const operation = p.run.operation;
     let musicId =
       (yield* Effect.promise((s) => fingerprint(music, s))) +
       extname(music).toLowerCase();
@@ -529,24 +543,6 @@ export async function processJob(p: Project, stop = new AbortController()) {
     if (!p.edl || operation === "direct") {
       if (Object.keys(p.indexErrors ?? {}).length)
         throw Error("Completa el análisis de los clips antes de dirigir.");
-      // The generative draft does not carry a centered photo or the per-shot mix.
-      // Reorder the existing material locally in every mode when it is protected.
-      if (p.edl?.keptMoment) {
-        const current = JSON.stringify(clean(p.edl));
-        const other = ideas(p).find(
-          (idea) => JSON.stringify(idea.acts) !== current,
-        );
-        if (!other)
-          throw Error(
-            "No hay otro orden que conserve la toma protegida y la grabación continua. Prueba en Montaje.",
-          );
-        p.proposal = proposedEdit(p, other);
-        p.proposalId = randomUUID();
-        p.proposalSource = "director";
-        p.proposalChanges = undefined;
-        return;
-      }
-
       checkDuration(cat.clips, cat.targetFrames);
       if (p.discover && !p.edl && !automatic) {
         stage("Buscando historias", 43, true);
@@ -612,6 +608,10 @@ export async function processJob(p: Project, stop = new AbortController()) {
         cat,
       );
       if (proposal) {
+        if (!rememberOtherCut(p, adjusted.edl)) {
+          p.run.otherCutNotice = "repeated";
+          return;
+        }
         p.proposal = adjusted.edl;
         p.proposalId = randomUUID();
         p.proposalSource = "director";

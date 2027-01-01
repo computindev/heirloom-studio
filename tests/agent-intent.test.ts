@@ -13,6 +13,10 @@ import { compile, hash } from "../src/server/editorial/bounds";
 import { applyPlan } from "../src/server/agent/apply";
 import { localPlan } from "../src/server/agent/local";
 import { readPlan } from "../src/server/agent/contract";
+import {
+  nextLocalCut,
+  rememberOtherCut,
+} from "../src/server/editorial/other-cut";
 import { proposedEdit } from "../src/server/agent/proposal";
 import { cutawayWindow } from "../src/cutaway";
 import { clean } from "../src/arrange";
@@ -1180,6 +1184,65 @@ test("an alternate reorders whole passages and carries staged and saved sound an
   expect(propose(p, phrase, 1, next).candidate?.acts[0][0].clipId).not.toBe(
     "talk",
   );
+});
+
+test("the local proposal keeps the illustrated exchange, locks and mix when the saved length has changed", () => {
+  const p = project({ voice: [{ inFrame: 45, outFrame: 83 }] }, {}, [
+    clip("photo", { photo: true }),
+    clip("last"),
+  ]);
+  const covered = { ...shot("talk", true, 0, 60), cutawayPhotoId: "photo" };
+  const reply = {
+    ...shot("talk", true, 60, 109),
+    muteMusic: true,
+    originalReduction: 9 as const,
+  };
+  p.edl = compile(
+    { acts: [[covered], [reply, shot("middle")], [shot("last")]] },
+    p.catalog!,
+    p.revision,
+  );
+  p.edl = { ...p.edl, keptMoment: keepShot(reply, p.catalog!) };
+  const before = structuredClone(p);
+  const next = nextLocalCut(p)!;
+  const order = clean(next).flat();
+  const start = order.findIndex((c) => c.clipId === "talk");
+  expect(order.slice(start, start + 2)).toEqual([covered, reply]);
+  expect(order).toEqual(expect.arrayContaining(clean(before.edl!).flat()));
+  expect(next.keptMoment).toEqual(before.edl!.keptMoment);
+  expect(next.acts.flat().every((c) => c.locked)).toBe(true);
+  expect(next.durationFrames).toBe(229);
+  expect(next.durationFrames).not.toBe(p.targetFrames);
+  expect(p.edl).toEqual(before.edl);
+  expect(p.finish).toEqual(before.finish);
+});
+
+test("the director ignores a new revision, act boundaries or technical splits of the same source sequence", () => {
+  const p = project();
+  p.edl = compile(
+    {
+      acts: [
+        [shot("talk", true, 0, 20)],
+        [shot("talk", true, 20, 70)],
+        [shot("end")],
+      ],
+    },
+    p.catalog!,
+    p.revision,
+  );
+  const same = compile(
+    {
+      acts: [
+        [shot("talk", true, 0, 40)],
+        [shot("talk", true, 40, 70)],
+        [shot("end")],
+      ],
+    },
+    p.catalog!,
+    p.revision + 1,
+  );
+  expect(rememberOtherCut(p, same)).toBe(false);
+  expect(p.otherCuts).toBeUndefined();
 });
 
 test("an alternate reports why a single continuous passage cannot be reordered", () => {
