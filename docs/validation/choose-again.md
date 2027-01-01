@@ -27,3 +27,9 @@ The focused job tests exercise cancellation, failure, both command race ordering
 ```sh
 pnpm exec vitest run tests/jobs.test.ts -t 'ofertas exactas|reintento mantiene|elección no sustituye|contenido de|sola historia' --maxWorkers=1
 ```
+
+## Independent handheld trial
+
+Used the [licensed field recording](listen-to-the-place.md) and a 320 px browser. Stopped the worker and put the original import directory out of reach after preparation. Twice queued the piano film, cancelled and reopened the same two offers. The menu became available without a worker, reimport, additional analysis or external connection. The saved story identifiers, edit ranges, microphone choices, catalog and beat grid matched. The owner could still audition the bounded source while the import was disconnected. Restored the directory before restarting the worker. Choosing the second offer produced a 420-frame film with the selected original sound. The ordinary failure path with a missing master is also covered in `tests/field-recording.spec.ts`.
+
+This tests an already running server with a disconnected folder. The app still needs local access to the project workspace and prepared files. It does not establish that an external disk is available on a cold start.
