@@ -37,7 +37,9 @@ During a main-thread stall the displayed overlay and changing mix gains can hold
 
 ## Reproduction
 
-The production build, TypeScript check, 532 unit tests, 73 integration tests and seven Chromium scenarios passed.
+The production build, TypeScript check, 533 unit tests and seven Chromium scenarios passed. The integration run covered 73 cases before the final progress parser correction.
+
+The hosted job first failed in both video auditions. With the Ubuntu 6.1.1 binary, a valid 32-frame excerpt reported `frame=0` at startup and `frame=32` with `progress=end`. Reading the first value discarded the video. The same fixture passed on Debian FFmpeg 7.1.5, which reported the final count alone. The reader now requires the completed record and exactly 51,200 sample pairs in this fixture. It rejects unfinished reports, a short picture and either one missing or one extra sample. Both source paths (separate normalized WAV and embedded sound) and the same seven browser scenarios passed on both versions.
 
 The proposal review suite also covers keyboard access at phone widths, a synthesized score sliced to 80 movie frames (128,000 stereo sample pairs), hidden-tab pause, side switching and ordinary full-timeline seeking. A separate boundary check cut single frames at source positions 0, 29, 30 and 41 and the last four frames of a five-second recording. It covered the WAV, proxy and 44.1 kHz variable-bitrate MP3 score paths. The score unit compares the bounded PCM byte for byte with the corresponding portion of a full render.
 

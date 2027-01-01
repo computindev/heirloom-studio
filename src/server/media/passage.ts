@@ -107,20 +107,27 @@ export async function renderPassage(
       killSignal: "SIGKILL",
     },
   );
-  // Check the decoded data before exposing a Blob. The final audio encoder
-  // input reports preceding samples plus its own block length, before AAC
-  // adds priming or padding. A partial restore can have either track short.
-  const stats = stderr.toString();
-  const audioCount = /^samples=(\d+)\+(\d+)/.exec(
-    stats.slice(stats.lastIndexOf("samples=")),
-  );
-  const frames = to - from;
-  if (
-    !stdout.length ||
-    !audioCount ||
-    Number(audioCount[1]) + Number(audioCount[2]) !== frames * 1600 ||
-    (video && Number(/^frame=(\d+)$/m.exec(stats)?.[1]) !== frames)
-  )
+  if (!stdout.length || !completePassage(stderr.toString(), to - from, !!video))
     throw Error("No se pudo preparar el fragmento.");
   return stdout;
+}
+
+// FFmpeg 6 can report frame=0 immediately, even with a long stats period.
+// Only the completed progress record can confirm the final picture count.
+// The last audio encoder input counts PCM samples before AAC adds padding.
+export function completePassage(stats: string, frames: number, video: boolean) {
+  const audioCount = /^samples=(\d+)\+(\d+)\r?$/m.exec(
+    stats.slice(stats.lastIndexOf("samples=")),
+  );
+  if (
+    !audioCount ||
+    Number(audioCount[1]) + Number(audioCount[2]) !== frames * 1600
+  )
+    return false;
+
+  const final = stats.split(/^progress=continue\r?$/m).at(-1)!;
+  if (!/^progress=end\r?$/m.test(final)) return false;
+  return (
+    !video || Number(/^frame=[ \t]*(\d+)\r?$/m.exec(final)?.[1]) === frames
+  );
 }
