@@ -943,24 +943,29 @@ export function applyPlan(
           i,
           op === "cutaway",
           seriesOnly,
-          uncovered,
+          op === "photos"
+            ? [...uncovered, ...cuts.filter((c) => mixed.has(windowKey(c)))]
+            : uncovered,
           undefined,
           edl.keptMoment,
         );
-        if (result.inserted)
+        for (const { act, photos } of result.insertions)
           changes.push(
             "Acto " +
-              result.act +
+              act +
               " · " +
-              (result.inserted === 1 ? "Una foto más" : "Dos fotos más") +
-              " y un ritmo más variado. Las voces y los vídeos siguen en su sitio.",
+              (photos.length === 1 ? "Añadí la foto " : "Añadí las fotos ") +
+              photos.join(" y ") +
+              " entre las imágenes del álbum. Ajusté su ritmo dentro del mismo intervalo.",
           );
-        if (!result.added.length && !result.inserted) {
+        if (!result.added.length && !result.insertions.length) {
           unconfirmed = true;
           notices.push(
             seriesOnly
               ? "Necesito al menos cuatro fotos seguidas de cuatro segundos y otra foto sin usar entre ellas en el álbum."
-              : "No encontré una combinación disponible. Necesito una foto sin usar y una toma de al menos dos segundos con el sonido original activo y sin gestos marcados.",
+              : op === "photos"
+                ? "No encontré un hueco para otra foto de al menos 2,4 segundos manteniendo visibles las voces y los gestos marcados. Puedes elegir una foto y una toma en Montaje."
+                : "No encontré una combinación disponible. Necesito una foto sin usar y una toma de al menos dos segundos con el sonido original activo y sin gestos marcados.",
           );
           continue;
         }
@@ -972,7 +977,7 @@ export function applyPlan(
               " · Una foto sobre la grabación, sin interrumpir el audio.",
           );
         notices.push(
-          "Elegí fotos cercanas en el orden del álbum. Comprueba que correspondan a la escena.",
+          "Revisa en la prueba si las fotos elegidas corresponden al momento.",
         );
         break;
       }
@@ -1222,8 +1227,13 @@ export function applyPlan(
       const next = acts.flat();
       for (const [index, old] of cuts.entries()) {
         const updated = next[index];
-        if (!old.cutawayPhotoId || !updated || sameWindow(old, updated))
-          continue;
+        if (!updated || sameWindow(old, updated)) continue;
+        // Retiming keeps the shot in the same slot, even when a slip
+        // shares no source frames with the previous selection. A roll
+        // can change both sides of the join. Follow either named mic.
+        if (updated.clipId === old.clipId && mixed.has(windowKey(old)))
+          mixed.add(windowKey(updated));
+        if (!old.cutawayPhotoId) continue;
         const source = catalog.clips.find(
           (clip) => clip.clipId === old.clipId,
         )!;
