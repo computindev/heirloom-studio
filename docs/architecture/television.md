@@ -35,6 +35,8 @@ The manager stays on IPv4 loopback. The LAN listener rejects non-private source 
 
 During playback, Tab or Shift+Tab reveals the controls and focuses the first or last button. Controls stay visible while focused. Select, Enter and Space activate the focused button. Escape, Backspace, browser Back and common TV Back key codes are supported.
 
+On **Sin conexión**, **Reintentar** has focus. Press OK or Enter to reconnect immediately, or wait for the automatic retry. The TV rechecks access and returns to the cover if a film is still available. Press OK at the cover to start or resume playback.
+
 Back on the cover hides the artwork. The neutral screen survives a reconnect, tab switch or reload until someone chooses **Volver a Heirloom**. For guests, Back on the cover or **Salir** immediately hides the film and stops lease renewal. If the TV cannot confirm that access ended, reconnect and choose **Reintentar**, or revoke the screen in the manager.
 
 ## Decisions and boundaries
