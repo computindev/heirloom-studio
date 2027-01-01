@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { flushSync } from "react-dom";
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useMutation, useQuery } from "@tanstack/react-query";
 import { Bookmark, Download, Play } from "lucide-react";
 import type {
   ChapterProposal,
   ChapterWorkspace,
 } from "./server/functions/chapters.server";
 import type { DecideChapter } from "./chapters";
+import type { Project } from "./schemas/commands";
 import {
   openChapters,
   prepareChapter,
@@ -14,11 +15,12 @@ import {
 } from "./server/functions/chapters";
 import { ViewingCopyPanel } from "./story-viewing";
 import { CopyApprovedStory } from "./portable";
+import { useProjectUpdates } from "./use-project-updates";
 import "./story-chapters.css";
 
 type Story = ChapterWorkspace["story"];
 type Entry = Story["chapters"][number];
-type Props = { projectId: string; title: string };
+type Props = { projectId: string; title: string; projects: readonly Project[] };
 
 export function StoryChapters(props: Props) {
   const [open, show] = useState(false);
@@ -54,9 +56,24 @@ export function StoryChapters(props: Props) {
   );
 }
 
-function ChapterWorkspacePanel({ projectId, title }: Props) {
+function ChapterWorkspacePanel({ projectId, title, projects }: Props) {
+  // Studio already refreshes its library as renders finish. An export can
+  // change bytes without a revision bump or reuse an MP4 in a new revision.
+  const publications = projects.map((p) => [
+    p.id,
+    p.output?.revision,
+    p.output?.id,
+    p.output?.receipt?.final.sha256,
+    p.run.status === "succeeded" &&
+      !p.proposal &&
+      p.edl?.revision === p.revision &&
+      p.revision === p.output?.revision,
+  ]);
   const query = useQuery({
-    queryKey: ["chapter-workspace", projectId],
+    queryKey: ["chapter-workspace", projectId, publications],
+    // Preserve the reviewed player's position and unfinished form fields
+    // until the refreshed inventory arrives. Actions wait for that response.
+    placeholderData: keepPreviousData,
     queryFn: () => openChapters({ data: projectId }),
     gcTime: 0,
     retry: false,
@@ -219,9 +236,11 @@ function ChapterWorkspacePanel({ projectId, title }: Props) {
               <ChapterForm
                 key={story.version}
                 workspace={workspace}
+                projects={projects}
                 title={title}
                 disabled={busy}
                 submit={(proposal) => save.mutate(proposal)}
+                refresh={() => void query.refetch()}
               />
             ) : (
               <div className="chapterHelp">
@@ -256,14 +275,18 @@ function ReviewHeading() {
 
 function ChapterForm({
   workspace,
+  projects,
   title,
   disabled,
   submit,
+  refresh,
 }: {
   workspace: ChapterWorkspace;
+  projects: readonly Project[];
   title: string;
   disabled: boolean;
   submit: (v: ChapterProposal) => void;
+  refresh: () => void;
 }) {
   const { story, opening, available } = workspace;
   // Exporting an unchanged edit can reuse a movie from a different revision.
@@ -272,12 +295,23 @@ function ChapterForm({
   const initial =
     opening.find((film) => film.current) ??
     (opening.length === 1 ? opening[0] : undefined);
-  const [openingKey, setOpening] = useState(initial ? keyOf(initial) : "");
+  const [pickedOpening, setOpening] = useState<string>();
+  const first =
+    pickedOpening === undefined
+      ? initial
+      : opening.find((x) => keyOf(x) === pickedOpening);
+  const openingKey = first ? keyOf(first) : "";
   const fresh = story.chapters.length === 0;
   const [next, change] = useState("");
-  const [edition, choose] = useState("");
+  // The opening may be idle while this continuation publishes in another tab.
+  useProjectUpdates(projects.find((project) => project.id === next));
+  const [pickedEdition, choose] = useState<string>();
   const item = available.find((x) => x.projectId === next);
-  const selected = item?.choices.find((f) => keyOf(f) === edition);
+  const sole = item?.choices.length === 1 ? item.choices[0] : undefined;
+  const selected =
+    pickedEdition === undefined
+      ? sole
+      : item?.choices.find((f) => keyOf(f) === pickedEdition);
   const [error, say] = useState("");
   const read = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -287,7 +321,6 @@ function ChapterForm({
       title: field(k),
       ...(field(k + "-credit") ? { credit: field(k + "-credit") } : {}),
     });
-    const first = opening.find((x) => keyOf(x) === openingKey);
     if (
       (fresh && (!first || !field("start"))) ||
       !item ||
@@ -332,7 +365,7 @@ function ChapterForm({
               onChange={(e) => setOpening(e.target.value)}
               required
             >
-              {!initial && <option value="">Elige una exportación</option>}
+              {!first && <option value="">Elige una exportación</option>}
               {opening.map((x) => (
                 <option key={keyOf(x)} value={keyOf(x)}>
                   {x.label}
@@ -360,15 +393,11 @@ function ChapterForm({
         <label>
           Película de otro proyecto
           <select
-            value={next}
+            value={item ? next : ""}
             required
             onChange={(e) => {
-              const id = e.target.value;
-              change(id);
-              const choices = available.find(
-                (x) => x.projectId === id,
-              )?.choices;
-              choose(choices?.length === 1 ? keyOf(choices[0]) : "");
+              change(e.target.value);
+              choose(undefined);
             }}
           >
             <option value="">Elige una película</option>
@@ -386,7 +415,7 @@ function ChapterForm({
           <label>
             Exportación del capítulo
             <select
-              value={edition}
+              value={selected ? keyOf(selected) : ""}
               required
               onChange={(e) => choose(e.target.value)}
             >
@@ -420,6 +449,9 @@ function ChapterForm({
           da acceso a otras pantallas.
         </small>
         {error && <p role="alert">{error}</p>}
+        <button type="button" disabled={disabled} onClick={refresh}>
+          Actualizar películas
+        </button>
         <button className="primary" type="submit" disabled={disabled}>
           Preparar vista previa
         </button>

@@ -23,6 +23,14 @@ The continuation’s newer export had SHA-256 `238a29e4f8d2d51e70faa478ec99fad16
 
 The three Vitest suites passed all 47 checks, including changed receipts and files, expired decisions, dismissal, archive recovery and interrupted writes.
 
+## An export finishes while the picker is open
+
+A second export of the opening's version 3 changed the project download while the open **Exportación de apertura** menu still showed the earlier copy code as **Actual**. After the opening refreshed correctly, a second trial found the same stale label on the selected continuation when only that other project changed.
+
+The open picker refreshes when Studio sees the library's publications or their eligibility change. Studio also watches the selected continuation for changes in another window while the opening is idle. An untouched opening selection follows the new current export. An explicit choice keeps its film and version. When a continuation that had only one film gains a second, the picker asks the owner to choose an edition. **Actualizar películas** refreshes the available projects during selection.
+
+The 375 px Chromium exercise checked the new opening code and the owner's unfinished title. It then selected one version 1 continuation, published another version 2 copy in the background and checked that only the new copy became **Actual** while the earlier choice remained selected. During a later pending review, new outputs for both projects kept the same mounted player and preview URL. Approval returned the bytes originally reviewed. The expanded chapter journey passed in 41.9 seconds with one browser worker, including the change from one available continuation to two. Type checking passed.
+
 ## Reproduce
 
 ```sh

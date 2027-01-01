@@ -1,5 +1,6 @@
 import { getRequest, setResponseHeader } from "@tanstack/react-start/server";
 import { Schema as S } from "effect";
+import { editionLabel } from "../../export-state";
 import {
   Chapter,
   StoryProject,
@@ -25,10 +26,6 @@ const RequestProposal = ProposeChapter.mapFields((fields) => ({
   next: Selection,
 }));
 export type ChapterProposal = typeof RequestProposal.Type;
-
-function editionLabel(revision: number, movieId: string) {
-  return "Versión " + revision + " · Copia " + movieId.slice(0, 10);
-}
 
 function chapterSummary({
   projectId,

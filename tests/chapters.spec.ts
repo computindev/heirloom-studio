@@ -169,6 +169,52 @@ test("revisa, descarta y aprueba capítulos privados sin perder la película de 
     await expect(
       box.getByRole("button", { name: "Aprobar capítulo" }),
     ).toHaveCount(0);
+    // A second render of the same revision arrives while the owner is filling
+    // out the form. Its new copy code must be marked current in this open menu.
+    await box.getByLabel("Título de apertura").fill("Título en preparación");
+    const rerender = publish(projectId, "Primer verano", "slateblue", 3);
+    await expect(master).toHaveAttribute(
+      "href",
+      "/api/media/" + projectId + "/" + rerender.id,
+      { timeout: 15000 },
+    );
+    await expect(firstChoice.locator("option:checked")).toHaveText(
+      "Versión 3 · Copia " + rerender.id.slice(0, 10) + " · Actual",
+      { timeout: 6000 },
+    );
+    await expect(
+      firstChoice.getByRole("option", { name: /Actual/ }),
+    ).toHaveCount(1);
+    await expect(box.getByLabel("Título de apertura")).toHaveValue(
+      "Título en preparación",
+    );
+    // Another project can finish exporting in a different window while the
+    // opening remains idle. Keep an explicitly selected earlier continuation.
+    await nextChoice.selectOption({ label: "Segundo verano" });
+    const selectedEdition = box.getByLabel("Exportación del capítulo");
+    await selectedEdition.selectOption({
+      label: "Versión 1 · Copia " + next.id.slice(0, 10),
+    });
+    const newContinuation = publish(second, "Segundo verano", "gold", 2);
+    await expect(
+      selectedEdition.getByRole("option", {
+        name:
+          "Versión 2 · Copia " + newContinuation.id.slice(0, 10) + " · Actual",
+      }),
+    ).toHaveCount(1, { timeout: 12000 });
+    await expect(selectedEdition).toHaveValue("1-" + next.id);
+    // Selecting a project with a single film did not explicitly select an
+    // edition. Ask the owner once a second version becomes available.
+    await nextChoice.selectOption({ label: "Tercer verano" });
+    await expect(selectedEdition).toHaveValue("1-" + last.id);
+    const thirdExport = publish(third, "Tercer verano", "peru", 2);
+    await expect(
+      selectedEdition.getByRole("option", {
+        name: "Versión 2 · Copia " + thirdExport.id.slice(0, 10) + " · Actual",
+      }),
+    ).toHaveCount(1, { timeout: 12000 });
+    await expect(selectedEdition).toHaveValue("", { timeout: 2000 });
+    await nextChoice.selectOption("");
     const enterSecond = async (credit: string) => {
       await firstChoice.selectOption({
         label: "Versión 1 · Copia " + first.id.slice(0, 10),
@@ -256,6 +302,8 @@ test("revisa, descarta y aprueba capítulos privados sin perder la película de 
     writeFileSync(next.file, next.bytes);
     await enterSecond("Ana de prueba");
     await expect(approve).toBeEnabled();
+    const reviewedPlayer = await video.elementHandle();
+    const reviewedSrc = await video.getAttribute("src");
     publish(second, "Segundo verano", "crimson", 3);
     const newestOpening = publish(projectId, "Primer verano", "plum", 4);
     await expect(
@@ -267,6 +315,8 @@ test("revisa, descarta y aprueba capítulos privados sin perder la película de 
     expect(
       await (await request.get((await video.getAttribute("src"))!)).body(),
     ).toEqual(next.bytes);
+    expect(await reviewedPlayer!.evaluate((v) => v.isConnected)).toBe(true);
+    await expect(video).toHaveAttribute("src", reviewedSrc!);
     expect((await request.get(abandoned)).status()).toBe(404);
     await approve.click();
     await expect(
@@ -373,6 +423,9 @@ test("revisa, descarta y aprueba capítulos privados sin perder la película de 
       nextChoice.getByRole("option", { name: /Segundo verano/ }),
     ).toHaveCount(0);
     await nextChoice.selectOption({ label: "Tercer verano" });
+    await box.getByLabel("Exportación del capítulo").selectOption({
+      label: "Versión 1 · Copia " + last.id.slice(0, 10),
+    });
     await box.getByLabel("Título del capítulo").fill("Otro encuentro");
     await box.getByRole("button", { name: "Preparar vista previa" }).click();
     await expect(approve).toBeEnabled();

@@ -3,8 +3,7 @@ import { voiceSilence } from "./voice-note";
 import { VoiceNoteForm } from "./voice-note-form";
 import { GoogleConnections } from "./google-connections";
 import { DirectorChat } from "./agent/director-chat";
-import { projectSignal } from "./agent/project-signal";
-import { editSignal } from "./server/functions/assistant";
+import { useProjectUpdates } from "./use-project-updates";
 import { frameClock as time, exportStatus } from "./export-state";
 import {
   canFinishHere,
@@ -116,22 +115,6 @@ function useLibrary() {
   });
 }
 
-function useProjectUpdates(p?: Project) {
-  const client = useQueryClient();
-  const current = p && projectSignal(p);
-  const signal = useQuery({
-    queryKey: ["editSignal", p?.id, current],
-    queryFn: () => editSignal({ data: p!.id }),
-    enabled: !!p && !pending(p),
-    refetchInterval: 5000,
-    retry: false,
-    gcTime: 0,
-  });
-  useEffect(() => {
-    if (current && signal.data && current !== signal.data)
-      void client.invalidateQueries({ queryKey: ["library"] });
-  }, [current, signal.data, client]);
-}
 function useCommand() {
   const q = useQueryClient();
   const [error, setError] = useState(""),
@@ -2116,6 +2099,7 @@ export function ProjectView({
           key={p.id}
           projectId={p.id}
           title={p.name}
+          projects={data.projects}
         />
       )}
       {view === "preview" && !choosing && !p.output && (
