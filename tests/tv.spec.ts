@@ -550,6 +550,51 @@ test("Select and Enter reconnect from the offline screen without starting playba
   }
 });
 
+test("leave the opening clear and reserve space for subtitles over each title card", async ({
+  page: tv,
+}) => {
+  await screening(tv, "La primera sonrisa");
+  // The private track can be provided with a restored edition. It carries
+  // no information about the position of the words baked into the video.
+  await tv.route("**/captions.vtt", (r) =>
+    r.fulfill({
+      contentType: "text/vtt",
+      body: "WEBVTT\n\n00:00:00.000 --> 00:00:04.333\n[Piano y viento]\n\n00:00:05.000 --> 00:00:08.000\nYa vuelven.\n\n00:00:13.000 --> 00:00:14.900\n[Risas]\n",
+    }),
+  );
+  await tv.keyboard.press("Enter");
+  const video = tv.locator("video");
+  const cue = tv.locator(".subtitles");
+  const controls = tv.locator(".overlay");
+  await expect.poll(async () => (await state(tv)).time).toBeGreaterThan(0.1);
+  expect(await controls.count()).toBe(0);
+  await tv.keyboard.press("ArrowUp");
+  await expect(cue).toHaveText("[Piano y viento]");
+  expect(await controls.count()).toBe(0);
+  const top = async () =>
+    await cue.evaluate((el) => el.getBoundingClientRect().bottom / innerHeight);
+  expect(await top()).toBeLessThan(0.35);
+  await tv.keyboard.press("Enter");
+  await expect(controls).toBeVisible();
+  await expect(button(tv, "OK · Continuar")).toBeVisible();
+  expect(await top()).toBeLessThan(0.35);
+  const seek = async (t: number) =>
+    video.evaluate((v: HTMLVideoElement, t) => {
+      v.currentTime = t;
+    }, t);
+  await seek(4.1);
+  await expect(cue).toHaveText("[Piano y viento]");
+  expect(await top()).toBeLessThan(0.35);
+  await seek(5.5);
+  await expect(cue).toHaveText("Ya vuelven.");
+  expect(await top()).toBeGreaterThan(0.55);
+  await seek(13.5);
+  await expect(cue).toHaveText("[Risas]");
+  expect(await top()).toBeLessThan(0.35);
+  await tv.keyboard.press("Escape");
+  await expect(video).toHaveCount(0);
+});
+
 test("Tab reveals controls, focus stays visible and Select activates the focused control", async ({
   page: tv,
 }) => {
