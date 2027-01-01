@@ -21,7 +21,7 @@ import { DirectorTarget, useDirectorTools } from "./target";
 import "./director-chat.css";
 import { agentModels, type Candidate, type Provider, type Turn } from "./types";
 
-import { remember, messageContext, type Entry } from "./history";
+import { remember, messageContext, undoLastEdit, type Entry } from "./history";
 type ChatProps = {
   p: Project;
   busy: boolean;
@@ -431,7 +431,7 @@ export function DirectorChat({
                     type="button"
                     disabled={blocked || log[candidateIndex].boundary}
                     onClick={() => {
-                      setLog((old) => old.slice(0, candidateIndex));
+                      setLog(undoLastEdit);
                       inform("");
                     }}
                   >

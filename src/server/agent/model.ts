@@ -7,7 +7,7 @@ import {
   geminiSetting,
   parseAgentKey,
 } from "../google/credentials";
-import { localPlan } from "./local";
+import { localPlan, reviewMovement } from "./local";
 import { proposedEdit } from "./proposal";
 
 const instructions = [
@@ -183,6 +183,8 @@ export async function remotePlan(p: Project, turn: Turn, signal: AbortSignal) {
       turn.shot,
       (turn.previous?.acts ?? p.edl!.acts).flat().length,
     );
+    if (plan.actions.length && expected.reply === reviewMovement)
+      throw Error("unconfirmed move target");
     // Scoped mic adjustments must never silently become a film-wide gain,
     // enable another recording, or apply to a different cut. A provider can
     // ask for clarification, but only an unambiguous edit can reach preview.

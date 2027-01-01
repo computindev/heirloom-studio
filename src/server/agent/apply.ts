@@ -18,6 +18,7 @@ import { handles, replaceAt, review, roll, slip } from "../../cutting";
 import {
   canUseOriginalAudio,
   exchanges,
+  exchangePauseFrames,
   hasCompleteLaughter,
   reading,
 } from "../../dialogue";
@@ -25,7 +26,7 @@ import { musicPauses, hasScoredEnding } from "../../mix";
 import { momentAt } from "../../kept-moment";
 import { cutawayWindow } from "../../cutaway";
 import { scoreFor } from "../../scores";
-import { edgeRequest, localPlan, normalize } from "./local";
+import { edgeRequest, localPlan, normalize, shotOps } from "./local";
 import { edit } from "../editorial/bounds";
 import { suggestScene } from "../editorial/story";
 import {
@@ -39,7 +40,7 @@ import { addPhotographs, selectedImage } from "./photographs";
 import { proposedEdit } from "./proposal";
 import { Schema as S } from "effect";
 
-function voiceOverPhoto(
+function voicesOverPhoto(
   source: NonNullable<Project["catalog"]>["clips"][number],
   piece: Piece,
   image: { frames: number },
@@ -50,10 +51,10 @@ function voiceOverPhoto(
     !piece.keepOriginalAudio ||
     !canUseOriginalAudio(source, piece)
   )
-    return false;
+    return [];
   // Voice-activity windows distinguish silence from nearby replies.
   const evidence = source.voice ?? source.transcript ?? [];
-  return evidence.some(
+  return evidence.filter(
     (cue) =>
       piece.inFrame <= cue.inFrame &&
       cue.outFrame <= piece.outFrame &&
@@ -300,17 +301,6 @@ export function applyPlan(
 ): AssistantReply {
   if (!p.edl || !p.catalog) return { answer: report(p), changes: [] };
   const catalog = p.catalog;
-  const shotOps = [
-    "shotGain",
-    "scene",
-    "move",
-    "shorten",
-    "slip",
-    "roll",
-    "hold",
-    "photos",
-    "cutaway",
-  ];
   const reorder = plan.actions.findIndex(({ op }) =>
     ["alternate", "arrange", "fix"].includes(op),
   );
@@ -359,7 +349,7 @@ export function applyPlan(
     edl = proposedEdit(p, { acts });
     staged.clear();
   }
-  // After a move, the vacated number points to a different recording.
+  // Every displaced position points to another recording, including the slots in between.
   // Ask for a fresh command instead of guessing which one the person meant.
   const vacated = new Set<number>();
   for (const a of plan.actions) {
@@ -668,7 +658,7 @@ export function applyPlan(
           const hasVoiceOverPhoto = (piece: Piece, image: { frames: number }) =>
             p.mode !== "fixture" &&
             p.evidence?.[source.clipId]?.provider !== "fixture" &&
-            voiceOverPhoto(source, piece, image);
+            voicesOverPhoto(source, piece, image).length > 0;
           const displayed = catalog.clips.find(
             (c) => c.clipId === cut.cutawayPhotoId,
           );
@@ -792,7 +782,8 @@ export function applyPlan(
         if (acts === next)
           fail("Usa dos posiciones diferentes dentro del montaje.");
         acts = next;
-        vacated.add(shot);
+        const step = shot < amount ? 1 : -1;
+        for (let slot = shot; slot !== amount; slot += step) vacated.add(slot);
         vacated.delete(amount);
         changes.push("Toma " + shot + " a la posición " + amount);
         break;
@@ -886,15 +877,40 @@ export function applyPlan(
         // Preserve all other takes. A request for some space after an exchange
         // must not introduce the next recorded sentence or half a gesture.
         let limit = Math.min(room, scoreRoom);
-        for (const cue of exchanges(clip)) {
-          if (cue.inFrame >= cut.outFrame)
-            limit = Math.min(limit, cue.inFrame - cut.outFrame);
-        }
+        const dialogue = exchanges(clip);
+        const nextVoice = dialogue.find((cue) => cue.inFrame >= cut.outFrame);
+        if (nextVoice)
+          limit = Math.min(limit, nextVoice.inFrame - cut.outFrame);
         let frames = amount || Math.min(limit, natural);
+        // A detector can mark a reply late in overlapping crowd sound.
+        // Three 100 ms samples of sustained activity justify a shorter try,
+        // never a claim that the sound is speech. Explicit lengths still win.
+        if (
+          !amount &&
+          frames > 9 &&
+          cut.keepOriginalAudio &&
+          nextVoice &&
+          nextVoice.inFrame - cut.outFrame - frames < exchangePauseFrames &&
+          dialogue.some(
+            (cue) => cue.inFrame < cut.outFrame && cut.inFrame < cue.outFrame,
+          )
+        ) {
+          const start = Math.ceil(cut.outFrame / 3);
+          const activity = p.evidence?.[cut.clipId]?.levels?.slice(
+            start,
+            start + 3,
+          );
+          if (activity && /^[5-9a-f]{3}$/i.test(activity)) {
+            frames = 9;
+            notices.push(
+              "Se oye actividad antes de una posible respuesta. Dejé una pausa breve. Escucha el final de la toma antes de aprobar.",
+            );
+          }
+        }
         const cues = [
           ...(clip.moments ?? []),
           ...(clip.laughter ?? []),
-          ...exchanges(clip),
+          ...dialogue,
         ];
         for (const cue of cues.sort((a, b) => b.inFrame - a.inFrame)) {
           if (
@@ -980,10 +996,9 @@ export function applyPlan(
         const image = catalog.clips.find(
           (clip) => clip.clipId === old.cutawayPhotoId,
         )!;
-        if (
-          voiceOverPhoto(source, old, image) &&
-          !voiceOverPhoto(source, updated, image)
-        )
+        const original = voicesOverPhoto(source, old, image);
+        const covered = voicesOverPhoto(source, updated, image);
+        if (original.length && !original.some((cue) => covered.includes(cue)))
           fail(
             "Ese ajuste dejaría la foto fuera de la voz original. Prueba menos fotogramas o quita la foto en Montaje.",
           );

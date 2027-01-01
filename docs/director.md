@@ -4,7 +4,9 @@ Abre un proyecto que ya tenga un montaje. Guarda o descarta los cambios pendient
 
 ## Cómo señalar una toma
 
-«Deja respirar la toma 3 y quita la música» aplica los dos cambios a la tercera toma. Si la mueves, puedes continuar con «y deja solo su voz». Un punto o un punto y coma vuelve a la selección inicial para la siguiente petición sin número. Si pides editar la posición que acabas de dejar libre, el Director te pide separar los pasos. Revisa antes el nuevo orden y elige la grabación que quieras cambiar.
+«Deja respirar la toma 3 y quita la música» aplica los dos cambios a la tercera toma. Si la mueves, puedes continuar con «y deja solo su voz». Un punto o un punto y coma vuelve a la selección inicial para la siguiente petición sin número. Si vuelves a señalar una posición que cambió de grabación al mover una toma, el Director te pide separar los pasos. Revisa antes el nuevo orden y elige la grabación que quieras cambiar.
+
+Con «Deja respirar esta escena», el Director busca espacio antes de la respuesta siguiente. Si el sonido sigue alto entre dos voces próximas, prueba una pausa breve y avisa para que escuches el corte. El volumen por sí solo no permite distinguir una voz del ambiente. Puedes indicar una duración, por ejemplo «Alarga la toma 3 en 12 fotogramas». Se respetan los intervalos de voz y los gestos ya detectados.
 
 ## Una primera prueba sin clave
 
