@@ -1,3 +1,5 @@
+import { VoiceReplyReview } from "./voice-reply-review";
+import { insertReply } from "./keep-reply";
 import { canCompareWind, canReduceWind, windQuery, withWind } from "./wind";
 import { momentUrl } from "./clip-search";
 import { RecordingWindow } from "./recording-window";
@@ -444,8 +446,7 @@ export function Preview({
       play(false);
     };
     const pauseHidden = () => {
-      if ((listenUntil.current !== undefined || fieldSound) && document.hidden)
-        stop();
+      if (document.hidden) stop();
     };
     const reachedEnd = () => {
       const end = listenUntil.current;
@@ -495,9 +496,11 @@ export function Preview({
       } else a?.pause();
       tick = requestAnimationFrame(next);
     };
-    if (playing && (listenUntil.current !== undefined || fieldSound)) {
+    if (playing) {
       document.addEventListener("visibilitychange", pauseHidden);
-      v.addEventListener("ended", reachedEnd);
+      window.addEventListener("pagehide", stop);
+      if (listenUntil.current !== undefined)
+        v.addEventListener("ended", reachedEnd);
       pauseHidden();
     }
     if (
@@ -523,6 +526,7 @@ export function Preview({
       stale = true;
       cancelAnimationFrame(tick);
       document.removeEventListener("visibilitychange", pauseHidden);
+      window.removeEventListener("pagehide", stop);
       v.removeEventListener("ended", reachedEnd);
       v.pause();
       a?.pause();
@@ -966,6 +970,29 @@ export function Workbench({
     index = 0;
   return (
     <section className="bench">
+      <VoiceReplyReview
+        p={p}
+        blocked={
+          disabled ||
+          !!p.proposal ||
+          !!p.proposalId ||
+          !!p.stories?.length ||
+          stack.length > 1 ||
+          !!saved ||
+          !!older ||
+          storageError
+        }
+        apply={(placement) =>
+          commit(
+            {
+              ...active,
+              name: "Voz añadida",
+              acts: insertReply(active.acts, placement),
+            },
+            placement.after,
+          )
+        }
+      />
       {(saved || older) && (
         <div className="recovery" role="status">
           <div>

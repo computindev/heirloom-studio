@@ -15,6 +15,13 @@ import { ok, progress } from "./remote";
 
 const stallMs = 8000;
 
+export function playbackFrame(v: HTMLVideoElement, film: Film) {
+  if (!v.readyState || v.error || !Number.isFinite(v.currentTime)) return;
+  return v.ended
+    ? 0
+    : Math.min(film.frames - 1, Math.max(0, Math.round(v.currentTime * 30)));
+}
+
 export function Player({
   film,
   video,
@@ -148,10 +155,9 @@ export function Player({
       interrupted(last, wantsPlay.current);
     }
     function record(flush = false) {
-      if (finished || !v.readyState || v.error) return;
-      const frame = v.ended
-        ? 0
-        : Math.min(film.frames - 1, Math.round(v.currentTime * 30));
+      if (finished) return;
+      const frame = playbackFrame(v, film);
+      if (frame === undefined) return;
       last = frame;
       progress.record(film.id, frame, flush);
     }
