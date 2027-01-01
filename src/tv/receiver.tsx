@@ -164,6 +164,18 @@ function savedCaptionGrant() {
   }
 }
 
+// React detaches the ref before removing the shortcut. Preserve remote focus
+// when this specific action was selected at the moment of withdrawal.
+function replayFocus(button: HTMLButtonElement | null) {
+  if (!button) return;
+  return () => {
+    if (document.activeElement === button)
+      button.parentElement
+        ?.querySelector<HTMLButtonElement>("[data-start]")
+        ?.focus({ preventScroll: true });
+  };
+}
+
 function resumeFrame(film: Film) {
   const position = progress.position(film);
   return position > 0 && position < film.frames ? position : 0;
@@ -614,6 +626,7 @@ function Cinema({
           </button>
           {replay && (
             <button
+              ref={replayFocus}
               onClick={() => {
                 from({
                   frame: replay.start,

@@ -26,6 +26,8 @@ import type {
   Entrust,
   OwnerAction,
   Publish,
+  Publication,
+  VoiceReplay,
 } from "./contract";
 import { Arrivals, Folder, PermissionDays, type Admit } from "./arrivals";
 import { sameExport } from "./selection";
@@ -36,7 +38,7 @@ import "./owner.css";
 type Device = Dashboard["screens"][number];
 type Access = Extract<
   OwnerAction,
-  { action: "approve" | "withdraw" | "revoke" | "voice-replay" }
+  { action: "approve" | "withdraw" | "revoke" }
 >;
 type Send = (input: Access) => void;
 type Delivery = Publish | Entrust | Admit;
@@ -378,9 +380,62 @@ function Share({
   );
 }
 
+function ReplayChoice({
+  grant,
+  screen,
+  range,
+}: {
+  grant: Publication;
+  screen: string;
+  range: VoiceReplay;
+}) {
+  const client = useQueryClient();
+  const mutationKey = ["voice-replay", grant.film.id];
+  // A different screen can be open while this grant is being checked.
+  const pending = useIsMutating({ mutationKey, exact: true }) > 0;
+  const change = useMutation({
+    mutationKey,
+    mutationFn: (input: Extract<OwnerAction, { action: "voice-replay" }>) =>
+      post(manage, input),
+    onSettled: () => client.invalidateQueries({ queryKey: ["house"] }),
+  });
+  return (
+    <>
+      <small>
+        Respuesta en la película · {clock(range.start / 30)}–
+        {clock(range.end / 30)}. Incluye hasta un segundo antes de la voz.
+      </small>
+      <button
+        className="replay-choice"
+        disabled={pending}
+        onClick={() =>
+          change.mutate({
+            action: "voice-replay",
+            screen,
+            film: grant.film.id,
+            replay: grant.film.voiceReplay ? null : range,
+            replayRevision: grant.replayRevision ?? 0,
+          })
+        }
+      >
+        {grant.film.voiceReplay
+          ? "Retirar Volver a la voz"
+          : "Ofrecer Volver a la voz"}
+      </button>
+      {pending && <small role="status">Guardando la elección…</small>}
+      {change.isError && (
+        <small role="alert">
+          {change.error instanceof RequestError && change.error.status === 409
+            ? "La elección cambió en otra pestaña. Revisa el estado de esta pantalla."
+            : "No se pudo guardar la elección. Comprueba la película y el permiso de esta pantalla."}
+        </small>
+      )}
+    </>
+  );
+}
+
 function Profile({
   busy,
-  checkingReplay,
   screen,
   data,
   send,
@@ -388,7 +443,6 @@ function Profile({
   arrivals,
 }: {
   arrivals: () => void;
-  checkingReplay?: string;
   publish: ShareFilm;
   screen: Device;
   busy: boolean;
@@ -435,29 +489,11 @@ function Profile({
                   {localDate(f.expires)}
                 </small>
                 {range && (
-                  <>
-                    <small>
-                      Respuesta en la película · {clock(range.start / 30)}–
-                      {clock(range.end / 30)}. Incluye hasta un segundo antes de
-                      la voz.
-                    </small>
-                    <button
-                      className="replay-choice"
-                      disabled={checkingReplay === f.id}
-                      onClick={() =>
-                        send({
-                          action: "voice-replay",
-                          screen: screen.id,
-                          film: f.id,
-                          replay: f.voiceReplay ? null : range,
-                        })
-                      }
-                    >
-                      {f.voiceReplay
-                        ? "Retirar Volver a la voz"
-                        : "Ofrecer Volver a la voz"}
-                    </button>
-                  </>
+                  <ReplayChoice
+                    screen={screen.id}
+                    grant={grant}
+                    range={range}
+                  />
                 )}
               </div>
               <button
@@ -603,13 +639,6 @@ function Manager() {
     if (data?.screens.some((s) => s.id === id)) prefer(id);
     select(id);
   }
-  const checkingReplay =
-    mutation.isPending &&
-    mutation.variables.action === "voice-replay" &&
-    mutation.variables.replay
-      ? mutation.variables.film
-      : undefined;
-  const savingAccess = mutation.isPending && !checkingReplay;
   const failedPair = mutation.variables?.action === "approve";
   const requested = data && fromStudio(data.candidates);
   return (
@@ -658,7 +687,7 @@ function Manager() {
                   key={s.id}
                   aria-pressed={s === screen}
                   onClick={() => change(s.id)}
-                  disabled={savingAccess}
+                  disabled={mutation.isPending}
                 >
                   <Tv />
                   {s.name}
@@ -667,7 +696,7 @@ function Manager() {
               <button
                 aria-pressed={!screen && !arrivals && !gift}
                 onClick={() => change("")}
-                disabled={savingAccess}
+                disabled={mutation.isPending}
               >
                 <Plus />
                 Vincular TV{" "}
@@ -752,13 +781,9 @@ function Manager() {
                     : "No se pudo completar el cambio. Comprueba la versión, el permiso y el espacio en disco."}
                 </p>
               )}
-              {mutation.isPending && (
-                <p role="status">
-                  {checkingReplay ? "Comprobando la película…" : "Guardando…"}
-                </p>
-              )}
+              {mutation.isPending && <p role="status">Guardando…</p>}
               <fieldset
-                disabled={savingAccess}
+                disabled={mutation.isPending}
                 onChange={() => {
                   if (mutation.isError) mutation.reset();
                 }}
@@ -805,7 +830,6 @@ function Manager() {
                 ) : screen ? (
                   <Profile
                     key={screen.id}
-                    checkingReplay={checkingReplay}
                     busy={!!(data.preparing || request)}
                     screen={screen}
                     data={data}

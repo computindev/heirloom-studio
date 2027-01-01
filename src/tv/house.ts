@@ -28,6 +28,20 @@ type Challenge = {
   requested: boolean;
 };
 
+export class ReplayRevisionChanged extends Error {}
+
+export function replayGrant(screen: Screen, film: string, revision: number) {
+  const grant = screen.grants.find((g) => g.film.id === film);
+  if (!grant?.artifactId) throw Error();
+  // Unversioned grants begin at zero, including grants with a saved shortcut.
+  if (
+    (grant.replayRevision ?? 0) !== revision ||
+    !Number.isSafeInteger(revision + 1)
+  )
+    throw new ReplayRevisionChanged();
+  return { ...grant, artifactId: grant.artifactId };
+}
+
 // One local authority per workspace. The exclusive SQLite lock prevents a
 // second service with a stale in-memory permission list from serving copies.
 export class House {
@@ -268,22 +282,29 @@ export class House {
     );
   }
 
-  voiceReplay(id: string, film: string, replay: VoiceReplay | null) {
-    const { grants } = this.screen(id);
-    const current = grants.find((g) => g.film.id === film);
+  voiceReplay(
+    id: string,
+    film: string,
+    replay: VoiceReplay | null,
+    revision: number,
+  ) {
+    const screen = this.screen(id);
+    const grant = replayGrant(screen, film, revision);
     if (
-      !current ||
-      !current.artifactId ||
-      (replay &&
-        (replay.start >= replay.end || replay.end > current.film.frames))
+      replay &&
+      (replay.start >= replay.end || replay.end > grant.film.frames)
     )
       throw Error();
-    const { voiceReplay: _, ...info } = current.film;
+    const { voiceReplay: _, ...info } = grant.film;
     this.update(
       id,
-      grants.map((g) =>
-        g === current
-          ? { ...g, film: replay ? { ...info, voiceReplay: replay } : info }
+      screen.grants.map((g) =>
+        g.film.id === film
+          ? {
+              ...g,
+              replayRevision: revision + 1,
+              film: replay ? { ...info, voiceReplay: replay } : info,
+            }
           : g,
       ),
     );

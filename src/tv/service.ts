@@ -16,7 +16,14 @@ import {
   remoteAction,
   type Dashboard,
 } from "./contract";
-import { day, guestSetupSeconds, House, secret } from "./house";
+import {
+  day,
+  guestSetupSeconds,
+  House,
+  ReplayRevisionChanged,
+  replayGrant,
+  secret,
+} from "./house";
 import { localDirectory, receivingShelf, receive } from "./viewing-copy";
 import { libraryProof, ownerAddress, port, studioPath } from "./ports";
 import { Streams } from "./stream";
@@ -111,8 +118,6 @@ export async function start(receiving?: { home: string; shelf?: string }) {
       }
     | undefined;
 
-  const reviewingVoice = new Map<string, symbol>();
-
   function interrupt() {
     streams.interrupt();
     if (!publishing?.preparing?.screen) return;
@@ -159,29 +164,23 @@ export async function start(receiving?: { home: string; shelf?: string }) {
         break;
       case "voice-replay": {
         if (!studio) throw Error();
-        const grant = house
-          .screen(input.screen)
-          .grants.find((g) => g.film.id === input.film);
-        if (!grant?.artifactId) throw Error();
-        // A withdrawal while another tab is checking a large movie wins.
-        reviewingVoice.delete(input.film);
-        if (!input.replay) {
-          house.voiceReplay(input.screen, input.film, null);
-          break;
-        }
-        const review = Symbol();
-        reviewingVoice.set(input.film, review);
-        try {
-          const check = await studio.verifyVoiceReplay(
-            { ...grant, artifactId: grant.artifactId },
-            input.replay,
+        let replay = null;
+        if (input.replay) {
+          const grant = replayGrant(
+            house.screen(input.screen),
+            input.film,
+            input.replayRevision,
           );
-          if (reviewingVoice.get(input.film) !== review) throw Error();
-          house.voiceReplay(input.screen, input.film, check());
-        } finally {
-          if (reviewingVoice.get(input.film) === review)
-            reviewingVoice.delete(input.film);
+          const check = await studio.verifyVoiceReplay(grant, input.replay);
+          replay = check();
         }
+        // The exact grant and its owner revision must still match after hashing.
+        house.voiceReplay(
+          input.screen,
+          input.film,
+          replay,
+          input.replayRevision,
+        );
         break;
       }
       case "entrust":
@@ -396,7 +395,11 @@ export async function start(receiving?: { home: string; shelf?: string }) {
         else
           res
             .writeHead(
-              local && error instanceof CaptionReviewChanged ? 409 : 404,
+              local &&
+                (error instanceof CaptionReviewChanged ||
+                  error instanceof ReplayRevisionChanged)
+                ? 409
+                : 404,
             )
             .end();
       }

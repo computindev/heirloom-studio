@@ -38,6 +38,7 @@ const publication = S.Struct({
   // Grants issued before artifact-specific selection still own their copied bytes.
   artifactId: S.optionalKey(artifactId),
   captionSha256: S.optionalKey(digest),
+  replayRevision: S.optionalKey(S.Natural),
   rendition: S.optionalKey(
     S.Struct({ kind: S.Literal("light"), sha256: digest }),
   ),
@@ -83,6 +84,7 @@ export const ownerAction = S.Union([
     screen: uuid,
     film: uuid,
     replay: S.NullOr(voiceReplay),
+    replayRevision: S.Natural,
   }),
   S.Struct({
     action: S.Literal("publish"),

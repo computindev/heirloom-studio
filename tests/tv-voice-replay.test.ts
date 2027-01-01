@@ -158,11 +158,14 @@ test("only the owner can change an existing screen grant's voice replay", () => 
   for (const replay of [null, bounds]) {
     const update = {
       action: "voice-replay",
+      replayRevision: 0,
       screen: randomUUID(),
       film: randomUUID(),
       replay,
     };
     expect(owner(update)).toEqual(update);
+    const { replayRevision, ...unversioned } = update;
+    expect(() => owner(unversioned)).toThrow();
     expect(() => remote(update)).toThrow();
     expect(() => owner({ ...update, words: "private" })).toThrow();
   }
