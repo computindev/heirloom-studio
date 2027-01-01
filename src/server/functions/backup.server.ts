@@ -1,3 +1,4 @@
+import { changedRecording } from "../media/editing-files";
 import { mkdir, realpath, readdir, lstat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, join, resolve, sep, isAbsolute } from "node:path";
@@ -122,6 +123,7 @@ export async function saveBackup(choice: BackupChoice) {
           "Falta espacio para la copia. Libera espacio o elige otro disco.",
       };
     if (
+      message === changedRecording ||
       message.includes("edición cambió") ||
       message.startsWith("Falta una edición terminada") ||
       message.startsWith("Falta el registro de la publicación") ||
@@ -192,6 +194,8 @@ export async function saveStoryBackup(choice: StoryCopy) {
         : path,
     };
   } catch (e) {
+    if (e instanceof Error && e.message === changedRecording)
+      return { error: changedRecording };
     if (e instanceof ChapterError && e.message.startsWith("La historia cambió"))
       return { error: e.message };
     const cause = e as NodeJS.ErrnoException;

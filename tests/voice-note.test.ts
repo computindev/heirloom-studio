@@ -7,6 +7,7 @@ import {
   readFileSync,
   readdirSync,
   renameSync,
+  statSync,
   existsSync,
   rmSync,
 } from "node:fs";
@@ -311,7 +312,29 @@ test("the owner can carry a locally credited, uninterrupted photo story into a s
   expect((await post()).status).toBe(400);
   expect(readdirSync(inputs).sort()).toEqual(beforeInvalid);
   body.set("reviewFrames", "275");
-  const [result, concurrent] = await Promise.all([post(), post()]);
+  // Check the published batch while its private upload directory still
+  // exists. Later cleanup must not change ctime during another tab's read.
+  const publish = await import("../src/server/family/publish");
+  const publishBatch = publish.publishFamily;
+  const links: number[][] = [];
+  const spy = vi
+    .spyOn(publish, "publishFamily")
+    .mockImplementation(async (...args) => {
+      const label = await publishBatch(...args);
+      const dir = join(inputs, label);
+      links.push(
+        readdirSync(dir).map((name) => statSync(join(dir, name)).nlink),
+      );
+      return label;
+    });
+  const [result, concurrent] = await Promise.all([post(), post()]).finally(() =>
+    spy.mockRestore(),
+  );
+  expect(links.length).toBeGreaterThan(0);
+  expect(
+    links.flat().every((n) => n === 1),
+    JSON.stringify(links),
+  ).toBe(true);
   expect(result.status, await result.clone().text()).toBe(200);
   const { projectId: id } = await result.json();
   expect(concurrent.status, await concurrent.clone().text()).toBe(200);

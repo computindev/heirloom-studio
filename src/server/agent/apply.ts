@@ -21,7 +21,16 @@ import {
   type Piece,
   type Sequence,
 } from "../../arrange";
-import { handles, replaceAt, review, roll, slip } from "../../cutting";
+import { cueTime, previewClock, sourceTime } from "../../clip-search";
+import {
+  handles,
+  replaceAt,
+  review,
+  roll,
+  slip,
+  shiftRecording,
+  recordingWindow,
+} from "../../cutting";
 import {
   canUseOriginalAudio,
   exchanges,
@@ -31,7 +40,8 @@ import {
 } from "../../dialogue";
 import { photoRuns } from "../../music-bridge";
 import { musicPauses, hasScoredEnding, firstReturnShot } from "../../mix";
-import { momentAt } from "../../kept-moment";
+import { momentAt, momentConflict } from "../../kept-moment";
+import { EditRequestError } from "../../edit-request-error";
 import { cutawayWindow } from "../../cutaway";
 import { editFrameLimit } from "../../scores";
 import { edgeRequest, localPlan, normalize, shotOps } from "./local";
@@ -1217,6 +1227,34 @@ export function applyPlan(
         acts = clean(next);
         changes.push(
           "Toma " + shot + " · recorte de " + amount + " fotogramas",
+        );
+        break;
+      }
+      case "passage": {
+        const source = catalog.clips.find((c) => c.clipId === cuts[0]?.clipId);
+        const start = sourceTime(text);
+        if (amount || start === undefined || plan.actions.length !== 1)
+          fail("Indica solo el inicio de la grabación, por ejemplo 1:09,40.");
+        if (edl.keptMoment) throw Error(momentConflict);
+        const range = source && recordingWindow(acts, source);
+        if (!source || !range)
+          throw new EditRequestError(
+            "Solo puedes mover un tramo continuo de un vídeo más largo sin sonido ni fotos intercaladas.",
+          );
+        if (start === range.startFrame) break;
+        const next = shiftRecording(acts, source, start, edl.keptMoment);
+        if (!next)
+          throw new EditRequestError(
+            "El último inicio posible es " +
+              cueTime(range.lastStartFrame) +
+              ".",
+            "read_project",
+            "El inicio deja parte del tramo fuera de la grabación. Consulta recordingWindow.lastStartFrame en project.",
+          );
+        acts = next;
+        changes.push(
+          "Grabación completa · " +
+            previewClock(start, start + range.durationFrames),
         );
         break;
       }

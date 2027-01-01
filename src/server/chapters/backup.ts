@@ -12,6 +12,7 @@ import {
   newDirectory,
   outside,
   readIndex,
+  recheckDirectory,
   seal,
   sha256,
 } from "../archive/files";
@@ -238,12 +239,13 @@ export function verifyStory(
 ) {
   return ownerRecovery(async () => {
     const story = await openStory(path, expectedDigest);
-    const checks = [story.recheck];
-    for await (const { copy } of projects(story, "Verificando", progress)) {
-      await copy.verify(itemProgress);
-      checks.push(copy.recheck);
-    }
-    for (const check of checks) check();
+    const checks = [];
+    for await (const { copy } of projects(story, "Verificando", progress))
+      checks.push(await copy.verifyPayload(itemProgress));
+    // An earlier chapter can change while a later chapter is being read.
+    for (const check of checks) await check();
+    story.recheck();
+    await recheckDirectory(path, story.dir);
     return story.chapters.length;
   });
 }

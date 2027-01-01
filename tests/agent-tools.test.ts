@@ -1622,3 +1622,107 @@ test("el catálogo autorizado conserva ambas omisiones, incluso al buscar una fr
     cues: [{ text: "… Diálogo privado …" }],
   });
 });
+
+test("el agente puede advertir sobre voces sin leer el nombre del archivo ni la transcripción", async () => {
+  const { db, p, projectId } = await workspace();
+  const { invoke } = await import("../src/server/agent/headless");
+  const edl = p.edl!;
+  p.stories = [
+    {
+      id: "inicio",
+      kind: "sequence",
+      title: "Inicio privado",
+      detail: "Detalle privado",
+      edl,
+    },
+    {
+      id: "aire",
+      kind: "ambience",
+      title: "Título privado",
+      detail: "Detalle privado",
+      edl,
+    },
+  ];
+  p.edl = undefined;
+  db.update(p, "succeeded");
+  const permissions = {
+    write: false,
+    transcripts: false,
+    labels: false,
+    allowExternal: false,
+  };
+  const item = {
+    id: "aire",
+    kind: "ambience",
+    reviewOriginalSound: true,
+    undetectedSpeechPossible: true,
+  };
+  const detail = await invoke("project", { projectId }, permissions);
+  expect(detail).toMatchObject({
+    ok: true,
+    stories: [{ kind: "sequence" }, item],
+  });
+  const summary = await invoke("projects", {}, permissions);
+  expect(summary).toMatchObject({
+    ok: true,
+    projects: [{ stories: [{ kind: "sequence" }, item] }],
+  });
+  expect(JSON.stringify([detail, summary])).not.toMatch(
+    /privado|privada|bytes-privados/,
+  );
+});
+
+test("MCP discovers and proposes one whole passage without exporting or disclosing labels", async () => {
+  const { p, env, projectId, db } = await workspace();
+  p.catalog = {
+    ...p.catalog!,
+    clips: [
+      {
+        ...clip("scan"),
+        frames: 3600,
+        hasAudio: false,
+        transcript: null,
+        moments: [],
+      },
+    ],
+  };
+  p.edl = compile(assemble(p.catalog), p.catalog, p.revision);
+  db.update(p, "succeeded");
+  const { call, send } = await connect(env, "--propose-only");
+  const state = await call("project", { projectId });
+  expect(state).toHaveProperty("recordingWindow", {
+    startFrame: 0,
+    lastStartFrame: 3510,
+    durationFrames: 90,
+  });
+  const request = {
+    projectId,
+    expectedRevision: p.revision,
+    expectedCatalogHash: p.edl!.catalogHash,
+  };
+  expect(
+    await call("director", {
+      ...request,
+      message: "Empieza la grabación en 2:00",
+    }),
+  ).toMatchObject({
+    ok: false,
+    recovery: { effect: "unchanged", next: { kind: "read_project" } },
+  });
+  const response = await call("director", {
+    ...request,
+    message: "Empieza la grabación en 1:09,40",
+  });
+  expect(response).toMatchObject({
+    ok: true,
+    operations: ["passage"],
+    command: { action: "propose" },
+  });
+  expect(JSON.stringify(response)).not.toContain("privad");
+  expect(await send(response.command)).toMatchObject({ ok: true });
+  const result = await call("project", { projectId });
+  expect(result).toHaveProperty("proposal.acts.0.0.inFrame", 2082);
+  expect(result).toHaveProperty("acts.0.0.inFrame", 0);
+  expect(result).not.toHaveProperty("recordingWindow");
+  expect(db.get(projectId).revision).toBe(p.revision);
+});

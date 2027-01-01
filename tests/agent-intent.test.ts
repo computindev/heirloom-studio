@@ -2379,3 +2379,68 @@ test("music bridge is a reversible film-wide finish for scored photos before sca
       .candidate?.finish.musicBridge,
   ).toBe(false);
 });
+
+test("mover la grabación completa acepta una hora explícita, sin tocar las tomas aisladas", () => {
+  const p = project();
+  const catalog: Catalog = {
+    ...p.catalog!,
+    clips: [clip("cinta", { frames: 36000 })],
+  };
+  p.catalog = catalog;
+  p.edl = compile(
+    {
+      acts: [0, 60, 120].map((start) => [
+        shot("cinta", false, start, start + 60),
+      ]),
+    },
+    catalog,
+    7,
+  );
+  const before = structuredClone(p);
+  for (const [text, frame] of [
+    ["Empieza la grabación en 1:09,40.", 2082],
+    ["Start the recording at 69.4 seconds", 2082],
+    ["Empieza la grabación en 19:54", 35820],
+  ] as const) {
+    const out = propose(p, text, 2);
+    expect(out.candidate?.acts.flat().map((c) => c.inFrame)).toEqual([
+      frame,
+      frame + 60,
+      frame + 120,
+    ]);
+    expect(out.candidate?.finish).toEqual(p.finish);
+    expect(
+      propose(p, "Empieza la grabación en 0:00", 1, out.candidate).candidate
+        ?.acts,
+    ).toEqual(clean(p.edl));
+  }
+  for (const text of [
+    "No empieces la grabación en 1:09",
+    "Toma 2, empieza la grabación en 1:09",
+    "Empieza la grabación en 1:09 y borra el resto",
+    "¿Empieza la grabación en 1:09?",
+    "Empieza la grabación en 10",
+    "Empieza la grabación en -1:00",
+    "Start the recording at 0:60",
+    "Start the recording at 2 minutes",
+    "Título: Empieza la grabación en 1:09",
+  ]) {
+    expect(
+      localPlan(text, 1, 3).actions.some((a) => a.op === "passage"),
+      text,
+    ).toBe(false);
+  }
+  expect(() => propose(p, "Empieza la grabación en 19:54,04")).toThrow(
+    /margen|inicio/i,
+  );
+  expect(p).toEqual(before);
+  const pinned = {
+    ...p,
+    edl: { ...p.edl, keptMoment: keepShot(clean(p.edl)[1][0], catalog) },
+  };
+  expect(() => propose(pinned, "Empieza la grabación en 1:09")).toThrow(
+    /protegi/,
+  );
+  p.catalog = { ...catalog, clips: [{ ...catalog.clips[0], hasAudio: true }] };
+  expect(() => propose(p, "Empieza la grabación en 1:09")).toThrow(/sonido/);
+});

@@ -543,7 +543,7 @@ test("la crónica recorre todo el álbum aunque el montaje sea corto", () => {
 });
 
 import { albumLength } from "../src/album";
-import { review, roll, slip, handles } from "../src/cutting";
+import { review, roll, slip, handles, shiftRecording } from "../src/cutting";
 import {
   edgeFades,
   ambientEdge,
@@ -2467,4 +2467,60 @@ test("la coletilla dudosa se queda en su intercambio aunque haya otra respuesta 
     quote: "Cuando naciste salió el sol",
     tone: "memory",
   });
+});
+
+test("slide a continuous silent recording by time without changing the cuts", () => {
+  const clip = { ...clips[0], frames: 5926 };
+  const cuts = [0, 1, 2].map((i) => [
+    {
+      clipId: clip.clipId,
+      inFrame: i * 140,
+      outFrame: (i + 1) * 140,
+      keepOriginalAudio: false,
+      muteMusic: i === 1,
+    },
+  ]);
+  const final = shiftRecording(cuts, clip, 5506);
+  expect(
+    final?.flat().map((c) => [c.inFrame, c.outFrame, c.muteMusic]),
+  ).toEqual([
+    [5506, 5646, false],
+    [5646, 5786, true],
+    [5786, 5926, false],
+  ]);
+  expect(cuts[0][0].inFrame).toBe(0);
+  expect(shiftRecording(final!, clip, 0)).toEqual(cuts);
+  expect(
+    shiftRecording(final!, clip, 2115)
+      ?.flat()
+      .map((c) => c.inFrame),
+  ).toEqual([2115, 2255, 2395]);
+  for (const invalid of [-1, 0, 5507, NaN, 2.3, Infinity])
+    expect(shiftRecording(cuts, clip, invalid)).toBeUndefined();
+  for (const version of [
+    { photo: true },
+    { hasAudio: true },
+    { clipId: "other" },
+  ])
+    expect(shiftRecording(cuts, { ...clip, ...version }, 20)).toBeUndefined();
+  for (const change of [
+    { inFrame: 141 },
+    { outFrame: NaN },
+    { inFrame: 140.5 },
+    { outFrame: 272 },
+    { clipId: "B" },
+    { keepOriginalAudio: true },
+    { cutawayPhotoId: "B" },
+  ]) {
+    const altered = cuts.map((a, i) =>
+      i !== 1 ? a : [{ ...a[0], ...change }],
+    );
+    expect(shiftRecording(altered, clip, 20)).toBeUndefined();
+  }
+  expect(
+    shiftRecording(cuts, clip, 20, {
+      ...cuts[1][0],
+      sourceHash: clip.sourceHash,
+    }),
+  ).toBeUndefined();
 });

@@ -9,6 +9,12 @@ For a project made from relatives’ contributions, the independent private-copy
 3. Para volver a editar en este Mac o en otro, abre **Mis proyectos → Recuperar una copia**. Copia la carpeta completa del respaldo dentro de la ubicación que indica el estudio. Pulsa **Actualizar lista**, elige la copia y comprueba el nombre, el número de versión y cuántas notas privadas incluye.
 4. Pulsa **Recuperar como proyecto nuevo** y luego **Ver película recuperada**. La copia se verifica de nuevo antes de añadir la película a tu biblioteca. Los cambios se guardan en un proyecto independiente. En **Comparar con otra exportación** puedes ver y descargar una película anterior y los subtítulos guardados. La recuperación inicia en modo local y no concede acceso a otras personas ni pantallas.
 
+### Si cambia una toma o una grabación
+
+Si Heirloom indica que cambió la huella de una toma, conserva los originales y la última copia verificada. Recupera esa copia como un proyecto nuevo y revisa el sonido y las imágenes antes de volver a editar. Una película que todavía se puede reproducir puede tener una grabación dañada en los archivos de edición.
+
+Los proyectos anteriores a este control pueden carecer de huellas de edición. Al recuperar una copia verificada, Heirloom toma como referencia los archivos de esa copia. [Alcance y pruebas](validation/original-checks.md).
+
 ### Conservar las notas de Recuerdos entre años
 
 Marca **Incluir … notas privadas** para llevar contigo las fechas, eventos, temas y fuentes que anotaste, incluso las fechas aproximadas y las notas que excluiste de las sugerencias. Las notas se guardan sin cifrar en `project.json`. Cualquier persona con la carpeta podrá leerlas. Puedes incluirlas aunque no copies los originales ni las transcripciones. Si cambian mientras eliges qué incluir, cierra y vuelve a abrir **Guardar una copia privada** para revisar la selección.

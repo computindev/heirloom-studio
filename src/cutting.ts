@@ -377,3 +377,64 @@ export function review(
   }
   return recommendations;
 }
+
+// An edit spanning several acts can still be a single camera take.
+// A new start is safe only if it keeps every boundary and every mix
+// decision, without moving a protected shot or revealing other audio.
+export function recordingWindow(
+  acts: readonly (readonly Piece[])[],
+  clip: Clip,
+  kept?: KeptMoment,
+) {
+  const cuts = acts.flat();
+  if (
+    kept ||
+    clip.photo ||
+    clip.hasAudio ||
+    !Number.isSafeInteger(clip.frames) ||
+    !cuts.length ||
+    cuts.some(
+      (c, i) =>
+        c.clipId !== clip.clipId ||
+        c.keepOriginalAudio ||
+        c.cutawayPhotoId ||
+        !Number.isSafeInteger(c.inFrame) ||
+        !Number.isSafeInteger(c.outFrame) ||
+        c.inFrame < 0 ||
+        c.outFrame <= c.inFrame ||
+        c.outFrame > clip.frames ||
+        (i > 0 && !continuousVideo(cuts[i - 1], c, clip)),
+    )
+  )
+    return;
+  const startFrame = cuts[0].inFrame;
+  const durationFrames = cuts.at(-1)!.outFrame - startFrame;
+  const lastStartFrame = clip.frames - durationFrames;
+  if (lastStartFrame <= 0) return;
+  return { startFrame, durationFrames, lastStartFrame };
+}
+
+export function shiftRecording(
+  acts: Sequence,
+  clip: Clip,
+  start: number,
+  kept?: KeptMoment,
+): Sequence | undefined {
+  const range = recordingWindow(acts, clip, kept);
+  if (
+    !range ||
+    !Number.isSafeInteger(start) ||
+    start < 0 ||
+    start > range.lastStartFrame ||
+    start === range.startFrame
+  )
+    return;
+  const shift = start - range.startFrame;
+  return acts.map((a) =>
+    a.map((c) => ({
+      ...c,
+      inFrame: c.inFrame + shift,
+      outFrame: c.outFrame + shift,
+    })),
+  );
+}

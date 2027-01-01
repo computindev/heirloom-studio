@@ -7,6 +7,7 @@ import { useProjectUpdates } from "./use-project-updates";
 import { frameClock as time, exportStatus } from "./export-state";
 import {
   canFinishHere,
+  canReopenStories,
   localOtherCut,
   otherCutNotices,
   readyForAssembly,
@@ -113,6 +114,26 @@ function useLibrary() {
     refetchInterval: (q) =>
       q.state.data?.projects.some(pending) ? 2000 : false,
   });
+}
+
+function ImportNotice({
+  disabled,
+  check,
+}: {
+  disabled: boolean;
+  check: () => void;
+}) {
+  return (
+    <div className="notice row importsOffline">
+      <span role="status">
+        No se puede leer la carpeta de originales. Tus proyectos guardados
+        siguen disponibles.
+      </span>
+      <button disabled={disabled} onClick={check}>
+        Comprobar carpeta
+      </button>
+    </div>
+  );
 }
 
 function useCommand() {
@@ -1214,7 +1235,7 @@ function Thumb({ p }: { p: Project }) {
   );
 }
 export function Home() {
-  const { data, isError } = useLibrary();
+  const { data, isError, refetch, isFetching } = useLibrary();
   const [connections, setConnections] = useState(false);
   const [pendingGoogle, signing] = useState<GoogleAction>();
   const settings = () => setConnections(true);
@@ -1240,11 +1261,18 @@ export function Home() {
             <Cable />
             <span>Conexiones</span>
           </button>
-          <button className="primary" onClick={() => setCreate(true)}>
+          <button
+            className="primary"
+            disabled={data.importsUnavailable}
+            onClick={() => setCreate(true)}
+          >
             <Plus size={19} /> Nuevo proyecto
           </button>
         </div>
       </div>
+      {data.importsUnavailable && (
+        <ImportNotice disabled={isFetching} check={() => void refetch()} />
+      )}
       {p && <LibraryFinder projects={data.projects} />}
       {p ? (
         <section className="hero">
@@ -1311,7 +1339,10 @@ export function Home() {
             Empieza con tus fotos, vídeos o una nota de voz y fotos. Puedes
             hacer el montaje sin conexión.
           </p>
-          <button onClick={() => setCreate(true)}>
+          <button
+            disabled={data.importsUnavailable}
+            onClick={() => setCreate(true)}
+          >
             Elegir archivos locales
           </button>
         </section>
@@ -1450,7 +1481,7 @@ export function ProjectView({
   view: string;
   listen?: boolean;
 }) {
-  const { data, isError } = useLibrary();
+  const { data, isError, refetch, isFetching } = useLibrary();
   const p = data?.projects.find((x) => x.id === id);
   useProjectUpdates(p);
   const { submit, error, busy } = useCommand();
@@ -1467,7 +1498,7 @@ export function ProjectView({
     cue && cueKey && dismissed !== cueKey && !drafting && !busy
       ? { cue, dismiss: () => dismiss(cueKey) }
       : undefined;
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!p) return;
     try {
       setDrafting(!!sessionStorage.getItem(recoveryKey(p)));
@@ -1516,6 +1547,9 @@ export function ProjectView({
   };
   return (
     <>
+      {data.importsUnavailable && (
+        <ImportNotice disabled={isFetching} check={() => void refetch()} />
+      )}
       <div className="row projectTools">
         <a className="back" href="/">
           <ArrowLeft size={16} /> Mis proyectos
@@ -1603,7 +1637,11 @@ export function ProjectView({
       )}
       {["failed", "cancelled"].includes(p.run.status) && (
         <div
-          className={canRecover || offerLocal ? "notice stack" : "notice row"}
+          className={
+            canRecover || offerLocal || canReopenStories(p)
+              ? "notice stack"
+              : "notice row"
+          }
         >
           <span role="alert">
             {canRecover &&
@@ -1628,6 +1666,28 @@ export function ProjectView({
             </span>
           )}
           <div className="actions">
+            {canReopenStories(p) && (
+              <button
+                disabled={busy || drafting}
+                title={
+                  drafting
+                    ? "Guarda o descarta el borrador en Montaje."
+                    : undefined
+                }
+                onClick={async () => {
+                  const result = await submit({
+                    action: "reopenStories",
+                    projectId: id,
+                    commandId: crypto.randomUUID(),
+                    expectedRevision: p.revision,
+                    runId: p.run.id,
+                  });
+                  if (result && view !== "index") location.assign(url(p));
+                }}
+              >
+                Elegir otra historia
+              </button>
+            )}
             {canRecover && (
               <button
                 className="primary"
@@ -1988,13 +2048,18 @@ export function ProjectView({
         <ClipTable key={id + String(listen)} p={p} listen={listen} />
       )}
       {view === "director" && p.edl && p.catalog && (
-        <Director
-          key={JSON.stringify([p.id, p.revision, p.edl])}
-          p={p}
-          drafting={drafting}
-          setDrafting={setDrafting}
-          listening={listening}
-        />
+        <div
+          inert={busy && canReopenStories(p)}
+          style={{ display: "contents" }}
+        >
+          <Director
+            key={JSON.stringify([p.id, p.revision, p.edl])}
+            p={p}
+            drafting={drafting}
+            setDrafting={setDrafting}
+            listening={listening}
+          />
+        </div>
       )}
       {view === "preview" && p.output && (
         <section className="summary" data-format={p.format}>

@@ -1,4 +1,9 @@
 import type { LastVerified } from "../functions/backup";
+import {
+  changedRecording,
+  copiedDigests,
+  masterId,
+} from "../media/editing-files";
 import type { ArchiveProgress } from "../../backup-progress";
 import { DatabaseSync } from "node:sqlite";
 import { readdir, realpath, lstat } from "node:fs/promises";
@@ -12,7 +17,6 @@ import { hash } from "../editorial/bounds";
 import {
   captureRevision,
   payload,
-  masterId,
   portableOutput,
   projectId,
   readManifest,
@@ -456,6 +460,17 @@ export async function exportProject(
             "La copia de sonido no cubre todo el clip.",
           );
         }
+      }
+    }
+    for (const p of data) {
+      // Pre-receipt editions still have the structural checks above. Never
+      // infer a historical receipt from today's files on the exporting side.
+      if (!p.editingDigests) continue;
+      const copied = copiedDigests(p.catalog!.clips, sums);
+      for (const c of p.catalog!.clips) {
+        const pin = p.editingDigests[c.clipId];
+        if (pin !== undefined)
+          requireArchive(pin === copied[c.clipId], changedRecording);
       }
     }
     const documents = texts(m);

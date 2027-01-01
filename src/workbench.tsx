@@ -1,3 +1,4 @@
+import { RecordingWindow } from "./recording-window";
 import { archivalSilence } from "./archival-silence";
 import {
   connectedRecording,
@@ -1014,6 +1015,16 @@ export function Workbench({
           )}
           {unchangedPassage && (
             <small>No hay otro orden que mantenga la grabación continua.</small>
+          )}
+          {continuous && (
+            <RecordingWindow
+              clip={selected}
+              src={media(p, selected.proxyId)}
+              acts={active.acts}
+              mark={mark}
+              disabled={disabled}
+              apply={adjust}
+            />
           )}
           {visibleOptions.map((option) => (
             <button

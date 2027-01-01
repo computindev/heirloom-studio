@@ -1,3 +1,5 @@
+import { editingDigest, editingFiles, changedRecording } from "./editing-files";
+import { unchangedFile } from "./verified";
 import { archivalSilence } from "../../archival-silence";
 import { checkStill } from "./motion-photo";
 import { envelope } from "./envelope";
@@ -214,6 +216,49 @@ export function MediaProbeLive(p: Project, dir: string, tmp: string) {
         : legacyId);
     // Invalidate older full-range proxies without changing IDs used by saved edits.
     const index = artifact(p, clipId + "-5.json");
+    const temp = (id: string) => join(tmp, hash(name) + id);
+    // Fresh bytes are checked before publishing anything under an existing
+    // edit's file names. A cached index cannot replace an approved receipt.
+    const receipt = p.editingDigests?.[clipId];
+    async function checked(asset: typeof Asset.Type, fresh: boolean) {
+      if (!fresh && receipt === undefined && asset.editingDigest === undefined)
+        // A pre-receipt cache only establishes availability. Never grant a
+        // new receipt to unknown bytes on a later catalog refresh.
+        return asset;
+      const recording = { ...asset, hasAudio: !!asset.wavId };
+      const sums = new Map<string, string>();
+      const checks: (() => string)[] = [];
+      const generated: string[] = [];
+      try {
+        for (const id of editingFiles(recording)) {
+          // A missing index or poster should not replace a healthy master
+          // merely because a newer encoder writes a different container.
+          const useNew =
+            fresh && (receipt === undefined || !existsSync(artifact(p, id)));
+          const path = useNew
+            ? temp(id)
+            : inside(artifact(p, ""), artifact(p, id));
+          if (useNew) generated.push(id);
+          checks.push(unchangedFile(path));
+          sums.set(id, await fingerprint(path, signal));
+        }
+        const digest = editingDigest(recording, (id) => sums.get(id)!);
+        if (
+          (receipt !== undefined && receipt !== digest) ||
+          (asset.editingDigest !== undefined && asset.editingDigest !== digest)
+        )
+          throw new Error(changedRecording);
+        for (const check of checks) check();
+        for (const id of generated) renameSync(temp(id), artifact(p, id));
+        const result = { ...asset, editingDigest: digest };
+        if (fresh) atomic(index, result);
+        return result;
+      } catch (error) {
+        signal.throwIfAborted();
+        if (isStorageFailure(error)) throw error;
+        throw new StorageError({ reason: changedRecording });
+      }
+    }
     if (existsSync(index)) {
       const text = readFileSync(index, "utf8");
       try {
@@ -224,21 +269,17 @@ export function MediaProbeLive(p: Project, dir: string, tmp: string) {
           (cached.audioStream === undefined
             ? savedStream === undefined
             : cached.audioStream === audio?.index) &&
+          (cached.wavId === null || cached.wavId === clipId + ".wav") &&
           cached.frames >= 45 &&
           cached.keyframeIds.length >= 3 &&
           cached.keyframeIds.length <= 5 &&
           cached.sampleFrames?.length === cached.keyframeIds.length &&
           cached.sampleFrames.every((n) => n < cached.frames) &&
-          [
-            cached.proxyId,
-            ...cached.keyframeIds,
-            cached.photo && cached.proxyId.endsWith("-6.mp4")
-              ? clipId + "-still.mkv"
-              : clipId + ".mov",
-            ...(cached.wavId ? [cached.wavId] : []),
-          ].every((id) => existsSync(artifact(p, id)))
+          editingFiles({ ...cached, hasAudio: !!cached.wavId }).every((id) =>
+            existsSync(artifact(p, id)),
+          )
         )
-          return cached;
+          return checked(cached, false);
       } catch (error) {
         // An unreadable index can be rebuilt from the original. Never hide
         // a disk error or exclude a valid source because of a bad JSON cache.
@@ -270,7 +311,6 @@ export function MediaProbeLive(p: Project, dir: string, tmp: string) {
       proxyId = clipId + "-2.mp4",
       wavId = audio ? clipId + ".wav" : null;
     const framePattern = clipId + "-2-%d.jpg";
-    const temp = (id: string) => join(tmp, hash(name) + id);
     const input = [
       "-protocol_whitelist",
       "file,pipe",
@@ -292,7 +332,6 @@ export function MediaProbeLive(p: Project, dir: string, tmp: string) {
     if (photo) {
       const asset = {
         ...(await indexPhoto(
-          p,
           input,
           filter,
           clipId,
@@ -307,8 +346,7 @@ export function MediaProbeLive(p: Project, dir: string, tmp: string) {
         photo,
         transfer: tone ? video.color_transfer : undefined,
       };
-      atomic(index, asset);
-      return asset;
+      return checked(asset, true);
     }
     const rgb = temp("samples.rgb");
     const encoder = await normalize(
@@ -406,13 +444,6 @@ export function MediaProbeLive(p: Project, dir: string, tmp: string) {
       ],
       signal,
     );
-    for (const id of [
-      videoId,
-      proxyId,
-      ...keyframeIds,
-      ...(wavId ? [wavId] : []),
-    ])
-      renameSync(temp(id), artifact(p, id));
     const asset = {
       ...shotFeatures(pixels, frames),
       photo,
@@ -430,8 +461,7 @@ export function MediaProbeLive(p: Project, dir: string, tmp: string) {
       wavId,
       keyframeIds,
     };
-    atomic(index, asset);
-    return asset;
+    return checked(asset, true);
   }
   return Layer.succeed(MediaProbe)({
     ingest: (name) =>
