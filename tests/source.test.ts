@@ -2,6 +2,7 @@ import { test, expect, vi } from "vitest";
 import { fixture } from "./fixtures";
 import { dirname, join } from "node:path";
 import {
+  existsSync,
   mkdtempSync,
   mkdirSync,
   rmSync,
@@ -306,3 +307,130 @@ test("el audio principal del MOV se oye en el proxy y en la película", async ()
     rmSync(root, { recursive: true, force: true });
   }
 }, 120000);
+
+test("upright visible colors reach the album, discovery samples and picture master", async () => {
+  const root = mkdtempSync(join(tmpdir(), "heirloom-still-"));
+  const album = join(root, "inputs", "album");
+  const temp = join(root, "tmp");
+  mkdirSync(album, { recursive: true });
+  mkdirSync(temp);
+  vi.resetModules();
+  vi.stubEnv("WORKSPACE_ROOT", join(root, "work"));
+  vi.stubEnv("IMPORT_ROOT", dirname(album));
+  try {
+    const { colorGrid } = await import("./still-grid");
+    const { fingerprint, MediaProbeLive } =
+      await import("../src/server/media/ingest");
+    const { MediaProbe } = await import("../src/server/effect/services");
+    const { artifact } = await import("../src/server/jobs/db");
+    const p = {
+      id: crypto.randomUUID(),
+    } as import("../src/schemas/commands").Project;
+    mkdirSync(artifact(p, ""), { recursive: true });
+    const live = MediaProbeLive(p, album, temp);
+    for (const [rotation, opacity, portrait, x, y, color] of [
+      [6, 255, true, 790, 180, [255, 165, 0]],
+      [1, 0, false, 420, 180, [0, 0, 0]],
+      [2, 128, false, 1500, 180, [128, 0, 0]],
+    ] as const) {
+      const name = "corner-" + rotation + ".png";
+      writeFileSync(join(album, name), colorGrid(rotation, opacity));
+      const digest = await fingerprint(join(album, name));
+      const selected = await Effect.runPromise(
+        Effect.gen(function* () {
+          return yield* (yield* MediaProbe).ingest(name);
+        }).pipe(Effect.provide(live)),
+      );
+      if (rotation === 6) {
+        // Repairing a missing still in an old edition must not replace its
+        // previews underneath the prepared movies and cached renders.
+        const { hash } = await import("../src/server/editorial/bounds");
+        const id = hash([digest, "norm-v1"]);
+        const legacy = artifact(p, id + ".mov");
+        const later = artifact(p, id + "-hold.mov");
+        writeFileSync(legacy, "approved");
+        writeFileSync(later, "longer");
+        const saved: typeof p = {
+          ...p,
+          catalog: {
+            version: 1 as const,
+            projectId: p.id,
+            fps: 30 as const,
+            targetFrames: 90,
+            clips: [
+              {
+                clipId: id,
+                sourceHash: digest,
+                frames: 120,
+                hasAudio: false,
+                photo: true,
+                proxyId: id + "-6.mp4",
+                keyframeIds: [
+                  id + "-6-1.jpg",
+                  id + "-6-2.jpg",
+                  id + "-6-3.jpg",
+                ],
+                description: name,
+                transcript: null,
+                voice: null,
+                laughter: null,
+                emotionScore: null,
+                visualQuality: null,
+              },
+            ],
+          },
+        };
+        const before = await fingerprint(legacy);
+        const hold = await fingerprint(later);
+        const repair = Effect.gen(function* () {
+          return yield* (yield* MediaProbe).ingest(name);
+        }).pipe(Effect.provide(MediaProbeLive(saved, album, temp)));
+        await expect(Effect.runPromise(repair)).rejects.toMatchObject({
+          _tag: "StorageError",
+          reason: expect.stringMatching(/nuevo proyecto/),
+        });
+        expect(existsSync(artifact(p, id + "-still.mkv"))).toBe(false);
+        expect(existsSync(artifact(p, id + "-6.mp4"))).toBe(false);
+        expect(await fingerprint(legacy)).toBe(before);
+        expect(await fingerprint(later)).toBe(hold);
+        expect(selected.clipId).not.toBe(id);
+      }
+      expect.soft(selected.vertical, name).toBe(portrait);
+      expect(await fingerprint(join(album, name))).toBe(digest);
+      const pixels = Buffer.from(selected.photoRgb!, "base64");
+      const first = rotation === 2 ? 31 * 3 : 0;
+      const near = (rgb: Buffer, label: string) =>
+        color.forEach((v, i) =>
+          expect
+            .soft(Math.abs(v - rgb[i]), name + " " + label + " channel " + i)
+            .toBeLessThan(14),
+        );
+      near(pixels.subarray(first, first + 3), "search");
+      for (const path of [
+        selected.clipId + "-still.mkv",
+        selected.proxyId,
+        selected.keyframeIds[0],
+      ]) {
+        const sample = execFileSync("ffmpeg", [
+          "-v",
+          "error",
+          "-i",
+          artifact(p, path),
+          "-frames:v",
+          "1",
+          "-vf",
+          `format=rgb24,crop=1:1:iw*${x}/1920:ih*${y}/1080`,
+          "-threads",
+          "1",
+          "-f",
+          "rawvideo",
+          "pipe:1",
+        ]);
+        near(sample, path.split("-").slice(1).join("-"));
+      }
+    }
+  } finally {
+    vi.unstubAllEnvs();
+    rmSync(root, { recursive: true, force: true });
+  }
+});

@@ -84,7 +84,7 @@
   height: 3.5rem;
   border-radius: 0.4rem;
   overflow: hidden;
-  background: #eeeae3;
+  background: black;
   flex-shrink: 0;
 }
 .voiceRow > span {
@@ -112,7 +112,7 @@
 .voiceScreen {
   max-height: 36dvh;
   scroll-margin-top: 1rem;
-  background: #171614;
+  background: black;
   width: 100%;
   aspect-ratio: 16/9;
 }
