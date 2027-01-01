@@ -9,7 +9,7 @@ function chunk(name: string, body: Buffer) {
 }
 // A corner grid. The bottom-left is orange, the top-left is red
 // with configurable opacity. Generate the file locally without a codec.
-export function colorGrid(orientation: number, opacity = 255) {
+export function colorGrid(orientation: number, opacity = 255, notes = 0) {
   const tiff = Buffer.from(
     "49492a0008000000010012010300010000000100000000000000",
     "hex",
@@ -32,6 +32,7 @@ export function colorGrid(orientation: number, opacity = 255) {
   return Buffer.concat([
     Buffer.from("89504e470d0a1a0a", "hex"),
     chunk("IHDR", Buffer.from("0000005a0000003c0806000000", "hex")),
+    ...Array<Buffer>(notes).fill(chunk("tEXt", Buffer.from("Note\x00Album"))),
     chunk("eXIf", tiff),
     chunk("IDAT", deflateSync(pixels)),
     chunk("IEND", Buffer.alloc(0)),

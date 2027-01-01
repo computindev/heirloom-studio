@@ -239,6 +239,15 @@ export function MediaProbeLive(p: Project, dir: string, tmp: string) {
           throw error;
       }
     }
+    // A saved edit can pin a pre-visibility clip ID during an explicit
+    // catalog refresh. An in-place repair would silently mix new previews
+    // with existing movies, segments and render keys. Keep the edition
+    // intact and require a fresh import before changing those pixels.
+    if (picture?.prefix && clipId !== legacyId)
+      throw new StorageError({
+        reason:
+          "Esta foto necesita una orientación o transparencia distinta. Crea un nuevo proyecto con los originales y revisa las fotos antes de compartir.",
+      });
     if (!video || (!photo && (!Number.isFinite(seconds) || seconds < 1.5)))
       throw Error("Corto o ilegible");
     const tone = colorFilter(video);
@@ -422,14 +431,16 @@ export function MediaProbeLive(p: Project, dir: string, tmp: string) {
       Effect.tryPromise({
         try: (signal) => ingest(name, signal),
         catch: (e) =>
-          isStorageFailure(e)
-            ? new StorageError({
-                reason:
-                  "No se pudo guardar el álbum. Revisa el espacio y los permisos de almacenamiento y vuelve a intentarlo.",
-              })
-            : new IngestError({
-                reason: e instanceof Error ? e.message : "Error de lectura",
-              }),
+          e instanceof StorageError
+            ? e
+            : isStorageFailure(e)
+              ? new StorageError({
+                  reason:
+                    "No se pudo guardar el álbum. Revisa el espacio y los permisos de almacenamiento y vuelve a intentarlo.",
+                })
+              : new IngestError({
+                  reason: e instanceof Error ? e.message : "Error de lectura",
+                }),
       }),
     analyzeMusic: (musicId) =>
       Effect.succeed({
