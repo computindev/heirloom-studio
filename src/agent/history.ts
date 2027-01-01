@@ -14,6 +14,8 @@ export type Entry = Turn & {
 
 export const undoDepth = 15;
 
+export const isEdit = (e: Entry) => !!e.candidate || !!e.restoredSaved;
+
 function latestTurn(log: readonly Entry[]) {
   const tail = log.at(-1);
   return tail?.through ?? tail?.number ?? 0;
@@ -21,7 +23,7 @@ function latestTurn(log: readonly Entry[]) {
 
 // Undo must not make earlier messages eligible for provider context again.
 export function undoLastEdit(log: readonly Entry[]) {
-  const index = log.findLastIndex((e) => e.candidate);
+  const index = log.findLastIndex(isEdit);
   if (index < 0 || log[index].boundary) return [...log];
   const kept = log.slice(0, index);
   const last = kept.at(-1);
@@ -38,7 +40,7 @@ export function remember(log: readonly Entry[], reply: Turn): Entry[] {
   let edits = 0;
   const kept: Entry[] = [];
   for (const entry of all.reverse()) {
-    if (entry.candidate) {
+    if (isEdit(entry)) {
       if (++edits > undoDepth + 1) break;
       kept.push(edits === undoDepth + 1 ? { ...entry, boundary: true } : entry);
     } else if (entry.number > number - undoDepth) {
