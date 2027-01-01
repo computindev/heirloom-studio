@@ -94,7 +94,7 @@ export function VoiceNoteForm({
     setCommandId(crypto.randomUUID());
   }
   return (
-    <section className="stack">
+    <section className="stack voiceStory">
       <h2>Una historia en voz propia</h2>
       {!review ? (
         <>
@@ -176,8 +176,8 @@ export function VoiceNoteForm({
               <div>
                 <Photo file={f} />
               </div>
-              <span>
-                {i + 1}. {f.name}
+              <span title={f.name}>
+                <b>{i + 1}</b> <span>{f.name}</span>
               </span>
               <button
                 type="button"
@@ -209,8 +209,9 @@ export function VoiceNoteForm({
           <div className="voiceScreen">
             <Photo file={photos[index]} />
           </div>
-          <small>
-            Foto {index + 1} de {photos.length} · {photos[index].name}
+          <small className="voiceCaption">
+            Foto {index + 1} de {photos.length} ·{" "}
+            <span title={photos[index].name}>{photos[index].name}</span>
           </small>
         </>
       )}
@@ -248,6 +249,7 @@ export function VoiceNoteForm({
       {error && <p role="alert">{error}</p>}
       {!review ? (
         <button
+          className="primary"
           disabled={!canReview}
           onClick={() => {
             seek(0);
@@ -263,7 +265,7 @@ export function VoiceNoteForm({
             guardar una copia portátil, elige incluir originales para llevar
             también el archivo de audio tal como lo recibiste.
           </p>
-          <label>
+          <label className="consent">
             <input
               type="checkbox"
               checked={permission}
@@ -275,6 +277,7 @@ export function VoiceNoteForm({
           </label>
           {create.isError && <p role="alert">{create.error.message}</p>}
           <button
+            className="primary"
             disabled={!permission || create.isPending}
             onClick={() => create.mutate()}
           >

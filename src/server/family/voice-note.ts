@@ -132,9 +132,23 @@ async function prepare(
   for (const [i, name] of photos.entries()) {
     const format = stillFormat[extname(name)],
       path = join(tmp, name);
-    const still = await probe(path, signal, true, format);
-    if (!still.video || still.video.width * still.video.height > 50_000_000)
-      throw Error();
+    // FFprobe can identify a single photo as image2 when EXIF, profile
+    // or comment data precedes the first scan. Probe only our staged name.
+    const still = await probe(path, signal, true, "image2," + format);
+    const codec =
+      format === "jpeg_pipe" ? "mjpeg" : format.replace("_pipe", "");
+    if (
+      !still.video ||
+      still.video.codec_name !== codec ||
+      !still.video.width ||
+      !still.video.height ||
+      still.video.width * still.video.height > 50_000_000
+    )
+      throw new VoiceNoteInputError(
+        "No se pudo leer la foto " +
+          (i + 1) +
+          ". Prueba otra copia en JPG, PNG o WebP.",
+      );
     const count = ranges[i].outFrame - ranges[i].inFrame;
     args.push(...input(format, path));
     filters.push(

@@ -57,20 +57,57 @@
   width: 100%;
 }
 
+.voiceStory {
+  grid-template-columns: minmax(0, 1fr);
+  overflow-wrap: anywhere;
+}
+.voiceStory h2,
+.voiceStory p {
+  margin: 0;
+}
+.voiceStory h2 {
+  padding-right: 1rem;
+}
+.voiceStory audio {
+  width: 100%;
+}
+.voiceStory input[type="file"] {
+  padding: 0.55rem;
+}
 .voiceRow {
   display: flex;
   gap: 0.6rem;
   align-items: center;
 }
 .voiceRow > div {
-  width: 3.5rem;
-  height: 3rem;
+  width: 4.5rem;
+  height: 3.5rem;
+  border-radius: 0.4rem;
+  overflow: hidden;
+  background: #eeeae3;
   flex-shrink: 0;
 }
 .voiceRow > span {
   flex: 1;
   min-width: 0;
-  overflow-wrap: anywhere;
+  font-size: 0.875rem;
+}
+.voiceRow > span > span {
+  display: block;
+}
+.voiceRow > span > span,
+.voiceCaption span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.voiceCaption {
+  display: flex;
+  gap: 0.25rem;
+  white-space: nowrap;
+}
+.voiceRow button {
+  padding-inline: 0.65rem;
 }
 .voiceScreen {
   background: #171614;

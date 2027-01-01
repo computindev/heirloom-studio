@@ -61,7 +61,7 @@ test("the owner can carry a locally credited, uninterrupted photo story into a s
   body.set("credit", "La narradora");
   body.set("commandId", crypto.randomUUID());
   for (const color of ["red", "lime", "blue"]) {
-    const path = join(base, color + ".png");
+    const path = join(base, color + (color === "red" ? ".jpg" : ".png"));
     ff(
       "-f",
       "lavfi",
@@ -73,7 +73,20 @@ test("the owner can carry a locally credited, uninterrupted photo story into a s
       "1",
       path,
     );
-    body.append("photo", new File([readFileSync(path)], color + ".png"));
+    if (color === "red") {
+      // A large legal metadata segment moves the first image scan beyond
+      // FFprobe's initial sniff, as with the museum JPEGs and many cameras.
+      const bytes = readFileSync(path);
+      const picture = Buffer.concat([
+        bytes.subarray(0, 2),
+        Buffer.from([0xff, 0xfe, 0x10, 0x02]),
+        Buffer.alloc(4096, 0x61),
+        bytes.subarray(2),
+      ]);
+      body.append("photo", new File([picture], "con datos.jpg"));
+    } else {
+      body.append("photo", new File([readFileSync(path)], color + ".png"));
+    }
   }
   const post = (extra: Record<string, string> = {}) =>
     receive(
