@@ -295,6 +295,7 @@ export function finishChanges(saved: Version, proposal: Version) {
           ? "Fundido a negro"
           : "Corte directo",
       "Rótulos grandes": yes(f.largeCards),
+      "Título abajo": yes(!!f.title.trim() && f.lowerTitle),
       "Música bajo el original": recordingDb(f.duckDb ?? 14),
       "Nivel del original": recordingDb(f.sourceReduction ?? 0),
       "Ambiente suave": yes(f.softenAmbience),
@@ -461,7 +462,9 @@ export function reviewStops(
   for (const key of ["title", "credit"] as const) {
     if (
       saved.finish[key] === proposal.finish[key] &&
-      !!saved.finish.largeCards === !!proposal.finish.largeCards
+      !!saved.finish.largeCards === !!proposal.finish.largeCards &&
+      (key !== "title" ||
+        !!saved.finish.lowerTitle === !!proposal.finish.lowerTitle)
     )
       continue;
     const version = proposal.finish[key] ? proposal : saved;

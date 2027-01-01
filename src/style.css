@@ -999,7 +999,7 @@ dialog:has(.drop) .drop {
 .monitor[data-tone="sun"] :is(video, .cutawayStill) {
   filter: sepia(0.13) saturate(1.15) contrast(1.03);
 }
-.monitor strong {
+.monitor strong:not(.openingTitle) {
   position: absolute;
   top: 73%;
   left: 5%;
@@ -1515,10 +1515,10 @@ dialog:has(.drop) form .audition {
   width: min(100%, 240px);
   margin: auto;
 }
-.monitor[data-format="portrait"] strong {
+.monitor[data-format="portrait"] strong:not(.openingTitle) {
   font-size: 16px;
 }
-.monitor strong {
+.monitor strong:not(.openingTitle) {
   overflow-wrap: anywhere;
   line-height: 1.05;
 }

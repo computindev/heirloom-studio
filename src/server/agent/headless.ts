@@ -374,6 +374,9 @@ function mix(f: Project["finish"], { labels }: Permissions) {
     crossfade: f?.crossfade ?? false,
     sourceReduction: f?.sourceReduction ?? 0,
     ...(f?.largeCards ? { largeCards: true } : {}),
+    ...(labels && f?.lowerTitle !== undefined
+      ? { lowerTitle: f.lowerTitle }
+      : {}),
     ...(f?.quietEnding ? { quietEnding: true } : {}),
     ...(f?.musicBridge ? { musicBridge: true } : {}),
     ...(f?.quietReturn ? { quietReturn: true } : {}),

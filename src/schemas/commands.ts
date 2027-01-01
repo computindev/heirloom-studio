@@ -15,6 +15,7 @@ export const Finish = S.Struct({
   crossfade: S.optional(S.Boolean),
   softenAmbience: S.optional(S.Boolean),
   largeCards: S.optional(S.Boolean),
+  lowerTitle: S.optional(S.Boolean),
   quietEnding: S.optional(S.Boolean),
   musicBridge: S.optional(S.Boolean),
   quietReturn: S.optional(S.Boolean),

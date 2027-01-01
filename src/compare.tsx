@@ -39,6 +39,7 @@ function finishDescription(look: Look, onlyPhotos = false) {
         ? "Fundido a negro"
         : "Corte directo",
     look.title && "Título «" + look.title + "»",
+    look.lowerTitle && look.title && "Título abajo",
     look.largeCards && (look.title || look.credit) && "Rótulos grandes",
     look.credit && "Crédito «" + look.credit + "»",
     !onlyPhotos && "Música bajo el original " + reduction(look.duckDb ?? 14),
@@ -107,7 +108,8 @@ export function CompareEdits({
   const creditOnly =
     ((finish?.credit ?? "") !== (p.finish?.credit ?? "") ||
       (cardSizeChanged && !!finish?.credit.trim() && !finish?.title.trim())) &&
-    (finish?.title ?? "") === (p.finish?.title ?? "");
+    (finish?.title ?? "") === (p.finish?.title ?? "") &&
+    (!finish?.title || !!finish.lowerTitle === !!p.finish?.lowerTitle);
   const endingChanged = !!finish?.quietEnding !== !!p.finish?.quietEnding;
   const pauses = useMemo(() => musicPauses(acts.flat()), [acts]);
   const firstReturn =

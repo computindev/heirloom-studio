@@ -51,6 +51,7 @@ async function workspace() {
     color: "sun",
     dissolve: false,
     title: "Título privado",
+    lowerTitle: true,
     credit: "/directorio/absoluto",
     duckDb: 7,
   };
@@ -284,6 +285,7 @@ test("MCP de solo lectura descubre el esquema, pagina y notifica cambios de otro
     runId: p.run.id,
     status: "succeeded",
   });
+  expect(state.finish).not.toHaveProperty("lowerTitle");
   const first = await call("catalog", { projectId, limit: 1 });
   expect(first).toMatchObject({
     total: 2,
@@ -747,6 +749,9 @@ test("el director local prepara sin escribir, preserva títulos privados y exige
   expect(JSON.stringify(preview)).not.toMatch(privateData);
   expect(await send(preview.command)).toMatchObject(rejected("read_only"));
   const editor = await connect(env, "--write", "--labels");
+  expect(await editor.call("project", { projectId })).toMatchObject({
+    finish: { lowerTitle: true },
+  });
   expect(
     await editor.call("director", { ...request, message: "Blanco y negro" }),
   ).toMatchObject(rejected("hidden_text"));
