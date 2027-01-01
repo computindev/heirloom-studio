@@ -1147,10 +1147,10 @@ function YearNotebook({
     document.dispatchEvent(new Event("heirloom:pause"));
     select(hash);
     editor.current!.open = true;
-    requestAnimationFrame(() => {
-      editor.current?.scrollIntoView({ block: "nearest" });
-      editor.current?.querySelector<HTMLInputElement>('[name="year"]')?.focus();
-    });
+    // Focus as part of the action. A deferred focus can steal the next
+    // keystroke from someone already editing another field.
+    editor.current!.scrollIntoView({ block: "nearest" });
+    editor.current!.querySelector<HTMLInputElement>('[name="year"]')?.focus();
   }
   return (
     <div className="yearBook">

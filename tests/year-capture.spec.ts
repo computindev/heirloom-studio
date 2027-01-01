@@ -142,13 +142,24 @@ test("revisar fechas de cámara y guardar solo las fotos elegidas", async ({
   await review.getByRole("button", { name: "Guardar 1 nota" }).click();
   await expect(page.getByText(/4 notas privadas/)).toBeVisible();
   await expect(story).toHaveCount(0);
-  await page.getByRole("button", { name: "Revisar notas" }).click();
+  // Someone can Tab into a field before the next paint. Opening the
+  // notebook must never steal focus back during the following keystroke.
+  const place = page.getByLabel("Lugar confirmado", { exact: true });
+  await page
+    .getByRole("button", { name: "Revisar notas" })
+    .evaluate(async (button) => {
+      (button as HTMLButtonElement).click();
+      const field = document.querySelector<HTMLInputElement>(
+        '.yearNote [name="place"]',
+      )!;
+      field.focus();
+      await new Promise(requestAnimationFrame);
+    });
+  await expect(place).toBeFocused({ timeout: 1500 });
   await page
     .getByRole("combobox", { name: "Original", exact: true })
     .selectOption(createHash("sha256").update(files[3].buffer).digest("hex"));
-  await page
-    .getByLabel("Lugar confirmado", { exact: true })
-    .fill("Patio de la fuente");
+  await place.fill("Patio de la fuente");
   await page
     .getByLabel(/Fuente de la fecha/)
     .fill("Álbum de prueba, con fecha y nombre del patio");
