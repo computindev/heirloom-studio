@@ -100,6 +100,9 @@ export function pictureKey(edl: RenderPlan["edl"], finish: Project["finish"]) {
     !!finish?.crossfade,
     finish?.title ?? "",
     finish?.credit ?? "",
+    ...(finish?.largeCards && (finish.title.trim() || finish.credit.trim())
+      ? ["large-cards-1"]
+      : []),
   ]);
 }
 

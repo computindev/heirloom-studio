@@ -1,9 +1,12 @@
 import { setOriginalReduction } from "../../mix";
+import { creditLayout, creditTiming, finalImageFrames } from "../../credit";
+import { formats } from "../../schemas/formats";
 import { editableFrames } from "../../photo-time";
 import type { Project } from "../../schemas/commands";
 import { Finish } from "../../schemas/commands";
 import {
   clean,
+  alternateOrder,
   ideas,
   lengthOf,
   move,
@@ -17,13 +20,15 @@ import { handles, replaceAt, review, roll, slip } from "../../cutting";
 import {
   canUseOriginalAudio,
   exchanges,
+  exchangePauseFrames,
   hasCompleteLaughter,
   reading,
 } from "../../dialogue";
 import { musicPauses, hasScoredEnding } from "../../mix";
 import { momentAt } from "../../kept-moment";
+import { cutawayWindow } from "../../cutaway";
 import { scoreFor } from "../../scores";
-import { edgeRequest, localPlan, normalize } from "./local";
+import { edgeRequest, localPlan, normalize, shotOps } from "./local";
 import { edit } from "../editorial/bounds";
 import { suggestScene } from "../editorial/story";
 import {
@@ -34,11 +39,47 @@ import {
   type Look,
 } from "../../agent/types";
 import { addPhotographs, selectedImage } from "./photographs";
+import { tighterCut } from "./tighter-cut";
 import { proposedEdit } from "./proposal";
 import { Schema as S } from "effect";
 
-function fail(message: string): never {
-  throw Error(message);
+function voicesOverPhoto(
+  source: NonNullable<Project["catalog"]>["clips"][number],
+  piece: Piece,
+  image: { frames: number },
+) {
+  const window = cutawayWindow(piece, image.frames);
+  if (
+    !window ||
+    !piece.keepOriginalAudio ||
+    !canUseOriginalAudio(source, piece)
+  )
+    return [];
+  // Voice-activity windows distinguish silence from nearby replies.
+  const evidence = source.voice ?? source.transcript ?? [];
+  return evidence.filter(
+    (cue) =>
+      piece.inFrame <= cue.inFrame &&
+      cue.outFrame <= piece.outFrame &&
+      cue.inFrame < cue.outFrame &&
+      cue.inFrame < piece.inFrame + window.end &&
+      piece.inFrame + window.start < cue.outFrame,
+  );
+}
+
+export class DirectorEditError extends Error {
+  constructor(
+    message: string,
+    readonly next: "clarify_request" | "revise_request",
+  ) {
+    super(message);
+  }
+}
+function fail(
+  message: string,
+  next: DirectorEditError["next"] = "revise_request",
+): never {
+  throw new DirectorEditError(message, next);
 }
 function choice<T extends string>(input: string, choices: readonly T[]) {
   const selected = choices.find((x) => x === input);
@@ -70,6 +111,7 @@ function snapshot(acts: Sequence, finish: Look) {
     finish.sourceReduction ?? 0,
     !!finish.softenAmbience,
     !!finish.quietEnding,
+    !!finish.largeCards,
   ]);
 }
 const sameWindow = (a: Piece, b: Piece) =>
@@ -274,6 +316,48 @@ export function applyPlan(
 ): AssistantReply {
   if (!p.edl || !p.catalog) return { answer: report(p), changes: [] };
   const catalog = p.catalog;
+  const tightening = plan.actions.filter(
+    ({ op }) => op === "deduplicate" || op === "shorterFilm",
+  );
+  const pacingOps = new Set(tightening.map((a) => a.op));
+  if (
+    tightening.length &&
+    (pacingOps.size !== tightening.length ||
+      (tightening.length === 2 &&
+        plan.actions.indexOf(tightening[1]) !==
+          plan.actions.indexOf(tightening[0]) + 1) ||
+      plan.actions.some(
+        ({ op }) =>
+          ![
+            "deduplicate",
+            "shorterFilm",
+            "color",
+            "title",
+            "credit",
+            "transition",
+            "duck",
+            "gain",
+            "intimate",
+            "ending",
+            "status",
+          ].includes(op),
+      ))
+  )
+    fail(
+      "Pide primero la versión más breve o la revisión de repeticiones. Después elige las tomas en ese montaje.",
+      "clarify_request",
+    );
+  const reorder = plan.actions.findIndex(({ op }) =>
+    ["alternate", "arrange", "fix"].includes(op),
+  );
+  if (
+    reorder >= 0 &&
+    plan.actions.slice(reorder + 1).some(({ op }) => shotOps.includes(op))
+  )
+    fail(
+      "Pide primero el nuevo orden. Después elige la toma que quieres editar en esa versión.",
+      "clarify_request",
+    );
   let edl = previous ? proposedEdit(p, previous) : p.edl;
   let acts = clean(edl),
     finish = { ...(previous?.finish ?? p.finish ?? plainLook) };
@@ -312,31 +396,29 @@ export function applyPlan(
     edl = proposedEdit(p, { acts });
     staged.clear();
   }
+  // Every displaced position points to another recording, including the slots in between.
+  // Ask for a fresh command instead of guessing which one the person meant.
+  const vacated = new Set<number>();
   for (const a of plan.actions) {
     const { op, text, amount, shot } = a;
+    if (shotOps.includes(op) && vacated.has(shot))
+      fail(
+        "La toma " +
+          shot +
+          " cambió de lugar. Para evitar editar otra grabación en su posición anterior, pide primero el movimiento y después elige la toma en el nuevo orden.",
+        "clarify_request",
+      );
     const i = shot - 1;
     const cuts = acts.flat(),
       cut = cuts[i];
-    if (
-      [
-        "shotGain",
-        "scene",
-        "move",
-        "shorten",
-        "slip",
-        "roll",
-        "hold",
-        "photos",
-        "cutaway",
-      ].includes(op) &&
-      !cut
-    )
+    if (shotOps.includes(op) && !cut)
       fail(
         "No encuentro la toma " +
           shot +
           ". Este montaje tiene " +
           cuts.length +
           ".",
+        "clarify_request",
       );
     if (/[\x00-\x08\x0b\x0c\x0e-\x1F]/.test(text))
       fail("Hay caracteres no válidos en la petición.");
@@ -347,7 +429,10 @@ export function applyPlan(
         local.length > 1 ||
         (local.length && (local[0].op !== "scene" || local[0].shot !== shot))
       )
-        fail("Separa los cambios e indica una sola toma en cada instrucción.");
+        fail(
+          "Separa los cambios e indica una sola toma en cada instrucción.",
+          "clarify_request",
+        );
       request = local[0]?.text ?? text;
       const mix = mixEdits.get(request);
       if (mix) {
@@ -477,6 +562,41 @@ export function applyPlan(
         changes.push(suggestion.title);
         break;
       }
+      case "alternate": {
+        if (text || amount)
+          fail("Pide una interpretación diferente sin parámetros.");
+        if (
+          reserved.size ||
+          plan.actions
+            .slice(0, plan.actions.indexOf(a))
+            .some(
+              ({ op }) =>
+                op === "move" || op === "arrange" || op === "alternate",
+            )
+        ) {
+          unconfirmed = true;
+          notices.push(
+            "Esta petición ya cambia el orden. Pide primero la otra interpretación y luego elige dónde colocar las tomas.",
+          );
+          continue;
+        }
+        const next = alternateOrder(acts, saved[0]);
+        if (
+          !next ||
+          (edl.keptMoment && momentAt(next.flat(), edl.keptMoment) < 0)
+        ) {
+          unconfirmed = true;
+          notices.push(
+            "No encontré un inicio y un cierre distintos sin partir un pasaje continuo o alterar una toma protegida.",
+          );
+          continue;
+        }
+        acts = next;
+        changes.push(
+          "Otro inicio y otro cierre con las tomas actuales. Conservé las grabaciones completas, sus fotos y ajustes de sonido, y la duración.",
+        );
+        break;
+      }
       case "arrange": {
         if (
           !recipes[amount - 1] ||
@@ -566,6 +686,100 @@ export function applyPlan(
         );
         break;
       }
+      case "grandparents": {
+        if (amount || text)
+          fail("Pide la versión para los abuelos sin parámetros adicionales.");
+        const mark = edl.keptMoment;
+        let room =
+          (scoreFor(p.musicId) ? 18000 : (p.musicFrames ?? 0)) -
+          edl.durationFrames;
+        for (const [index, piece] of cuts.entries()) {
+          const clip = catalog.clips.find((c) => c.clipId === piece.clipId)!;
+          // A divided still can already span several shots. Keep deliberate
+          // reprises, pauses, protected sources and pending manual trims intact.
+          if (
+            !clip.photo ||
+            clip.hasAudio ||
+            piece.muteMusic ||
+            piece.cutawayPhotoId ||
+            mark?.clipId === piece.clipId ||
+            cuts.some(
+              (other, j) => j !== index && other.clipId === piece.clipId,
+            ) ||
+            !saved.some((c) => sameWindow(c, piece))
+          )
+            continue;
+          const extra = Math.min(
+            105 - lengthOf(piece),
+            room,
+            handles(cuts, index, editableFrames(clip)).after,
+          );
+          if (extra <= 0) continue;
+          acts = replaceAt(acts, index, {
+            ...piece,
+            outFrame: piece.outFrame + extra,
+          });
+          room -= extra;
+          const seconds = ((lengthOf(piece) + extra) / 30)
+            .toFixed(1)
+            .replace(".", ",");
+          changes.push(
+            `Toma ${index + 1} · La foto permanece ${seconds} s en pantalla para verla con calma (+${extra} f).`,
+          );
+        }
+        const protectedMix = mark?.keepOriginalAudio && !mark.muteMusic;
+        const duck = finish.duckDb ?? 14;
+        if (
+          !protectedMix &&
+          !plan.actions.some(({ op }) => op === "duck") &&
+          duck < 20 &&
+          cuts.some((c) => c.keepOriginalAudio && !c.muteMusic) &&
+          duck === (p.finish?.duckDb ?? 14)
+        ) {
+          finish = { ...finish, duckDb: 20 };
+          changes.push(
+            `Para oír mejor la grabación, la música baja 20 dB donde se mezclan ambas pistas (antes, ${duck} dB).`,
+          );
+        }
+        if (!finish.largeCards && !p.finish?.largeCards) {
+          const { width, height } = formats[p.format ?? "wide"];
+          const current = creditLayout(finish.credit, width, height);
+          const large = creditLayout(finish.credit, width, height, true);
+          const bigger = large && current && large.size > current.size;
+          if (finish.title.trim() || bigger) {
+            finish = { ...finish, largeCards: true };
+            changes.push(
+              "Ajusté los rótulos sobre fondo oscuro para leerlos a distancia. Conservé las palabras.",
+            );
+          }
+          if (current && !bigger)
+            notices.push(
+              "El crédito ya ocupa el ancho disponible. Para aumentar su tamaño, abrevia el texto en Montaje.",
+            );
+        }
+        if (finish.credit.trim()) {
+          const finalCuts = acts.flat();
+          const total = finalCuts.reduce((n, c) => n + lengthOf(c), 0);
+          const last = finalImageFrames(
+            finalCuts,
+            (id) => catalog.clips.find((c) => c.clipId === id)?.frames,
+          );
+          const { start, fade } = creditTiming(total, last);
+          if (
+            total - start - 2 * fade <
+            Math.max(45, Array.from(finish.credit.trim()).length * 2)
+          )
+            notices.push(
+              "La imagen final deja poco tiempo para leer el crédito. Prueba con una toma más larga o menos palabras.",
+            );
+        }
+        notices.push(
+          changes.length > changeIndex
+            ? "Compara la prueba con la versión guardada antes de elegir."
+            : "Las fotos, los rótulos y la mezcla ya tienen esos ajustes o han alcanzado sus límites. Conservé el montaje.",
+        );
+        break;
+      }
       case "intimate": {
         finish = {
           ...finish,
@@ -583,6 +797,55 @@ export function applyPlan(
       }
       case "photos":
       case "cutaway": {
+        if (op === "cutaway" && text === "voz") {
+          if (amount)
+            fail("Elige una toma para colocar una foto sobre la voz.");
+          const source = catalog.clips.find((c) => c.clipId === cut.clipId)!;
+          const hasVoiceOverPhoto = (piece: Piece, image: { frames: number }) =>
+            p.mode !== "fixture" &&
+            p.evidence?.[source.clipId]?.provider !== "fixture" &&
+            voicesOverPhoto(source, piece, image).length > 0;
+          const displayed = catalog.clips.find(
+            (c) => c.clipId === cut.cutawayPhotoId,
+          );
+          if (displayed && hasVoiceOverPhoto(cut, displayed)) {
+            notices.push(
+              `La toma ${shot} ya muestra una foto mientras se oye la grabación.`,
+            );
+            continue;
+          }
+          const mark = edl.keptMoment;
+          const protectedCut =
+            mark?.clipId === cut.clipId &&
+            cut.inFrame < mark.outFrame &&
+            mark.inFrame < cut.outFrame;
+          if (!cut.cutawayPhotoId && !protectedCut) {
+            const result = addPhotographs(
+              acts,
+              catalog,
+              i,
+              true,
+              false,
+              uncovered,
+              hasVoiceOverPhoto,
+            );
+            if (result.added.length) {
+              acts = result.acts;
+              changes.push(
+                `Toma ${shot} · Una foto sobre la voz original. Conservé el tiempo y el sonido de la grabación.`,
+              );
+              notices.push(
+                "Elegí una foto cercana en el orden del álbum. Comprueba que corresponda a la escena.",
+              );
+              break;
+            }
+          }
+          unconfirmed = true;
+          notices.push(
+            `No pude mostrar una foto sobre la voz de la toma ${shot}. Elige una toma sin proteger, con una frase completa ya audible y espacio para la foto.`,
+          );
+          continue;
+        }
         if (op === "cutaway" && text === "quitar") {
           const { cutawayPhotoId, ...recording } = cut;
           if (
@@ -628,6 +891,8 @@ export function applyPlan(
           op === "cutaway",
           seriesOnly,
           uncovered,
+          undefined,
+          edl.keptMoment,
         );
         if (result.inserted)
           changes.push(
@@ -663,6 +928,9 @@ export function applyPlan(
         if (acts === next)
           fail("Usa dos posiciones diferentes dentro del montaje.");
         acts = next;
+        const step = shot < amount ? 1 : -1;
+        for (let slot = shot; slot !== amount; slot += step) vacated.add(slot);
+        vacated.delete(amount);
         changes.push("Toma " + shot + " a la posición " + amount);
         break;
       }
@@ -742,6 +1010,41 @@ export function applyPlan(
         );
         break;
       }
+      case "deduplicate":
+      case "shorterFilm": {
+        // Evaluate a combined request against one numbered timeline. The
+        // review must point at the original positions even after a deletion.
+        if (a !== tightening[0]) continue;
+        if (tightening.some((step) => step.text || step.amount))
+          fail("Pide el ajuste de duración sin parámetros.");
+        const removeRepeats = pacingOps.has("deduplicate");
+        const trim = pacingOps.has("shorterFilm");
+        const result = tighterCut(working, acts, saved, uncovered, {
+          removeRepeats,
+          trim,
+        });
+        if (
+          (removeRepeats && !result.removed) ||
+          (trim && !result.trimmed && !result.removed)
+        )
+          return {
+            answer:
+              removeRepeats && !result.removed
+                ? "No encontré repeticiones que pueda quitar con evidencia suficiente. Conservé el montaje."
+                : "No encontré fotos ni fragmentos repetidos que pueda acortar conservando sus pausas y momentos. Conservé el montaje.",
+            changes: [],
+            hasUnconfirmedRequests: true,
+          };
+        acts = result.acts;
+        changes.push(...result.changes);
+        const remaining = acts
+          .flat()
+          .reduce((frames, piece) => frames + lengthOf(piece), 0);
+        notices.push(
+          `La prueba pasa de ${edl.durationFrames} a ${remaining} fotogramas (−${edl.durationFrames - remaining} f a 30 fps).`,
+        );
+        break;
+      }
       case "hold": {
         if (amount < 0) fail("Indica cuánto tiempo añadir a la toma.");
         const clip = catalog.clips.find((c) => c.clipId === cut.clipId)!;
@@ -755,15 +1058,40 @@ export function applyPlan(
         // Preserve all other takes. A request for some space after an exchange
         // must not introduce the next recorded sentence or half a gesture.
         let limit = Math.min(room, scoreRoom);
-        for (const cue of exchanges(clip)) {
-          if (cue.inFrame >= cut.outFrame)
-            limit = Math.min(limit, cue.inFrame - cut.outFrame);
-        }
+        const dialogue = exchanges(clip);
+        const nextVoice = dialogue.find((cue) => cue.inFrame >= cut.outFrame);
+        if (nextVoice)
+          limit = Math.min(limit, nextVoice.inFrame - cut.outFrame);
         let frames = amount || Math.min(limit, natural);
+        // A detector can mark a reply late in overlapping crowd sound.
+        // Three 100 ms samples of sustained activity justify a shorter try,
+        // never a claim that the sound is speech. Explicit lengths still win.
+        if (
+          !amount &&
+          frames > 9 &&
+          cut.keepOriginalAudio &&
+          nextVoice &&
+          nextVoice.inFrame - cut.outFrame - frames < exchangePauseFrames &&
+          dialogue.some(
+            (cue) => cue.inFrame < cut.outFrame && cut.inFrame < cue.outFrame,
+          )
+        ) {
+          const start = Math.ceil(cut.outFrame / 3);
+          const activity = p.evidence?.[cut.clipId]?.levels?.slice(
+            start,
+            start + 3,
+          );
+          if (activity && /^[5-9a-f]{3}$/i.test(activity)) {
+            frames = 9;
+            notices.push(
+              "Se oye actividad antes de una posible respuesta. Dejé una pausa breve. Escucha el final de la toma antes de aprobar.",
+            );
+          }
+        }
         const cues = [
           ...(clip.moments ?? []),
           ...(clip.laughter ?? []),
-          ...exchanges(clip),
+          ...dialogue,
         ];
         for (const cue of cues.sort((a, b) => b.inFrame - a.inFrame)) {
           if (
@@ -836,6 +1164,26 @@ export function applyPlan(
       finish = previousFinish;
       changes.length = changeIndex;
       continue;
+    }
+    if (["hold", "shorten", "slip", "roll"].includes(op)) {
+      const next = acts.flat();
+      for (const [index, old] of cuts.entries()) {
+        const updated = next[index];
+        if (!old.cutawayPhotoId || !updated || sameWindow(old, updated))
+          continue;
+        const source = catalog.clips.find(
+          (clip) => clip.clipId === old.clipId,
+        )!;
+        const image = catalog.clips.find(
+          (clip) => clip.clipId === old.cutawayPhotoId,
+        )!;
+        const original = voicesOverPhoto(source, old, image);
+        const covered = voicesOverPhoto(source, updated, image);
+        if (original.length && !original.some((cue) => covered.includes(cue)))
+          fail(
+            "Ese ajuste dejaría la foto fuera de la voz original. Prueba menos fotogramas o quita la foto en Montaje.",
+          );
+      }
     }
     edl = proposedEdit(p, { acts });
   }

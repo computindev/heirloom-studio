@@ -92,7 +92,7 @@ function Pair({ data }: { data: Extract<Session, { state: "pair" }> }) {
           </h1>
           <p>
             Quien tiene la película debe introducir este código en{" "}
-            <b>Studio → Gestionar pantallas</b>.
+            <b>Vincular TV</b> en el gestor de Heirloom TV.
           </p>
           <strong className="code">
             {data.code.slice(0, 3)} {data.code.slice(3)}
@@ -114,7 +114,7 @@ function Pair({ data }: { data: Extract<Session, { state: "pair" }> }) {
           <p>
             {local
               ? "QR para este equipo. En la TV, usa el código."
-              : "Escanea con el móvil y confirma en Studio."}
+              : "Escanea con el móvil y confirma en el gestor de TV."}
           </p>
         </aside>
       </section>
@@ -140,8 +140,7 @@ function Request({ nonce }: { nonce: string }) {
         <>
           <h1>{code ? "Solicitud enviada" : "Enlazando…"}</h1>
           <p>
-            Pide a quien tiene la película que confirme el código en Studio →
-            Gestionar pantallas.
+            Pide a quien gestiona la TV que confirme el código en Vincular TV.
           </p>
           <strong className="code">{code}</strong>
         </>
@@ -325,8 +324,8 @@ function Cinema({
         <Brand />
         <h1>{data.name}</h1>
         <p>
-          Todo listo. Pide a quien tiene la película que la comparta con esta TV
-          desde Studio.
+          Todo listo. Desde el gestor de Heirloom TV podéis elegir la primera
+          película para esta pantalla.
         </p>
         <div data-row>
           <button data-start onClick={() => set("forget")}>
@@ -453,7 +452,7 @@ function Neutral({
           {mode === "unconfirmed" && (
             <p role="alert">
               No se pudo confirmar la desvinculación. Comprueba la conexión o
-              retira el acceso desde Studio.
+              retira el acceso desde el gestor de TV.
             </p>
           )}
           <div data-row>

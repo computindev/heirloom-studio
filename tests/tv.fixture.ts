@@ -94,6 +94,14 @@ async function publish(name: string, source: string, historical = false) {
     "2",
     "-c:a",
     "aac",
+    ...(historical
+      ? [
+          "-metadata",
+          "comment=Private fixture note",
+          "-metadata:s:a:0",
+          "handler_name=Private fixture recording",
+        ]
+      : []),
     "-movflags",
     "+faststart",
     path,

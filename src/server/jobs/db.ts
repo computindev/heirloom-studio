@@ -605,6 +605,18 @@ export function command(raw: unknown) {
   return executeCommand(raw);
 }
 
+// The owner UI can replace a draft. A connected agent must first accept or
+// discard the exact proposal the owner reviewed.
+export function agentCommand(raw: unknown) {
+  return executeCommand(raw, { preserveProposal: true });
+}
+
+type CommandContext = {
+  reviewed?: { p: Project; recheck: () => void };
+  preserveProposal?: boolean;
+  voiceNote?: Project["voiceNote"];
+};
+
 // An owner can approve a local comparison without publishing a pending edit
 // or its private context. A normal save can supersede work. A reviewed save
 // must leave concurrent proposals, jobs and the prior verified edit intact.
@@ -623,14 +635,14 @@ export function saveReviewedEdit(
       draft,
       finish,
     },
-    { p, recheck },
+    { reviewed: { p, recheck } },
   );
 }
 export function createVoiceNote(
   raw: Extract<Command, { action: "create" }>,
   voiceNote: NonNullable<Project["voiceNote"]>,
 ) {
-  const receipt = executeCommand(raw, undefined, voiceNote);
+  const receipt = executeCommand(raw, { voiceNote });
   if (get(receipt.projectId).voiceNote?.original !== voiceNote.original)
     throw Error("Esta orden ya se usó con otra grabación.");
   return receipt;
@@ -647,11 +659,8 @@ function commandReceipt(a: Command) {
     };
   }
 }
-function executeCommand(
-  raw: unknown,
-  reviewed?: { p: Project; recheck: () => void },
-  voiceNote?: Project["voiceNote"],
-) {
+function executeCommand(raw: unknown, context?: CommandContext) {
+  const voiceNote = context?.voiceNote;
   const a = S.decodeUnknownSync(Command, { onExcessProperty: "error" })(raw);
   if (a.action === "create") {
     // A lost response can be retried even after the owner disconnects or moves the sources.
@@ -685,8 +694,7 @@ function executeCommand(
         db,
         id,
         undefined,
-        (insertNotes) =>
-          runCommand(a, reviewed, { id, files, insertNotes, voiceNote }),
+        (insertNotes) => runCommand(a, context, { id, files, insertNotes }),
         entries,
         (attached) => {
           // This creation reviewed a named speaker just now. Folder defaults
@@ -724,17 +732,12 @@ function executeCommand(
     if (a.familySelection || a.familyCreditReview)
       throw Error("Vuelve a elegir la carpeta familiar.");
   }
-  return runCommand(a, reviewed);
+  return runCommand(a, context);
 }
 function runCommand(
   a: Command,
-  reviewed?: { p: Project; recheck: () => void },
-  family?: {
-    id: string;
-    files: readonly string[];
-    insertNotes: () => void;
-    voiceNote?: Project["voiceNote"];
-  },
+  context?: CommandContext,
+  family?: { id: string; files: readonly string[]; insertNotes: () => void },
 ) {
   return tx(() => {
     const existing = commandReceipt(a);
@@ -752,7 +755,7 @@ function runCommand(
       if (a.discover && a.mode && a.mode !== "manual")
         throw Error("Las sugerencias previas requieren el modo local.");
       p = {
-        ...(family?.voiceNote ? { voiceNote: family.voiceNote } : {}),
+        ...(context?.voiceNote ? { voiceNote: context.voiceNote } : {}),
         discover: a.discover || undefined,
         speechLanguage:
           interpretDialogue && a.mode !== "automatic"
@@ -798,6 +801,7 @@ function runCommand(
         throw Error(limitedUseNotice);
     } else {
       p = get(a.projectId);
+      const reviewed = context?.reviewed;
       if (reviewed) {
         const row = db
           .prepare("SELECT data FROM revisions WHERE project=? AND rev=?")
@@ -830,6 +834,16 @@ function runCommand(
         (!p.proposal || p.proposalId !== a.proposalId)
       )
         throw Error("La propuesta cambió. Recarga el proyecto.");
+      // Check in the same transaction as the write, *after* receipt replay.
+      // A second client may have proposed an edit at the same revision.
+      if (
+        context?.preserveProposal &&
+        p.proposal &&
+        a.action !== "accept" &&
+        a.action !== "discard" &&
+        a.action !== "cancel"
+      )
+        throw Error("Revisa o descarta la propuesta pendiente.");
       if (a.action === "cancel") transition(p.run, "cancelled");
       else {
         if (a.action === "edit" || a.action === "save") {

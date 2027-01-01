@@ -21,6 +21,7 @@ const previousFinish = {
   duckDb: 7,
 } as const;
 const currentFinish = {
+  largeCards: true,
   title: "Nuevo",
   credit: "Texto",
   color: "sun",

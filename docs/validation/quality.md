@@ -81,6 +81,18 @@ No human preference or long-term use was measured.
 | Audio preservation | 8 | 8 | M+A · high for the measured passages. The [crowd](recording-level.md) entered 8.56 dB lower and preserved the opening syllables. The return to piano is still conspicuous. Check on a TV before recommending a starting level. |
 | Creative control | 8 | 8 | M+A · high for this one adjustment. Select a shot, compare, change the level, undo, request the same edit by name and recover a rejected render. No separation of background from voice. |
 
+## A receiving household · 1 January
+
+| Outcome | Before | Now | Evidence and limit |
+| --- | ---: | ---: | --- |
+| Television usability | 6 | 6 | M+A · medium. [Two complete stories](second-household.md) played from a separate library with the editor offline. Select resumed after an outage. Real device smoothness and viewing distance remain unknown. |
+| Ease of use | 6 | 6 | A · medium. A narrow consent control was fixed. A second household still needs a private handoff and a local receiver installation. |
+| Reliability | 7 | 7 | M · high for continuity. A second film arrived while the first played. The first resumed within 3 ms. Chromium dropped display frames under load. |
+| Privacy | 8 | 8 | M · high for the tested copies. A paired screen started empty. A second delivery required fresh consent. Withdrawing access stopped that stream and left both entrusted files alone. |
+| Recovery | 8 | 8 | M · medium. After a restart, the receiver retained access with the incoming folder detached. Separate hardware recovery is untested. |
+
+Emotional relevance and willingness to recommend remain unscored. A screen grant can be withdrawn. The receiving household owns its copy.
+
 ## What to ask a family
 
 With consent, let the family choose a scene and a viewer. Have them try the controls without prompts. Ask what felt missing, what they would take out, whether the voice sounded right and what should stay private. Invite them to keep a copy. Record voluntary replay or a request for another chapter only if they choose to tell us. No background analytics or automatic messages.

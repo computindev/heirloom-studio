@@ -145,6 +145,7 @@ select {
 }
 input[type="checkbox"],
 input[type="radio"] {
+  flex-shrink: 0;
   margin: 0;
   width: 1.1rem;
   height: 1.1rem;
@@ -263,4 +264,79 @@ button:disabled {
 }
 .chapter input {
   margin: 0;
+}
+
+.folder {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.7rem;
+  padding: 0.85rem 1rem;
+  background: #f3f2eb;
+  border-radius: 0.6rem;
+  margin: 0.5rem 0 1rem;
+}
+.folder svg,
+.arrival > svg {
+  flex: none;
+}
+.folder code {
+  overflow-wrap: anywhere;
+  user-select: all;
+  font-size: 0.9rem;
+}
+.arrival-error {
+  padding: 0.8rem;
+  background: #fcf1e8;
+  border-radius: 0.6rem;
+  overflow-wrap: anywhere;
+}
+.arrival-error p {
+  margin-top: 0.7rem;
+}
+.arrivals {
+  display: grid;
+  gap: 0.8rem;
+  margin: 1rem 0;
+}
+.arrival {
+  display: flex;
+  gap: 0.9rem;
+  padding: 1.1rem;
+  border: 1px solid var(--line);
+  border-radius: 0.8rem;
+  overflow-wrap: anywhere;
+}
+.arrival > svg {
+  color: #706653;
+  margin-top: 0.25rem;
+}
+.arrival h3,
+.arrival p {
+  margin: 0;
+}
+.arrival button,
+.arrival p {
+  margin-top: 0.85rem;
+}
+.delivery-result {
+  margin-bottom: 1.4rem;
+  padding: 1rem;
+  border: 1px solid #adbda8;
+  border-radius: 0.75rem;
+}
+.delivery-result [role="status"] {
+  display: block;
+  background: transparent;
+  padding: 0;
+  color: #395437;
+}
+
+.handoff-help {
+  margin: 1rem 0;
+}
+.handoff-help p {
+  margin: 0.7rem 0;
+}
+.handoff-help code {
+  overflow-wrap: anywhere;
 }

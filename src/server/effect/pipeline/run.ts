@@ -322,6 +322,7 @@ export async function processJob(p: Project, stop = new AbortController()) {
                   motion: a.motion,
                   focusFrame: a.focusFrame,
                   signature: a.signature,
+                  ...(a.photoRgb ? { photoRgb: a.photoRgb } : {}),
                   photo: a.photo,
                   clipId: a.clipId,
                   sourceHash: a.sourceHash,

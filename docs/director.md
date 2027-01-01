@@ -2,12 +2,18 @@
 
 Abre un proyecto que ya tenga un montaje. Guarda o descarta los cambios pendientes en **Montaje**. Pulsa **Hablar con el director** y elige una toma. Puedes escribir en español o inglés. Las respuestas de edición se muestran en español.
 
+## Cómo señalar una toma
+
+«Deja respirar la toma 3 y quita la música» aplica los dos cambios a la tercera toma. Si la mueves, puedes continuar con «y deja solo su voz». Un punto o un punto y coma vuelve a la selección inicial para la siguiente petición sin número. Si vuelves a señalar una posición que cambió de grabación al mover una toma, el Director te pide separar los pasos. Revisa antes el nuevo orden y elige la grabación que quieras cambiar.
+
+Con «Deja respirar esta escena», el Director busca espacio antes de la respuesta siguiente. Si el sonido sigue alto entre dos voces próximas, prueba una pausa breve y avisa para que escuches el corte. El volumen por sí solo no permite distinguir una voz del ambiente. Puedes indicar una duración, por ejemplo «Alarga la toma 3 en 12 fotogramas». Se respetan los intervalos de voz y los gestos ya detectados.
+
 ## Una primera prueba sin clave
 
 1. Selecciona **Local** y pide «Revisa el montaje». Si hay una recomendación, el director explica qué cambiaría. «Aplica la sugerencia 1» la ensaya sin exportar. También puedes pulsar **Probar esta idea** cuando aparezca una sugerencia al abrir el chat.
 2. Selecciona una toma con sonido y prueba «Conserva su voz, quita la música y termina con el abrazo». Se conserva la grabación de la toma seleccionada, incluidos los demás sonidos. El director no identifica ni aísla personas. Si no encuentra un abrazo completo, avisa qué parte falta.
 3. Abre **Comparar cortes y sonido**. Alterna entre **Versión guardada** y **Propuesta**. El reproductor parte del primer cambio y permite avanzar hasta el siguiente. El acabado de la prueba es aproximado. Las transiciones y la mezcla definitiva se procesan al exportar.
-4. Añade otra petición, por ejemplo «Deja respirar la última toma». Se sumará tiempo si lo permiten el archivo, la música y los demás cortes. Usa **Deshacer cambio** para regresar a la prueba anterior. **Empezar de nuevo** borra la conversación y sus pruebas.
+4. Añade otra petición, por ejemplo «Deja respirar la última toma». Se sumará tiempo si lo permiten el archivo, la música y los demás cortes. Usa **Deshacer cambio** para regresar a la prueba anterior. Puedes deshacer hasta 15 cambios. Las preguntas y las aclaraciones no consumen esos pasos. **Empezar de nuevo** borra la conversación y sus pruebas.
 5. **Pasar a revisión** deja una propuesta en el proyecto. Puedes cerrar el navegador y recuperarla. Solo **Aceptar y exportar** crea la versión siguiente. **Descartar** conserva la edición anterior.
 
 La conversación y las pruebas del chat se mantienen en la pestaña mientras sigas en la misma página. Se pierden al recargar o cambiar de vista. Pasa a revisión antes de salir si quieres conservar la propuesta. Los tiempos se calculan a 30 fotogramas por segundo. El director comprueba el catálogo y la versión antes de aceptar una petición. Si cambió la edición, abre la versión al día y empieza otra conversación.
@@ -81,3 +87,15 @@ OpenAI [retiró `gpt-5-mini` el 11 de diciembre de 2026](https://developers.open
 En navegadores con WebMCP, UI SDK ofrece las acciones `open`, `selectShot` (desde 1) y `prepareLocal` en el componente `heirloom-director`. Su estado contiene la revisión, el número de tomas y la posición elegida, con indicadores de disponibilidad, borrador y propuesta. El puente deja las claves, la autorización de envío, los mensajes y la aceptación fuera del componente. El agente solo prepara una prueba local cuando el chat está disponible, en modo local y sin texto en curso.
 
 Para una herramienta externa, incluida una instalación sin WebMCP, usa la [guía MCP y CLI](agentes-cli.md). El modo predeterminado es de lectura. Con `--propose-only` un agente puede dejar una propuesta y la persona puede aprobarla en la pantalla del proyecto. Con `--write` también puede aceptar y exportar.
+
+## Comparar una versión más corta
+
+«Haz una versión más corta sin perder los momentos importantes» conserva todas las imágenes. Acorta hasta medio segundo algunas fotos del interior de cada acto y deja al menos tres segundos por foto editada. Puede aplicar el mismo margen a un fragmento de vídeo si la toma anterior ya contiene sus fotogramas del mismo original. También funciona “Make a shorter version without losing the important moments.”
+
+«Quita las tomas repetitivas» o “Remove the repetitive shots” busca coincidencias **con la toma anterior que se conserva en el mismo acto**. Para un vídeo comprueba la huella del archivo y el intervalo original. Para fotos también puede sugerir quitar una imagen con una firma visual muy parecida. Dos fotos parecidas pueden mostrar gestos distintos. Puedes proteger la que quieres conservar en **Montaje**. El director mantiene las tomas con micrófono abierto, conversación, risa o gesto marcado, las fotos sobre grabaciones, las pausas musicales, las fotos de más de cuatro segundos y los extremos de cada acto. Una versión guardada puede incluir una pausa de tres o cuatro segundos sin indicar quién eligió esa duración. Protege esa toma si quieres mantener el tiempo exacto. Si el director no encuentra una opción, conserva la versión actual.
+
+«Haz una versión más corta y menos repetitiva» combina ambas operaciones en una prueba. Si no encuentra una repetición que pueda quitar, puedes pedir solo la versión más corta.
+
+El chat identifica cada toma por su número antes de la petición y los fotogramas que retiraría. En **Comparar cortes y sonido** elige el recorte. **Ver fragmento retirado** lleva al primer fotograma afectado de la versión guardada. **Ver unión en la propuesta** lleva al corte correspondiente de la película más breve. Puedes deshacer la prueba antes de pasarla a revisión. Una frase posterior puede referirse a números distintos después de retirar tomas. Pide los cambios de tomas concretas en otro turno.
+
+Un agente externo que solicite cualquiera de estas dos propuestas necesita `--labels` y `--transcripts`, porque la selección usa los intervalos de voz y los gestos marcados. El chat con clave propia calcula las coincidencias y los recortes en el equipo.

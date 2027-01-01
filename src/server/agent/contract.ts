@@ -1,3 +1,4 @@
+import { EditRequestError } from "../../edit-request-error";
 import { Schema as S } from "effect";
 import { Draft } from "../../schemas/contracts";
 import { Finish } from "../../schemas/commands";
@@ -59,7 +60,12 @@ export function readTurn(raw: unknown): Turn {
 }
 export function readPlan(raw: unknown): Plan {
   const decoded = decodePlan(raw);
-  if (decoded._tag === "None") throw Error("Propuesta no válida.");
+  if (decoded._tag === "None")
+    throw new EditRequestError(
+      "Propuesta no válida.",
+      "revise_request",
+      "Usa hasta 8 cambios, tomas del 1 al 1200, cantidades de hasta 18000 y textos de hasta 240 caracteres.",
+    );
   const p = decoded.value;
   if (containsKey(p.reply) || p.actions.some((a) => containsKey(a.text)))
     throw Error("Propuesta no válida.");
