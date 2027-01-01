@@ -46,7 +46,7 @@ export function selectionFiles(
     entries.some(
       (entry) =>
         entry.isFile() &&
-        /\.(?:wav|mp3|m4a|aac|flac|oga|ogg|opus|aiff?|aifc|wma)$/i.test(
+        /\.(?:wav|wave|mp3|mp2|m4a|m4b|aac|flac|oga|ogg|opus|aiff?|aifc|caf|amr|au|weba|wma)$/i.test(
           entry.name,
         ),
     )

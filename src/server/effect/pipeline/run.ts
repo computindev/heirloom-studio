@@ -1,3 +1,4 @@
+import { checkStill, motionPhotoNotice } from "../../media/motion-photo";
 import { archivalSilence } from "../../../archival-silence";
 import { digitalSilence } from "../../media/silence";
 import { mixIdentity } from "../../render/identity";
@@ -341,6 +342,10 @@ export async function processJob(p: Project, stop = new AbortController()) {
               throw Error(
                 "El original recuperado contiene una pista de audio. Elige una copia con fotos y vídeos sin pista de audio.",
               );
+            if (archival && c.photo)
+              yield* Effect.promise((signal) =>
+                checkStill(join(mediaDir, name), signal),
+              );
             retained.add(c.clipId);
             included.add(name);
             clips.push(c);
@@ -377,6 +382,12 @@ export async function processJob(p: Project, stop = new AbortController()) {
                     const label = name
                       .replace(/[\p{Cc}\p{Cf}\\/]/gu, " ")
                       .slice(0, 45);
+                    if (e.reason === motionPhotoNotice)
+                      return Effect.fail(
+                        new IngestError({
+                          reason: "«" + label + "» · " + motionPhotoNotice,
+                        }),
+                      );
                     const reason =
                       e.reason === "Contiene una pista de audio."
                         ? " tiene una pista de audio."

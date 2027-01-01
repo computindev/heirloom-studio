@@ -415,6 +415,22 @@ test("archival silence stays local through edits, full and compact copies, and r
         },
       },
     });
+    const { invoke } = await import("../src/server/agent/headless");
+    const status = await invoke(
+      "project",
+      { projectId },
+      { write: false, labels: false, allowExternal: false, transcripts: false },
+    );
+    expect
+      .soft(status)
+      .toMatchObject({
+        ok: true,
+        archivalSilence: true,
+        output: {
+          verified: true,
+          archivalSilence: first.output!.receipt!.final.archivalSilence,
+        },
+      });
     const receipt = first.output!.receipt!;
     expect(receipt.mixId).not.toBe(
       hash([first.grid!.musicHash, first.edl!.acts]),
@@ -624,6 +640,62 @@ test("archival silence stays local through edits, full and compact copies, and r
     writeFileSync(bad, "unreadable");
     expect(await rejectedSelection("unreadable")).toMatch(/C.mov.*comprobar/);
     unlinkSync(bad);
+    const moving = join(album, "Movimiento.jpg");
+    const jpeg = ff(
+      "-i",
+      join(album, "B.png"),
+      "-frames:v",
+      "1",
+      "-threads",
+      "1",
+      "-pix_fmt",
+      "yuvj420p",
+      "-f",
+      "mjpeg",
+      "pipe:1",
+    );
+    const compound = join(root, "recorded.mp4");
+    ff(
+      "-i",
+      video,
+      "-f",
+      "lavfi",
+      "-i",
+      "sine=f=631:r=48000:d=2",
+      "-map",
+      "0:v",
+      "-map",
+      "1:a",
+      "-c:v",
+      "copy",
+      "-c:a",
+      "aac",
+      compound,
+    );
+    for (const [n, attached] of [compound, video].entries()) {
+      const movie = readFileSync(attached);
+      const xmp = Buffer.from(
+        'http://ns.adobe.com/xap/1.0/\0<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description xmlns:GCamera="http://ns.google.com/photos/1.0/camera/" GCamera:MicroVideo="1" GCamera:MicroVideoOffset="' +
+          movie.length +
+          '"/></rdf:RDF></x:xmpmeta>',
+      );
+      const header = Buffer.from([255, 225, 0, 0]);
+      header.writeUInt16BE(xmp.length + 2, 2);
+      writeFileSync(
+        moving,
+        Buffer.concat([
+          jpeg.subarray(0, 2),
+          header,
+          xmp,
+          jpeg.subarray(2),
+          movie,
+        ]),
+      );
+      expect(await rejectedSelection("motion-" + n)).toMatch(
+        /Movimiento.jpg.*vídeo/,
+      );
+    }
+    unlinkSync(moving);
     const recording = join(album, "Archivo.m4a");
     ff(
       "-f",
@@ -645,6 +717,25 @@ test("archival silence stays local through edits, full and compact copies, and r
       }),
     ).toThrow(/grabación de audio/);
     unlinkSync(recording);
+    const caf = join(album, "Archivo.caf");
+    ff(
+      "-f",
+      "lavfi",
+      "-i",
+      "sine=f=844:r=48000:d=0.2",
+      "-c:a",
+      "pcm_s16le",
+      caf,
+    );
+    expect(() =>
+      db.command({
+        projectId,
+        expectedRevision: 2,
+        commandId: "mac-audio",
+        action: "index",
+      }),
+    ).toThrow(/grabación de audio/);
+    unlinkSync(caf);
     db.command({
       projectId,
       expectedRevision: 2,
