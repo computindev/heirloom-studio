@@ -233,9 +233,7 @@ export function filmSources(
 }
 const fingerprintPattern = /^[a-f0-9]{64}$/;
 
-export function anotherAlbumYear(
-  raw: unknown,
-):
+export function anotherAlbumYear(raw: unknown):
   | (Pair & {
       nextAfter?: string;
       film?: { third: string; filmReview: string };
