@@ -12,6 +12,7 @@ export const operations = [
   "duck",
   "gain",
   "shotGain",
+  "reduceWind",
   "scene",
   "intimate",
   "grandparents",

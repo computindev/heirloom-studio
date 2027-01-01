@@ -2046,3 +2046,73 @@ test("a new mix in a scene shows wind off for approval and preserves the current
   });
   expect(db.get(projectId).finish).not.toHaveProperty("reduceWind");
 });
+
+test("CLI and MCP prepare wind changes without altering a saved version", async () => {
+  const { db, projectId, order, env } = await windStudio();
+  const { reduceWind, ...plain } = order;
+  db.command(plain);
+  const chosen = db.claim(projectId)!;
+  chosen.finish = undefined;
+  db.update(chosen, "succeeded");
+  const base = {
+    projectId,
+    expectedRevision: chosen.revision,
+    expectedCatalogHash: chosen.edl!.catalogHash,
+  };
+  const request = { ...base, message: "Reduce el viento" };
+  const prepared = cli(env, ["director"], request);
+  expect(prepared).toMatchObject({
+    ok: true,
+    operations: ["reduceWind"],
+    command: { ...base, action: "propose", finish: { reduceWind: true } },
+    recovery: {
+      effect: "unchanged",
+      next: { kind: "review_draft", askHuman: true },
+    },
+  });
+  expect(db.get(projectId).proposalId).toBeUndefined();
+  expect(
+    cli(env, ["director"], { ...request, expectedCatalogHash: "viejo" }),
+  ).toMatchObject(rejected("catalog_changed"));
+  const { call, send } = await connect(env, "--propose-only");
+  expect(
+    await call("director", {
+      ...request,
+      message: "Reduce el viento y título: Mar",
+    }),
+  ).toMatchObject({
+    ok: false,
+    recovery: { next: { kind: "clarify_request" } },
+  });
+  expect(await send(prepared.command)).toMatchObject({ ok: true });
+  expect(await call("director", request)).toMatchObject(
+    rejected("pending_proposal"),
+  );
+  const staged = db.get(projectId);
+  expect(staged.finish).toBeUndefined();
+  expect(staged.proposalFinish?.reduceWind).toBe(true);
+  db.command({
+    projectId,
+    expectedRevision: base.expectedRevision,
+    action: "accept",
+    commandId: "accept-wind",
+    proposalId: staged.proposalId,
+  });
+  db.update(db.claim(projectId)!, "succeeded");
+  const filtered = db.get(projectId);
+  expect(await call("director", request)).toMatchObject(
+    rejected("stale_revision"),
+  );
+  expect(
+    await call("director", {
+      ...base,
+      expectedRevision: filtered.revision,
+      message: "Deja el sonido original sin filtro",
+    }),
+  ).toMatchObject({
+    ok: true,
+    operations: ["reduceWind"],
+    command: { action: "propose", finish: { color: "natural" } },
+  });
+  expect(db.get(projectId)).toEqual(filtered);
+});

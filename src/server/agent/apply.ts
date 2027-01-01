@@ -1,4 +1,4 @@
-import { canReduceWind, withWind } from "../../wind";
+import { canCompareWind, canReduceWind, withWind } from "../../wind";
 import { archivalSilence, archivalSoundNotice } from "../../archival-silence";
 import { setOriginalReduction } from "../../mix";
 import {
@@ -45,7 +45,7 @@ import { momentAt, momentConflict } from "../../kept-moment";
 import { EditRequestError } from "../../edit-request-error";
 import { cutawayWindow } from "../../cutaway";
 import { editFrameLimit } from "../../scores";
-import { edgeRequest, localPlan, normalize, shotOps } from "./local";
+import { edgeRequest, localPlan, normalize, shotOps, windScope } from "./local";
 import { edit } from "../editorial/bounds";
 import { suggestScene } from "../editorial/story";
 import {
@@ -712,6 +712,22 @@ export function applyPlan(
           unconfirmed = true;
           notices.push("Sin confirmar · " + idea.missing.join(", "));
         }
+        break;
+      }
+      case "reduceWind": {
+        if (plan.actions.length !== 1 || text || (amount !== 0 && amount !== 1))
+          fail(windScope, "clarify_request");
+        if (!canCompareWind(p, acts, finish, !!edl.keptMoment))
+          throw new EditRequestError(
+            "Para comparar el filtro necesitas la grabación continua elegida en «Escuchar el ambiente», con su sonido original disponible.",
+            "review_in_studio",
+          );
+        finish = withWind(finish, amount === 1);
+        changes.push(
+          amount === 1
+            ? "Filtro de viento en la misma grabación. Escucha si cambia algún otro sonido."
+            : "Sonido original sin filtro de viento en la misma grabación.",
+        );
         break;
       }
       case "musicBridge": {

@@ -103,6 +103,21 @@ export function fieldMix(p: Project) {
   }
 }
 
+// A comparison needs a verified saved or staged source as well as a
+// compatible draft. A chat candidate alone cannot authorize the microphone.
+export function canCompareWind(
+  p: Project,
+  acts: Sequence,
+  finish: Finish | undefined,
+  kept: boolean,
+) {
+  return (
+    canAuditionRecording(p) &&
+    !!fieldMix(p) &&
+    canReduceWind(p, acts, finish, kept)
+  );
+}
+
 export function compatibleFinish(p: Project, edl: Edl, finish = p.finish) {
   return finish?.reduceWind &&
     !canReduceWind(p, edl.acts, finish, !!edl.keptMoment)

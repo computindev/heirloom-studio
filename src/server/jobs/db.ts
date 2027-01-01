@@ -1,6 +1,6 @@
 import { compatibleFinish, checkWind, windOption, withWind } from "../../wind";
 import { archivalSilence, archivalSoundNotice } from "../../archival-silence";
-import { audioRequest } from "../../arrange";
+import { audioRequest, clean } from "../../arrange";
 import { voiceSilence } from "../../voice-note";
 import {
   familyLocalNotice,
@@ -1153,6 +1153,14 @@ function runCommand(
           if (p.edl?.catalogHash !== a.expectedCatalogHash)
             throw Error("El catálogo cambió. Vuelve a revisar el montaje.");
           p.proposal = proposedEdit(p, a.draft);
+          // Comparing the same microphone must preserve the saved cut locks.
+          if (
+            p.edl &&
+            a.finish &&
+            !!a.finish.reduceWind !== !!p.finish?.reduceWind &&
+            hash(clean(p.edl)) === hash(clean(p.proposal))
+          )
+            p.proposal = { ...p.proposal, acts: p.edl.acts };
           if (p.edl && reorderedShots(p, p.proposal))
             rememberOtherCut(p, p.proposal);
           p.proposalFinish = a.finish ?? compatibleFinish(p, p.proposal);

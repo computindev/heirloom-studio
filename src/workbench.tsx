@@ -1,10 +1,4 @@
-import {
-  canAuditionRecording,
-  canReduceWind,
-  fieldMix,
-  windQuery,
-  withWind,
-} from "./wind";
+import { canCompareWind, canReduceWind, windQuery, withWind } from "./wind";
 import { momentUrl } from "./clip-search";
 import { RecordingWindow } from "./recording-window";
 import { archivalSilence } from "./archival-silence";
@@ -216,10 +210,7 @@ export function Preview({
   const total = cuts.reduce((n, x) => n + lengthOf(x), 0);
   const archival = p.musicId === archivalSilence;
   const checkedRecording =
-    !passage &&
-    canAuditionRecording(p) &&
-    fieldMix(p) &&
-    canReduceWind(p, draft.acts, draft.finish, !!draft.keptMoment);
+    !passage && canCompareWind(p, draft.acts, draft.finish, !!draft.keptMoment);
   const hasScore =
     !archival &&
     !checkedRecording &&
@@ -1486,14 +1477,7 @@ export function Workbench({
               </select>
             </label>
             {(finish.reduceWind ||
-              (canAuditionRecording(p) &&
-                !!fieldMix(p) &&
-                canReduceWind(
-                  p,
-                  active.acts,
-                  finish,
-                  !!active.keptMoment,
-                ))) && (
+              canCompareWind(p, active.acts, finish, !!active.keptMoment)) && (
               <>
                 <label className="ambienceCheck">
                   <input

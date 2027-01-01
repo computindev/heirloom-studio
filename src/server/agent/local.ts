@@ -434,7 +434,35 @@ export const returnScope =
 export const reviewMovement =
   "Pide primero el movimiento. Después elige una toma en el nuevo orden.";
 
+export const windScope =
+  "Para comparar la grabación completa, pide solo «Reduce el viento» o «Deja el sonido original sin filtro». Pide los demás cambios en otro mensaje.";
+
 export function localPlan(raw: string, focus: number, count: number): Plan {
+  const normalized = normalize(raw).replace(/\s+/g, " ");
+  const windOn =
+    /^reduce (?:el (?:ruido del )?viento|(?:the )?wind(?: noise)?)[.!]?$/.test(
+      normalized,
+    );
+  const windOff =
+    /^(?:deja el sonido original sin filtro|(?:leave|keep) (?:the )?original (?:sound|audio) unfiltered)[.!]?$/.test(
+      normalized,
+    );
+  if (windOn || windOff)
+    return {
+      reply: "",
+      actions: [
+        { op: "reduceWind", shot: focus, amount: windOn ? 1 : 0, text: "" },
+      ],
+    };
+  const parts = clauses(raw.trim());
+  if (
+    parts.some(
+      ({ input }) =>
+        !caption.test(input) &&
+        /\b(?:viento|wind|sin filtro|unfiltered)\b/.test(normalize(input)),
+    )
+  )
+    return { reply: windScope, actions: [] };
   // Require an absolute, unambiguous source time and a standalone request.
   // A timestamp in a question, caption or instruction about one shot must
   // never move an entire film.
@@ -473,7 +501,7 @@ export function localPlan(raw: string, focus: number, count: number): Plan {
   let selected = focus;
   let linked = false,
     moved = false;
-  for (const { input, reset } of clauses(raw.trim())) {
+  for (const { input, reset } of parts) {
     if (reset) {
       selected = focus;
       linked = false;

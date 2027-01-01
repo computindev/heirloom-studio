@@ -1,3 +1,4 @@
+import { canCompareWind } from "../wind";
 import { archivalSilence } from "../archival-silence";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
@@ -400,6 +401,13 @@ export function DirectorChat({
                 <div className="actions">
                   {[
                     "Revisa el montaje",
+                    ...(canCompareWind(p, p.edl!.acts, mix, !!p.edl!.keptMoment)
+                      ? [
+                          mix?.reduceWind
+                            ? "Deja el sonido original sin filtro"
+                            : "Reduce el viento",
+                        ]
+                      : []),
                     ...(p.musicId === archivalSilence
                       ? []
                       : [
