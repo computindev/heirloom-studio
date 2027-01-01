@@ -1983,3 +1983,61 @@ test("family night discards a late start after Back and clears the player when i
   await expect(tv.locator("body")).not.toContainText(openingFilm.title);
   expect([...new Set(media)]).toEqual([movieUrl(openingFilm.id)]);
 });
+
+test("the owner offers one screen a bounded voice replay and withdraws it during playback", async ({
+  page: tv, browser,
+}) => {
+  const owner = await screening(tv, "Salón con voz");
+  const secondContext = await browser.newContext();
+  const second = await secondContext.newPage();
+  const secondOwner = await screening(second, "Sala sin acceso a la voz");
+  const replay = button(tv, "Volver a la voz");
+  const otherReplay = button(second, "Volver a la voz");
+  await expect(replay).toHaveCount(0);
+  const main = button(tv, "Ver juntos");
+  await main.click();
+  await expect.poll(async () => (await state(tv)).time).toBeGreaterThan(0.6);
+  await tv.keyboard.press("Escape");
+  const shared = async () => (await dashboard(owner)).screens.find(s => s.name === "Salón con voz")!.grants[0].film;
+  await expect.poll(async () => (await shared()).position).toBeGreaterThan(0);
+  const saved = await shared();
+  await button(owner, "Ofrecer Volver a la voz").click({ timeout: 4000 });
+  await expect(replay).toBeVisible();
+  await expect(otherReplay).toHaveCount(0);
+  const ready = await (await tv.request.post(receiver + "/watch/remote", {headers: {Origin: receiver}, data: {action: "session"}})).json();
+  expect(ready.films[0].voiceReplay).toEqual({ start: 126, end: 260 });
+  expect(JSON.stringify(ready)).not.toMatch(/Volvemos|sourceHash|keptMoment|clipId|mixChanges/);
+
+  const writes: unknown[] = [];
+  tv.on("request", r => {
+    if (r.url().endsWith("/watch/remote") && r.postDataJSON()?.action === "progress")
+      writes.push(r.postDataJSON());
+  });
+  await button(tv, "Continuar").focus();
+  await tv.keyboard.press("ArrowRight");
+  await expect(replay).toBeFocused();
+  await tv.keyboard.press("Enter");
+  await expect.poll(async () => (await state(tv)).frames).toBeGreaterThan(0);
+  expect((await state(tv)).time).toBeGreaterThanOrEqual(126 / 30 - 0.04);
+  await tv.keyboard.press("ArrowLeft");
+  expect((await state(tv)).time).toBeGreaterThanOrEqual(126 / 30 - 0.04);
+  await expect(button(tv, "Continuar")).toBeFocused({ timeout: 7000 });
+  expect(writes).toEqual([]);
+  await replay.click();
+  await expect.poll(async () => (await state(tv)).frames).toBeGreaterThan(0);
+  await tv.keyboard.press("MediaPause");
+  await button(owner, "Retirar Volver a la voz").click();
+  await expect(replay).toHaveCount(0);
+  await expect(tv.locator("video")).toHaveCount(0);
+  expect((await shared()).position).toBe(saved.position);
+  expect(writes).toEqual([]);
+  await button(owner, "Ofrecer Volver a la voz").click();
+  await replay.click();
+  await expect.poll(async () => (await state(tv)).frames).toBeGreaterThan(0);
+  await button(owner, "Retirar").click();
+  await expect(tv.getByText(/Todo listo/)).toBeVisible();
+  await expect(tv.locator("video,img")).toHaveCount(0);
+  await expect(button(second, "Ver juntos")).toBeVisible();
+  await secondOwner.close();
+  await secondContext.close();
+});
