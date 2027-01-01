@@ -44,3 +44,14 @@ pnpm test
 pnpm exec playwright test tests/finder.spec.ts tests/listen.spec.ts tests/captions.spec.ts tests/proposal-review.spec.ts --workers=1
 pnpm exec playwright test tests/local.spec.ts -g 'diez vídeos' --workers=1
 ```
+
+## Two real recovered albums
+
+1 January 2027 · REAL_MEDIA_VERIFIED · VISUALLY_INSPECTED · AUDIO_VERIFIED · HUMAN_VALIDATION_PENDING
+
+Open a recovered copy of [the park story and its continuation](distinct-album.md) locally. In a 390 × 800 Chrome viewport, search for **voz** without including private notes. There were seven available intervals over two projects. The continuation's first match in clip 3 spans source frames 30 to 133, with 133 excluded. It contains a crowd and several audible voices. The detected speech window is short and starts partway through the activity. Listen in context before deciding to use it. The service makes no claim about who is speaking or who knows whom.
+
+1. Play **Escuchar aquí** and save the video response outside Studio. Close it and take **Escuchar en Clips** on the same result. Decode the second response. Both had SHA-256 `f948362a67661a06d677f0a043477c38ac32003f43e00bbfc1bb60099a73a346` in the FFmpeg 7.1.5 run. Re-encodes on other hosts may differ.
+2. Count decoded pictures with FFprobe. The two 854 × 480 videos contained 103 frames each. The audio track made the container duration 3.454667 s. Rounding that duration to a video frame would incorrectly report 104. A 48 kHz mono comparison of 164,800 samples with the normalized WAV, beginning at sample 48,000, gave a correlation of 0.99984 with zero lag. Sixty-four extra decoded samples followed the requested region.
+3. Wait for the end, continue to the full clip, repeat and press Escape. The full clip began at 4.434 seconds. In the first trial the keyboard was left on Close then on the page body. The new modal transfers loading focus to the video, keeps focus on it when continuing, and returns to the clip search on Escape from a library result. A deliberate move to Close while waiting takes precedence. A locally opened modal returns to its own trigger. Inline listening never takes focus from the results.
+4. The two keyboard checks failed on the first build and passed alongside 18 other browser scenarios after the fix. No external HTTP request or horizontal scroll in the real-media trial. This browser check cannot establish actual touch-screen or screen-reader usability.

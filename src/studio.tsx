@@ -158,12 +158,14 @@ function useCommand() {
   return { submit, error, busy };
 }
 function Modal({
+  returnTo,
   label,
   stickyTitle,
   children,
   close,
   blocked,
 }: {
+  returnTo?: React.RefObject<HTMLInputElement | null>;
   label: string;
   stickyTitle?: boolean;
   blocked?: boolean;
@@ -173,7 +175,7 @@ function Modal({
   const ref = useRef<HTMLDialogElement>(null);
   useLayoutEffect(() => {
     const dialog = ref.current!;
-    const opener = document.activeElement;
+    const opener = returnTo?.current ?? document.activeElement;
     dialog.showModal();
     return () => {
       dialog.close();
@@ -182,7 +184,7 @@ function Modal({
         opener.isConnected &&
         !dialog.contains(opener)
       )
-        opener.focus({ preventScroll: true });
+        opener.focus({ preventScroll: !returnTo });
     };
   }, []);
   useLayoutEffect(() => {
@@ -2046,7 +2048,7 @@ function ClipTable({ p, listen }: { p: Project; listen: boolean }) {
       set({ clip, frame, outFrame }),
     [],
   );
-  const { rows, controls, openClip } = useClipExplorer(p, open, listen);
+  const { rows, controls, openClip, input } = useClipExplorer(p, open, listen);
   // flexRender mounts each cell callback as a component. Keep its identity
   // while opening a clip so the same trigger can take focus on return.
   const columns = useMemo<ColumnDef<Clip>[]>(() => {
@@ -2224,6 +2226,7 @@ function ClipTable({ p, listen }: { p: Project; listen: boolean }) {
         </table>
         {selected && (
           <Modal
+            returnTo={selected.clipSnapshot ? input : undefined}
             label={selected.clip.description || "Vista previa del clip"}
             close={() => set(undefined)}
           >
