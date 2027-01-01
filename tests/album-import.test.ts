@@ -320,3 +320,55 @@ test("un duplicado se prepara una vez y una duración imposible se rechaza antes
     vi.restoreAllMocks();
   }
 });
+
+test("una extensión incorrecta no descarta las copias PNG válidas que esperan al mismo decodificador", async () => {
+  const { Effect } = await import("effect");
+  const { MediaProbe } = await import("../src/server/effect/services");
+  const { MediaProbeLive } = await import("../src/server/media/ingest");
+  const media = await import("../src/server/media/process");
+  const db = await import("../src/server/jobs/db");
+  const dir = join(root, "Extensiones");
+  mkdirSync(dir);
+  // A 32 × 32 solid red PNG, including in files bearing a JPEG suffix.
+  const png = Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAIAAAD8GO2jAAAAKElEQVR4nO3NsQ0AAAzCMP5/un0CNkuZ41wybXsHAAAAAAAAAAAAxR4yw/wuPL6QkAAAAABJRU5ErkJggg==",
+    "base64",
+  );
+  for (const name of ["mala.jpg", "otra.jpg", "foto.png", "copia.png"])
+    writeFileSync(join(dir, name), png);
+  const { projectId } = db.command({
+    action: "create",
+    commandId: "extensiones",
+    name: "Extensiones",
+    photos: true,
+    folderId: db.sources().folders.find((f) => f.label === "Extensiones")!.id,
+    musicId: "walzer-tender",
+    targetFrames: 120,
+  });
+  const project = db.get(projectId);
+  mkdirSync(db.artifact(project, ""), { recursive: true });
+  const service = await Effect.runPromise(
+    MediaProbe.pipe(
+      Effect.provide(
+        MediaProbeLive(project, dir, mkdtempSync(join(sandbox, "decoder-"))),
+      ),
+    ),
+  );
+  const probe = vi.spyOn(media, "probe");
+  const ingest = (name: string) => Effect.runPromise(service.ingest(name));
+  const first = expect(ingest("mala.jpg")).rejects.toThrow();
+  try {
+    await vi.waitFor(() => expect(probe).toHaveBeenCalled(), { interval: 1 });
+    const [photo, copy] = await Promise.all([
+      ingest("foto.png"),
+      ingest("copia.png"),
+      expect(ingest("otra.jpg")).rejects.toThrow(),
+      first,
+    ]);
+    expect(photo).toMatchObject({ photo: true, frames: 120 });
+    expect(copy.clipId).toEqual(photo.clipId);
+    expect(probe).toHaveBeenCalledTimes(2);
+  } finally {
+    probe.mockRestore();
+  }
+});

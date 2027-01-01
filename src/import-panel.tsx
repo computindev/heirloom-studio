@@ -29,16 +29,26 @@ export function ImportPanel({
   const [active, highlight] = useState(false),
     [error, setError] = useState(""),
     [message, show] = useState("");
-  const request = useRef<XMLHttpRequest | null>(null);
-  useEffect(() => () => request.current?.abort(), []);
+  const request = useRef<{ cancel?: () => void } | null>(null);
+  useEffect(() => () => request.current?.cancel?.(), []);
   const q = useQueryClient();
   const [cloud, setCloud] = useState(false);
-  const [phase, setPhase] = useState<"upload" | "select" | null>(null);
+  const [phase, setPhase] = useState<"upload" | "finish" | "select" | null>(
+    null,
+  );
+  const [review, setReview] = useState("");
   const copying = phase !== null;
 
   const [familyBusy, setFamilyBusy] = useState(false);
   async function add(files: FileList | null) {
-    if (cloud || copying || familyBusy || !files?.length || request.current)
+    if (
+      cloud ||
+      copying ||
+      review ||
+      familyBusy ||
+      !files?.length ||
+      request.current
+    )
       return;
     setError("");
     show("");
@@ -66,6 +76,8 @@ export function ImportPanel({
     setPhase("upload");
     onBusy(true);
     show("Copiando…");
+    let published = false;
+    let rejected = false;
     try {
       const measuring = measureAlbum(media).catch(() => undefined);
       const result = await new Promise<{
@@ -73,23 +85,48 @@ export function ImportPanel({
         musicId: string | null;
         photos: boolean;
       }>((resolve, reject) => {
-        const xhr = (request.current = new XMLHttpRequest());
+        const xhr = new XMLHttpRequest();
+        const transfer: { cancel?: () => void } = { cancel: () => xhr.abort() };
+        request.current = transfer;
+        const finish = () => {
+          transfer.cancel = undefined;
+          setPhase("finish");
+          show("Finalizando la importación…");
+        };
         xhr.open("POST", "/api/import");
         xhr.setRequestHeader("X-Heirloom-Import", "1");
         xhr.responseType = "json";
         xhr.upload.onprogress = (e) => {
-          if (e.lengthComputable)
-            show("Copiando · " + Math.round((e.loaded / e.total) * 100) + " %");
+          if (!e.lengthComputable || !e.total) return;
+          if (e.loaded >= e.total) finish();
+          else
+            show("Copiando · " + Math.floor((e.loaded / e.total) * 100) + " %");
         };
-        xhr.onload = () =>
-          xhr.status === 200 && xhr.response ? resolve(xhr.response) : reject();
+        xhr.upload.onload = finish;
+        xhr.onload = () => {
+          transfer.cancel = undefined;
+          rejected = xhr.status === 400 || xhr.status === 403;
+          if (
+            xhr.status === 200 &&
+            xhr.response &&
+            typeof xhr.response.photos === "boolean" &&
+            (typeof xhr.response.folderId === "string" ||
+              typeof xhr.response.musicId === "string")
+          )
+            resolve(xhr.response);
+          else reject();
+        };
         xhr.onerror = () => reject();
         xhr.onabort = () => reject(new DOMException("Cancelado", "AbortError"));
         xhr.send(form);
       });
+      published = true;
       setPhase("select");
       show("Preparando selección…");
-      await q.invalidateQueries({ queryKey: ["library"] });
+      await q.invalidateQueries(
+        { queryKey: ["library"] },
+        { throwOnError: true },
+      );
       onImported(
         result.folderId,
         result.musicId,
@@ -98,14 +135,23 @@ export function ImportPanel({
       );
       show("Importación lista · " + media.length + " archivos");
     } catch (error) {
-      if (error instanceof DOMException && error.name === "AbortError") {
-        show("Copia cancelada");
-        return;
-      }
       show("");
-      setError(
-        "No se pudo completar la copia. Revisa el formato y el espacio libre.",
-      );
+      if (rejected) {
+        setError(
+          "No se pudo completar la copia. Revisa el formato y el espacio libre.",
+        );
+      } else {
+        const status = published
+          ? "La copia está guardada."
+          : error instanceof DOMException && error.name === "AbortError"
+            ? "Envío interrumpido."
+            : "No se recibió la confirmación de la copia.";
+        setReview(
+          status +
+            " Revisa la carpeta o la pista en la biblioteca antes de volver a importar.",
+        );
+        await q.invalidateQueries({ queryKey: ["library"] });
+      }
     } finally {
       request.current = null;
       setPhase(null);
@@ -127,7 +173,7 @@ export function ImportPanel({
       <button
         type="button"
         className="drop"
-        disabled={cloud || copying || familyBusy}
+        disabled={cloud || copying || familyBusy || !!review}
         data-active={active}
         onClick={() => picker.current?.click()}
         onDragOver={(e) => {
@@ -148,9 +194,21 @@ export function ImportPanel({
         </span>
       </button>
       {phase === "upload" && (
-        <button type="button" onClick={() => request.current?.abort()}>
+        <button type="button" onClick={() => request.current?.cancel?.()}>
           Cancelar copia
         </button>
+      )}
+      {review && (
+        <div>
+          <p role="alert">{review}</p>
+          <button
+            type="button"
+            disabled={copying}
+            onClick={() => setReview("")}
+          >
+            Ya revisé la biblioteca
+          </button>
+        </div>
       )}
       {error && <p role="alert">{error}</p>}
       <FamilyImport

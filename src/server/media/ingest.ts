@@ -9,7 +9,7 @@ import {
   readFileSync,
 } from "node:fs";
 import { createHash } from "node:crypto";
-import { join } from "node:path";
+import { extname, join } from "node:path";
 import { Effect, Layer, Schema as S } from "effect";
 import { artifact, atomic, inside, root } from "../jobs/db";
 import type { Project } from "../../schemas/commands";
@@ -53,21 +53,33 @@ export function WorkspaceStorageLive(p: Project) {
 export function MediaProbeLive(p: Project, dir: string, tmp: string) {
   // Within one run, identical originals share their decoder and artifacts.
   // Validate the path and fingerprint each copy before sharing a result.
-  const prepared = new Map<string, Promise<typeof Asset.Type>>();
+  type Attempt = Promise<typeof Asset.Type>;
+  const prepared = new Map<
+    string,
+    { latest?: Attempt; byExtension: Map<string, Attempt> }
+  >();
   async function ingest(name: string, signal: AbortSignal) {
     const path = inside(dir, join(dir, name));
     const sourceHash = await fingerprint(path, signal);
     const photo = /\.(jpe?g|png|webp)$/i.test(name);
     const key = (photo ? "photo:" : "video:") + sourceHash;
-    const existing = prepared.get(key);
+    const copies = prepared.get(key) ?? {
+      byExtension: new Map<string, Attempt>(),
+      latest: undefined,
+    };
+    const extension = extname(name).toLowerCase();
+    const existing = copies.byExtension.get(extension);
     if (existing) return existing;
-    const result = prepare(path, name, sourceHash, photo, signal).catch(
-      (error) => {
-        prepared.delete(key);
-        throw error;
-      },
-    );
-    prepared.set(key, result);
+    // FFmpeg's image2 decoder can reject the same bytes under a different
+    // suffix. Try each suffix at most once, serially, until one succeeds.
+    const decode = () => {
+      signal.throwIfAborted();
+      return prepare(path, name, sourceHash, photo, signal);
+    };
+    const result = copies.latest ? copies.latest.catch(decode) : decode();
+    copies.byExtension.set(extension, result);
+    copies.latest = result;
+    prepared.set(key, copies);
     return result;
   }
   async function prepare(
