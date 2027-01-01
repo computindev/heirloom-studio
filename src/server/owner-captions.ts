@@ -44,7 +44,12 @@ const conflict =
 function coordinates(e: CaptionEdition) {
   return [e.projectId, e.revision, e.artifactId, e.sha256] as const;
 }
-function stored(db: DatabaseSync, e: CaptionEdition): OwnerCaptionState {
+// For owners validating several publications in one read transaction.
+// Callers must check the matching publication before reading its track.
+export function storedOwnerCaptions(
+  db: DatabaseSync,
+  e: CaptionEdition,
+): OwnerCaptionState {
   const row = db
     .prepare(
       `SELECT generation,frames,track FROM owner_captions
@@ -116,7 +121,7 @@ export async function readOwnerCaptionTrack(
   edition: CaptionEdition,
 ): Promise<OwnerCaptionState> {
   const e = S.decodeUnknownSync(editionSchema, strict)(edition);
-  return withEdition(e, false, (db) => stored(db, e));
+  return withEdition(e, false, (db) => storedOwnerCaptions(db, e));
 }
 
 export async function writeOwnerCaptionTrack(
@@ -151,7 +156,7 @@ export async function writeOwnerCaptionTrack(
       const problem = captionProblem(track.cues, frames);
       if (problem) throw new CaptionError(problem);
     }
-    if (stored(db, edition).generation !== generation)
+    if (storedOwnerCaptions(db, edition).generation !== generation)
       throw new CaptionError(conflict);
     const next = generation + 1;
     // Keep a text-free tombstone so a tab opened before creation or deletion

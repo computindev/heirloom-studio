@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Film, FolderOpen, Tv } from "lucide-react";
-import { clock, subtitles } from "./client";
+import { clock, localDate, subtitles } from "./client";
 import type {
   Dashboard,
   OwnerAction,
@@ -10,10 +10,12 @@ import type {
 
 export type Admit = Extract<OwnerAction, { action: "admit" }>;
 
-export function PermissionDays() {
+export function PermissionDays({ received = false }: { received?: boolean }) {
   return (
     <label>
-      Permiso para esta versión
+      {received
+        ? "Duración al añadir una película"
+        : "Permiso para esta versión"}
       <select name="days" defaultValue="7">
         <option value="1">24 horas</option>
         <option value="7">7 días</option>
@@ -144,12 +146,12 @@ export function Arrivals({
                   ))}
                 </select>
               </label>
-              {screen && !screen.guest && <PermissionDays />}
+              {screen && !screen.guest && <PermissionDays received />}
             </fieldset>
           )}
           <div className="arrivals">
             {shelf.editions.map((edition) => {
-              const visible = screen?.grants.some(
+              const visible = screen?.grants.find(
                 (g) => g.project === edition.id,
               );
               return (
@@ -176,7 +178,16 @@ export function Arrivals({
                     </small>
                     {screen &&
                       (visible ? (
-                        <p>Disponible en {screen.name}</p>
+                        <p>
+                          Disponible en {screen.name} hasta el{" "}
+                          <time
+                            dateTime={new Date(
+                              visible.film.expires,
+                            ).toISOString()}
+                          >
+                            {localDate(visible.film.expires)}
+                          </time>
+                        </p>
                       ) : (
                         <button
                           className="primary"

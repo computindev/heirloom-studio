@@ -144,6 +144,8 @@ La primera apertura descomprime el estudio por versión en `~/Library/Applicatio
 
 En **Vista previa → Ver en TV** puedes usar AirPlay desde la app de Mac o pantalla completa con HDMI. Para elegir qué películas puede ver cada pantalla, pulsa **Activar Heirloom TV** si está apagado y abre **Gestionar pantallas**. Funciona en este equipo mientras Studio esté abierto. [Cómo vincular una pantalla y retirar permisos](docs/architecture/television.md) · [Plan para las apps de TV](docs/roadmap-tv.md).
 
+Para regalar una versión completa, ve a **Abrir capítulos → Crear una copia para ver en familia**. Elige si quieres incluir algún subtítulo y comparte la carpeta con `Ver.html`. Esta [copia sin conexión](docs/portability.md#compartir-una-historia-para-ver-en-familia) es permanente y se guarda sin cifrar.
+
 ## Google Fotos y Gemini
 
 Si Gemini falla al elegir los cortes y ya existe un catálogo completo, abre **Clips → Montar en local** para terminar la primera edición sin nuevas llamadas. **Reintentar con Gemini** puede consumir cuota. [Cómo recuperar la película y comprobar los modelos efectivos](docs/google-fotos.md#recuperar-un-montaje-de-gemini).
