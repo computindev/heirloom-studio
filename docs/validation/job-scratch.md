@@ -11,3 +11,11 @@ The Linux synthetic checks kill a child while it has an open guard and a partial
 ```sh
 pnpm exec vitest run tests/job-scratch.test.ts tests/jobs.test.ts --maxWorkers=1
 ```
+
+## Interruption during a mixed album
+
+Use the [1,150 distinct calibration items](large-local.md) on a local filesystem with a fresh library, one worker and no external services. Capture the job ID, attempt ID and scratch registration. When the first 50 assets have preparation receipts, record their hashes and modification times. Terminate only the disposable worker with SIGKILL. Start a clean process and wait for the same job to reach story selection under a new attempt.
+
+In this Linux trial, the first worker stopped 11.367 s after launch with 62 files and 41,930,370 bytes of temporary work. The second process removed the registered directory 1.137 s after restarting. It recovered the same job under a new attempt at 26.084 s from initial launch. Both story suggestions were ready at 213.888 s. All 50 completed entries retained their hashes and timestamps. No staging directories or scratch registrations remained. Another browser opened the 1,150th video, the same story IDs appeared in the agent and Studio, and all 1,150 original hashes and positions matched.
+
+These are separate recovery mechanisms. The guard stops protecting private temporary files when their process dies. Only expiration of the job lease permits another attempt. An operator can still have to free space manually if the volume cannot open SQLite at all. Test a removable macOS volume and interruption during a large original next.
