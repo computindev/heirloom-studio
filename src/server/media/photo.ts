@@ -1,3 +1,4 @@
+import { privateTags } from "./metadata";
 import { copyFileSync, existsSync, readFileSync, renameSync } from "node:fs";
 import { join } from "node:path";
 import type { Project } from "../../schemas/commands";
@@ -18,6 +19,7 @@ export async function indexPhoto(
   portrait: boolean,
   signal: AbortSignal,
   prefix = "",
+  tags: readonly string[] = privateTags,
 ) {
   const master = clipId + "-still.mkv",
     proxyId = clipId + "-6.mp4",
@@ -50,6 +52,7 @@ export async function indexPhoto(
       "+bitexact",
       "-threads",
       "1",
+      ...tags,
       temp(master),
       "-map",
       "[proxy]",
@@ -65,6 +68,7 @@ export async function indexPhoto(
       "22",
       "-pix_fmt",
       "yuv420p",
+      ...tags,
       temp(proxyId),
       "-map",
       "[poster]",
@@ -74,6 +78,7 @@ export async function indexPhoto(
       "3",
       "-threads",
       "1",
+      ...tags,
       temp(keyframeIds[0]),
       "-map",
       "[rgb]",
@@ -149,7 +154,7 @@ export async function preparePhoto(
       "-r",
       "30",
     ],
-    ["-frames:v", String(frames), dest],
+    ["-frames:v", String(frames), ...privateTags, dest],
     false,
     signal,
   );

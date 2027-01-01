@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, rmSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { recordingProject } from "./recording-check-fixture";
@@ -31,6 +31,10 @@ test("audition both joins of the saved mix on a phone and focus the named cut wi
     "copy",
     file,
   ]);
+  p.output!.receipt!.final = {
+    ...p.output!.receipt!.final,
+    sha256: createHash("sha256").update(readFileSync(file)).digest("hex"),
+  };
   const db = new DatabaseSync(join(WORKSPACE_ROOT, "jobs.sqlite"));
   db.exec(
     "PRAGMA busy_timeout=5000; CREATE TABLE IF NOT EXISTS projects(id TEXT PRIMARY KEY,data TEXT)",
@@ -63,7 +67,7 @@ test("audition both joins of the saved mix on a phone and focus the named cut wi
       ),
     );
     const play = cue.getByRole("button", { name: "Escuchar entrada y salida" });
-    const exportPath = "**/api/media/" + p.id + "/" + p.output!.id;
+    const exportPath = "**/api/media/" + p.id + "/" + p.output!.id + "?view=1";
     await page.route(exportPath, (route) => route.fulfill({ status: 404 }), {
       times: 1,
     });

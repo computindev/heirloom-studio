@@ -271,6 +271,9 @@ export function ExportComparison({
   const clear = !!old && inspecting === key;
   const playing = previous ? old! : output;
   const side = previous ? "B" : "A";
+  // Bypass a pre-upgrade browser cache that may still contain the first
+  // recording's location. The server checks legacy URLs too.
+  const viewing = (id: string) => media(p, id) + "?view=1";
   const download = health[side] !== "missing" && (
     <a
       className={"btn primary" + (old ? " comparisonDownload" : "")}
@@ -283,7 +286,7 @@ export function ExportComparison({
           : "") +
         ".mp4"
       }
-      href={media(p, playing.id)}
+      href={viewing(playing.id)}
     >
       <Download aria-hidden />
       {old
@@ -418,7 +421,7 @@ export function ExportComparison({
       )}
       <Screening
         p={p}
-        src={media(p, output.id)}
+        src={viewing(output.id)}
         native={native}
         video={current}
         visible={!previous}
@@ -432,7 +435,7 @@ export function ExportComparison({
             key={key}
             projectId={p.id}
             output={old}
-            src={media(p, old.id)}
+            src={viewing(old.id)}
             archivedTrack={captions ? caption("vtt") : undefined}
             video={earlier}
             visible={previous}

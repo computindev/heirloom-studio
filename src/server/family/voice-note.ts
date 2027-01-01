@@ -1,3 +1,4 @@
+import { privateTags } from "../media/metadata";
 import Busboy from "@fastify/busboy";
 import { createWriteStream, createReadStream } from "node:fs";
 import { link, mkdir, mkdtemp, rename, rm, stat } from "node:fs/promises";
@@ -205,8 +206,7 @@ async function prepare(
           `${picture.prefix}format=rgb24,crop=round(iw*${size}):round(ih*${size}):round((iw-ow)*${x}):round((ih-oh)*${y}):exact=1,${fullFrame}`,
           "-frames:v",
           "1",
-          "-map_metadata",
-          "-1",
+          ...privateTags,
           "-threads",
           "1",
           join(tmp, detailName),
@@ -260,8 +260,7 @@ async function prepare(
       "18",
       "-c:a",
       "pcm_s16le",
-      "-map_metadata",
-      "-1",
+      ...privateTags,
       join(tmp, movie),
     ],
     signal,

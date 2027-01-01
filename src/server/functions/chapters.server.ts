@@ -3,6 +3,9 @@ import { Schema as S } from "effect";
 import { editionLabel } from "../../export-state";
 import {
   Chapter,
+  ChapterFilm,
+  currentChapterFilm,
+  sameChapterFilm,
   StoryProject,
   ProposeChapter,
   type DecideChapter,
@@ -16,10 +19,15 @@ import {
   publishedChoices,
   reviewStatus,
 } from "../chapters";
+import { published } from "../chapters/films";
+import { library, read, safe } from "../chapters/store";
 import { get, projects, root } from "../jobs/db";
 import { local } from "./local.server";
 
-const Selection = Chapter.mapFields(({ sha256, ...fields }) => fields);
+const Selection = Chapter.mapFields(({ sha256, ...fields }) => ({
+  ...fields,
+  expectedSha256: S.optionalKey(sha256),
+}));
 const RequestProposal = ProposeChapter.mapFields((fields) => ({
   ...fields,
   first: S.optionalKey(Selection),
@@ -57,19 +65,57 @@ function storySummary({ projectId, version, chapters, proposal }: LivingStory) {
 }
 
 function editions(p: Project) {
-  return publishedChoices(root, p.id).map(({ movieId, revision }) => {
-    const current =
-      p.run.status === "succeeded" &&
-      !p.proposal &&
-      p.edl?.revision === revision &&
-      p.revision === revision &&
-      p.output?.id === movieId;
+  const live = currentChapterFilm(p);
+  return publishedChoices(root, p.id).map((film) => {
+    const current = sameChapterFilm(live, film);
     return {
-      movieId,
-      revision,
+      ...film,
       current,
-      label: editionLabel(revision, movieId) + (current ? " · Actual" : ""),
+      label:
+        editionLabel(film.revision, film.movieId) +
+        (current ? " · Actual" : ""),
     };
+  });
+}
+
+// A returned film can continue a single opening or an approved sequence.
+// No private notebook entry, proposed credit or playback permission travels.
+export function destinations(input: ChapterFilm) {
+  const source = S.decodeUnknownSync(ChapterFilm, {
+    onExcessProperty: "error",
+  })(input);
+  const p = get(source.projectId);
+  if (!p.familyLocal || !sameChapterFilm(currentChapterFilm(p), source))
+    throw new ChapterError(
+      "La exportación del aporte cambió. Vuelve a abrir su película.",
+    );
+  return library(root, false, (db) => {
+    db.exec("BEGIN");
+    published(db, source);
+    return projects().flatMap((other) => {
+      if (other.id === p.id || !S.is(StoryProject)(other.id)) return [];
+      const opening = currentChapterFilm(other);
+      if (!opening) return [];
+      try {
+        published(db, opening);
+        const { story } = safe(() => read(db, other.id));
+        if (story.proposal || story.chapters.some((c) => c.projectId === p.id))
+          return [];
+        return [
+          {
+            name: story.chapters.length
+              ? other.name + " · " + story.chapters.length + " capítulos"
+              : other.name,
+            projectId: other.id,
+            version: story.version,
+            opening: story.chapters.length ? undefined : opening,
+          },
+        ];
+      } catch (error) {
+        if (!(error instanceof ChapterError)) throw error;
+        return []; // One incompatible publication must not hide the others.
+      }
+    });
   });
 }
 
@@ -101,10 +147,12 @@ export async function preview(input: ChapterProposal) {
     RequestProposal,
     { onExcessProperty: "error" },
   )(input);
-  const resolve = (selection: typeof Selection.Type) => {
+  const resolve = ({ expectedSha256, ...selection }: typeof Selection.Type) => {
     const film = publishedChoices(root, selection.projectId).find(
       (f) =>
-        f.revision === selection.revision && f.movieId === selection.movieId,
+        f.revision === selection.revision &&
+        f.movieId === selection.movieId &&
+        (!expectedSha256 || f.sha256 === expectedSha256),
     );
     if (!film)
       throw new ChapterError(

@@ -1,3 +1,4 @@
+import { privateTags, viewingTags } from "../media/metadata";
 import { completeSilentSamples } from "../../archival-silence";
 import {
   closingMix,
@@ -894,6 +895,7 @@ export function FfmpegEngineLive(p: Project, tmp: string, picture?: string) {
           "-c:a",
           "copy",
           ...(plan.archivalSilence ? ["-movie_timescale", "48000"] : []),
+          ...privateTags,
           "-movflags",
           "+faststart",
           join(tmp, id),
@@ -928,6 +930,7 @@ export function FfmpegEngineLive(p: Project, tmp: string, picture?: string) {
           "-r",
           "30",
           ...(plan.archivalSilence ? ["-movie_timescale", "48000"] : []),
+          ...privateTags,
           "-movflags",
           "+faststart",
           join(tmp, id),
@@ -956,13 +959,21 @@ export async function verify(
   path: string,
   expected: number,
   signal?: AbortSignal,
-  target: { width: number; height: number; archivalSilence?: true } = {
+  target: {
+    width: number;
+    height: number;
+    archivalSilence?: true;
+    checkMetadata?: boolean;
+  } = {
     width: 1920,
     height: 1080,
   },
   notify?: (frame: number) => void,
 ) {
-  const { video, audio, fps, streams } = await probe(path, signal);
+  const info = await probe(path, signal);
+  if (target.checkMetadata && !viewingTags(info))
+    throw Error("La película contiene datos de origen. Vuelve a exportar.");
+  const { video, audio, fps, streams } = info;
   if (!video) throw Error("No se encontró imagen.");
   const { width, height, codec_name: codec } = video;
   const frames = Number(video.nb_frames);

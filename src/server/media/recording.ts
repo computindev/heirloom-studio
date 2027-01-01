@@ -1,3 +1,4 @@
+import { privateTags } from "./metadata";
 import { readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import type { Project } from "../../schemas/commands";
@@ -82,10 +83,7 @@ export async function auditionRecording(
         "3000k",
         "-c:a",
         "copy",
-        "-map_metadata",
-        "-1",
-        "-map_chapters",
-        "-1",
+        ...privateTags,
         "-movie_timescale",
         "48000",
         "-movflags",

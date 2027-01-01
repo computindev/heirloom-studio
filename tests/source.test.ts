@@ -1180,3 +1180,142 @@ test("el selector no ofrece una voz que se anula en mono ni una pista de clics q
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test("una grabación con ubicación y nombre de teléfono se entrega sin datos de cámara", async () => {
+  const root = mkdtempSync(join(tmpdir(), "hs-private-"));
+  const album = join(root, "inputs", "Familia");
+  mkdirSync(album, { recursive: true });
+  vi.resetModules();
+  vi.stubEnv("WORKSPACE_ROOT", join(root, "work"));
+  vi.stubEnv("IMPORT_ROOT", join(root, "inputs"));
+  vi.stubEnv("RENDER_ENGINE", "ffmpeg");
+  const read = (path: string) =>
+    execFileSync(
+      process.env.FFPROBE_PATH || "ffprobe",
+      [
+        "-v",
+        "error",
+        "-of",
+        "json",
+        "-show_entries",
+        "format_tags:stream_tags:chapter_tags",
+        path,
+      ],
+      { encoding: "utf8" },
+    );
+  const marker = /location|PRIVAD[OA]|Simulada|apellido/i;
+  try {
+    const original = join(album, "Paseo.mov");
+    execFileSync(process.env.FFMPEG_PATH || "ffmpeg", [
+      "-v",
+      "error",
+      "-f",
+      "lavfi",
+      "-i",
+      "color=s=240x136:r=30:d=4:c=orange",
+      "-f",
+      "lavfi",
+      "-i",
+      "sine=d=4:r=48000",
+      "-c:v",
+      "libx264",
+      "-threads",
+      "1",
+      "-c:a",
+      "aac",
+      "-metadata",
+      "location=+01.0000+002.0000/",
+      "-metadata",
+      "make=Simulada",
+      "-metadata",
+      "title=Nombre PRIVADO",
+      "-metadata:s:a:0",
+      "handler_name=Apellido PRIVADO",
+      original,
+    ]);
+    expect(read(original)).toMatch(/location/);
+    const db = await import("../src/server/jobs/db");
+    const { processJob } = await import("../src/server/effect/pipeline/run");
+    const { sha256 } = await import("../src/server/archive/files");
+    const pin = await sha256(original);
+    const { projectId } = db.command({
+      action: "create",
+      commandId: "first",
+      name: "En casa",
+      folderId: db.sources().folders[0].id,
+      musicId: "walzer-tender",
+      targetFrames: 90,
+    });
+    async function run() {
+      await processJob(db.claim(projectId)!);
+      const project = db.get(projectId);
+      expect(project.run.status, project.run.error).toBe("succeeded");
+      return project;
+    }
+    const first = await run();
+    const clip = first.catalog!.clips[0];
+    for (const id of [
+      first.output!.id,
+      clip.proxyId,
+      clip.clipId + ".mov",
+      clip.clipId + ".wav",
+    ])
+      expect
+        .soft(read(db.artifact(first, id)), id.slice(-9))
+        .not.toMatch(marker);
+    db.command({
+      projectId,
+      commandId: "remix",
+      action: "music",
+      expectedRevision: first.revision,
+      musicId: "walzer-memory",
+    });
+    const remix = await run();
+    expect(remix.output!.receipt!.pictureReuse).toBe(true);
+    expect(read(db.artifact(remix, remix.output!.id))).not.toMatch(marker);
+    expect(await sha256(original)).toBe(pin);
+    // Simulate a missing WAV on a verified pre-update edition. Its original
+    // header included the camera title. A scrubbed replacement would fail
+    // the stored receipt. All other pinned artifacts stay exactly as found.
+    const { editingFiles, editingDigest } =
+      await import("../src/server/media/editing-files");
+    const { MediaProbeLive } = await import("../src/server/media/ingest");
+    const { MediaProbe } = await import("../src/server/effect/services");
+    const wav = clip.clipId + ".wav";
+    const old = join(root, "private.wav");
+    execFileSync(process.env.FFMPEG_PATH || "ffmpeg", [
+      "-v",
+      "error",
+      "-i",
+      original,
+      "-map",
+      "0:a:0",
+      "-af",
+      "aresample=48000,adelay=0S:all=1,asetpts=PTS-STARTPTS,apad,atrim=end_sample=" +
+        clip.frames * 1600,
+      "-ac",
+      "2",
+      old,
+    ]);
+    expect(read(old)).toMatch(marker);
+    const sums = new Map<string, string>();
+    for (const id of editingFiles(clip))
+      sums.set(id, await sha256(id === wav ? old : db.artifact(first, id)));
+    const stamp = editingDigest(clip, (id) => sums.get(id)!);
+    const legacy = { ...first, editingDigests: { [clip.clipId]: stamp } };
+    const tmp = join(root, "repair");
+    mkdirSync(tmp);
+    rmSync(db.artifact(first, wav));
+    const fixed = await Effect.runPromise(
+      Effect.gen(function* () {
+        return yield* (yield* MediaProbe).ingest("Paseo.mov");
+      }).pipe(Effect.provide(MediaProbeLive(legacy, album, tmp))),
+    );
+    expect(fixed.editingDigest).toBe(stamp);
+    expect(await sha256(db.artifact(first, wav))).toBe(sums.get(wav));
+    expect(await sha256(original)).toBe(pin);
+  } finally {
+    vi.unstubAllEnvs();
+    rmSync(root, { recursive: true, force: true });
+  }
+});

@@ -20,6 +20,7 @@ export function chooseAudio(
 }
 
 export type Track = {
+  tags?: Record<string, string>;
   codec_type: string;
   index: number;
   codec_tag_string?: string;
@@ -165,6 +166,10 @@ export async function probe(
       "json",
       "-show_format",
       "-show_streams",
+      // Count chapters without collecting their titles. A long chapter
+      // list can otherwise displace the stream JSON in the bounded output.
+      "-show_entries",
+      "chapter=id",
       ...(formats ? ["-format_whitelist", formats] : []),
       ...(photo
         ? [
@@ -181,7 +186,8 @@ export async function probe(
   const data = JSON.parse(out) as {
     streams: Track[];
     frames?: Pick<Track, "side_data_list">[];
-    format: { duration: string };
+    chapters?: unknown[];
+    format: { duration: string; tags?: Record<string, string> };
   };
   const video = data.streams.find(
     (s) => s.codec_type === "video" && !s.disposition?.attached_pic,
@@ -193,6 +199,8 @@ export async function probe(
   const audio = chooseAudio(data.streams);
   const [num, den] = video?.avg_frame_rate.split("/").map(Number) ?? [0, 1];
   return {
+    tags: data.format.tags,
+    chapterCount: data.chapters?.length ?? 0,
     hasAudioStream: data.streams.some((s) => s.codec_type === "audio"),
     seconds: Number(video?.duration ?? audio?.duration ?? data.format.duration),
     containerSeconds: Number(data.format.duration),
