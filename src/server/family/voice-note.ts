@@ -133,18 +133,22 @@ async function prepare(
       "No se pudo comprobar la duración completa de la voz. Revisa el audio y su duración por foto.",
     );
   const frames = Math.ceil(samples / 1600);
-  let ranges;
+  // Browser duration can include codec padding. Distinguish an invalid
+  // request from valid reviewed cues that no longer fit the recording.
+  let ranges: ReturnType<typeof voiceRanges>;
   try {
-    ranges = voiceRanges(frames, photos.length, cuts);
-  } catch (error) {
-    throw new VoiceNoteInputError((error as Error).message);
-  }
-  // A browser can include encoder padding in its duration. An even plan
-  // may therefore place photo changes at different frames than the decoder.
-  if (reviewFrames !== undefined && reviewFrames !== frames) {
-    const reviewed = voiceRanges(reviewFrames, photos.length);
-    if (reviewed.some((range, i) => range.inFrame !== ranges[i].inFrame))
+    const reviewed =
+      reviewFrames !== undefined && reviewFrames !== frames
+        ? voiceRanges(reviewFrames, photos.length, cuts)
+        : undefined;
+    if (reviewed && frames <= 1800 && reviewed.at(-1)!.inFrame > frames - 60)
       throw new ChangedPhotoReview(frames);
+    ranges = voiceRanges(frames, photos.length, cuts);
+    if (reviewed?.some((range, i) => range.inFrame !== ranges[i].inFrame))
+      throw new ChangedPhotoReview(frames);
+  } catch (error) {
+    if (error instanceof ChangedPhotoReview) throw error;
+    throw new VoiceNoteInputError((error as Error).message);
   }
   const args: string[] = [],
     filters: string[] = [];
@@ -249,7 +253,7 @@ export async function receiveVoiceNote(request: Request) {
   try {
     const bus = new Busboy({
       headers: { "content-type": request.headers.get("content-type")! },
-      limits: { files: 6, fields: 5, fieldSize: 512, fileSize: voiceLimit + 1 },
+      limits: { files: 6, fields: 6, fieldSize: 512, fileSize: voiceLimit + 1 },
     });
     bus.on("filesLimit", reject).on("fieldsLimit", reject);
     bus.on("field", (key, value, keyCut, valueCut) => {
@@ -338,7 +342,6 @@ export async function receiveVoiceNote(request: Request) {
     if (fields.has("reviewFrames")) {
       const value = fields.get("reviewFrames")!;
       if (
-        cuts ||
         !/^\d{1,4}$/.test(value) ||
         Number(value) < photos.length * 60 ||
         Number(value) > 1800

@@ -164,6 +164,13 @@ test("the owner can carry a locally credited, uninterrupted photo story into a s
   expect(changedLength.status).toBe(409);
   expect(await changedLength.json()).toEqual({ reviewFrames: 272 });
   expect(readdirSync(inputs).sort()).toEqual(beforeInvalid);
+  // The last mark was valid at the duration seen in the browser.
+  body.set("cuts", "[70,213]");
+  const shortTail = await post();
+  expect(shortTail.status).toBe(409);
+  expect(await shortTail.json()).toEqual({ reviewFrames: 272 });
+  body.set("cuts", "[70,238]");
+  expect((await post()).status).toBe(400);
   body.delete("reviewFrames");
   for (const cuts of [
     "broken",
@@ -179,6 +186,7 @@ test("the owner can carry a locally credited, uninterrupted photo story into a s
     expect(await invalid.text()).toMatch(/cambios de foto/);
   }
   expect(readdirSync(inputs).sort()).toEqual(beforeInvalid);
+  body.set("reviewFrames", "275");
   body.set("cuts", JSON.stringify(cutsAt));
   const result = await post();
   expect(result.status, await result.clone().text()).toBe(200);

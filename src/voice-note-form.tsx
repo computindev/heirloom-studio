@@ -36,6 +36,11 @@ export function VoiceNoteForm({
   const [seconds, setSeconds] = useState(0),
     [at, seek] = useState(0);
   const player = useRef<HTMLAudioElement>(null);
+  const screen = useRef<HTMLDivElement>(null);
+  function showPreview() {
+    screen.current?.scrollIntoView({ block: "start", behavior: "instant" });
+    player.current?.focus({ preventScroll: true });
+  }
   const [playing, setPlaying] = useState(false);
   const [cuts, setCuts] = useState<number[]>();
   const [cueError, setCueError] = useState("");
@@ -54,13 +59,21 @@ export function VoiceNoteForm({
     (memo?.name.toLowerCase().endsWith(".mp3") && seconds <= 60.3
       ? Math.min(1800, estimated)
       : estimated);
+  const enoughTime =
+    measuredFrames === undefined
+      ? seconds >= 2 * Math.max(3, photos.length)
+      : measuredFrames >= 60 * Math.max(3, photos.length);
   const canReview =
     !!memo &&
     !!title.trim() &&
     !!credit.trim() &&
     photos.length >= 3 &&
-    seconds >= 2 * photos.length &&
+    seconds > 0 &&
+    enoughTime &&
     frames <= 1800;
+  useEffect(() => {
+    if (review) showPreview();
+  }, [review]);
   useEffect(() => {
     if (!review || !playing) return;
     let raf = 0;
@@ -90,7 +103,7 @@ export function VoiceNoteForm({
       data.append("memo", memo!);
       photos.forEach((f) => data.append("photo", f));
       if (cuts !== undefined) data.set("cuts", JSON.stringify(cuts));
-      else data.set("reviewFrames", String(frames));
+      data.set("reviewFrames", String(frames));
       for (const [key, value] of Object.entries({
         name: title.trim(),
         credit: credit.trim(),
@@ -111,11 +124,24 @@ export function VoiceNoteForm({
           reviewFrames <= 1800
         ) {
           setMeasuredFrames(reviewFrames);
+          // Keep the valid prefix. Later cues may leave less than two
+          // seconds each for the photos still to come.
+          if (cuts)
+            setCuts(
+              cuts.filter(
+                (frame, i) =>
+                  frame <= reviewFrames - (photos.length - i - 1) * 60,
+              ),
+            );
+          setCueError("");
           rewind();
           allow(false);
           setCommandId(crypto.randomUUID());
           throw Error(
-            "La duración comprobada en este dispositivo cambia el reparto de las fotos. Escucha de nuevo los cambios y confirma el permiso.",
+            (cuts
+              ? "Se quitaron las últimas marcas que no caben en la grabación. "
+              : "La duración comprobada en este dispositivo cambia el reparto de las fotos. ") +
+              "Escucha de nuevo los cambios y confirma el permiso.",
           );
         }
       }
@@ -273,7 +299,7 @@ export function VoiceNoteForm({
           <p>
             <strong>{title}</strong> · Voz de {credit}
           </p>
-          <div className="voiceScreen">
+          <div className="voiceScreen" ref={screen}>
             {photos.map((file, i) => (
               <div key={i} hidden={i !== index}>
                 <Photo file={file} />
@@ -316,10 +342,15 @@ export function VoiceNoteForm({
       )}
       {seconds > 0 && !review && (
         <small>
-          {memo?.name} · {seconds.toFixed(1)} s
+          {memo?.name} ·{" "}
+          {(measuredFrames === undefined
+            ? seconds
+            : measuredFrames / 30
+          ).toFixed(1)}{" "}
+          s
           {frames > 1800
             ? " · Elige una grabación de hasta 60 s."
-            : seconds < Math.max(3, photos.length) * 2
+            : !enoughTime
               ? " · Esta grabación necesita al menos 2 s por foto."
               : ""}
         </small>
@@ -349,6 +380,7 @@ export function VoiceNoteForm({
                   onClick={() => {
                     rewind();
                     changeCues([]);
+                    showPreview();
                   }}
                 >
                   Elegir cuándo cambia cada foto
@@ -363,20 +395,33 @@ export function VoiceNoteForm({
                 <div role="status">
                   {complete
                     ? "Todos los cambios están marcados. Puedes volver a escuchar la historia."
-                    : "Siguiente cambio: foto " +
-                      (cuts.length + 2) +
-                      ", entre " +
-                      time(minCue) +
-                      " y " +
-                      time(maxCue) +
-                      "."}
+                    : minCue === maxCue
+                      ? "Solo queda un instante posible para la siguiente foto."
+                      : "Siguiente cambio: foto " +
+                        (cuts.length + 2) +
+                        ", entre " +
+                        time(minCue) +
+                        " y " +
+                        time(maxCue) +
+                        "."}
                 </div>
                 {cueError && <p role="alert">{cueError}</p>}
-                {!complete && (
-                  <button type="button" onClick={mark}>
-                    Marcar entrada de la foto {cuts.length + 2}
-                  </button>
-                )}
+                {!complete &&
+                  (minCue === maxCue ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        changeCues([...cuts, minCue]);
+                        rewind(minCue / 30);
+                      }}
+                    >
+                      Fijar foto {cuts.length + 2} en {time(minCue)}
+                    </button>
+                  ) : (
+                    <button type="button" onClick={mark}>
+                      Marcar entrada de la foto {cuts.length + 2}
+                    </button>
+                  ))}
                 <ol aria-label="Entradas de las fotos">
                   {photos.map((file, i) => (
                     <li key={i}>
@@ -405,6 +450,7 @@ export function VoiceNoteForm({
                     type="button"
                     onClick={() => {
                       rewind();
+                      showPreview();
                       player.current
                         ?.play()
                         .catch(() =>

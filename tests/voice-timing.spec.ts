@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { DatabaseSync } from "node:sqlite";
 import { join } from "node:path";
 
-async function openReview(page: Page, info: TestInfo) {
+async function openReview(page: Page, info: TestInfo, seconds = 10) {
   const memo = info.outputPath("recuerdo.wav");
   const photos = ["red", "green", "blue"].map((color) => {
     const file = info.outputPath(color + ".png");
@@ -28,7 +28,7 @@ async function openReview(page: Page, info: TestInfo) {
     "-f",
     "lavfi",
     "-i",
-    "sine=f=340:d=10:r=48000",
+    "sine=f=340:d=" + seconds + ":r=48000",
     memo,
   ]);
   await page.setViewportSize({ width: 375, height: 812 });
@@ -114,6 +114,8 @@ test("una familia escucha, corrige y aprueba los cambios de foto antes de crear"
   await page
     .getByRole("button", { name: "Escuchar desde el principio" })
     .click();
+  await expect(page.locator(".voiceScreen")).toBeInViewport({ ratio: 0.98 });
+  await expect(player).toBeInViewport({ ratio: 0.98 });
   await expect
     .poll(() =>
       player.evaluate(
@@ -160,9 +162,7 @@ test("una familia escucha, corrige y aprueba los cambios de foto antes de crear"
   }
 });
 
-test("el reparto por igual vuelve a revisión si el navegador cuenta relleno del códec", async ({
-  page,
-}, info) => {
+async function overestimate(page: Page) {
   await page.addInitScript(() => {
     const duration = Object.getOwnPropertyDescriptor(
       HTMLMediaElement.prototype,
@@ -174,6 +174,11 @@ test("el reparto por igual vuelve a revisión si el navegador cuenta relleno del
       },
     });
   });
+}
+test("el reparto por igual vuelve a revisión si el navegador cuenta relleno del códec", async ({
+  page,
+}, info) => {
+  await overestimate(page);
   await openReview(page, info);
   const audio = page.getByLabel("Escuchar la grabación");
   const checkPhoto = async (name: string) => {
@@ -194,4 +199,86 @@ test("el reparto por igual vuelve a revisión si el navegador cuenta relleno del
   await consent.check();
   await create.click();
   await expect(page).toHaveURL(/\/projects\//);
+});
+
+test("una duración corregida sigue vigente al añadir fotos", async ({
+  page,
+}, info) => {
+  await overestimate(page);
+  const review = await openReview(page, info, 7.92);
+  await page.getByRole("checkbox", { name: /Tengo permiso/ }).check();
+  await page.getByRole("button", { name: "Crear película local" }).click();
+  await expect(page.getByRole("alert")).toContainText("Escucha de nuevo");
+  await page.getByRole("button", { name: "Volver a la selección" }).click();
+  await page
+    .getByLabel("Fotografías · JPG")
+    .setInputFiles(info.outputPath("red.png"));
+  await expect(review).toBeDisabled({ timeout: 2500 });
+  await expect(page.getByText(/al menos 2 s por foto/)).toBeVisible();
+  await page
+    .getByRole("button", { name: /Quitar/ })
+    .last()
+    .click();
+  await expect(review).toBeEnabled();
+});
+test("una marca sobre el relleno se puede corregir sin perder las anteriores", async ({
+  page,
+}, info) => {
+  await overestimate(page);
+  await openReview(page, info, 7.92);
+  const consent = page.getByRole("checkbox", { name: /Tengo permiso/ });
+  const create = page.getByRole("button", { name: "Crear película local" });
+  const player = page.getByLabel("Escuchar la grabación");
+  await page
+    .getByRole("button", { name: "Elegir cuándo cambia cada foto" })
+    .click();
+  for (const [n, t] of [
+    [2, 3.5],
+    [3, 6.1],
+  ]) {
+    await player.evaluate((el: HTMLAudioElement, t) => {
+      el.currentTime = t;
+    }, t);
+    await page
+      .getByRole("button", { name: "Marcar entrada de la foto " + n })
+      .click();
+  }
+  await consent.check();
+  await create.click();
+  await expect(page.getByRole("alert")).toContainText("Escucha de nuevo", {
+    timeout: 4500,
+  });
+  await expect(consent).not.toBeChecked();
+  await expect(create).toBeDisabled();
+  const entries = page.getByRole("list", { name: "Entradas de las fotos" });
+  await expect(entries).toContainText("green.png · 3,50 s");
+  await expect(entries).toContainText("blue.png · Por marcar");
+  await player.evaluate((el: HTMLAudioElement) => {
+    el.currentTime = 5.6;
+  });
+  await page
+    .getByRole("button", { name: "Marcar entrada de la foto 3" })
+    .click();
+  await consent.check();
+  await create.click();
+  await expect(page).toHaveURL(/\/projects\//);
+});
+test("el último instante posible se puede marcar con el teclado sin acertar el fotograma", async ({
+  page,
+}, info) => {
+  await openReview(page, info, 6);
+  await page.setViewportSize({ width: 320, height: 568 });
+  await page
+    .getByRole("button", { name: "Elegir cuándo cambia cada foto" })
+    .click();
+  for (const n of [2, 3]) {
+    const exact = page.getByRole("button", {
+      name: "Fijar foto " + n + " en " + (n - 1) * 2 + ",00 s",
+    });
+    await expect(exact).toBeVisible({ timeout: 1800 });
+    await exact.press("Enter");
+  }
+  await expect(
+    page.getByRole("checkbox", { name: /Tengo permiso/ }),
+  ).toBeEnabled();
 });

@@ -110,6 +110,8 @@
   padding-inline: 0.65rem;
 }
 .voiceScreen {
+  max-height: 36dvh;
+  scroll-margin-top: 1rem;
   background: #171614;
   width: 100%;
   aspect-ratio: 16/9;
