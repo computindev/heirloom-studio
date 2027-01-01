@@ -1,3 +1,4 @@
+import type { PhotoDetail } from "../voice-note";
 import { familyLimit } from "../family-contribution";
 import { Schema as S } from "effect";
 import {
@@ -188,9 +189,20 @@ export type StoryOption = {
   title: string;
   detail: string;
   edl: Edl;
+  voiceExcerpt?: {
+    clipId: string;
+    inFrame: number;
+    outFrame: number;
+    clipSnapshot: string;
+  };
 };
 export type Project = {
-  voiceNote?: { photos: number; original?: string; cuts?: readonly number[] };
+  voiceNote?: {
+    detail?: PhotoDetail & { sourceHash: string };
+    photos: number;
+    original?: string;
+    cuts?: readonly number[];
+  };
   familyLocal?: boolean;
   familyFiles?: readonly string[];
   discover?: boolean;

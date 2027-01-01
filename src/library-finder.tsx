@@ -13,7 +13,7 @@ import {
 import { sendMemoryCue, takeMemoryCue } from "./library-finder-handoff";
 import { searchLibrary } from "./server/functions/finder";
 import { ClipPreview } from "./clip-explorer";
-import { previewNeedsReview } from "./clip-search";
+import { cueTime, previewNeedsReview } from "./clip-search";
 import type { Project } from "./schemas/commands";
 import "./library-finder.css";
 
@@ -26,11 +26,6 @@ const reasons: Record<MemoryReason, string> = {
   abrazo: "Abrazo señalado",
   note: "Nota privada de año",
 };
-
-function cueTime(frame: number) {
-  const seconds = frame / 30;
-  return `${Math.floor(seconds / 60)}:${(seconds % 60).toFixed(2).padStart(5, "0").replace(".", ",")}`;
-}
 
 const scopeUnavailable =
   "Este proyecto ya no tiene clips disponibles para la búsqueda. Elige otro.";

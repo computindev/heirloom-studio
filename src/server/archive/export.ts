@@ -239,6 +239,9 @@ export async function exportProject(
       ? {
           voiceNote: {
             photos: current.voiceNote.photos,
+            ...(current.voiceNote.detail && {
+              detail: current.voiceNote.detail,
+            }),
             ...(current.voiceNote.cuts && { cuts: current.voiceNote.cuts }),
           },
         }

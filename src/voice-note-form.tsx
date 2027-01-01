@@ -1,6 +1,16 @@
 import { useEffect, useRef, useState } from "react";
 import { useMutation } from "@tanstack/react-query";
-import { voiceAudio, voicePhotos, voiceRanges, voiceLimit } from "./voice-note";
+import {
+  type PhotoDetail,
+  detailTiming,
+  detailLabel,
+  detailView,
+  detailZoom,
+  voiceAudio,
+  voicePhotos,
+  voiceRanges,
+  voiceLimit,
+} from "./voice-note";
 
 function usePreview(file?: File) {
   const [preview, setPreview] = useState<{ file: File; url: string }>();
@@ -15,16 +25,198 @@ function usePreview(file?: File) {
   }, [file]);
   return preview?.file === file ? preview?.url : undefined;
 }
-function Photo({ file }: { file: File }) {
+const regions = [
+  "Arriba a la izquierda",
+  "Arriba al centro",
+  "Arriba a la derecha",
+  "Centro a la izquierda",
+  "Centro",
+  "Centro a la derecha",
+  "Abajo a la izquierda",
+  "Abajo al centro",
+  "Abajo a la derecha",
+];
+
+function Photo({
+  file,
+  cell,
+  choose,
+  onReady,
+}: {
+  file: File;
+  cell?: number;
+  choose?: (cell: number) => void;
+  onReady?: (file: File, ok: boolean) => void;
+}) {
   const src = usePreview(file);
+  const [size, measure] = useState<{ src: string; ratio: number }>();
+  const ratio = size?.src === src ? size?.ratio : undefined;
+  const view = cell === undefined ? undefined : detailView(cell);
   return src ? (
-    <img
-      src={src}
-      alt={file.name}
-      style={{ objectFit: "contain", width: "100%", height: "100%" }}
-    />
+    <div className="storyFrame">
+      <div
+        style={
+          ratio
+            ? { width: `min(100cqw, ${100 * ratio}cqh)`, aspectRatio: ratio }
+            : undefined
+        }
+      >
+        <img
+          key={src}
+          src={src}
+          alt={file.name}
+          onLoad={(e) => {
+            const img = e.currentTarget;
+            measure({ src, ratio: img.naturalWidth / img.naturalHeight });
+            onReady?.(file, true);
+          }}
+          onError={() => {
+            measure(undefined);
+            onReady?.(file, false);
+          }}
+          style={
+            view && !choose
+              ? {
+                  transform: `scale(${detailZoom})`,
+                  transformOrigin: `${view.x * 100}% ${view.y * 100}%`,
+                }
+              : undefined
+          }
+        />
+        {choose && ratio && (
+          <div role="group" aria-label="Zona de la foto">
+            {regions.map((text, i) => (
+              <button
+                type="button"
+                key={text}
+                aria-label={text}
+                aria-pressed={cell === i}
+                title={text}
+                onClick={() => choose(i)}
+              />
+            ))}
+            {view && (
+              <span
+                className="detailArea"
+                aria-hidden
+                style={{
+                  left: view.left * 100 + "%",
+                  top: view.top * 100 + "%",
+                  width: view.size * 100 + "%",
+                  height: view.size * 100 + "%",
+                }}
+              />
+            )}
+          </div>
+        )}
+      </div>
+    </div>
   ) : null;
 }
+
+function DetailPicker({
+  photos,
+  index,
+  choice,
+  when,
+  onChoose,
+  onListen,
+  disabled,
+}: {
+  photos: File[];
+  index: number;
+  choice?: PhotoDetail;
+  when?: { start: number; end: number };
+  onChoose: (next?: PhotoDetail) => void;
+  onListen: (start: number) => void;
+  disabled: boolean;
+}) {
+  const [which, pick] = useState(index);
+  const [loaded, ready] = useState<File>();
+  const current = choice?.photo === which + 1 ? choice.cell : undefined;
+  return (
+    <details
+      className="voiceDetail"
+      onToggle={(e) => {
+        if (e.currentTarget.open) pick(choice ? choice.photo - 1 : index);
+      }}
+    >
+      <summary>
+        {choice ? detailLabel(choice) : "Acercar un detalle de una foto"}
+      </summary>
+      <fieldset disabled={disabled} className="detailFields">
+        <label>
+          Foto para explorar
+          <select value={which} onChange={(e) => pick(Number(e.target.value))}>
+            {photos.map((file, i) => (
+              <option key={i} value={i}>
+                {i + 1} · {file.name}
+              </option>
+            ))}
+          </select>
+        </label>
+        <small>
+          Elige una zona. Se verá más grande un momento y volverá la foto
+          entera. Puedes elegir un solo detalle en la historia.
+        </small>
+        <div className="detailMap">
+          <Photo
+            key={which}
+            file={photos[which]}
+            onReady={(file, ok) => ready(ok ? file : undefined)}
+            cell={current}
+            choose={(cell) => onChoose({ photo: which + 1, cell })}
+          />
+        </div>
+        {loaded === photos[which] && (
+          <label>
+            Zona que quieres ampliar
+            <select
+              value={current ?? ""}
+              onChange={(e) =>
+                onChoose({ photo: which + 1, cell: Number(e.target.value) })
+              }
+            >
+              <option disabled value="">
+                Elige una zona
+              </option>
+              {regions.map((region, i) => (
+                <option value={i} key={i}>
+                  {region}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+        <small role="status">
+          {choice && when && (
+            <>
+              {detailLabel(choice)} · {regions[choice.cell]} ·{" "}
+              {time(when.start)} – {time(when.end)}
+            </>
+          )}
+        </small>
+        {choice && when && (
+          <>
+            <button type="button" onClick={() => onListen(when.start)}>
+              Probar con la voz
+            </button>
+            <button type="button" onClick={() => onChoose()}>
+              Quitar el detalle
+            </button>
+            <small>
+              Después puedes quitarlo en Montaje, en «Foto sobre la voz».
+            </small>
+          </>
+        )}
+      </fieldset>
+    </details>
+  );
+}
+
+const time = (frame: number) =>
+  (frame / 30).toFixed(2).replace(".", ",") + " s";
+
 export function VoiceNoteForm({
   onBusy,
 }: {
@@ -43,6 +235,18 @@ export function VoiceNoteForm({
   }
   const [playing, setPlaying] = useState(false);
   const [cuts, setCuts] = useState<number[]>();
+  const [detail, setDetail] = useState<PhotoDetail>();
+  const [unreadable, markUnreadable] = useState(new Set<File>());
+  function readPhoto(file: File, ok: boolean) {
+    markUnreadable((previous) => {
+      if (previous.has(file) === !ok) return previous;
+      const next = new Set(previous);
+      if (ok) next.delete(file);
+      else next.add(file);
+      return next;
+    });
+  }
+  const bad = photos.find((f) => unreadable.has(f));
   const [cueError, setCueError] = useState("");
   const [title, setTitle] = useState(""),
     [credit, setCredit] = useState("");
@@ -64,6 +268,7 @@ export function VoiceNoteForm({
       ? seconds >= 2 * Math.max(3, photos.length)
       : measuredFrames >= 60 * Math.max(3, photos.length);
   const canReview =
+    !bad &&
     !!memo &&
     !!title.trim() &&
     !!credit.trim() &&
@@ -95,14 +300,18 @@ export function VoiceNoteForm({
   const complete = cuts === undefined || cuts.length === photos.length - 1;
   const minCue = (cuts?.at(-1) ?? 0) + 60;
   const maxCue = frames - 60 * (photos.length - 1 - (cuts?.length ?? 0));
-  const time = (frame: number) =>
-    (frame / 30).toFixed(2).replace(".", ",") + " s";
+  const when =
+    detail && complete && canReview
+      ? detailTiming(detail, frames, photos.length, cuts)
+      : undefined;
+  const closeUp = when && at * 30 >= when.start && at * 30 < when.end;
   const create = useMutation({
     mutationFn: async () => {
       const data = new FormData();
       data.append("memo", memo!);
       photos.forEach((f) => data.append("photo", f));
       if (cuts !== undefined) data.set("cuts", JSON.stringify(cuts));
+      if (detail) data.set("detail", JSON.stringify(detail));
       data.set("reviewFrames", String(frames));
       for (const [key, value] of Object.entries({
         name: title.trim(),
@@ -124,6 +333,7 @@ export function VoiceNoteForm({
           reviewFrames <= 1800
         ) {
           setMeasuredFrames(reviewFrames);
+          setDetail(undefined);
           // Keep the valid prefix. Later cues may leave less than two
           // seconds each for the photos still to come.
           if (cuts)
@@ -138,9 +348,12 @@ export function VoiceNoteForm({
           allow(false);
           setCommandId(crypto.randomUUID());
           throw Error(
-            (cuts
-              ? "Se quitaron las últimas marcas que no caben en la grabación. "
-              : "La duración comprobada en este dispositivo cambia el reparto de las fotos. ") +
+            (detail
+              ? "El detalle se quitó al cambiar la duración. Vuelve a elegirlo. "
+              : "") +
+              (cuts
+                ? "Se revisaron las marcas según la duración de la grabación. "
+                : "La duración comprobada en este dispositivo cambia el reparto de las fotos. ") +
               "Escucha de nuevo los cambios y confirma el permiso.",
           );
         }
@@ -154,6 +367,10 @@ export function VoiceNoteForm({
   });
   function changeCues(next: number[] | undefined) {
     setCuts(next);
+    changeDetail();
+  }
+  function changeDetail(next?: PhotoDetail) {
+    setDetail(next);
     setCueError("");
     allow(false);
     create.reset();
@@ -268,7 +485,7 @@ export function VoiceNoteForm({
           {photos.map((f, i) => (
             <div key={i} className="voiceRow">
               <div>
-                <Photo file={f} />
+                <Photo file={f} onReady={readPhoto} />
               </div>
               <span title={f.name}>
                 <b>{i + 1}</b> <span>{f.name}</span>
@@ -288,7 +505,10 @@ export function VoiceNoteForm({
               <button
                 type="button"
                 aria-label={"Quitar " + f.name}
-                onClick={() => setPhotos(photos.filter((_, j) => i !== j))}
+                onClick={() => {
+                  readPhoto(f, true);
+                  setPhotos(photos.filter((_, j) => i !== j));
+                }}
               >
                 Quitar
               </button>
@@ -303,12 +523,18 @@ export function VoiceNoteForm({
           <div className="voiceScreen" ref={screen}>
             {photos.map((file, i) => (
               <div key={i} hidden={i !== index}>
-                <Photo file={file} />
+                <Photo
+                  file={file}
+                  onReady={readPhoto}
+                  cell={
+                    closeUp && detail?.photo === i + 1 ? detail.cell : undefined
+                  }
+                />
               </div>
             ))}
           </div>
           <small className="voiceCaption">
-            Foto {index + 1} de {photos.length} ·{" "}
+            {closeUp ? "Detalle · " : ""}Foto {index + 1} de {photos.length} ·{" "}
             <span title={photos[index].name}>{photos[index].name}</span>
           </small>
         </>
@@ -356,6 +582,14 @@ export function VoiceNoteForm({
               : ""}
         </small>
       )}
+      {bad && (
+        <p role="alert">
+          No se puede ver «{bad.name}».{" "}
+          {review
+            ? "Vuelve a la selección y elige otra copia."
+            : "Quita esa foto o elige otra copia."}
+        </p>
+      )}
       {error && <p role="alert">{error}</p>}
       {!review ? (
         <button
@@ -371,6 +605,27 @@ export function VoiceNoteForm({
         </button>
       ) : (
         <>
+          {complete && canReview && (
+            <DetailPicker
+              photos={photos}
+              index={index}
+              choice={detail}
+              when={when}
+              onChoose={changeDetail}
+              disabled={create.isPending}
+              onListen={(start) => {
+                rewind(Math.max(0, start / 30 - 1));
+                showPreview();
+                player.current
+                  ?.play()
+                  .catch(() =>
+                    setError(
+                      "Pulsa reproducir para probar el detalle con la voz.",
+                    ),
+                  );
+              }}
+            />
+          )}
           <fieldset className="voiceTiming" disabled={create.isPending}>
             <legend>Cambios de foto</legend>
             {cuts === undefined ? (
@@ -477,6 +732,15 @@ export function VoiceNoteForm({
             )}
           </fieldset>
           <p>
+            {detail && when && (
+              <>
+                <strong>
+                  {detailLabel(detail)} · {regions[detail.cell]}
+                </strong>
+                <br />
+                Se verá de {time(when.start)} a {time(when.end)}.{" "}
+              </>
+            )}
             La voz se conserva entera. Después de crear la película, mover una
             toma también mueve su parte de la grabación.
           </p>
@@ -508,9 +772,11 @@ export function VoiceNoteForm({
               : "Crear película local"}
           </button>
           <button disabled={create.isPending} onClick={edit}>
-            {cuts?.length
-              ? "Volver a la selección y borrar las marcas"
-              : "Volver a la selección"}
+            {detail
+              ? "Volver a la selección y borrar los cambios"
+              : cuts?.length
+                ? "Volver a la selección y borrar las marcas"
+                : "Volver a la selección"}
           </button>
         </>
       )}
