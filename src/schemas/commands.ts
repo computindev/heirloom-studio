@@ -151,6 +151,7 @@ export type Status =
 export type Run = {
   operation?: string;
   retryClipId?: string;
+  availableFrames?: number;
   completedClips?: number;
   totalClips?: number;
   fallback?: string;

@@ -847,7 +847,9 @@ function Create({
             <span>
               Autorizo enviar muestras, audio de clips, transcripciones y
               catálogo a Google Gemini para analizar y seleccionar cortes. Puede
-              generar costes. La música permanece local.
+              generar costes. El análisis visual se solicita por clip distinto y
+              el audio puede requerir otra solicitud por vídeo. Un álbum grande
+              puede consumir más cuota. La música permanece local.
               <small>
                 El nivel gratuito puede usar tus datos para mejorar modelos.
                 Para contenido privado, revisa las condiciones de tu cuenta o
@@ -1195,7 +1197,9 @@ export function ProjectView({
   const final = receipt?.final ?? legacyQa?.final;
   const available = Math.min(
     p.musicFrames ?? p.targetFrames,
-    p.catalog?.clips.reduce((n, c) => n + c.frames, 0) ?? p.targetFrames,
+    p.run.availableFrames ??
+      p.catalog?.clips.reduce((n, c) => n + c.frames, 0) ??
+      p.targetFrames,
   );
   const run = (
     action:

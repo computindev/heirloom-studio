@@ -51,15 +51,37 @@ export function WorkspaceStorageLive(p: Project) {
 }
 
 export function MediaProbeLive(p: Project, dir: string, tmp: string) {
+  // Within one run, identical originals share their decoder and artifacts.
+  // Validate the path and fingerprint each copy before sharing a result.
+  const prepared = new Map<string, Promise<typeof Asset.Type>>();
   async function ingest(name: string, signal: AbortSignal) {
     const path = inside(dir, join(dir, name));
-    const { width, height } = formats[p.format ?? "wide"];
     const sourceHash = await fingerprint(path, signal);
+    const photo = /\.(jpe?g|png|webp)$/i.test(name);
+    const key = (photo ? "photo:" : "video:") + sourceHash;
+    const existing = prepared.get(key);
+    if (existing) return existing;
+    const result = prepare(path, name, sourceHash, photo, signal).catch(
+      (error) => {
+        prepared.delete(key);
+        throw error;
+      },
+    );
+    prepared.set(key, result);
+    return result;
+  }
+  async function prepare(
+    path: string,
+    name: string,
+    sourceHash: string,
+    photo: boolean,
+    signal: AbortSignal,
+  ) {
+    const { width, height } = formats[p.format ?? "wide"];
     const identity = [
       sourceHash,
       p.format && p.format !== "wide" ? p.format + "-v1" : "norm-v1",
     ];
-    const photo = /\.(jpe?g|png|webp)$/i.test(name);
     const {
       video,
       audio: preferred,

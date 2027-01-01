@@ -1,10 +1,10 @@
 import {
-  albumLimit,
+  localAlbumLimit,
   measureAlbum,
-  mixedAlbumLimit,
-  videoAlbumLimit,
+  localMixedAlbumLimit,
+  localVideoAlbumLimit,
 } from "./album";
-import { useState, useRef } from "react";
+import { useState, useRef, useEffect } from "react";
 import { FamilyImport } from "./family-import";
 import { GooglePhotos } from "./google-photos";
 import { Images, UploadCloud } from "lucide-react";
@@ -30,13 +30,16 @@ export function ImportPanel({
     [error, setError] = useState(""),
     [message, show] = useState("");
   const request = useRef<XMLHttpRequest | null>(null);
+  useEffect(() => () => request.current?.abort(), []);
   const q = useQueryClient();
-  const [cloud, setCloud] = useState(false),
-    [copying, setCopying] = useState(false);
+  const [cloud, setCloud] = useState(false);
+  const [phase, setPhase] = useState<"upload" | "select" | null>(null);
+  const copying = phase !== null;
 
   const [familyBusy, setFamilyBusy] = useState(false);
   async function add(files: FileList | null) {
-    if (cloud || familyBusy || !files?.length || request.current) return;
+    if (cloud || copying || familyBusy || !files?.length || request.current)
+      return;
     setError("");
     show("");
     const media = Array.from(files),
@@ -44,7 +47,7 @@ export function ImportPanel({
     const photos = media.some((f) => /\.(png|webp|jpe?g)$/i.test(f.name));
     if (
       audio.length > 1 ||
-      media.length - audio.length > albumLimit(photos) ||
+      media.length - audio.length > localAlbumLimit(photos) ||
       media.some(
         (f) =>
           !f.size ||
@@ -53,14 +56,14 @@ export function ImportPanel({
       )
     ) {
       setError(
-        `Elige hasta ${videoAlbumLimit} vídeos o ${mixedAlbumLimit} archivos con fotos. Puedes incluir una pista WAV o MP3 aparte. Cada archivo debe pesar menos de 8 GB.`,
+        `Elige hasta ${localVideoAlbumLimit} vídeos o ${localMixedAlbumLimit} archivos con fotos. Puedes incluir una pista WAV o MP3 aparte. Cada archivo debe pesar menos de 8 GB.`,
       );
       if (picker.current) picker.current.value = "";
       return;
     }
     const form = new FormData();
     media.forEach((f) => form.append("media", f));
-    setCopying(true);
+    setPhase("upload");
     onBusy(true);
     show("Copiando…");
     try {
@@ -80,9 +83,12 @@ export function ImportPanel({
         };
         xhr.onload = () =>
           xhr.status === 200 && xhr.response ? resolve(xhr.response) : reject();
-        xhr.onerror = xhr.onabort = () => reject();
+        xhr.onerror = () => reject();
+        xhr.onabort = () => reject(new DOMException("Cancelado", "AbortError"));
         xhr.send(form);
       });
+      setPhase("select");
+      show("Preparando selección…");
       await q.invalidateQueries({ queryKey: ["library"] });
       onImported(
         result.folderId,
@@ -91,14 +97,18 @@ export function ImportPanel({
         await measuring,
       );
       show("Importación lista · " + media.length + " archivos");
-    } catch {
+    } catch (error) {
+      if (error instanceof DOMException && error.name === "AbortError") {
+        show("Copia cancelada");
+        return;
+      }
       show("");
       setError(
         "No se pudo completar la copia. Revisa el formato y el espacio libre.",
       );
     } finally {
       request.current = null;
-      setCopying(false);
+      setPhase(null);
       onBusy(false);
       if (picker.current) picker.current.value = "";
     }
@@ -137,6 +147,11 @@ export function ImportPanel({
           <small>Vídeos y fotos · pista WAV o MP3 opcional</small>
         </span>
       </button>
+      {phase === "upload" && (
+        <button type="button" onClick={() => request.current?.abort()}>
+          Cancelar copia
+        </button>
+      )}
       {error && <p role="alert">{error}</p>}
       <FamilyImport
         disabled={cloud || copying}

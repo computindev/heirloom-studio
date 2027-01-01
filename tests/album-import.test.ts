@@ -1,5 +1,12 @@
 import { afterAll, beforeAll, expect, test, vi } from "vitest";
-import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 
@@ -15,13 +22,20 @@ afterAll(() => {
   vi.unstubAllEnvs();
   rmSync(sandbox, { force: true, recursive: true });
 });
+// Equal names and recurring byte-identical copies are separate selections.
+function payload(i: number) {
+  return i % 8 === 0 ? "repeated" : "item " + i;
+}
 function upload(photos: number, videos: number, withTrack = false) {
   const data = new FormData();
   for (let i = 0; i < videos + photos; i++) {
     const ext = i < videos ? "mov" : "jpg";
-    data.append("media", new Blob(["item " + i]), "detalle." + ext);
+    data.append("media", new Blob([payload(i)]), "detalle." + ext);
   }
   if (withTrack) data.append("media", new Blob(["audio"]), "ambiente.wav");
+  return post(data);
+}
+function post(data: FormData) {
   return receive(
     new Request("http://127.0.0.1:3000/api/import", {
       method: "POST",
@@ -31,43 +45,278 @@ function upload(photos: number, videos: number, withTrack = false) {
   );
 }
 
-test("200 fotos, 30 vídeos y una pista conservan orden y bytes incluso con nombres repetidos", async () => {
-  const response = await upload(200, 30, true);
-  expect(response.status).toBe(200);
-  expect(await response.json()).toMatchObject({
-    photos: true,
-    folderId: expect.any(String),
-    musicId: expect.any(String),
-  });
-  const entries = readdirSync(root);
-  const folder = join(
-    root,
-    entries.find((f) => !f.endsWith(".wav"))!,
-  );
-  const media = readdirSync(folder).sort();
-  expect(media).toHaveLength(230);
-  expect(media.filter((f) => f.endsWith(".mov"))).toHaveLength(30);
-  expect(media.map((f) => readFileSync(join(folder, f), "utf8"))).toEqual(
-    Array.from({ length: 230 }, (_, i) => "item " + i),
-  );
-  expect(
-    readFileSync(
-      join(
-        root,
-        entries.find((f) => f.endsWith(".wav"))!,
+test.each([
+  [200, 30],
+  [1000, 150],
+  [0, 150],
+])(
+  "%i fotos y %i vídeos conservan el orden y los bytes con una pista aparte",
+  async (photos, videos) => {
+    const before = readdirSync(root);
+    const response = await upload(photos, videos, true);
+    expect(response.status).toBe(200);
+    const batch = await response.json();
+    expect(batch).toMatchObject({
+      photos: photos > 0,
+      folderId: expect.any(String),
+      musicId: expect.any(String),
+    });
+    const entries = readdirSync(root).filter((name) => !before.includes(name));
+    expect(entries).toHaveLength(2);
+    const folder = join(
+      root,
+      entries.find((f) => !f.endsWith(".wav"))!,
+    );
+    const { selectionFiles } = await import("../src/server/jobs/selection");
+    const media = selectionFiles(folder, photos > 0);
+    expect(media).toHaveLength(videos + photos);
+    expect(media.filter((f) => f.endsWith(".mov"))).toHaveLength(videos);
+    expect(media.map((f) => readFileSync(join(folder, f), "utf8"))).toEqual(
+      Array.from({ length: photos + videos }, (_, i) => payload(i)),
+    );
+    expect(
+      readFileSync(
+        join(
+          root,
+          entries.find((f) => f.endsWith(".wav"))!,
+        ),
+        "utf8",
       ),
-      "utf8",
-    ),
-  ).toBe("audio");
-});
+    ).toBe("audio");
+    if (photos + videos === 1150) {
+      const { invoke } = await import("../src/server/agent/headless");
+      const permissions = {
+        write: true,
+        allowExternal: false,
+        labels: false,
+        transcripts: false,
+      };
+      const command = {
+        action: "create",
+        commandId: "large",
+        name: "Álbum",
+        folderId: batch.folderId,
+        musicId: batch.musicId,
+        targetFrames: 180,
+        photos: true,
+      };
+      expect(
+        await invoke(
+          "command",
+          { command: { ...command, mode: "automatic", consent: true } },
+          permissions,
+        ),
+      ).toMatchObject({ ok: false, error: { code: "external_disabled" } });
+      expect(
+        await invoke(
+          "command",
+          { command: { ...command, mode: "automatic" } },
+          { ...permissions, allowExternal: true },
+        ),
+      ).toMatchObject({ ok: false, error: { code: "consent_required" } });
+      expect(await invoke("command", { command }, permissions)).toMatchObject({
+        ok: true,
+      });
+      const db = await import("../src/server/jobs/db");
+      const projects = db
+        .projects()
+        .filter((project) => project.folderId === batch.folderId);
+      expect(projects).toHaveLength(1);
+      expect(projects[0]).toMatchObject({
+        mode: "manual",
+        consent: false,
+        folderId: batch.folderId,
+        photos: true,
+      });
+      expect(
+        selectionFiles(db.sourceDirectory(projects[0]), true, projects[0]),
+      ).toEqual(media);
+    }
+    if (photos + videos === 1150 || (videos === 150 && !photos)) {
+      writeFileSync(join(folder, "extra.mov"), "extra");
+      expect(() => selectionFiles(folder, photos > 0)).toThrow(
+        String(photos + videos),
+      );
+    }
+  },
+);
 
 test("ni una selección excesiva ni una pista sobrante dejan copias parciales", async () => {
   const before = readdirSync(root);
   for (const [photos, videos] of [
-    [201, 30],
-    [0, 31],
+    [1001, 150],
+    [0, 151],
   ]) {
     expect((await upload(photos, videos, true)).status).toBe(400);
     expect(readdirSync(root)).toEqual(before);
+  }
+  for (const extra of [
+    new File(["pista"], "segunda.mp3"),
+    new File([], "vacía.jpg"),
+  ]) {
+    const data = new FormData();
+    data.append("media", new Blob(["audio"]), "ambiente.wav");
+    data.append("media", new Blob(["photo"]), "foto.jpg");
+    data.append("media", extra);
+    expect((await post(data)).status).toBe(400);
+    expect(readdirSync(root)).toEqual(before);
+  }
+});
+
+test("cancelar durante la copia elimina los archivos preparados", async () => {
+  const before = readdirSync(root);
+  const controller = new AbortController();
+  const body = new ReadableStream<Uint8Array>({
+    start(stream) {
+      stream.enqueue(
+        new TextEncoder().encode(
+          '--partial\r\nContent-Disposition: form-data; name="media"; filename="music.wav"\r\n\r\ntrack\r\n' +
+            '--partial\r\nContent-Disposition: form-data; name="media"; filename="foto.jpg"\r\n\r\n' +
+            "a".repeat(131072),
+        ),
+      );
+    },
+  });
+  const response = receive(
+    new Request("http://127.0.0.1:3000/api/import", {
+      method: "POST",
+      body,
+      duplex: "half",
+      signal: controller.signal,
+      headers: {
+        "Content-Type": "multipart/form-data; boundary=partial",
+        "X-Heirloom-Import": "1",
+      },
+    } as RequestInit),
+  );
+  try {
+    await vi.waitFor(() => {
+      const pending = readdirSync(root).find((name) =>
+        name.startsWith(".ingest-"),
+      );
+      expect(pending && readdirSync(join(root, pending))).toContain("track");
+    });
+  } finally {
+    controller.abort();
+  }
+  expect((await response).status).toBe(400);
+  expect(readdirSync(root)).toEqual(before);
+});
+
+test("un álbum anterior conserva el orden y los lotes de Google conservan sus límites", async () => {
+  const { selectionFiles, pickerMarker } =
+    await import("../src/server/jobs/selection");
+  const dir = join(root, "Anterior");
+  mkdirSync(dir);
+  const names = Array.from(
+    { length: 31 },
+    (_, i) => String(i + 1).padStart(3, "0") + "-toma.mov",
+  );
+  for (const name of [...names].reverse())
+    writeFileSync(join(dir, name), "toma");
+  expect(selectionFiles(dir)).toEqual(names);
+  writeFileSync(join(dir, pickerMarker), "");
+  expect(() => selectionFiles(dir)).toThrow("30");
+  for (let i = 0; i < 200; i++) writeFileSync(join(dir, i + ".jpg"), "foto");
+  expect(() => selectionFiles(dir, true)).toThrow("230");
+});
+
+test("un duplicado se prepara una vez y una duración imposible se rechaza antes de analizar", async () => {
+  const db = await import("../src/server/jobs/db");
+  const process = await import("../src/server/media/process");
+  const rhythm = await import("../src/server/media/rhythm");
+  const photo = await import("../src/server/media/photo");
+  const index = await import("../src/server/effect/pipeline/index-clips");
+  const { processJob } = await import("../src/server/effect/pipeline/run");
+  const folder = join(root, "Copias");
+  mkdirSync(folder);
+  for (const name of ["001.jpg", "002.jpg", "003.jpg"])
+    writeFileSync(join(folder, name), "same");
+  writeFileSync(join(root, "bed.wav"), "bed");
+  const { folders, music } = db.sources();
+  const { projectId } = db.command({
+    action: "create",
+    commandId: "short-source",
+    name: "Copias",
+    photos: true,
+    mode: "fixture",
+    folderId: folders.find((f) => f.label === "Copias")!.id,
+    musicId: music.find((f) => f.label === "bed.wav")!.id,
+    targetFrames: 180,
+  });
+  const stream = {
+    index: 0,
+    codec_type: "video",
+    codec_name: "mjpeg",
+    width: 32,
+    height: 32,
+    nb_frames: "1",
+    color_transfer: "bt709",
+    duration: "10",
+    avg_frame_rate: "30/1",
+    start_time: "0",
+  };
+  vi.spyOn(process, "probe").mockImplementation(
+    async (_path, _signal, isPhoto) => {
+      const streams = isPhoto
+        ? [stream]
+        : [{ ...stream, codec_type: "audio", codec_name: "pcm_s16le" }];
+      return {
+        hasAudioStream: !isPhoto,
+        seconds: 10,
+        containerSeconds: 10,
+        fps: 30,
+        streams,
+        video: isPhoto ? stream : undefined,
+        audio: process.chooseAudio(streams),
+      };
+    },
+  );
+  vi.spyOn(rhythm, "analyze").mockImplementation(async (_path, musicHash) => ({
+    musicHash,
+    method: "none",
+    beats: [],
+    onsets: [],
+    confidence: null,
+  }));
+  const prepare = vi.spyOn(photo, "indexPhoto").mockResolvedValue({
+    frames: 120,
+    proxyId: "mock.mp4",
+    keyframeIds: ["a", "b", "c"],
+    sampleFrames: [1, 2, 3],
+    encoder: "ffv1",
+    motion: 0,
+    signature: "0",
+    photoRgb: "",
+    focusFrame: 60,
+    wavId: null,
+    audioOffsetSamples: 0,
+  });
+  const paid = vi.spyOn(index, "indexClips").mockImplementation(() => {
+    throw Error("analysis started");
+  });
+  try {
+    await processJob(db.claim(projectId)!);
+    expect(db.get(projectId)).toMatchObject({
+      run: {
+        status: "failed",
+        availableFrames: 120,
+        error: expect.stringContaining("4.0 s"),
+      },
+      usage: [],
+    });
+    expect(prepare).toHaveBeenCalledTimes(1);
+    expect(paid).not.toHaveBeenCalled();
+    db.command({
+      action: "shorterTarget",
+      commandId: "shorten",
+      projectId,
+      expectedRevision: 1,
+      targetFrames: 120,
+    });
+    await processJob(db.claim(projectId)!);
+    expect(paid).toHaveBeenCalledOnce();
+  } finally {
+    vi.restoreAllMocks();
   }
 });

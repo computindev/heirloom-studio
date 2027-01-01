@@ -69,6 +69,20 @@ export async function processJob(p: Project, stop = new AbortController()) {
     p.timings![p.run.stage] = (p.timings![p.run.stage] ?? 0) + t - previous;
     previous = t;
   }
+  function checkDuration(
+    clips: readonly { frames: number }[],
+    targetFrames: number,
+  ) {
+    const available = clips.reduce((n, c) => n + c.frames, 0);
+    if (available < targetFrames) {
+      p.run.availableFrames = available;
+      throw Error(
+        "Solo hay " +
+          (available / 30).toFixed(1) +
+          " s de vídeo. Reduce la duración.",
+      );
+    }
+  }
   const stage = (name: string, progress: number, checkpoint = false) => {
     measure();
     p.run.stage = name;
@@ -313,39 +327,38 @@ export async function processJob(p: Project, stop = new AbortController()) {
               audioOffsetSamples: a.audioOffsetSamples ?? 0,
               provider: "local",
             };
-        const added = assets.flatMap((a, i) =>
-          a &&
-          !retained.has(a.clipId) &&
-          assets.findIndex((b) => b?.clipId === a.clipId) === i
-            ? [
-                {
-                  motion: a.motion,
-                  focusFrame: a.focusFrame,
-                  signature: a.signature,
-                  ...(a.photoRgb ? { photoRgb: a.photoRgb } : {}),
-                  photo: a.photo,
-                  clipId: a.clipId,
-                  sourceHash: a.sourceHash,
-                  frames: a.frames,
-                  hasAudio: !!a.wavId,
-                  proxyId: a.proxyId,
-                  keyframeIds: a.keyframeIds,
-                  description: p.voiceNote
-                    ? a.photo
-                      ? "Fotografía " + i
-                      : "Grabación con el álbum completo"
-                    : automatic
-                      ? "Clip " + (i + 1)
-                      : files[i],
-                  transcript: null,
-                  voice: null,
-                  laughter: null,
-                  emotionScore: null,
-                  visualQuality: null,
-                },
-              ]
-            : [],
-        );
+        const knownClips = new Set(retained);
+        const added = assets.flatMap((a, i) => {
+          if (!a || knownClips.has(a.clipId)) return [];
+          knownClips.add(a.clipId);
+          return [
+            {
+              motion: a.motion,
+              focusFrame: a.focusFrame,
+              signature: a.signature,
+              ...(a.photoRgb ? { photoRgb: a.photoRgb } : {}),
+              photo: a.photo,
+              clipId: a.clipId,
+              sourceHash: a.sourceHash,
+              frames: a.frames,
+              hasAudio: !!a.wavId,
+              proxyId: a.proxyId,
+              keyframeIds: a.keyframeIds,
+              description: p.voiceNote
+                ? a.photo
+                  ? "Fotografía " + i
+                  : "Grabación con el álbum completo"
+                : automatic
+                  ? "Clip " + (i + 1)
+                  : files[i],
+              transcript: null,
+              voice: null,
+              laughter: null,
+              emotionScore: null,
+              visualQuality: null,
+            },
+          ];
+        });
         clips.push(...added);
         if (!clips.length)
           throw Error("No hay clips utilizables de al menos 1,5 s.");
@@ -403,6 +416,9 @@ export async function processJob(p: Project, stop = new AbortController()) {
       }
       let errors: Record<string, string> = {};
       if (automatic) {
+        // Byte-identical selections contribute just one clip to the edit.
+        // Reject an impossible first cut before sending any paid requests.
+        if (!p.edl) checkDuration(clips, p.targetFrames);
         const result = yield* indexClips(
           { ...p, evidence },
           clips,
@@ -506,13 +522,7 @@ export async function processJob(p: Project, stop = new AbortController()) {
         return;
       }
 
-      const available = cat.clips.reduce((n, c) => n + c.frames, 0);
-      if (available < cat.targetFrames)
-        throw Error(
-          "Solo hay " +
-            (available / 30).toFixed(1) +
-            " s de vídeo. Reduce la duración.",
-        );
+      checkDuration(cat.clips, cat.targetFrames);
       if (p.discover && !p.edl && !automatic) {
         stage("Buscando historias", 43, true);
         p.stories = discoverStories(cat, p.grid, p.revision, !!p.protectVoices);

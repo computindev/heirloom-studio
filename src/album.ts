@@ -1,6 +1,11 @@
 // The optional soundtrack never counts as a photograph or video.
+// The Google picker and private date records retain their original budgets.
 export const mixedAlbumLimit = 230;
 export const videoAlbumLimit = 30;
+export const localMixedAlbumLimit = 1150;
+export const localVideoAlbumLimit = 150;
+export const localAlbumLimit = (includesPhotos: boolean) =>
+  includesPhotos ? localMixedAlbumLimit : localVideoAlbumLimit;
 export const albumLimit = (includesPhotos: boolean) =>
   includesPhotos ? mixedAlbumLimit : videoAlbumLimit;
 
