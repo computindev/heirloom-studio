@@ -1,3 +1,4 @@
+import { canUseOriginalAudio } from "../../dialogue";
 import {
   compatibleFinish,
   checkWind,
@@ -23,7 +24,7 @@ import {
 } from "../family/source";
 import { storyPhotoGroups, storyWithPhotos } from "../../story-photos";
 import { choosingFirstFilm } from "../../year-film";
-import { keepShot, momentConflict } from "../../kept-moment";
+import { answerConflict, keepShot, momentConflict } from "../../kept-moment";
 import {
   withRecoveryNotes,
   readStore,
@@ -1085,13 +1086,29 @@ function runCommand(
           else {
             let mark = p.edl?.keptMoment;
             if (
-              (a.keepShot !== undefined ||
+              (a.keepAnswer !== undefined ||
+                a.keepShot !== undefined ||
                 a.expectedCatalogHash !== undefined) &&
               (!a.expectedCatalogHash ||
                 a.expectedCatalogHash !== p.edl?.catalogHash)
             )
               throw Error("El catálogo cambió. Vuelve a revisar el montaje.");
-            if (a.keepShot === null) mark = undefined;
+            if (a.keepAnswer) {
+              const clip = p.catalog.clips.find(
+                (c) => c.clipId === a.keepAnswer!.clipId,
+              );
+              if (
+                a.keepShot !== undefined ||
+                !a.keepAnswer.answer ||
+                p.mode === "fixture" ||
+                !clip ||
+                p.evidence?.[clip.clipId]?.provider === "fixture" ||
+                !!p.indexErrors?.[clip.clipId] ||
+                !canUseOriginalAudio(clip, a.keepAnswer)
+              )
+                throw Error(answerConflict);
+              mark = a.keepAnswer;
+            } else if (a.keepShot === null) mark = undefined;
             else if (a.keepShot !== undefined) {
               const shot = a.draft.acts.flat()[a.keepShot - 1];
               if (!shot)

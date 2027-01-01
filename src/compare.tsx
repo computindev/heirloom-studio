@@ -262,6 +262,12 @@ export function CompareEdits({
       : fileReview.open.keptMoment
     : p.edl?.keptMoment;
   const protectedAt = mark && !savedPreview ? momentAt(cuts, mark) : -1;
+  const protectedFrame =
+    mark && protectedAt >= 0
+      ? timeline.shots[protectedAt].start +
+        mark.inFrame -
+        cuts[protectedAt].inFrame
+      : -1;
   const look = (useNew ? finish : openFinish) ?? base;
   const draft = useMemo(
     () => ({ acts: sequence, finish: look }),
@@ -329,10 +335,12 @@ export function CompareEdits({
             {protectedAt >= 0 && (
               <button
                 type="button"
-                onClick={() => visit(useNew, timeline.shots[protectedAt].start)}
+                onClick={() => visit(useNew, protectedFrame)}
               >
-                Ir a la toma protegida ·{" "}
-                {timecode(timeline.shots[protectedAt].start)}
+                {mark?.answer
+                  ? "Ir a la respuesta protegida"
+                  : "Ir a la toma protegida"}{" "}
+                · {timecode(protectedFrame)}
               </button>
             )}
           </div>

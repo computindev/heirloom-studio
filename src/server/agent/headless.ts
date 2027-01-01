@@ -4,7 +4,7 @@ import { EditRequestError } from "../../edit-request-error";
 import { reviewRecordingLevels } from "../../proposal-review";
 import { indexTimeline } from "../../comparison";
 import { editableFrames } from "../../photo-time";
-import { momentAt, momentConflict } from "../../kept-moment";
+import { answerConflict, momentAt, momentConflict } from "../../kept-moment";
 import { EdlValidationError } from "../effect/services";
 import { randomUUID } from "node:crypto";
 import { statSync } from "node:fs";
@@ -433,11 +433,15 @@ function project(p: Project, permissions: Permissions) {
     if (!mark) return;
     const shots = edl.acts.flat();
     const at = momentAt(shots, mark);
-    if (at < 0) throw Error(momentConflict);
+    if (at < 0) throw Error(mark.answer ? answerConflict : momentConflict);
     const movieInFrame = shots
       .slice(0, at)
-      .reduce((n, c) => n + c.outFrame - c.inFrame, 0);
+      .reduce(
+        (n, c) => n + c.outFrame - c.inFrame,
+        mark.inFrame - shots[at].inFrame,
+      );
     return {
+      ...(mark.answer ? { answer: mark.answer } : {}),
       shot: at + 1,
       clipId: mark.clipId,
       inFrame: mark.inFrame,
@@ -881,6 +885,7 @@ function submit(order: Command, permissions: Permissions) {
 
 const commandErrors = new Map<string, FailureCode>([
   [momentConflict, "kept_moment"],
+  [answerConflict, "kept_moment"],
   [savedEditNotice, "no_change"],
   ["Proyecto inexistente.", "unknown_project"],
   ["La edición cambió. Recarga el proyecto.", "stale_revision"],

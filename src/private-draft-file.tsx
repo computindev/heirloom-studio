@@ -39,6 +39,7 @@ function Changes({
     if (!mark) return "Sin toma protegida";
     const source = p.catalog!.clips.find((c) => c.clipId === mark.clipId);
     return (
+      (mark.answer ? "Respuesta protegida · " : "") +
       (source?.description || "Toma protegida") +
       " · " +
       timecode(mark.inFrame) +

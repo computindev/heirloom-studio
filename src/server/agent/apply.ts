@@ -821,7 +821,10 @@ export function applyPlan(
             `Toma ${index + 1} · La foto permanece ${seconds} s en pantalla para verla con calma (+${extra} f).`,
           );
         }
-        const protectedMix = mark?.keepOriginalAudio && !mark.muteMusic;
+        const protectedMix =
+          mark?.keepOriginalAudio &&
+          (!mark.muteMusic ||
+            mark.answer?.mixChanges.some((change) => !change.muteMusic));
         const duck = finish.duckDb ?? 14;
         if (
           !protectedMix &&
@@ -917,6 +920,7 @@ export function applyPlan(
           }
           const mark = edl.keptMoment;
           const protectedCut =
+            !mark?.answer &&
             mark?.clipId === cut.clipId &&
             cut.inFrame < mark.outFrame &&
             mark.inFrame < cut.outFrame;

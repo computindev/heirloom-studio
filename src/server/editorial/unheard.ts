@@ -1,4 +1,8 @@
-import { canUseOriginalAudio, exchanges } from "../../dialogue";
+import {
+  canUseOriginalAudio,
+  exchangeContext,
+  exchanges,
+} from "../../dialogue";
 import type { Catalog, Edl } from "../../schemas/contracts";
 import { eligibleExchanges } from "./discovery";
 
@@ -52,8 +56,8 @@ export function unheard(
       // A detector often starts at the loudest word, especially in wind.
       // Keep the whole reply. Never re-open a section seen in the film,
       // including a deliberately muted take or its cutaway.
-      const inFrame = Math.max(0, cue.inFrame - 30),
-        outFrame = Math.min(clip.frames, cue.outFrame + 27);
+      const inFrame = Math.max(0, cue.inFrame - exchangeContext.lead),
+        outFrame = Math.min(clip.frames, cue.outFrame + exchangeContext.tail);
       if (parts.some((p) => p.inFrame < outFrame && p.outFrame > inFrame))
         continue;
       const score = (parts.length ? 1000 : 0) + Math.min(length, 240);
