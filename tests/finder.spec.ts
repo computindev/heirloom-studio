@@ -303,6 +303,7 @@ test("buscar un recuerdo en privado y escuchar su instante en Clips", async ({
   const video = player.locator("video");
   await expect(video).toHaveAttribute("src", /^blob:/);
   await expect(player.getByRole("status")).toContainText("2,40 s – 3,20 s");
+  await expect(video).toBeFocused({ timeout: 2200 });
   if (await video.evaluate((element: HTMLVideoElement) => element.paused))
     await player.getByRole("button", { name: "Repetir" }).click();
   await expect
@@ -326,6 +327,9 @@ test("buscar un recuerdo en privado y escuchar su instante en Clips", async ({
   });
   await page.keyboard.press("Escape");
   await expect(player).toHaveCount(0);
+  await expect(
+    page.getByRole("searchbox", { name: "Buscar en descripciones y frases" }),
+  ).toBeFocused({ timeout: 2200 });
   await page.goBack();
   await expect(page).toHaveURL(/\/$/);
   await expect(toggle).toHaveAttribute("aria-expanded", "false");
@@ -444,6 +448,7 @@ for (const clue of ["abrazo", "barrio", "topacio"]) {
       const timed = clue === "abrazo";
       const expectedSource = timed ? /^blob:/ : /0002\/[^/]+\.mp4\?continuous=/;
       await expect(video).toHaveAttribute("src", expectedSource);
+      await expect(video).toBeFocused({ timeout: 2400 });
       await expect
         .poll(() => events.some((e) => e.type === "playing"))
         .toBe(true);
@@ -1001,6 +1006,7 @@ test("Clips repite el WAV acotado, muestra sus subtítulos y continúa desde la 
     });
     await dialog.getByRole("button", { name: "Seguir con el clip" }).click();
     await expect(video).toHaveAttribute("src", /\.mp4\?continuous=/);
+    await expect(video).toBeFocused({ timeout: 2200 });
     await expect
       .poll(() => video.evaluate((v: HTMLVideoElement) => v.currentTime))
       .toBeGreaterThan(32 / 30);

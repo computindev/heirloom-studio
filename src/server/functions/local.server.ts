@@ -1,9 +1,15 @@
 import { googleStatus } from "../google/credentials";
 import { whisperSetup } from "../media/transcribe";
-import { getRequest } from "@tanstack/react-start/server";
+import { getRequest, setResponseHeader } from "@tanstack/react-start/server";
 import { Effect } from "effect";
 import { bloodshotAvailability } from "../render/runtime";
-import { command, projects, sourceTrack, sources } from "../jobs/db";
+import {
+  albumPreview,
+  command,
+  projects,
+  sourceTrack,
+  sources,
+} from "../jobs/db";
 import { probe } from "../media/process";
 export function local(request: Request) {
   const host = request.headers.get("host") || new URL(request.url).host;
@@ -33,6 +39,15 @@ export async function list() {
     ...sources(),
   };
 }
+export function readAlbum(id: string) {
+  local(getRequest());
+  setResponseHeader("Cache-Control", "private, no-store");
+  try {
+    return albumPreview(id);
+  } catch {
+    return null;
+  }
+}
 export async function musicSeconds(id: string) {
   const req = getRequest();
   local(req);
@@ -47,12 +62,14 @@ export async function musicSeconds(id: string) {
   }
   return null;
 }
-export async function submit(raw: unknown) {
+export async function submit(raw: unknown, albumVersion?: string) {
   local(getRequest());
   try {
     return {
       ok: true as const,
-      ...(await Effect.runPromise(Effect.sync(() => command(raw)))),
+      ...(await Effect.runPromise(
+        Effect.sync(() => command(raw, albumVersion)),
+      )),
     };
   } catch (e) {
     const reason =

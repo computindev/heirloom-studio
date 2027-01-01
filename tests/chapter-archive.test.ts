@@ -18,6 +18,8 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import type { ArchiveStep } from "../src/backup-progress";
+import { masterId, parseManifest, payload } from "../src/server/archive/format";
 import type { Chapter } from "../src/chapters";
 import type { Project } from "../src/schemas/commands";
 import { verifyProject } from "../src/server/archive/restore";
@@ -220,7 +222,14 @@ beforeAll(async () => {
   expect(result.status, result.stderr).toBe(0);
   expect(result.stdout).toContain("sin cifrar");
   expect(result.stdout).toContain("la música y las voces");
-  expect(result.stdout).toContain("Verificando capítulo 2 de 2");
+  expect(result.stdout.match(/^(Copiando|Verificando) capítulo .+$/gm)).toEqual(
+    [
+      "Copiando capítulo 1 de 2…",
+      "Copiando capítulo 2 de 2…",
+      "Verificando capítulo 1 de 2…",
+      "Verificando capítulo 2 de 2…",
+    ],
+  );
   expect(result.stdout).not.toContain("PRIVATE");
   expect(result.stdout).not.toContain(first.title);
   expect(readStory(work, projectId).proposal?.next.title).toBe("PRIVATE-title");
@@ -1231,6 +1240,49 @@ test("reject changes during recovery, keep concurrent files, and hide staged pro
   }
 });
 
+test("chapter progress reports real copied files, distinct decoded masters and verified files", async () => {
+  const { db, api } = await activeLibrary("progress");
+  const dir = join(temp, "progress-copy");
+  const boundaries: [string, number, number][] = [];
+  const counts: [number, ArchiveStep, number, number][] = [];
+  const count = await api.exportStory(
+    chapters[0].projectId,
+    dir,
+    { work: db.root, inputs: db.imports },
+    (phase, position, total) => boundaries.push([phase, position, total]),
+    {
+      itemProgress(stage, completed, total) {
+        counts.push([boundaries.at(-1)![1], stage, completed, total]);
+      },
+    },
+  );
+  expect(count).toBe(2);
+  expect(boundaries).toEqual([
+    ["Copiando", 1, 2],
+    ["Copiando", 2, 2],
+    ["Verificando", 1, 2],
+    ["Verificando", 2, 2],
+  ]);
+  const expected: typeof counts = [];
+  const verifying: typeof counts = [];
+  for (const [i, chapter] of chapters.entries()) {
+    const folder = join(dir, project(chapter));
+    const m = parseManifest(text(folder, "project.json"));
+    const files = payload(m).size;
+    const masters = new Set(
+      m.revisions.flatMap((r) => r.catalog.clips.map(masterId)),
+    ).size;
+    const entries = text(folder, "SHA256SUMS").trim().split("\n").length;
+    for (let n = 0; n < files; n++)
+      expected.push([i + 1, "Copiando archivos", n, files]);
+    for (let n = 0; n < masters; n++)
+      expected.push([i + 1, "Comprobando tomas", n, masters]);
+    for (let n = entries - files; n < entries; n++)
+      verifying.push([i + 1, "Verificando la copia", n, entries]);
+  }
+  expect(counts).toEqual([...expected, ...verifying]);
+});
+
 test("the owner can review and recover the approved story separately from a single project", async () => {
   const { db } = await activeLibrary("story-ui");
   const sourceId = chapters[0].projectId;
@@ -1247,10 +1299,36 @@ test("the owner can review and recover the approved story separately from a sing
     error: expect.stringContaining("historia cambió"),
   });
   expect((await api.backups()).folders).toEqual([]);
-  const saved = await api.saveStoryBackup({
+  const p = db.get(sourceId);
+  const single = api.saveBackup({
+    projectId: sourceId,
+    revision: p.revision + 1,
+    outputId: p.output!.id,
+    originals: false,
+    transcripts: false,
+  });
+  expect(api.backupProgress(sourceId)).toEqual({ kind: "project" });
+  expect(
+    await api.saveStoryBackup({
+      projectId: sourceId,
+      expectedVersion: version,
+    }),
+  ).toHaveProperty("error");
+  expect(await single).toHaveProperty("error");
+  expect(api.backupProgress(sourceId)).toBeNull();
+  const copying = api.saveStoryBackup({
     projectId: sourceId,
     expectedVersion: version,
   });
+  expect(api.backupProgress(sourceId)).toEqual({ kind: "story" });
+  expect(api.backupProgress(chapters[1].projectId)).toBeNull();
+  expect(
+    await api.saveStoryBackup({
+      projectId: sourceId,
+      expectedVersion: version,
+    }),
+  ).toHaveProperty("error");
+  const saved = await copying;
   if (!saved.folder) throw Error(saved.error);
   const path = join(drive, saved.folder);
   const summary = await api.backupSummary(saved.folder);

@@ -1,4 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import {
   ChevronLeft,
   ChevronRight,
@@ -115,19 +122,25 @@ export function useClipExplorer(p: Project, open: Open, listen: boolean) {
     set((current) => ({ ...current, ...patch }));
     move(0);
   }
-  function jump(hit: ClipHit) {
-    const clip = rows.find((c) => c.clipId === hit.clipId);
-    if (clip) open(clip, hit.inFrame, hit.outFrame);
-  }
-  function openClip(clip: Clip) {
-    if (!match) return open(clip, 0);
-    const first =
-      match.clipId === clip.clipId
-        ? match
-        : hits.find((h) => h.clipId === clip.clipId);
-    if (first) jump(first);
-    else open(clip, 0);
-  }
+  const jump = useCallback(
+    (hit: ClipHit) => {
+      const clip = rows.find((c) => c.clipId === hit.clipId);
+      if (clip) open(clip, hit.inFrame, hit.outFrame);
+    },
+    [rows, open],
+  );
+  const openClip = useCallback(
+    (clip: Clip) => {
+      if (!match) return open(clip, 0);
+      const first =
+        match.clipId === clip.clipId
+          ? match
+          : hits.find((h) => h.clipId === clip.clipId);
+      if (first) jump(first);
+      else open(clip, 0);
+    },
+    [match, hits, open, jump],
+  );
   const controls = (
     <section
       role="search"
@@ -296,7 +309,7 @@ export function useClipExplorer(p: Project, open: Open, listen: boolean) {
       )}
     </section>
   );
-  return { rows, controls, openClip };
+  return { rows, controls, openClip, input };
 }
 
 type Preview = {
@@ -402,6 +415,31 @@ function Player({
     const cues = clipCaptions(clip, start, end);
     return cues.length ? captionFile(cues, "vtt") : undefined;
   }, [awaitingReview, source, captions, clip, start, end]);
+  // The modal opens before the excerpt is ready. Only hand off the
+  // loading focus or a removed control. Never take focus in inline search.
+  useLayoutEffect(() => {
+    const video = player.current,
+      dialog = video?.closest("dialog[open]");
+    if (!video || !dialog || excerptOnly) return;
+    const focus = document.activeElement;
+    if (
+      focus !== document.body &&
+      focus !== dialog &&
+      !focus?.hasAttribute("data-passage-wait")
+    )
+      return;
+    const next =
+      failed || awaitingReview
+        ? dialog.querySelector<HTMLElement>(
+            ".clipExcerpt button:not(:disabled)",
+          )
+        : source
+          ? video
+          : dialog.querySelector<HTMLElement>("[data-passage-wait]");
+    (next ?? dialog.querySelector<HTMLElement>(".close"))?.focus({
+      preventScroll: true,
+    });
+  }, [source, failed, awaitingReview, excerptOnly]);
   const captionsOn = useRef(false);
   useEffect(() => {
     const video = player.current;
@@ -523,7 +561,9 @@ function Player({
           )}
         </div>
       ) : limited && passage.pending ? (
-        <span role="status">Preparando el fragmento…</span>
+        <span role="status" data-first-focus data-passage-wait tabIndex={-1}>
+          Preparando el fragmento…
+        </span>
       ) : (
         timed && (
           <div className="clipExcerpt">

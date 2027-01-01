@@ -8,12 +8,8 @@ import {
 import type { Catalog } from "./schemas/contracts";
 import type { Project } from "./schemas/commands";
 
-export type Caption = {
-  inFrame: number;
-  outFrame: number;
-  cutId: string;
-  text: string;
-};
+export type FilmCue = { inFrame: number; outFrame: number; text: string };
+export type Caption = FilmCue & { cutId: string };
 
 const clean = (text: string) =>
   text
@@ -196,7 +192,10 @@ function searchKey(text: string) {
     .trim();
 }
 
-export function searchCaptions(cues: readonly Caption[], query: string) {
+export function searchCaptions<T extends FilmCue>(
+  cues: readonly T[],
+  query: string,
+) {
   const term = searchKey(query);
   return cues.filter((cue) => !term || searchKey(cue.text).includes(term));
 }
@@ -216,7 +215,7 @@ export function captionTimestamp(frame: number, format: Format = "vtt") {
   );
 }
 
-export function captionFile(cues: readonly Caption[], format: Format) {
+export function captionFile(cues: readonly FilmCue[], format: Format) {
   const srt = format === "srt";
   const lines = srt ? [] : ["WEBVTT", ""];
   let count = 0;

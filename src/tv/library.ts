@@ -29,9 +29,18 @@ import {
   mediaFile,
 } from "../server/jobs/db";
 import { hash } from "../server/editorial/bounds";
+import { published } from "../server/chapters/films";
+import { readOwnerCaptionTrack } from "../server/owner-captions";
 import { fingerprint } from "../server/media/ingest";
 import { ff, probe } from "../server/media/process";
-import type { Candidate, Edition, Publication, Publish } from "./contract";
+import { CaptionReviewChanged } from "./contract";
+import type {
+  Candidate,
+  Edition,
+  Publication,
+  Publish,
+  ReviewedCaptions,
+} from "./contract";
 import { lightCopy } from "./rendition";
 import {
   index,
@@ -41,18 +50,26 @@ import {
 } from "./viewing-copy";
 
 type Output = NonNullable<Project["output"]>;
-type Retained = { output: Output; origin: "studio" | "ledger" | "archive" };
+type Retained = {
+  output: Output;
+  origin: "studio" | "ledger" | "archive" | "chapter";
+};
 type Selection = Pick<
   Publish,
   "project" | "revision" | "artifactId" | "sha256" | "captionSha256"
 > & {
   subtitles?: boolean;
+  ownerCaptionGeneration?: number;
 };
 const key = (o: Pick<Output, "revision" | "id">) =>
   "r" + o.revision + "-" + o.id;
 const snapshots = new DatabaseSync(join(root, "jobs.sqlite"), {
   readOnly: true,
 });
+const savedGeneration = snapshots.prepare(
+  `SELECT generation FROM owner_captions
+   WHERE project=? AND revision=? AND artifact=? AND sha256=? AND track IS NOT NULL`,
+);
 const previous = snapshots.prepare(
   "SELECT data FROM revisions WHERE project=? AND rev=?",
 );
@@ -127,12 +144,12 @@ function checkpoint(live: Project, output: Output) {
 function resolveFilm(live: Project, { output, origin }: Retained) {
   const { revision, id: artifactId, frames, receipt } = portableOutput(output);
   if (revision > live.revision) return;
-  const edit = checkpoint(live, output);
+  const edit = origin === "chapter" ? undefined : checkpoint(live, output);
   if (!edit && origin === "studio") return;
   // A retained publication is already scoped by this project's read-only
   // ledger. Use Studio's usual path/realpath checks even after menu eviction.
   const source =
-    origin === "ledger"
+    origin === "ledger" || origin === "chapter"
       ? inside(root, artifact(live, artifactId))
       : mediaFile(live, artifactId);
   if (!source) return;
@@ -154,6 +171,12 @@ function resolveFilm(live: Project, { output, origin }: Retained) {
       captionSha256 = textHash(vtt);
     }
   }
+  const generation = savedGeneration.get(
+    live.id,
+    revision,
+    artifactId,
+    receipt.final.sha256,
+  )?.generation;
   const candidate: Candidate = {
     project: live.id,
     title: edit
@@ -164,6 +187,9 @@ function resolveFilm(live: Project, { output, origin }: Retained) {
     frames,
     sha256: receipt.final.sha256,
     playbackOnly: !edit,
+    ...(typeof generation === "number" && generation > 0
+      ? { ownerCaptionGeneration: generation }
+      : {}),
     ...(captionSha256 ? { captionSha256 } : {}),
   };
   return {
@@ -190,23 +216,71 @@ export function candidates() {
   return list;
 }
 
-function current(input: Selection) {
+type Use = "screen" | "story";
+function current(input: Selection, use: Use = "screen") {
   const live = get(input.project);
-  const entry = retained(live).get(
-    key({ revision: input.revision, id: input.artifactId }),
-  );
+  // The approved chapter identity can predate the TV menu and the ledger.
+  // Request only that verified output, never media or words from a newer edit.
+  const entry: Retained | undefined =
+    use === "story"
+      ? {
+          origin: "chapter",
+          output: published(snapshots, {
+            projectId: input.project,
+            revision: input.revision,
+            movieId: input.artifactId,
+            sha256: input.sha256,
+          }),
+        }
+      : retained(live).get(
+          key({ revision: input.revision, id: input.artifactId }),
+        );
   const film = entry && resolveFilm(live, entry);
   if (
     !film ||
     film.candidate.project !== input.project ||
-    film.candidate.sha256 !== input.sha256 ||
-    (input.subtitles &&
-      (!input.captionSha256 ||
-        input.captionSha256 !== film.candidate.captionSha256)) ||
-    (!input.subtitles && input.captionSha256)
+    film.candidate.sha256 !== input.sha256
+  )
+    throw Error("La edición cambió.");
+  if (input.ownerCaptionGeneration !== undefined) {
+    if (
+      !input.subtitles ||
+      !input.captionSha256 ||
+      input.ownerCaptionGeneration !== film.candidate.ownerCaptionGeneration
+    )
+      throw new CaptionReviewChanged();
+  } else if (
+    input.subtitles
+      ? !input.captionSha256 ||
+        input.captionSha256 !== film.candidate.captionSha256
+      : input.captionSha256 !== undefined
   )
     throw Error("La edición cambió.");
   return { ...film, live };
+}
+
+function readLocal(input: Selection) {
+  return readOwnerCaptionTrack({
+    projectId: input.project,
+    revision: input.revision,
+    artifactId: input.artifactId,
+    sha256: input.sha256,
+  });
+}
+
+export async function reviewCaptions(
+  input: Selection,
+  use: Use = "screen",
+): Promise<ReviewedCaptions | null> {
+  current(input, use);
+  const { generation, track } = await readLocal(input);
+  return track
+    ? {
+        generation,
+        track,
+        captionSha256: textHash(captionFile(track.cues, "vtt")),
+      }
+    : null;
 }
 
 async function thumbnails(
@@ -300,10 +374,11 @@ export async function prepare<T extends Edition>(
   expires: number,
   signal: AbortSignal,
   notify?: (frame: number, frames: number) => void,
+  use: Use = "screen",
 ): Promise<Publication> {
   const { project, revision, artifactId, sha256, title, subtitles, cover } =
     input;
-  const film = current(input);
+  const film = current(input, use);
   const {
     source,
     candidate: { frames, playbackOnly },
@@ -352,9 +427,19 @@ export async function prepare<T extends Edition>(
     const chapters = includeChapters
       ? ([moment(0), moment(1), moment(2)] as const)
       : ([] as const);
+    let captionLanguage = film.captionLanguage;
     if (subtitles) {
       const dest = join(dir, "es.vtt");
-      if (film.captionName) {
+      if (input.ownerCaptionGeneration !== undefined) {
+        const { generation, track } = await readLocal(input);
+        if (!track || generation !== input.ownerCaptionGeneration)
+          throw new CaptionReviewChanged();
+        writeFileSync(dest, captionFile(track.cues, "vtt"), {
+          mode: 0o400,
+          flag: "wx",
+        });
+        captionLanguage = track.language;
+      } else if (film.captionName) {
         const path = mediaFile(film.live, film.captionName);
         if (!path) throw Error();
         await copyFile(path, dest, constants.COPYFILE_EXCL);
@@ -369,7 +454,7 @@ export async function prepare<T extends Edition>(
       ? { kind: "light" as const, sha256: await fingerprint(video, signal) }
       : undefined;
     signal.throwIfAborted();
-    const checked = current(input);
+    const checked = current(input, use);
     if (checked.lengths.join() !== film.lengths.join()) throw Error();
     return {
       project,
@@ -386,9 +471,7 @@ export async function prepare<T extends Edition>(
         chapters,
         cover,
         subtitles,
-        ...(subtitles && film.captionLanguage
-          ? { captionLanguage: film.captionLanguage }
-          : {}),
+        ...(subtitles && captionLanguage ? { captionLanguage } : {}),
         expires,
         position: 0,
       },
@@ -411,11 +494,6 @@ export async function entrust(
   notify: (frame: number, frames: number) => void,
 ) {
   const folder = await localDirectory(outbox);
-  if (!input.title.trim() || input.chapters.some((title) => !title.trim()))
-    throw Error();
-  const grant = await prepare(work, input, 0, signal, notify);
-  const dir = join(work, grant.film.id);
-  const id = randomUUID();
   const name =
     input.title
       .normalize("NFKD")
@@ -423,9 +501,45 @@ export async function entrust(
       .replace(/[^\p{L}\p{N}]+/gu, "-")
       .replace(/^-|-$/g, "")
       .slice(0, 40) || "Pelicula";
+  const id = randomUUID();
   const target = join(folder, name + "-" + id.slice(0, 8));
+  await writeViewingCopy(work, input, target, signal, {
+    kind: "screen",
+    id,
+    notify,
+  });
+  return { folder: target };
+}
+
+// Also used by the local owner's offline collection. The target and private
+// staging directory are always chosen by the server, never by a request.
+export async function writeViewingCopy(
+  work: string,
+  input: Edition,
+  target: string,
+  signal: AbortSignal,
+  context:
+    | {
+        kind: "screen";
+        id: string;
+        notify: (frame: number, frames: number) => void;
+      }
+    | { kind: "story" },
+) {
+  if (!input.title.trim() || input.chapters.some((title) => !title.trim()))
+    throw Error();
+  const grant = await prepare(
+    work,
+    input,
+    0,
+    signal,
+    context.kind === "screen" ? context.notify : undefined,
+    context.kind,
+  );
+  const dir = join(work, grant.film.id);
+  const id = context.kind === "screen" ? context.id : randomUUID();
   try {
-    await newDirectory(target, async (stage) => {
+    return await newDirectory(target, async (stage) => {
       const video = join(dir, "film.mp4");
       await enoughSpace(stage, statSync(video).size);
       const original = await probe(video, signal);
@@ -512,8 +626,8 @@ export async function entrust(
         { mode: 0o600, flag: "wx" },
       );
       signal.throwIfAborted();
+      return manifest;
     });
-    return { folder: target };
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
