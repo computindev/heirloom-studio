@@ -79,18 +79,38 @@ test("one retained edition, independent TV permissions and media-only recovery",
       const code = (await tv.locator(".code").innerText()).replace(/\D/g, "");
       await button(owner, "Vincular TV").click();
       await owner.getByLabel("Código de la TV").fill(code);
+      expect(await owner.getByLabel("Sesión de invitados").count()).toBe(0);
+      if (name === "Sala B") {
+        await owner.getByLabel("Nombre de la pantalla").fill(" sala a ");
+        await button(owner, "Autorizar pantalla").click();
+        await expect(owner.getByRole("alert")).toContainText("nombre");
+      }
       await owner.getByLabel("Nombre de la pantalla").fill(name);
       await button(owner, "Autorizar pantalla").click();
       await expect(tv.getByText(/Todo listo/)).toBeVisible();
-      await button(owner, "Dar permiso").click();
-      await owner
-        .getByLabel("Permiso para esta versión")
-        .selectOption(name === "Sala A" ? "1" : "7");
-      await button(owner, "Mostrar en " + name).click();
-      await expect(button(tv, "Ver juntos")).toBeFocused();
     }
     await pair(a, "Sala A");
     await pair(b, "Sala B");
+    await button(owner, "Dar permiso").click();
+    const destination = owner.getByLabel("Pantalla para ver la película");
+    const duration = owner.getByLabel("Permiso para esta versión");
+    expect(await duration.inputValue()).toBe("");
+    await duration.selectOption("30");
+    await destination.selectOption({ label: "Sala A" });
+    expect(await duration.inputValue()).toBe("");
+    await button(owner, "Mostrar en Sala A").click();
+    expect(
+      (await manager(owner)).screens.every((s) => s.grants.length === 0),
+    ).toBe(true);
+    await capture(owner, "relay-duration");
+    await duration.selectOption("1");
+    await button(owner, "Mostrar en Sala A").click();
+    await expect(button(a, "Ver juntos")).toBeFocused();
+    await destination.selectOption({ label: "Sala B" });
+    expect(await duration.inputValue()).toBe("");
+    await duration.selectOption("7");
+    await button(owner, "Mostrar en Sala B").click();
+    await expect(button(b, "Ver juntos")).toBeFocused();
     await expect(
       owner.getByText(/Disponible en Sala B hasta el/),
     ).toBeVisible();

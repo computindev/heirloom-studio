@@ -103,9 +103,9 @@ export async function start(
     (lan ? "https://" + lan : "http://localhost") + ":" + receiverPort;
   const owner = await bundle("owner"),
     receiver = await bundle("receiver");
-  const house = new House(
-      join(home, relay ? ".relay" : receiving ? ".pantallas" : ".television"),
-    ),
+  const house =
+      relay?.openHouse() ??
+      new House(join(home, receiving ? ".pantallas" : ".television")),
     streams = new Streams(house, relay);
   let publishing:
     | {

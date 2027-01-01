@@ -19,11 +19,20 @@ export const localDate = (t: number) =>
     minute: "2-digit",
   });
 
-export function PermissionDays() {
+export function PermissionDays({ explicit = false }: { explicit?: boolean }) {
   return (
     <label>
       Permiso para esta versión
-      <select name="days" defaultValue="7">
+      <select
+        name="days"
+        defaultValue={explicit ? "" : "7"}
+        required={explicit}
+      >
+        {explicit && (
+          <option disabled value="">
+            Elige una duración
+          </option>
+        )}
         <option value="1">24 horas</option>
         <option value="7">7 días</option>
         <option value="30">30 días</option>
@@ -122,9 +131,9 @@ export function Arrivals({
               (c) => c.manifest === button?.value,
             );
             if (!edition) return;
-            const days = Number(
-              new FormData(e.currentTarget).get("days") ?? 1,
-            ) as Publish["days"];
+            const selectedDays = new FormData(e.currentTarget).get("days");
+            if (shelf.relay && !selectedDays) return;
+            const days = Number(selectedDays ?? 1) as Publish["days"];
             admit(
               {
                 action: "admit",
@@ -157,7 +166,12 @@ export function Arrivals({
               </label>
               {screen &&
                 !screen.guest &&
-                !(shelf.relay && screen.grants.length) && <PermissionDays />}
+                !(shelf.relay && screen.grants.length) && (
+                  <PermissionDays
+                    key={shelf.relay ? screen.id : undefined}
+                    explicit={shelf.relay}
+                  />
+                )}
             </fieldset>
           )}
           <div className="arrivals">

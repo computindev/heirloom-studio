@@ -129,14 +129,24 @@ function Pair({ data, send }: { data: Dashboard; send: Send }) {
           />
         </label>
       </div>
-      <label className="check">
-        <input type="checkbox" name="guest" /> Sesión de invitados
-      </label>
-      <p>
-        Para invitados, vuelve a la TV en cinco minutos y deja su ventana
-        visible. La sesión termina al salir, tras 20 segundos sin conexión o al
-        cabo de dos horas. Las demás pantallas quedan vinculadas por un año.
-      </p>
+      {data.shelf?.relay ? (
+        <p>
+          Usa un nombre distinto para cada TV. La vinculación dura un año. El
+          permiso para ver la película se elige por separado.
+        </p>
+      ) : (
+        <>
+          <label className="check">
+            <input type="checkbox" name="guest" /> Sesión de invitados
+          </label>
+          <p>
+            Para invitados, vuelve a la TV en cinco minutos y deja su ventana
+            visible. La sesión termina al salir, tras 20 segundos sin conexión o
+            al cabo de dos horas. Las demás pantallas quedan vinculadas por un
+            año.
+          </p>
+        </>
+      )}
       <button className="primary">
         <ShieldCheck /> Autorizar pantalla
       </button>
@@ -716,7 +726,9 @@ function Manager() {
               {mutation.isError && (
                 <p role="alert">
                   {failedPair
-                    ? "Código incorrecto o caducado. Comprueba la TV."
+                    ? data.shelf?.relay
+                      ? "Comprueba el código de la TV y elige un nombre que no esté en uso."
+                      : "Código incorrecto o caducado. Comprueba la TV."
                     : "No se pudo completar el cambio. Comprueba la versión, el permiso y el espacio en disco."}
                 </p>
               )}

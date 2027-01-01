@@ -1,4 +1,4 @@
-import { openRelay } from "../src/tv/relay";
+import { MissingRelayState, openRelay } from "../src/tv/relay";
 import { start } from "../src/tv/service";
 
 const usage = `Ensayo local de Heirloom TV · Una edición, permisos temporales
@@ -41,9 +41,11 @@ if (args.length === 1 && mode === "--help") {
     console.log("Ver en la TV  " + tv.address);
     process.once("SIGTERM", tv.close);
     process.once("SIGINT", tv.close);
-  } catch {
+  } catch (error) {
     console.error(
-      "No se pudo iniciar el ensayo. Comprueba los puertos y la edición. Si media ya existe, reinicia sin --edition. Consulta docs/validation/relay.md.",
+      error instanceof MissingRelayState
+        ? "No se pueden confirmar los permisos actuales. Conserva esta carpeta. Si se perdieron los permisos o la huella, usa otra carpeta vacía con --home y --edition y vuelve a vincular las TV. Nunca restaures permisos antiguos."
+        : "No se pudo iniciar el ensayo. Comprueba los puertos y la edición. Si media ya existe, reinicia sin --edition. Consulta docs/validation/relay.md.",
     );
     process.exitCode = 1;
   }

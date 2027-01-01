@@ -7,7 +7,7 @@ A film owner wants two viewers to keep watching after Studio closes, and later w
 | Step | Required observation |
 | --- | --- |
 | Prepare | The operator selects one finished viewing folder from the verified Studio export flow. Verify its manifest and media bytes in the new home before serving it. Detach Studio and the original package. |
-| Grant | Each TV pairs normally and starts empty. The owner explicitly chooses a duration for each TV. Distinct playback IDs and progress refer to one retained MP4 and one set of approved extras. |
+| Grant | Each TV pairs under a distinct name and starts empty. The owner must choose a duration after selecting a TV. Changing the destination clears that choice. Distinct playback IDs and progress refer to one retained MP4 and one set of approved extras. |
 | Watch | Both receivers decode video and seek with remote keys. A change in one position leaves the other alone. |
 | Withdraw | During playback, use **Retirar** on A. A returns to an empty collection and cannot resume that stream. B can still play and resume. |
 | Recover | With the service stopped and its media missing, restore the exact edition from an independent media backup made before withdrawal. Keep the current permission database and edition fingerprint. After restart A remains empty and B resumes. An ordinary restart also works without the backup or Studio. |
@@ -28,15 +28,18 @@ node --import tsx scripts/relay.ts --home "$home" --edition "$edition"
 ```
 
 1. Wait for both addresses. Close Studio and disconnect the incoming folder. Open **Pase temporal** in the operator's browser. Open the receiver URL in each of two separate browser profiles.
-2. Choose **Vincular TV**. Match the six digits, name the screen and choose **Autorizar pantalla**. Use **Dar permiso**, check the destination, edition and duration, then choose **Mostrar en**. Repeat for the second TV.
+2. Choose **Vincular TV**. Match the six digits, give the screen a distinct name and choose **Autorizar pantalla**. Correcting a duplicate name leaves the code usable until its usual expiry. Use **Dar permiso**, check the destination and edition, choose 24 hours, 7 days or 30 days, then choose **Mostrar en**. Repeat for the second TV. Each change of destination clears the duration.
 3. Start playback with OK. Use Left and Right to seek ten seconds. In the manager choose the first TV by name and select **Retirar**. Confirm the other TV keeps playing. Pause it and press Back.
 4. Stop with Ctrl+C. For a normal restart use `node --import tsx scripts/relay.ts --home "$home"`. Reload the TV tabs in the same profiles and choose **Continuar** on the second TV.
+
+This rehearsal accepts regular screens only. Their pairing lasts up to a year. Film access ends at the earlier of the chosen deadline or screen expiry. Existing Studio and receiving-household guest sessions work as before. In an older rehearsal with duplicate screen names, match the suffix shown on the TV and in the manager before changing access. New screen names must be distinct after Unicode normalization, case and whitespace comparison.
 
 ## Storage and recovery
 
 - `media/` contains one approved viewing package. Import stages only its manifest and declared files. At every startup the service compares the manifest with the locally retained `manifest.sha256`, verifies each asset hash and checks file headers. The operator is responsible for selecting a trusted source. Integrity checks cannot establish authorship.
 - `.relay/access.sqlite` holds the current TV permissions and progress. The existing TV service checks the requesting screen's grant before resolving each asset against the single verified edition. It checks the file's identity and timestamps against startup. A grant uses a separate random film ID. Expiry or withdrawal removes that grant and position. The operator retains the viewing package even after the last permission ends.
 - To rehearse media loss, **stop the service** and move only `media/` aside privately. Leave the pin and latest database in place. Run the first command again with `--edition` pointing to the exact backup. It refuses to overwrite an existing media folder or accept a different edition. Disconnect the backup after startup. Check both TVs before granting anything new.
+- A fresh import stores an explicit empty permission record before exposing the edition. If the first launch fails because a port is busy, free or change the port and retry without `--edition`. An existing home needs its pin and current permission record even before a media restore. The service refuses a missing database or empty permission table. This includes an older rehearsal that never saved any pairings. If initialization stopped partway through and the home cannot be verified, keep it separate and use a fresh home.
 - Never restore a historical permission database. It could renew withdrawn access. If the latest state or pin is lost, isolate the old home, use a fresh private home and pair and authorize viewers again. When the trial ends, stop the service and remove its private home and disposable backups under the owner's retention policy.
 
 ## Controlled browser evidence
@@ -53,3 +56,9 @@ The source fixture shut down and removed its workspace and incoming package befo
 | 2 | 832 ms | 1.200 s | 1.218 s | 1.233 s |
 
 Times include browser input and polling. The resume samples are taken after the first decoded frame and a pause. The two runs give no performance guarantee. Inspection of the manager revealed a duration selector still visible on an already authorized TV. The corrected view shows its actual expiry. A clock-controlled test restored media at the first grant's expiry and retained only the second permission with its original end date. File tests covered missing media, a different edition and a damaged cover. Physical devices, network delivery, separate households and human validation remain open.
+
+## Follow-up checks
+
+The original manager preselected seven days, carried a 30-day choice to a different TV and offered a guest session whose permission disappeared on restart. A second pairing could reuse a name. Starting without the permission database silently replaced it. The revised browser test pairs both screens before granting either, corrects an equivalent name using the same pairing code, switches the destination after choosing 30 days and confirms that submitting a blank duration leaves both TVs empty. It then repeats the two-screen withdrawal and recovery journey.
+
+Separate tests check that the relay declines guest approvals, disambiguates older duplicate names on both sides across restarts and refuses a missing permission directory, database or record. An invalid port after import left the explicit empty record available for retry. The tests assume a trusted local operator retains the current database. They do not establish rollback detection or off-site recovery.
