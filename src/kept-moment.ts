@@ -37,6 +37,7 @@ export function momentAt(cuts: readonly Piece[], mark: KeptMoment) {
     (c) =>
       c.inFrame >= mark.inFrame &&
       c.outFrame <= mark.outFrame &&
+      c.originalReduction === mark.originalReduction &&
       c.keepOriginalAudio === mark.keepOriginalAudio &&
       !!c.muteMusic === !!mark.muteMusic &&
       c.cutawayPhotoId === mark.cutawayPhotoId &&

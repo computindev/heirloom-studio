@@ -2,6 +2,15 @@
 export const attenuation = (db = 14) => 10 ** (-db / 20);
 
 import type { Piece } from "./arrange";
+export function setOriginalReduction(cut: Piece, db: number): Piece {
+  const { originalReduction, ...original } = cut;
+  if (db === 0) return original;
+  if (db !== 6 && db !== 9) throw Error("Elige 0, 6 o 9 dB para esta toma.");
+  if (!cut.keepOriginalAudio)
+    throw Error("Activa el sonido original de esta toma.");
+  return { ...original, originalReduction: db };
+}
+
 type Pause = { start: number; end: number };
 
 // Share the half-cosine ceiling between the monitor and FFmpeg. It can

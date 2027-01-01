@@ -165,8 +165,10 @@ export function Preview({
   );
   const { start: onset, fade } = creditTiming(total, last);
   useEffect(() => {
-    video.current!.volume = attenuation(finish.sourceReduction ?? 0);
-  }, [finish.sourceReduction]);
+    video.current!.volume = attenuation(
+      (finish.sourceReduction ?? 0) + (cut.originalReduction ?? 0),
+    );
+  }, [finish.sourceReduction, cut.originalReduction]);
   useEffect(() => {
     const v = video.current!,
       a = music.current;
@@ -613,6 +615,7 @@ export function Workbench({
                     {mark.keepOriginalAudio
                       ? "con sonido original"
                       : "sin sonido original"}{" "}
+                    {mark.originalReduction && `−${mark.originalReduction} dB `}
                     · {mark.muteMusic ? "sin música" : "con música"}
                   </small>
                   {!options.length && (

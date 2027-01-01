@@ -208,6 +208,8 @@ export function CompareEdits({
               : cuts[selected].keepOriginalAudio
                 ? "Audio original"
                 : "Sin audio original"}{" "}
+            {cuts[selected].originalReduction &&
+              ` · −${cuts[selected].originalReduction} dB`}
             {!onlyPhotos && " · "}
             {cuts[selected].muteMusic ? "Sin música" : "Con música"}
             {cuts[selected].cutawayPhotoId && " · Foto sobre la grabación"}

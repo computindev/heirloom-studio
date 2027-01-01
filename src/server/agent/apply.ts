@@ -1,3 +1,4 @@
+import { setOriginalReduction } from "../../mix";
 import { editableFrames } from "../../photo-time";
 import type { Project } from "../../schemas/commands";
 import { Finish } from "../../schemas/commands";
@@ -55,6 +56,7 @@ function snapshot(acts: Sequence, finish: Look) {
         c.inFrame,
         c.outFrame,
         c.keepOriginalAudio,
+        c.originalReduction ?? 0,
         !!c.muteMusic,
         c.cutawayPhotoId,
       ]),
@@ -148,6 +150,7 @@ function placeMoment(
       !old ||
       !sameWindow(c, old) ||
       c.keepOriginalAudio !== old.keepOriginalAudio ||
+      c.originalReduction !== old.originalReduction ||
       !!c.muteMusic !== !!old.muteMusic
     )
       continue;
@@ -198,7 +201,9 @@ function retainDraftMix(
   for (const [i, c] of current.entries()) {
     const mic = c.keepOriginalAudio !== saved[i].keepOriginalAudio;
     const music = !!c.muteMusic !== !!saved[i].muteMusic;
-    if (!mic && !music && !mixed.has(windowKey(c))) continue;
+    const level =
+      c.originalReduction || c.originalReduction !== saved[i].originalReduction;
+    if (!mic && !music && !level && !mixed.has(windowKey(c))) continue;
     const cuts = next.flat();
     let index = cuts.findIndex((x) => sameWindow(c, x));
     if (index < 0) {
@@ -211,8 +216,12 @@ function retainDraftMix(
         fail(conflict);
       index = cuts.indexOf(matches[0]);
     }
+    const { originalReduction, ...rest } = cuts[index];
     next = replaceAt(next, index, {
-      ...cuts[index],
+      ...rest,
+      ...(c.originalReduction
+        ? { originalReduction: c.originalReduction }
+        : {}),
       keepOriginalAudio: c.keepOriginalAudio,
       muteMusic: !!c.muteMusic,
     });
@@ -310,6 +319,7 @@ export function applyPlan(
       cut = cuts[i];
     if (
       [
+        "shotGain",
         "scene",
         "move",
         "shorten",
@@ -441,6 +451,13 @@ export function applyPlan(
           fail("Elige una reducción de música entre 0 y 24 dB.");
         finish = { ...finish, duckDb: amount };
         changes.push("Música bajo el sonido original · −" + amount + " dB");
+        break;
+      case "shotGain":
+        acts = replaceAt(acts, i, setOriginalReduction(cut, amount));
+        mixed.add(windowKey(cut));
+        changes.push(
+          `Toma ${shot} · Sonido original · ${amount ? "−" + amount : 0} dB`,
+        );
         break;
       case "gain":
         if (amount !== 0 && amount !== 6 && amount !== 12 && amount !== 18)
