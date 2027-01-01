@@ -16,4 +16,3 @@ In Studio preview or in an offline viewing copy containing a reviewed track, tur
 - Rebuilt a viewing copy with both tracks separately authorized. Played the extracted copy offline with sound. All six cues appeared, the two videos decoded 240 and 216 frames, and Chrome reported zero dropped frames in the final extracted ZIP run. The H.264 and AAC streams matched their respective masters. The owner’s backup and the family viewing copy have different contents and permissions.
 
 Run `pnpm exec playwright test tests/owner-captions.spec.ts tests/chapters.spec.ts --workers=1`. The position control uses browser WebVTT layout. An external player, a TV or a device with its own subtitle preferences can place lines differently. No physical screen or family reading test was available.
-
