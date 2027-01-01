@@ -1,3 +1,4 @@
+import { privateTags } from "./metadata";
 import { editingDigest, editingFiles, changedRecording } from "./editing-files";
 import { unchangedFile } from "./verified";
 import { archivalSilence } from "../../archival-silence";
@@ -169,7 +170,9 @@ export function MediaProbeLive(p: Project, dir: string, tmp: string) {
     sourceHash: string,
     photo: boolean,
     signal: AbortSignal,
-  ) {
+    legacyRepair = false,
+  ): Promise<typeof Asset.Type> {
+    const tags = legacyRepair ? [] : privateTags;
     const { width, height } = formats[p.format ?? "wide"];
     const identity = [
       sourceHash,
@@ -250,6 +253,11 @@ export function MediaProbeLive(p: Project, dir: string, tmp: string) {
           sums.set(id, await fingerprint(path, signal));
         }
         const digest = editingDigest(recording, (id) => sums.get(id)!);
+        // An older private master can only be reconstructed byte for byte
+        // with its original metadata. Retry once, only for a missing pinned
+        // artifact. Nothing moves unless the full original receipt matches.
+        if (receipt && receipt !== digest && generated.length && !legacyRepair)
+          return prepare(path, name, sourceHash, photo, signal, true);
         if (
           (receipt !== undefined && receipt !== digest) ||
           (asset.editingDigest !== undefined && asset.editingDigest !== digest)
@@ -258,7 +266,8 @@ export function MediaProbeLive(p: Project, dir: string, tmp: string) {
         for (const check of checks) check();
         for (const id of generated) renameSync(temp(id), artifact(p, id));
         const result = { ...asset, editingDigest: digest };
-        if (fresh) atomic(index, result);
+        if (fresh)
+          atomic(index, { ...result, ...(!receipt && { strippedTags: 1 }) });
         return result;
       } catch (error) {
         signal.throwIfAborted();
@@ -269,8 +278,12 @@ export function MediaProbeLive(p: Project, dir: string, tmp: string) {
     if (existsSync(index)) {
       const text = readFileSync(index, "utf8");
       try {
-        const cached = S.decodeUnknownSync(Asset)(JSON.parse(text));
+        const raw = JSON.parse(text);
+        const cached = S.decodeUnknownSync(Asset)(raw);
+        // Rebuild an interrupted import's old unpinned derivatives. Never
+        // rewrite a saved edition just to remove its original camera tags.
         if (
+          (saved || receipt || raw.strippedTags === 1) &&
           cached.clipId === clipId &&
           cached.sourceHash === sourceHash &&
           (cached.audioStream === undefined
@@ -346,6 +359,7 @@ export function MediaProbeLive(p: Project, dir: string, tmp: string) {
           height > width,
           signal,
           picture?.prefix,
+          tags,
         )),
         clipId,
         sourceHash,
@@ -359,6 +373,7 @@ export function MediaProbeLive(p: Project, dir: string, tmp: string) {
     const encoder = await normalize(
       [...input, "-map", "0:" + video.index, "-vf", filter],
       [
+        ...tags,
         temp(videoId),
         "-map",
         "0:" + video.index,
@@ -401,6 +416,7 @@ export function MediaProbeLive(p: Project, dir: string, tmp: string) {
             frames * 1600,
           "-ac",
           "2",
+          ...tags,
           temp(wavId),
         ],
         signal,
@@ -424,6 +440,7 @@ export function MediaProbeLive(p: Project, dir: string, tmp: string) {
         ...cpu,
         "-crf",
         "25",
+        ...tags,
         temp(proxyId),
         "-map",
         "0:v:0",
@@ -435,6 +452,7 @@ export function MediaProbeLive(p: Project, dir: string, tmp: string) {
         "vfr",
         "-q:v",
         "3",
+        ...tags,
         temp(framePattern),
         ...(wavId
           ? [

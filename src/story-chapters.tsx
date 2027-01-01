@@ -12,7 +12,14 @@ import type {
   ChapterProposal,
   ChapterWorkspace,
 } from "./server/functions/chapters.server";
-import type { DecideChapter } from "./chapters";
+import {
+  currentChapterFilm,
+  sameChapterFilm,
+  type ChapterFilm,
+  type DecideChapter,
+  type ReturnedChapter,
+} from "./chapters";
+import { ReturnedChapterPicker, takeReturnedChapter } from "./returned-chapter";
 import type { Project } from "./schemas/commands";
 import {
   openChapters,
@@ -31,13 +38,18 @@ type Props = { projectId: string; title: string; projects: readonly Project[] };
 
 export function StoryChapters(props: Props) {
   const [open, show] = useState(false);
+  const [incoming, setIncoming] = useState<ReturnedChapter>();
+  const project = props.projects.find((p) => p.id === props.projectId);
+  const source = project?.familyLocal && currentChapterFilm(project);
   const container = useRef<HTMLElement>(null);
   useEffect(() => {
-    if (location.hash === "#historia-aprobada") {
+    const choice = takeReturnedChapter(props.projectId);
+    if (choice) setIncoming(choice);
+    if (choice || location.hash === "#historia-aprobada") {
       show(true);
       container.current?.scrollIntoView({ block: "start" });
     }
-  }, []);
+  }, [props.projectId]);
   return (
     <section
       className="chapters"
@@ -53,17 +65,45 @@ export function StoryChapters(props: Props) {
             conserva la versión que elijas.
           </p>
         </div>
-        <button type="button" aria-expanded={open} onClick={() => show(!open)}>
+        <button
+          type="button"
+          aria-expanded={open}
+          onClick={() => {
+            if (open) setIncoming(undefined);
+            show(!open);
+          }}
+        >
           <Bookmark aria-hidden="true" />
           {open ? "Cerrar capítulos" : "Abrir capítulos"}
         </button>
       </div>
-      {open && <ChapterWorkspacePanel {...props} />}
+      {source && !incoming && (
+        <ReturnedChapterPicker
+          key={source.revision + source.movieId + source.sha256}
+          source={source}
+        />
+      )}
+      {open && (
+        <ChapterWorkspacePanel
+          {...props}
+          incoming={incoming}
+          clearIncoming={() => setIncoming(undefined)}
+        />
+      )}
     </section>
   );
 }
 
-function ChapterWorkspacePanel({ projectId, title, projects }: Props) {
+function ChapterWorkspacePanel({
+  projectId,
+  title,
+  projects,
+  incoming,
+  clearIncoming,
+}: Props & {
+  incoming?: ReturnedChapter;
+  clearIncoming: () => void;
+}) {
   // Studio already refreshes its library as renders finish. An export can
   // change bytes without a revision bump or reuse an MP4 in a new revision.
   const publications = projects.map((p) => [
@@ -71,10 +111,7 @@ function ChapterWorkspacePanel({ projectId, title, projects }: Props) {
     p.output?.revision,
     p.output?.id,
     p.output?.receipt?.final.sha256,
-    p.run.status === "succeeded" &&
-      !p.proposal &&
-      p.edl?.revision === p.revision &&
-      p.revision === p.output?.revision,
+    !!currentChapterFilm(p),
   ]);
   const query = useQuery({
     queryKey: ["chapter-workspace", projectId, publications],
@@ -131,7 +168,10 @@ function ChapterWorkspacePanel({ projectId, title, projects }: Props) {
             "Propuesta descartada."
           ),
         );
-      } else expand(false);
+      } else {
+        expand(false);
+        clearIncoming();
+      }
       await query.refetch();
     },
   });
@@ -145,6 +185,23 @@ function ChapterWorkspacePanel({ projectId, title, projects }: Props) {
           ? save.data.error
           : null;
   const story = workspace?.story;
+  const stale =
+    incoming &&
+    workspace &&
+    (workspace.story.projectId !== incoming.destination.projectId ||
+      workspace.story.version !== incoming.destination.version ||
+      !!workspace.story.proposal ||
+      (incoming.destination.opening &&
+        !workspace.opening.some(
+          (f) => f.current && sameChapterFilm(incoming.destination.opening, f),
+        )) ||
+      !workspace.available
+        .find((p) => p.projectId === incoming.source.projectId)
+        ?.choices.some((f) => sameChapterFilm(incoming.source, f)));
+  const staleNotice = useRef<HTMLParagraphElement>(null);
+  useEffect(() => {
+    if (stale) staleNotice.current?.focus();
+  }, [stale]);
   const draft = story?.proposal;
   // The hash target first mounts with a loading indicator. Wait for the
   // approved entry to exist before positioning a newly restored story.
@@ -200,7 +257,21 @@ function ChapterWorkspacePanel({ projectId, title, projects }: Props) {
       )}
       {query.isPending && <p role="status">Cargando capítulos…</p>}
       {save.isPending && <p role="status">Comprobando las películas…</p>}
-      {workspace && story && (
+      {stale && incoming && (
+        <div className="chapterHelp">
+          <p role="alert" ref={staleNotice} tabIndex={-1}>
+            La historia o la exportación cambió. Vuelve al aporte y elige la
+            historia de nuevo.
+          </p>
+          <a href={`/projects/${incoming.source.projectId}/preview`}>
+            Volver a la película del aporte
+          </a>
+          <button onClick={clearIncoming}>
+            Ver los capítulos de esta historia
+          </button>
+        </div>
+      )}
+      {workspace && story && !stale && (
         <>
           {draft && (
             <div className="chapterReview" key={draft.id}>
@@ -275,6 +346,7 @@ function ChapterWorkspacePanel({ projectId, title, projects }: Props) {
               <ChapterForm
                 key={story.version}
                 workspace={workspace}
+                incoming={incoming}
                 projects={projects}
                 title={title}
                 disabled={busy}
@@ -314,6 +386,7 @@ function ReviewHeading() {
 
 function ChapterForm({
   workspace,
+  incoming,
   projects,
   title,
   disabled,
@@ -321,6 +394,7 @@ function ChapterForm({
   refresh,
 }: {
   workspace: ChapterWorkspace;
+  incoming?: ReturnedChapter;
   projects: readonly Project[];
   title: string;
   disabled: boolean;
@@ -329,28 +403,37 @@ function ChapterForm({
 }) {
   const { story, opening, available } = workspace;
   // Exporting an unchanged edit can reuse a movie from a different revision.
-  const keyOf = (film: ChapterWorkspace["opening"][number]) =>
-    film.revision + "-" + film.movieId;
+  const keyOf = (film: ChapterFilm) => film.revision + "-" + film.movieId;
   const initial =
     opening.find((film) => film.current) ??
     (opening.length === 1 ? opening[0] : undefined);
-  const [pickedOpening, setOpening] = useState<string>();
+  const [pickedOpening, setOpening] = useState(
+    incoming?.destination.opening && keyOf(incoming.destination.opening),
+  );
   const first =
     pickedOpening === undefined
       ? initial
       : opening.find((x) => keyOf(x) === pickedOpening);
   const openingKey = first ? keyOf(first) : "";
   const fresh = story.chapters.length === 0;
-  const [next, change] = useState("");
+  const [next, change] = useState(incoming?.source.projectId ?? "");
   // The opening may be idle while this continuation publishes in another tab.
   useProjectUpdates(projects.find((project) => project.id === next));
-  const [pickedEdition, choose] = useState<string>();
+  const [pickedEdition, choose] = useState(incoming && keyOf(incoming.source));
   const item = available.find((x) => x.projectId === next);
   const sole = item?.choices.length === 1 ? item.choices[0] : undefined;
   const selected =
     pickedEdition === undefined
       ? sole
       : item?.choices.find((f) => keyOf(f) === pickedEdition);
+  const landing = useRef(!!incoming);
+  const formHeading = useRef<HTMLLegendElement>(null);
+  useEffect(() => {
+    if (!landing.current || !formHeading.current) return;
+    landing.current = false;
+    formHeading.current.focus({ preventScroll: true });
+    formHeading.current.scrollIntoView({ block: "center" });
+  }, []);
   const [error, say] = useState("");
   const read = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -379,6 +462,7 @@ function ChapterForm({
               projectId: story.projectId,
               revision: first.revision,
               movieId: first.movieId,
+              expectedSha256: first.sha256,
               ...edited("start"),
             },
           }
@@ -387,6 +471,7 @@ function ChapterForm({
         projectId: item.projectId,
         revision: selected.revision,
         movieId: selected.movieId,
+        expectedSha256: selected.sha256,
         ...edited("next"),
       },
     });
@@ -428,7 +513,9 @@ function ChapterForm({
         </fieldset>
       )}
       <fieldset disabled={disabled}>
-        <legend>Nuevo capítulo</legend>
+        <legend ref={formHeading} tabIndex={-1}>
+          Nuevo capítulo
+        </legend>
         <label>
           Película de otro proyecto
           <select
@@ -479,8 +566,23 @@ function ChapterForm({
         </label>
         <label>
           Atribución (opcional)
-          <input key={next} name="next-credit" maxLength={120} />
+          <input
+            key={next}
+            name="next-credit"
+            maxLength={120}
+            aria-describedby={
+              incoming?.source.projectId === next
+                ? "chapter-return-credit"
+                : undefined
+            }
+          />
         </label>
+        {incoming?.source.projectId === next && (
+          <small id="chapter-return-credit">
+            El crédito de la ficha queda en tu cuaderno. El nombre que escribas
+            aquí aparecerá en las copias de la historia.
+          </small>
+        )}
       </fieldset>
       <div className="chapterSubmit">
         <small>

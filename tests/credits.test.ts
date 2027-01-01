@@ -343,7 +343,7 @@ test("turning off quiet return finds the verified legacy export with an absent f
   const { findRender, keepMovie, publishRender } =
     await import("../src/server/render/cache");
   const { artifact } = await import("../src/server/jobs/db");
-  const { mkdirSync, writeFileSync } = await import("node:fs");
+  const { mkdirSync } = await import("node:fs");
   const { fingerprint } = await import("../src/server/media/ingest");
   const p = { id: "quiet-legacy", run: { effective: "ffmpeg" } } as Project;
   const signal = new AbortController().signal;
@@ -351,7 +351,26 @@ test("turning off quiet return finds the verified legacy export with an absent f
   Object.assign(changed.edl.acts[0][0], { muteMusic: true });
   mkdirSync(artifact(p, ""), { recursive: true });
   const movie = artifact(p, "synthetic.mp4");
-  writeFileSync(movie, "previous approved bytes");
+  execFileSync(process.env.FFMPEG_PATH || "ffmpeg", [
+    "-v",
+    "error",
+    "-y",
+    "-f",
+    "lavfi",
+    "-i",
+    "color=s=160x90:r=30:d=1",
+    "-f",
+    "lavfi",
+    "-i",
+    "sine=d=1:r=48000",
+    "-c:v",
+    "libx264",
+    "-threads",
+    "1",
+    "-c:a",
+    "aac",
+    movie,
+  ]);
   await findRender(p, changed, signal);
   const key = p.run.renderKey;
   const id = await keepMovie(p, movie, signal);
@@ -557,4 +576,103 @@ test("a lower opening gets room to read without covering a later photograph or t
   expect(Math.max(...ink)).toBeLessThan(frame * 0.92);
   expect(studio.subarray(frame).length).toBe(frame);
   expect(studio.subarray(frame).every((v) => v > 230)).toBe(true);
+});
+
+test("older tagged exports lose embedded labels without changing approved packets", async () => {
+  const base = scratch();
+  const file = join(base, "viejo.mp4");
+  const marker = join(base, "titles.txt");
+  const { writeFileSync, chmodSync, appendFileSync } = await import("node:fs");
+  const { sha256 } = await import("../src/server/archive/files");
+  const { delivery } = await import("../src/server/media/delivery");
+  const { probe } = await import("../src/server/media/process");
+  const { viewingTags } = await import("../src/server/media/metadata");
+  const ff = (...args: string[]) =>
+    execFileSync(process.env.FFMPEG_PATH || "ffmpeg", ["-v", "error", ...args]);
+  writeFileSync(
+    marker,
+    ";FFMETADATA1\n" +
+      Array.from(
+        { length: 400 },
+        (_, i) =>
+          "[CHAPTER]\nTIMEBASE=1/1000\nSTART=" +
+          i * 5 +
+          "\nEND=" +
+          (i + 1) * 5 +
+          "\ntitle=PRIVATE CHAPTER " +
+          "x".repeat(1024) +
+          "\n",
+      ).join(""),
+  );
+  ff(
+    "-f",
+    "lavfi",
+    "-i",
+    "color=s=160x90:r=30:d=2",
+    "-f",
+    "lavfi",
+    "-i",
+    "sine=d=2:r=48000",
+    "-i",
+    marker,
+    "-map",
+    "0:v",
+    "-map",
+    "1:a",
+    "-map_chapters",
+    "2",
+    "-metadata",
+    "location=+01.0000+002.0000/",
+    "-metadata:s:a",
+    "handler_name=PRIVATE AUDIO",
+    "-metadata",
+    "comment=PRIVATE FILM",
+    "-c:v",
+    "libx264",
+    "-threads",
+    "1",
+    "-c:a",
+    "aac",
+    file,
+  );
+  const packet = (path: string, track: string) =>
+    ff(
+      "-i",
+      path,
+      "-map",
+      "0:" + track,
+      "-c",
+      "copy",
+      "-f",
+      "hash",
+      "-hash",
+      "sha256",
+      "-",
+    )
+      .toString()
+      .trim();
+  const approved = await sha256(file);
+  const ctrl = new AbortController();
+  const view = () => delivery(file, approved, ctrl.signal);
+  const before = await probe(file);
+  expect(before.chapterCount).toBeGreaterThan(0);
+  expect(JSON.stringify(before)).toMatch(/PRIVATE/);
+  expect(viewingTags(before)).toBe(false);
+  const [a, b] = await Promise.all([view(), view()]);
+  expect(a).toBe(b);
+  expect(a).not.toBe(file);
+  const after = await probe(a);
+  expect(viewingTags(after)).toBe(true);
+  expect(
+    JSON.stringify([after.tags, ...after.streams.map((s) => s.tags)]),
+  ).not.toMatch(/PRIVATE|location/i);
+  expect(after.video?.nb_frames).toBe("60");
+  for (const s of ["a", "v"]) expect(packet(a, s)).toBe(packet(file, s));
+  const clean = await sha256(a);
+  chmodSync(a, 0o600);
+  writeFileSync(a, readFileSync(file));
+  expect(await sha256(await view())).toBe(clean);
+  expect(await sha256(file)).toBe(approved);
+  appendFileSync(file, "changed");
+  await expect(view()).rejects.toThrow();
 });

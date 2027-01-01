@@ -9,7 +9,7 @@ import { captionProject } from "./caption-project";
 
 async function pair(
   page: Page,
-  missing?: "current" | "older" | "delayed" | "rerender",
+  missing?: "current" | "older" | "delayed" | "rerender" | "legacy",
   stopped = false,
 ) {
   const { WORKSPACE_ROOT: root, IMPORT_ROOT } = JSON.parse(
@@ -63,6 +63,14 @@ async function pair(
       "2",
       "-af",
       "volume=7dB",
+      ...(missing === "legacy"
+        ? [
+            "-metadata",
+            "location=+01.0000+002.0000/",
+            "-metadata:s:a",
+            "handler_name=PRIVATE",
+          ]
+        : []),
       join(dir, id),
     ]);
     m.receipt!.final = await verify(join(dir, id), m.frames, undefined, {
@@ -71,6 +79,7 @@ async function pair(
     });
     expect(m.receipt!.final.passed).toBe(true);
   }
+  if (missing === "legacy") delete previous.receipt;
   const absent = join(dir, (missing === "current" ? main : previous).id);
   if (missing === "current" || missing === "older")
     renameSync(absent, absent + ".hold");
@@ -123,7 +132,7 @@ async function pair(
     const blocked = new Promise<void>((resolve) => {
       release = resolve;
     });
-    await page.route("**/" + previous.id, async (route) => {
+    await page.route("**/" + previous.id + "?view=1", async (route) => {
       await blocked;
       await route.continue();
     });
@@ -155,6 +164,48 @@ async function pair(
     repair: () => renameSync(absent + ".hold", absent),
   };
 }
+test("two tagged editions are safe to download, including the one saved before receipts", async ({
+  page,
+}) => {
+  const { p, other, b } = await pair(page, "legacy");
+  await expect(b).toHaveJSProperty("duration", 2);
+  for (const movie of [p.output!, p.history![0]]) {
+    if (movie !== p.output) await other.click();
+    const pending = page.waitForEvent("download");
+    await page
+      .locator('.exportComparison a[download$=".mp4"]:visible')
+      .first()
+      .click();
+    const downloaded = await pending;
+    const dest = await downloaded.path();
+    const { WORKSPACE_ROOT } = JSON.parse(process.env.HS_TEST_ENV!);
+    const path = join(WORKSPACE_ROOT, p.id, "artifacts", movie.id);
+    const tags = (file: string) =>
+      execFileSync(
+        "ffprobe",
+        [
+          "-v",
+          "error",
+          "-show_entries",
+          "format_tags:stream_tags",
+          "-of",
+          "json",
+          file,
+        ],
+        { encoding: "utf8" },
+      );
+    expect(tags(path)).toMatch(/PRIVATE|location/);
+    expect(tags(dest)).not.toMatch(/PRIVATE|location/);
+    const legacy = await page.request.get(
+      "/api/media/" + p.id + "/" + movie.id,
+      { headers: { Range: "bytes=0-2047" } },
+    );
+    expect(legacy.status()).toBe(206);
+    expect(legacy.headers()["cache-control"]).toContain("no-store");
+    expect(await legacy.body()).toEqual(readFileSync(dest).subarray(0, 2048));
+  }
+});
+
 test("alternate editions follow the same frame with a single audible player at phone width", async ({
   page,
 }) => {

@@ -1,3 +1,4 @@
+import { privateTags } from "./metadata";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 
@@ -97,10 +98,7 @@ export async function renderPassage(
             "160k",
           ]
         : ["-an"]),
-      "-map_metadata",
-      "-1",
-      "-map_chapters",
-      "-1",
+      ...privateTags,
       "-movflags",
       "+frag_keyframe+delay_moov+default_base_moof",
       "-f",

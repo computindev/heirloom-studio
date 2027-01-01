@@ -21,6 +21,7 @@ import { Progress } from "../src/tv/progress";
 import { activeManager, ownerAddress, port } from "../src/tv/ports";
 import type { Publication } from "../src/tv/contract";
 import { lightCopy } from "../src/tv/rendition";
+import { viewingTags } from "../src/server/media/metadata";
 import { ff, probe } from "../src/server/media/process";
 
 function studio() {
@@ -222,6 +223,10 @@ test.each([
         "ultrafast",
         "-c:a",
         "aac",
+        "-metadata",
+        "title=Private TV fixture",
+        "-metadata:s:a:0",
+        "handler_name=Private TV fixture",
         source,
       ],
       signal,
@@ -232,8 +237,10 @@ test.each([
     expect(updates.every((frame, i) => frame > (updates[i - 1] ?? 0))).toBe(
       true,
     );
-    const { video } = await probe(dest, signal);
-    expect(video).toMatchObject({
+    const delivered = await probe(dest, signal);
+    expect(viewingTags(await probe(source, signal))).toBe(false);
+    expect(viewingTags(delivered)).toBe(true);
+    expect(delivered.video).toMatchObject({
       width: expectedWidth,
       height: expectedHeight,
       nb_frames: "30",
@@ -251,7 +258,7 @@ test.each(["withdraw", "expire"])(
     const path = join(s.root, film, "film.mp4");
     writeFileSync(path, "synthetic");
     truncateSync(path, 16 * 1024 * 1024);
-    const streams = new Streams(s.house);
+    const streams = new Streams(s.house, undefined);
     let outgoing: ServerResponse | undefined;
     const server = createServer((req, res) => {
       outgoing = res;
@@ -280,6 +287,66 @@ test.each(["withdraw", "expire"])(
     s.house.cleanup();
     expect(existsSync(path)).toBe(false);
     request.destroy();
+  },
+);
+
+test.each(["original", "light"] as const)(
+  "a persisted %s grant checks its pinned copy and live permission before sending a range",
+  async (quality) => {
+    const s = studio();
+    const screen = s.pair();
+    const selection = s.prepare();
+    const grant =
+      quality === "light"
+        ? {
+            ...selection,
+            rendition: { kind: "light" as const, sha256: secret() },
+          }
+        : selection;
+    const { id } = grant.film;
+    const source = join(s.root, id, "film.mp4");
+    const delivered = join(s.root, id, "clean.mp4");
+    writeFileSync(source, "private source bytes");
+    writeFileSync(delivered, "viewing copy");
+    s.house.publish(screen.id, grant);
+    s.house.progress(screen.id, id, 45, 1);
+    s.restart();
+    let expire = false;
+    const check = vi.fn(async () => {
+      if (expire) s.advance(day);
+      return delivered;
+    });
+    const streams = new Streams(s.house, check);
+    const server = createServer((req, res) => {
+      streams
+        .send(req, res, screen.token)
+        .catch(() => res.writeHead(404).end());
+    });
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    onTestFinished(() => {
+      server.close();
+      server.closeAllConnections();
+    });
+    const address = server.address();
+    if (!address || typeof address === "string") throw Error();
+    const url = `http://127.0.0.1:${address.port}/watch/${id}/film.mp4`;
+    const bytes = await fetch(url, { headers: { Range: "bytes=0-6" } });
+    expect(bytes.status).toBe(206);
+    expect(await bytes.text()).toBe("viewing");
+    expect(check).toHaveBeenCalledWith(
+      source,
+      grant.rendition?.sha256 ?? grant.sha256,
+      expect.any(AbortSignal),
+    );
+    expect(s.house.screen(screen.id).grants[0]).toEqual({
+      ...grant,
+      film: { ...grant.film, position: 45, order: 1 },
+    });
+    expire = true;
+    const expired = await fetch(url);
+    expect(expired.status).toBe(404);
+    expect(await expired.text()).toBe("");
   },
 );
 
