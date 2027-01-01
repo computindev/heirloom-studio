@@ -155,9 +155,17 @@ test("the agent can recover from a blocked recording without receiving its conte
   const { db, p, projectId, env, publish } = await workspace();
   p.musicId = "recorded-score";
   p.musicFrames = 90;
-  const [ordinary, reserved] = p.catalog!.clips;
-  ordinary.transcript = [{ inFrame: 3, outFrame: 40, text: "Diálogo privado" }];
-  reserved.transcript = [{ inFrame: 3, outFrame: 40, text: "No me grabes." }];
+  const withWords = (id: string, text: string) => ({
+    ...clip(id),
+    transcript: [{ inFrame: 3, outFrame: 40, text }],
+  });
+  p.catalog = {
+    ...p.catalog!,
+    clips: [
+      withWords("alpha", "Diálogo privado"),
+      withWords("beta", "No me grabes."),
+    ],
+  };
   const shot = (clipId: string, start: number, end: number, audio = false) => ({
     clipId,
     inFrame: start,
