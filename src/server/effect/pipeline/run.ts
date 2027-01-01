@@ -15,14 +15,7 @@ import { pictureCuts } from "../../../cutaway";
 import { preparePhoto, photoMovie } from "../../media/photo";
 import { formats } from "../../../schemas/formats";
 import { publishRender } from "../../render/cache";
-import {
-  mkdirSync,
-  mkdtempSync,
-  rmSync,
-  copyFileSync,
-  renameSync,
-  existsSync,
-} from "node:fs";
+import { copyFileSync, renameSync, existsSync, mkdirSync } from "node:fs";
 import { join, extname } from "node:path";
 import { randomUUID } from "node:crypto";
 import { Effect, Schema as S } from "effect";
@@ -30,7 +23,7 @@ import { Catalog, Edl, QaReport, RenderPlan } from "../../../schemas/contracts";
 import type { Project } from "../../../schemas/commands";
 import {
   artifact,
-  folder,
+  jobScratch,
   fromGoogle,
   limitedUseNotice,
   sourceDirectory,
@@ -95,14 +88,11 @@ export async function processJob(p: Project, stop = new AbortController()) {
     if (!update(p)) stop.abort();
   }, 800);
   const work = Effect.gen(function* () {
-    const tmp = yield* Effect.acquireRelease(
-      Effect.sync(() => {
-        mkdirSync(artifact(p, ""), { recursive: true });
-        return mkdtempSync(join(folder(p), "tmp-"));
-      }),
-      (path) =>
-        Effect.sync(() => rmSync(path, { recursive: true, force: true })),
+    const { path: tmp } = yield* Effect.acquireRelease(
+      Effect.sync(() => jobScratch(p)),
+      (scratch) => Effect.sync(() => scratch.release()),
     );
+    mkdirSync(artifact(p, ""), { recursive: true });
     const mood = scoreFor(p.musicId);
     const length = p.edl?.durationFrames ?? p.targetFrames;
     let music = join(tmp, "score.wav");
