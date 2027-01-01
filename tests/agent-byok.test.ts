@@ -311,6 +311,8 @@ for (const provider of ["gemini", "openai"] as const) {
     ["Color cálido", "grandparents", 2, 0],
     ["Reduce el viento", "gain", 2, 6],
     ["Deja el sonido original sin filtro", "reduceWind", 2, 1],
+    ["Quita el filtro de viento", "reduceWind", 2, 1],
+    ["Menos viento", "gain", 2, 6],
     ["Color cálido", "reduceWind", 2, 1],
     ["Un final más tranquilo", "quietReturn", 2, 1],
     ["Un final más tranquilo", "musicBridge", 2, 1],

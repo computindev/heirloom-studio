@@ -31,7 +31,13 @@ import { placeHistoryLanguage, placeHistoryReply } from "./place-history";
 import "./director-chat.css";
 import { agentModels, type Candidate, type Provider, type Turn } from "./types";
 
-import { remember, messageContext, undoLastEdit, type Entry } from "./history";
+import {
+  isEdit,
+  remember,
+  messageContext,
+  undoLastEdit,
+  type Entry,
+} from "./history";
 type ChatProps = {
   p: Project;
   busy: boolean;
@@ -90,7 +96,7 @@ export function DirectorChat({
   });
   const edit = JSON.stringify([p.id, p.revision, p.run.id, p.edl!.catalogHash]);
   const outdated = log.some((entry) => entry.base !== edit);
-  const candidateIndex = log.findLastIndex((entry) => entry.candidate);
+  const candidateIndex = log.findLastIndex(isEdit);
   const candidate = outdated ? undefined : log[candidateIndex]?.candidate;
   const mix = candidate?.finish ?? p.finish;
   const cuts = (candidate?.acts ?? p.edl!.acts).flat();
@@ -514,16 +520,18 @@ export function DirectorChat({
                 </div>
               )}
             </div>
-            {candidate && !inProgress && (
+            {!outdated && candidateIndex >= 0 && !inProgress && (
               <div className="chatCandidate">
-                <CompareEdits
-                  key={log[candidateIndex].number}
-                  p={p}
-                  acts={candidate.acts}
-                  finish={candidate.finish}
-                  cursor={{ shot: selected, request, focus }}
-                  onReview={reviewSide}
-                />
+                {candidate && (
+                  <CompareEdits
+                    key={log[candidateIndex].number}
+                    p={p}
+                    acts={candidate.acts}
+                    finish={candidate.finish}
+                    cursor={{ shot: selected, request, focus }}
+                    onReview={reviewSide}
+                  />
+                )}
                 <div className="actions">
                   <button
                     type="button"
@@ -535,15 +543,17 @@ export function DirectorChat({
                   >
                     <Undo2 /> Deshacer cambio
                   </button>
-                  <button
-                    type="button"
-                    disabled={blocked || viewingSaved}
-                    className="primary"
-                    onClick={present}
-                  >
-                    <Check />
-                    {staging ? "Preparando…" : "Pasar a revisión"}
-                  </button>
+                  {candidate && (
+                    <button
+                      type="button"
+                      disabled={blocked || viewingSaved}
+                      className="primary"
+                      onClick={present}
+                    >
+                      <Check />
+                      {staging ? "Preparando…" : "Pasar a revisión"}
+                    </button>
+                  )}
                 </div>
                 {log[candidateIndex].boundary && (
                   <small>
@@ -552,11 +562,13 @@ export function DirectorChat({
                     guardada.
                   </small>
                 )}
-                <small>
-                  {viewingSaved
-                    ? "Vuelve a Propuesta para pasarla a revisión."
-                    : "Podrás aceptar o descartar la propuesta antes de exportar."}
-                </small>
+                {candidate && (
+                  <small>
+                    {viewingSaved
+                      ? "Vuelve a Propuesta para pasarla a revisión."
+                      : "Podrás aceptar o descartar la propuesta antes de exportar."}
+                  </small>
+                )}
               </div>
             )}
             <div ref={bottom} />

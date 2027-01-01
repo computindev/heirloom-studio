@@ -2551,7 +2551,12 @@ test("Director compares the same approved field recording in both languages", ()
     false,
   );
   const before = structuredClone(p);
-  for (const message of ["Reduce el viento.", "Reduce the wind noise."]) {
+  for (const message of [
+    "Reduce el viento.",
+    "Reduce the wind noise.",
+    "Baja el viento",
+    "Menos viento",
+  ]) {
     const filtered = propose(p, message, 2);
     expect(filtered.candidate?.finish).toEqual({
       ...p.finish,
@@ -2563,11 +2568,19 @@ test("Director compares the same approved field recording in both languages", ()
     ).toBeUndefined();
     for (const reset of [
       "Deja el sonido original sin filtro",
+      "Quita el filtro de viento",
       "Leave the original sound unfiltered",
     ]) {
       const original = propose(p, reset, 1, filtered.candidate);
-      expect(original.candidate?.finish).toEqual(p.finish);
-      expect(original.candidate?.acts).toEqual(clean(p.edl));
+      expect(original.candidate).toBeUndefined();
+      expect(original.answer).toContain("versión guardada");
+      const titled = propose(p, "Título: Mar", 1, filtered.candidate);
+      const stillTitled = propose(p, reset, 1, titled.candidate);
+      expect(stillTitled.candidate?.finish).toEqual({
+        ...p.finish,
+        title: "Mar",
+      });
+      expect(stillTitled.candidate?.acts).toEqual(clean(p.edl));
     }
   }
   for (const reject of [
@@ -2598,6 +2611,8 @@ test("wind requests need a standalone, unambiguous whole-recording command", () 
     "Reduce el viento y quita la música",
     "Título: Playa; reduce el viento",
     "Reduce el viento en la toma 2",
+    "Menos viento solo en la toma 2",
+    "Quita el filtro de viento y baja la música",
     "¿Reduce el viento?",
     "No reduzcas el viento",
     "Keep the original sound unfiltered after the voice",

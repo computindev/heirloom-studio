@@ -49,6 +49,7 @@ import {
   listAvailableSources,
 } from "../jobs/db";
 import { applyPlan, DirectorEditError } from "./apply";
+import { savedEditNotice } from "./proposal";
 import { readPlan } from "./contract";
 import { localPlan, returnScope, windScope } from "./local";
 
@@ -759,7 +760,9 @@ function director(
       "no_change",
       local.reply === returnScope || local.reply === windScope
         ? local.reply
-        : "No se prepararon cambios. Prueba «Acorta la toma 1 en 3 fotogramas».",
+        : plan.actions[0]?.op === "reduceWind"
+          ? savedEditNotice
+          : "No se prepararon cambios. Prueba «Acorta la toma 1 en 3 fotogramas».",
       !plan.actions.length
         ? "clarify_request"
         : hasUnconfirmedRequests
@@ -878,6 +881,7 @@ function submit(order: Command, permissions: Permissions) {
 
 const commandErrors = new Map<string, FailureCode>([
   [momentConflict, "kept_moment"],
+  [savedEditNotice, "no_change"],
   ["Proyecto inexistente.", "unknown_project"],
   ["La edición cambió. Recarga el proyecto.", "stale_revision"],
   ["El catálogo cambió. Vuelve a revisar el montaje.", "catalog_changed"],

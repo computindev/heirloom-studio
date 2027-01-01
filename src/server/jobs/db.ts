@@ -1,4 +1,10 @@
-import { compatibleFinish, checkWind, windOption, withWind } from "../../wind";
+import {
+  compatibleFinish,
+  checkWind,
+  fieldMix,
+  windOption,
+  withWind,
+} from "../../wind";
 import { archivalSilence, archivalSoundNotice } from "../../archival-silence";
 import { audioRequest, clean } from "../../arrange";
 import { voiceSilence } from "../../voice-note";
@@ -38,7 +44,7 @@ import { finishHere, rememberLocalAudio } from "./finish-here";
 import "dotenv/config";
 import { geminiSetting } from "../google/credentials";
 import { suggestScene } from "../editorial/story";
-import { proposedEdit } from "../agent/proposal";
+import { editSnapshot, proposedEdit, savedEditNotice } from "../agent/proposal";
 import { rememberOtherCut, reorderedShots } from "../editorial/other-cut";
 import { DatabaseSync } from "node:sqlite";
 import { initializeJobs } from "./initialize";
@@ -1156,11 +1162,16 @@ function runCommand(
           // Comparing the same microphone must preserve the saved cut locks.
           if (
             p.edl &&
-            a.finish &&
-            !!a.finish.reduceWind !== !!p.finish?.reduceWind &&
+            fieldMix(p) &&
             hash(clean(p.edl)) === hash(clean(p.proposal))
-          )
+          ) {
+            if (
+              editSnapshot(p.proposal.acts, a.finish ?? p.finish) ===
+              editSnapshot(p.edl.acts, p.finish)
+            )
+              throw Error(savedEditNotice);
             p.proposal = { ...p.proposal, acts: p.edl.acts };
+          }
           if (p.edl && reorderedShots(p, p.proposal))
             rememberOtherCut(p, p.proposal);
           p.proposalFinish = a.finish ?? compatibleFinish(p, p.proposal);

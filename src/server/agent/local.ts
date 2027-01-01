@@ -440,11 +440,11 @@ export const windScope =
 export function localPlan(raw: string, focus: number, count: number): Plan {
   const normalized = normalize(raw).replace(/\s+/g, " ");
   const windOn =
-    /^reduce (?:el (?:ruido del )?viento|(?:the )?wind(?: noise)?)[.!]?$/.test(
+    /^(?:(?:reduce|baja) el (?:ruido del )?viento|menos viento|reduce (?:the )?wind(?: noise)?)[.!]?$/.test(
       normalized,
     );
   const windOff =
-    /^(?:deja el sonido original sin filtro|(?:leave|keep) (?:the )?original (?:sound|audio) unfiltered)[.!]?$/.test(
+    /^(?:deja el sonido original sin filtro|quita el filtro de viento|(?:leave|keep) (?:the )?original (?:sound|audio) unfiltered)[.!]?$/.test(
       normalized,
     );
   if (windOn || windOff)

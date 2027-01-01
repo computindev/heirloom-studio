@@ -81,6 +81,7 @@ export type AssistantReply = {
   changes: string[];
   nextStep?: PlaceHistoryStep;
   candidate?: Candidate;
+  restoredSaved?: true;
   hasUnconfirmedRequests?: boolean;
   tokens?: number;
   error?: boolean;

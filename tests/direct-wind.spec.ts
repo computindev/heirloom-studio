@@ -64,6 +64,25 @@ test("el director compara el mismo micrófono y deja descartar o guardar cada fi
   const stage = () =>
     chat.getByRole("button", { name: "Pasar a revisión" }).click();
   await submit("Reduce el viento");
+  const message = chat.getByLabel("Mensaje para el director");
+  const send = async (text: string) => {
+    await message.fill(text);
+    await message.press("Enter");
+    await expect(message).toHaveValue("");
+    await expect(message).toBeEnabled();
+  };
+  await send("Quita el filtro de viento");
+  await expect(
+    chat.getByText(/La prueba coincide con la versión guardada/),
+  ).toBeVisible();
+  await expect(chat.getByText("Comparar cortes y sonido")).toHaveCount(0);
+  await send("¿Cuánto dura?");
+  await expect(
+    chat.getByRole("button", { name: "Pasar a revisión" }),
+  ).toHaveCount(0);
+  expect(read().proposalId).toBeUndefined();
+  await chat.getByRole("button", { name: "Deshacer cambio" }).click();
+  await expect(chat.getByText("Comparar cortes y sonido")).toBeVisible();
   const wav = join(
     dirname(manifest),
     "artifacts",
@@ -135,7 +154,14 @@ test("el director compara el mismo micrófono y deja descartar o guardar cada fi
   });
   expect(pair[1]).toEqual({ ...pair[0], wind: "0" });
   await compare.getByRole("button", { name: "Propuesta", exact: true }).click();
+  await chat.getByText("Cerrar comparación", { exact: true }).click();
+  await send("Título: Sendero");
+  await send("Deja el sonido original sin filtro");
   await stage();
+  await expect(button("Descartar")).toBeEnabled();
+  expect(read().proposalFinish).toMatchObject({ title: "Sendero" });
+  expect(read().proposalFinish?.reduceWind).toBeUndefined();
+  expect(read().proposal!.acts).toEqual(original.edl!.acts);
   await button("Descartar").click();
   await expect(
     page.getByRole("heading", { name: "Propuesta pendiente" }),

@@ -2084,6 +2084,30 @@ test("CLI and MCP prepare wind changes without altering a saved version", async 
     ok: false,
     recovery: { next: { kind: "clarify_request" } },
   });
+  const unchanged = {
+    ...prepared.command,
+    commandId: "sin-cambios",
+    finish: { ...prepared.command.finish },
+  };
+  delete unchanged.finish.reduceWind;
+  expect(
+    await call("director", {
+      ...request,
+      message: "Quita el filtro de viento",
+    }),
+  ).toMatchObject({
+    ok: false,
+    error: {
+      code: "no_change",
+      message: expect.stringContaining("versión guardada"),
+    },
+    recovery: { next: { kind: "leave_as_is" } },
+  });
+  expect(await send(unchanged)).toMatchObject({
+    ...rejected("no_change"),
+    recovery: { effect: "unchanged", next: { kind: "leave_as_is" } },
+  });
+  expect(db.get(projectId).proposalId).toBeUndefined();
   expect(await send(prepared.command)).toMatchObject({ ok: true });
   expect(await call("director", request)).toMatchObject(
     rejected("pending_proposal"),

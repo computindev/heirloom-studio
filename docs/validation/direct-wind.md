@@ -23,6 +23,12 @@ For the missing-source check the test temporarily moved its own editing WAV. The
 
 The first run exposed a side effect in proposal compilation. Accepting just the filter locked the three previously unlocked technical cuts. A filter change now carries forward their original locks when every shot window and mix setting matches.
 
+## Reversing a chat suggestion
+
+“Baja el viento” and “Menos viento” also prepare the filter. “Quita el filtro de viento” restores the untreated microphone. If two requests return the draft to the saved edit, the Director says “La prueba coincide con la versión guardada” and closes the comparison. The parent can undo that last request to compare the filtered draft again. A question about duration leaves that choice in place.
+
+A regression first reproduced an empty proposal that locked all three saved cuts when accepted. The chat now compares the entire draft with the saved edit. A separate title change survives a wind reversal and can be reviewed with the original locks. The command endpoint checks again when staging the field recording. A redundant CLI or MCP proposal returns `no_change` and `leave_as_is` before creating a pending edit.
+
 ## Repeat
 
 ```sh
