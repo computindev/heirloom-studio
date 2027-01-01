@@ -1,6 +1,15 @@
-import { useEffect, useId, useMemo, useState, type RefObject } from "react";
+import {
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type RefObject,
+} from "react";
 import {
   Captions,
+  Check,
+  ArrowUp,
   ChevronDown,
   Download,
   SkipBack,
@@ -67,6 +76,8 @@ export function CaptionControls({
 }) {
   const panel = useId();
   const [enabled, enable] = useState(false);
+  const [above, moveUp] = useState(false);
+  const native = useRef<HTMLTrackElement | null>(null);
   const [error, setError] = useState(false);
   const [open, expand] = useState(false);
   const [query, search] = useState("");
@@ -90,6 +101,7 @@ export function CaptionControls({
       setError(true);
       enable(false);
     };
+    native.current = track;
     player.append(track);
     track.track.mode = "showing";
     function sync() {
@@ -98,11 +110,26 @@ export function CaptionControls({
     player.textTracks.addEventListener("change", sync);
     return () => {
       player.textTracks.removeEventListener("change", sync);
+      native.current = null;
       track.onerror = null;
       track.remove();
       URL.revokeObjectURL(track.src);
     };
   }, [video, cues, enabled, language]);
+
+  // Position only this temporary track. Keep the saved text, downloadable
+  // files and native video controls independent of the viewer's choice.
+  useEffect(() => {
+    const track = native.current;
+    if (!track) return;
+    const position = () => {
+      for (const cue of Array.from(track.track.cues ?? []))
+        if ("line" in cue) cue.line = above ? 1 : "auto";
+    };
+    track.addEventListener("load", position);
+    position();
+    return () => track.removeEventListener("load", position);
+  }, [above, video, cues, enabled, language]);
 
   useEffect(() => {
     const player = video.current;
@@ -141,6 +168,16 @@ export function CaptionControls({
         >
           <Captions aria-hidden /> Subtítulos
         </button>
+        {enabled && (
+          <button
+            type="button"
+            aria-pressed={above}
+            onClick={() => moveUp(!above)}
+          >
+            {above ? <Check aria-hidden /> : <ArrowUp aria-hidden />}
+            Subtítulos arriba
+          </button>
+        )}
         <button
           aria-expanded={open}
           aria-controls={panel}
