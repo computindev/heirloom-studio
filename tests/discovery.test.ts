@@ -550,3 +550,154 @@ test("una petición de privacidad dentro de un solo intercambio bloquea hasta la
     suggestions[0].edl.acts.flat().every((c) => !c.keepOriginalAudio),
   ).toBe(true);
 });
+
+const locationClip = {
+  ...source("aire", false, 3600),
+  voice: [],
+};
+const fieldEvidence = {
+  provider: "local" as const,
+  sampling: "rgb-sample-delta-v1",
+  audioModel: "Silero VAD v6 · local",
+  sampleFrames: [0, 900, 1800],
+  audioOffsetSamples: 0,
+  levels:
+    "0".repeat(180) +
+    "2".repeat(40) +
+    "a" +
+    "2".repeat(40) +
+    "0".repeat(435) +
+    "12122".repeat(27) +
+    "0".repeat(369),
+};
+const soundChoices = (
+  clip: Catalog["clips"][number] = locationClip,
+  evidence: Partial<typeof fieldEvidence> = {},
+  length = 240,
+  listen = true,
+) =>
+  discoverStories(singleRecording(clip, length), grid, 1, listen, {
+    aire: { ...fieldEvidence, ...evidence },
+  });
+
+test("ofrece el ambiente continuo en vez del golpe más fuerte, sin abrir el sonido de la primera opción", () => {
+  const catalog = singleRecording(locationClip);
+  const [arrival, field] = soundChoices();
+  expect(arrival.kind).toBe("sequence");
+  expect(arrival.edl.acts.flat().every((c) => !c.keepOriginalAudio)).toBe(true);
+  expect(field?.kind).toBe("ambience");
+  expect(soundChoices()).toEqual([arrival, field]);
+  expect(field.soundExcerpt).toMatchObject({
+    clipId: "aire",
+    clipSnapshot: expect.stringMatching(/^[a-f0-9]{64}$/),
+  });
+  const parts = field.edl.acts.flat();
+  expect(parts[0].inFrame).toBeGreaterThanOrEqual(695 * 3);
+  expect(parts.at(-1)!.outFrame).toBeLessThanOrEqual(832 * 3);
+  expect(parts[0].inFrame).toBe(field.soundExcerpt!.inFrame);
+  expect(parts.at(-1)!.outFrame).toBe(field.soundExcerpt!.outFrame);
+  expect(
+    parts.every(
+      (c, i) =>
+        c.keepOriginalAudio &&
+        c.muteMusic &&
+        (!i || c.inFrame === parts[i - 1].outFrame),
+    ),
+  ).toBe(true);
+  expect(validate(field.edl, catalog).durationFrames).toBe(240);
+  expect(soundChoices(locationClip, {}, 237)[1].edl.durationFrames).toBe(237);
+  expect(soundChoices(locationClip, {}, 239)[1].edl.durationFrames).toBe(239);
+});
+test("el sonido de ambiente exige una escucha local completada y mediciones suficientes", () => {
+  const fragment = [{ inFrame: 1, outFrame: 3 }];
+  for (const options of [
+    soundChoices(locationClip, {}, 240, false),
+    soundChoices({ ...locationClip, voice: null }),
+    soundChoices({ ...locationClip, voice: fragment }),
+    soundChoices({ ...locationClip, laughter: fragment }),
+    soundChoices({ ...locationClip, reservedVoice: fragment }),
+    soundChoices({
+      ...locationClip,
+      transcript: [{ ...fragment[0], text: "No compartas esto" }],
+    }),
+    soundChoices({ ...locationClip, photo: true }),
+    soundChoices({ ...locationClip, hasAudio: false }),
+    discoverStories(singleRecording(locationClip), grid, 1, true),
+    ...[
+      "1".repeat(1199),
+      "0".repeat(1200),
+      "f".repeat(1200),
+      "1".repeat(1199) + "q",
+      "000000000a".repeat(120),
+      "000003333a".repeat(120),
+    ].map((levels) => soundChoices(locationClip, { levels })),
+    soundChoices(locationClip, { audioModel: "" }),
+    ...[1801, 3600].map((n) => soundChoices(locationClip, {}, n)),
+  ])
+    expect(options.some((s) => s.kind === "ambience")).toBe(false);
+});
+
+test("un nivel estable por encima del umbral también puede ser ambiente", () => {
+  for (const n of [45, 90, 150, 239, 2700]) {
+    const options = soundChoices(
+      { ...locationClip, frames: 5400 },
+      { levels: "5".repeat(1800) },
+      n,
+    );
+    expect(options[1]?.soundExcerpt).toMatchObject({
+      inFrame: 30,
+      outFrame: 30 + n,
+    });
+  }
+  expect(
+    soundChoices(
+      { ...locationClip, frames: 5403 },
+      { levels: "5".repeat(1801) },
+      2701,
+    ),
+  ).toHaveLength(1);
+  const steady = soundChoices(locationClip, { levels: "5".repeat(1200) })[1];
+  expect(steady?.soundExcerpt).toMatchObject({ inFrame: 30, outFrame: 270 });
+});
+test("prefiere el sonido sostenido al que cae repetidamente al mínimo del medidor", () => {
+  const levels =
+    "f".repeat(50) +
+    "01".repeat(100) +
+    "f".repeat(50) +
+    "44445".repeat(40) +
+    "f".repeat(700);
+  const chosen = soundChoices(locationClip, { levels })[1];
+  expect(chosen.soundExcerpt!.inFrame).toBeGreaterThanOrEqual(900);
+});
+test("respeta el último segundo incluso con una medición final incompleta", () => {
+  const levels = "f".repeat(245) + "23233".repeat(13);
+  const protectedEnd = soundChoices(
+    { ...locationClip, frames: 928 },
+    { levels },
+    150,
+  );
+  expect(protectedEnd.some((s) => s.kind === "ambience")).toBe(false);
+  const withRoom = soundChoices(
+    { ...locationClip, frames: 930 },
+    { levels },
+    150,
+  );
+  expect(withRoom[1]?.soundExcerpt?.outFrame).toBe(900);
+});
+
+test("a igual continuidad elige bordes suaves para no cortar la última llamada", () => {
+  const section = "2".repeat(39) + "11" + "2".repeat(39);
+  const ending = "1111" + "22221".repeat(14) + "221111";
+  const levels =
+    "f".repeat(5) +
+    "22222" +
+    section +
+    "22222" +
+    "f".repeat(10) +
+    "11111" +
+    ending +
+    "11111" +
+    "f".repeat(1005);
+  const chosen = soundChoices(locationClip, { levels })[1];
+  expect(chosen.soundExcerpt).toMatchObject({ inFrame: 330, outFrame: 570 });
+});

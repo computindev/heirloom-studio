@@ -39,7 +39,8 @@ export function StoryPicker({
     }),
     [story, p.finish],
   );
-  const excerpt = story.voiceExcerpt;
+  const excerpt = story.voiceExcerpt ?? story.soundExcerpt;
+  const hasAmbience = ideas.some((s) => s.soundExcerpt);
   const source = excerpt && lookup.get(excerpt.clipId);
   const canAudition = !!(
     source &&
@@ -56,7 +57,7 @@ export function StoryPicker({
     );
   const spoken = story.kind === "voice" ? 1 : cuts.findIndex(recorded);
   const continuous =
-    story.kind === "voice" &&
+    (story.kind === "voice" || story.kind === "ambience") &&
     lookup.size === 1 &&
     cuts.every(
       (x, i) =>
@@ -92,6 +93,12 @@ export function StoryPicker({
             </>
           )}
         </p>
+        {hasAmbience && (
+          <p id="storySoundNotice">
+            Al elegir «Escuchar el ambiente» oirás el sonido original. Puede
+            incluir voces que no se detectaron. Revísalo antes de compartir.
+          </p>
+        )}
         {p.catalog!.clips.filter((c) => c.photo).length >= 2 && (
           <a href={"/projects/" + p.id + "/catalog#recuerdos"}>
             Buscar recuerdos entre años
@@ -122,7 +129,8 @@ export function StoryPicker({
           const shot = hero ?? shots[0];
           const img = lookup.get(shot.clipId)!;
           const thumbnail =
-            (compareVoices || s.kind === "voice") && lookup.size === 1
+            (compareVoices || hasAmbience || s.kind === "voice") &&
+            lookup.size === 1
               ? img.keyframeIds.find((_, i) => {
                   const frame = p.evidence?.[img.clipId]?.sampleFrames?.[i];
                   return (
@@ -137,6 +145,7 @@ export function StoryPicker({
               key={s.id}
               type="button"
               aria-pressed={i === selected}
+              aria-describedby={s.soundExcerpt ? "storySoundNotice" : undefined}
               onClick={() => {
                 if (i !== selected) {
                   select(i);
