@@ -11,12 +11,16 @@ export async function renderPassage(
   from: number,
   to: number,
   signal: AbortSignal,
+  importedScoreEnd?: number,
 ) {
   // Imported MP3s can lack a precise seek index. Count score samples from
   // movie zero; the normalized recording proxy can seek by whole seconds.
   const seek = video ? Math.floor(from / 30) : 0;
   const first = from - seek * 30;
   const end = to - seek * 30;
+  // Import rounds the track duration to the nearest 30 fps frame. Match
+  // export at that endpoint only, preserving the count check for damage.
+  const tail = !video && to === importedScoreEnd ? "apad=pad_len=800," : "";
   const input = (path: string, format: string) => [
     "-protocol_whitelist",
     "file",
@@ -76,7 +80,7 @@ export async function renderPassage(
       "-map",
       separateAudio ? "1:a:0" : "0:a:0",
       "-af",
-      `aresample=48000,atrim=start_sample=${first * 1600}:end_sample=${end * 1600},asetpts=PTS-STARTPTS`,
+      `aresample=48000,${tail}atrim=start_sample=${first * 1600}:end_sample=${end * 1600},asetpts=PTS-STARTPTS`,
       "-stats_enc_pre:a",
       "pipe:2",
       "-stats_enc_pre_fmt:a",

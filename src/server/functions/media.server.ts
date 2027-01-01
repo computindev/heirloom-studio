@@ -3,6 +3,7 @@ import { Readable } from "node:stream";
 import { basename } from "node:path";
 import { artifact, inside, mediaFile, get } from "../jobs/db";
 import { hash } from "../editorial/bounds";
+import { scoreFor } from "../../scores";
 import { range } from "../../tv/stream";
 import { local } from "./local.server";
 // Return the audibility or ordinary-ambience decision for a catalogued proxy. The stereo
@@ -145,6 +146,7 @@ export async function listen(req: Request, projectId: string, proxyId: string) {
         first,
         first + end - start,
         req.signal,
+        score && !scoreFor(p.musicId) ? p.musicFrames : undefined,
       );
       if (get(projectId).proposalId !== p.proposalId) throw Error();
       return new Response(new Uint8Array(bytes), {

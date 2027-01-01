@@ -671,6 +671,45 @@ test("a stalled owner tab plays only the shared picture, microphone and score", 
     renameSync(track, track + ".waiting");
     ff("-f", "lavfi", "-i", "anullsrc=r=48000:d=1", track);
     expect((await request.get(passageUrl + "&score=saved")).status()).toBe(404);
+    // A camera album can have an imported score that ends halfway through
+    // its last movie frame. Only that endpoint may be completed with silence.
+    const ending = {
+      ...p,
+      edl: compile(
+        { acts: [[cut(75, 110)], [cut(0, 21)], [cut(41, 73)]] },
+        p.catalog,
+        p.revision,
+      ),
+      proposal: compile(
+        { acts: [[cut(75, 110)], [cut(0, 30)], [cut(41, 73, 9)]] },
+        p.catalog,
+        p.revision + 1,
+      ),
+    };
+    const frames = ending.proposal.durationFrames;
+    for (const [missing, extra, musicId, status] of [
+      [200, 0, p.musicId, 200],
+      [800, 0, p.musicId, 200],
+      [801, 0, p.musicId, 404],
+      [200, 1, p.musicId, 404],
+      [200, 0, scores[0].id, 404],
+    ] as const) {
+      replace.run(
+        JSON.stringify({ ...ending, musicId, musicFrames: frames + extra }),
+        p.id,
+      );
+      ff(
+        "-f",
+        "lavfi",
+        "-i",
+        `anullsrc=r=48000,atrim=end_sample=${frames * 1600 - missing}`,
+        track,
+      );
+      expect((await request.get(passageUrl + "&score=proposal")).status()).toBe(
+        status,
+      );
+    }
+    replace.run(initial, p.id);
     renameSync(track + ".waiting", track);
     const repeated = await Promise.all(
       Array.from({ length: 8 }, () => request.get(passageUrl)),
