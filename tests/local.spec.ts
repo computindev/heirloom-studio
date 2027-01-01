@@ -30,9 +30,22 @@ test("crear, revisar, acortar, cerrar y recuperar la revisión exportada", async
   await expect(page.getByText("Reproducir", { exact: true })).toBeVisible();
   await page.getByText("Clips", { exact: true }).click();
   await expect(page.getByText("B.mp4", { exact: true })).toBeVisible();
+  const openClip = page.locator("button.clip").first();
+  await openClip.focus();
+  await page.keyboard.press("Enter");
+  const clipDialog = page.getByRole("dialog");
+  await expect(clipDialog).toHaveAccessibleName(/\S+/);
+  await expect(clipDialog.locator("video")).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(openClip).toBeFocused({ timeout: 4000 });
   await page.getByText("Montaje", { exact: true }).click();
   await expect(page.locator(".cut")).toHaveCount(3);
   await page.getByText("Editar corte").first().click();
+  await expect(
+    page
+      .getByRole("dialog", { name: "Editar corte" })
+      .getByLabel("Probar otra escena"),
+  ).toBeFocused();
   await page.getByText("Acortar", { exact: true }).click();
   await expect(page.getByText("Versión 2")).toBeVisible();
   const url = page.url().replace("/director", "/preview");
@@ -640,6 +653,12 @@ test("Google Fotos usa una pestaña separada y devuelve el control si se deniega
   });
   const link = page.getByRole("link", { name: "Abrir Google Fotos" });
   const submit = page.getByRole("button", { name: "Crear montaje" });
+  // A previously imported mixed album may sort first. Start with a specific
+  // valid selection so denial cannot either approve it or silently replace it.
+  const folder = page.getByLabel("Carpeta de vídeos");
+  await folder.selectOption({ label: "Prueba" });
+  const chosen = await folder.inputValue();
+  await expect(submit).toBeEnabled();
   await connect.click();
   await expect(link).toHaveAttribute("target", "_blank");
   await expect(submit).toBeDisabled();
@@ -660,6 +679,7 @@ test("Google Fotos usa una pestaña separada y devuelve el control si se deniega
     page.getByRole("alert").filter({ hasText: "No se autorizó" }),
   ).toBeVisible({ timeout: 10000 });
   await expect(submit).toBeEnabled();
+  await expect(folder).toHaveValue(chosen);
   await connect.click();
   await expect(link).toBeVisible();
   await page
@@ -668,6 +688,7 @@ test("Google Fotos usa una pestaña separada y devuelve el control si se deniega
     .click();
   await expect(connect).toBeEnabled({ timeout: 10000 });
   await expect(submit).toBeEnabled();
+  await expect(folder).toHaveValue(chosen);
 });
 
 test("solo fotos · escuchar Walzer y exportar con título y encadenados", async ({
@@ -712,6 +733,12 @@ test("solo fotos · escuchar Walzer y exportar con título y encadenados", async
     page.getByLabel("Incluir fotos", { exact: false }),
   ).toBeChecked();
   const sample = page.locator(".audition audio");
+  await expect
+    .poll(() => sample.evaluate((node) => (node as HTMLAudioElement).duration))
+    .toBeCloseTo(12, 0);
+  expect(
+    await sample.evaluate((node) => (node as HTMLAudioElement).paused),
+  ).toBe(true);
   await sample.evaluate(async (node) => {
     const v = node as HTMLAudioElement;
     v.muted = true;

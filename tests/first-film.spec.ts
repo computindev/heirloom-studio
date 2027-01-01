@@ -38,6 +38,13 @@ test("elegir antes de crear y cambiar la foto sin perder el sonido", async ({
     stories.getByRole("group").getByRole("button").nth(1),
   ).toBeVisible();
   await page.setViewportSize({ width: 375, height: 780 });
+  const storyURL = page.url();
+  await page.goto("/");
+  const latest = page.locator(".hero");
+  await expect(latest).toContainText("3 fotos · 1 vídeo", { timeout: 5000 });
+  await expect(latest).not.toContainText("00:10");
+  await latest.getByRole("link", { name: "Elegir historia" }).click();
+  await expect(page).toHaveURL(storyURL);
   await stories.getByRole("group").getByRole("button").nth(1).click();
   await expect(
     stories.getByRole("group").getByRole("button").nth(1),

@@ -1,5 +1,6 @@
 import {
   localAlbumLimit,
+  importedAlbumVersion,
   measureAlbum,
   localMixedAlbumLimit,
   localVideoAlbumLimit,
@@ -12,9 +13,13 @@ import { useQueryClient } from "@tanstack/react-query";
 export function ImportPanel({
   onImported,
   onBusy,
+  onVoice,
+  voiceDisabled,
   ready,
   settings,
 }: {
+  onVoice: () => void;
+  voiceDisabled: boolean;
   ready: boolean;
   settings: () => void;
   onImported: (
@@ -22,6 +27,7 @@ export function ImportPanel({
     track: string | null,
     photos: boolean,
     album?: Awaited<ReturnType<typeof measureAlbum>>,
+    albumVersion?: string,
   ) => void;
   onBusy: (busy: boolean) => void;
 }) {
@@ -84,6 +90,7 @@ export function ImportPanel({
         folderId: string | null;
         musicId: string | null;
         photos: boolean;
+        albumVersion?: string;
       }>((resolve, reject) => {
         const xhr = new XMLHttpRequest();
         const transfer: { cancel?: () => void } = { cancel: () => xhr.abort() };
@@ -127,11 +134,14 @@ export function ImportPanel({
         { queryKey: ["library"] },
         { throwOnError: true },
       );
+      if (result.folderId && result.albumVersion && result.photos)
+        importedAlbumVersion(result.folderId, result.albumVersion);
       onImported(
         result.folderId,
         result.musicId,
         result.photos,
         await measuring,
+        result.albumVersion,
       );
       show("Importación lista · " + media.length + " archivos");
     } catch (error) {
@@ -173,6 +183,7 @@ export function ImportPanel({
       <button
         type="button"
         className="drop"
+        data-first-focus
         disabled={cloud || copying || familyBusy || !!review}
         data-active={active}
         onClick={() => picker.current?.click()}
@@ -211,6 +222,14 @@ export function ImportPanel({
         </div>
       )}
       {error && <p role="alert">{error}</p>}
+      <button
+        type="button"
+        className="voiceSource"
+        disabled={voiceDisabled}
+        onClick={onVoice}
+      >
+        Crear con una nota de voz y fotos
+      </button>
       <FamilyImport
         disabled={cloud || copying}
         onBusy={(busy) => {
@@ -235,9 +254,9 @@ export function ImportPanel({
               show("");
             }
           }}
-          onReady={async (folder, photos, count, album) => {
+          onReady={async (folder, photos, count, album, albumVersion) => {
             await q.invalidateQueries({ queryKey: ["library"] });
-            onImported(folder, null, photos, album);
+            onImported(folder, null, photos, album, albumVersion);
             show(
               "Google Fotos · " +
                 count +
