@@ -331,3 +331,29 @@ test("quiet return reuses an approved mix when disabled or without a return, and
     }
   }
 });
+
+test("turning off quiet return finds the verified legacy export with an absent finish", async () => {
+  const { findRender, keepMovie, publishRender } =
+    await import("../src/server/render/cache");
+  const { artifact } = await import("../src/server/jobs/db");
+  const { mkdirSync, writeFileSync } = await import("node:fs");
+  const { fingerprint } = await import("../src/server/media/ingest");
+  const p = { id: "quiet-legacy", run: { effective: "ffmpeg" } } as Project;
+  const signal = new AbortController().signal;
+  const changed = structuredClone(plan);
+  Object.assign(changed.edl.acts[0][0], { muteMusic: true });
+  mkdirSync(artifact(p, ""), { recursive: true });
+  const movie = artifact(p, "synthetic.mp4");
+  writeFileSync(movie, "previous approved bytes");
+  await findRender(p, changed, signal);
+  const key = p.run.renderKey;
+  const id = await keepMovie(p, movie, signal);
+  publishRender(p, id, await fingerprint(movie, signal));
+  p.finish = { ...look, quietReturn: true };
+  expect(await findRender(p, changed, signal)).toBeUndefined();
+  p.finish = { ...look, quietReturn: false };
+  expect(await findRender(p, changed, signal)).toBe(id);
+  expect(p.run.renderKey).toBe(key);
+  p.finish = { ...p.finish, duckDb: 7 };
+  expect(await findRender(p, changed, signal)).toBeUndefined();
+});

@@ -28,7 +28,7 @@ import {
 } from "../jobs/db";
 import { applyPlan, DirectorEditError } from "./apply";
 import { readPlan } from "./contract";
-import { localPlan } from "./local";
+import { localPlan, returnScope } from "./local";
 
 export type Permissions = Readonly<{
   write: boolean;
@@ -659,7 +659,9 @@ function director(
   if (!candidate)
     throw new Problem(
       "no_change",
-      "No se prepararon cambios. Prueba «Acorta la toma 1 en 3 fotogramas».",
+      local.reply === returnScope
+        ? returnScope
+        : "No se prepararon cambios. Prueba «Acorta la toma 1 en 3 fotogramas».",
       !plan.actions.length
         ? "clarify_request"
         : hasUnconfirmedRequests

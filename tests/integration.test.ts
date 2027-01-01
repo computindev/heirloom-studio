@@ -730,3 +730,27 @@ test("quiet return in the CPU mix preserves the dry microphone, duck and ending 
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("quiet return audition measures the exact stereo WAV interval, including antiphase and silence", async () => {
+  const { measureAudibleCut } = await import("../src/server/render/ffmpeg");
+  const temp = mkdtempSync(join(tmpdir(), "hs-peak-"));
+  try {
+    const path = join(temp, "stereo.wav");
+    execFileSync("ffmpeg", [
+      "-v",
+      "error",
+      "-f",
+      "lavfi",
+      "-i",
+      "aevalsrc='if(lt(t,1),0,0.02*sin(2*PI*440*t))|-if(lt(t,1),0,0.02*sin(2*PI*440*t))':s=48000:d=2",
+      "-threads",
+      "1",
+      path,
+    ]);
+    const signal = new AbortController().signal;
+    expect(await measureAudibleCut(path, 0, 30, signal)).toBe(false);
+    expect(await measureAudibleCut(path, 29, 31, signal)).toBe(true);
+  } finally {
+    rmSync(temp, { recursive: true, force: true });
+  }
+});

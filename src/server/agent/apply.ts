@@ -401,7 +401,12 @@ export function applyPlan(
   // Every displaced position points to another recording, including the slots in between.
   // Ask for a fresh command instead of guessing which one the person meant.
   const vacated = new Set<number>();
-  for (const a of plan.actions) {
+  // The return is a film-wide finish on the resulting score pauses.
+  const ordered = [
+    ...plan.actions.filter((a) => a.op !== "quietReturn"),
+    ...plan.actions.filter((a) => a.op === "quietReturn"),
+  ];
+  for (const a of ordered) {
     const { op, text, amount, shot } = a;
     if (shotOps.includes(op) && vacated.has(shot))
       fail(
@@ -671,6 +676,7 @@ export function applyPlan(
             "Indica si quieres suavizar la vuelta de la música o recuperar su entrada habitual.",
           );
         if (amount === 1 && firstReturnShot(cuts) < 0) {
+          unconfirmed = true;
           notices.push("No hay una pausa seguida de música en este montaje.");
           break;
         }

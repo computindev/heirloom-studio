@@ -46,6 +46,28 @@ export function ambientEdge(
     ...(clip.laughter ?? []),
   ].some((e) => e.inFrame < cut.outFrame && e.outFrame > cut.inFrame);
 }
+function cutInput(path: string, from: number, to: number) {
+  return ["-ss", String(from / 30), "-t", String((to - from) / 30), "-i", path];
+}
+
+function audiblePeak(log: string) {
+  return Number(log.match(/max_volume: ([-.\d]+)/)?.[1]) > -50;
+}
+
+export async function measureAudibleCut(
+  path: string,
+  from: number,
+  to: number,
+  signal: AbortSignal,
+) {
+  const { err } = await ff(
+    [...cutInput(path, from, to), "-af", "volumedetect", "-f", "null", "-"],
+    signal,
+  );
+  if (!err.includes("max_volume:")) throw Error("Medición incompleta.");
+  return audiblePeak(err);
+}
+
 // Measure the exact cut in the existing audibility pass. Suppress the EBU
 // frame log so long recordings don't crowd out the summary.
 export const ambienceMeter =
@@ -529,20 +551,13 @@ export function FfmpegEngineLive(p: Project, tmp: string, picture?: string) {
       let treatment = "";
       if (c.keepOriginalAudio) {
         const wav = file(c.clipId + ".wav");
-        const args = [
-          "-ss",
-          String(c.inFrame / 30),
-          "-t",
-          String(length / 30),
-          "-i",
-          wav,
-        ];
+        const args = cutInput(wav, c.inFrame, c.outFrame);
         const meter = ambient ? ambienceMeter : "volumedetect";
         const { err } = await ff(
           [...args, "-af", meter, "-f", "null", "-"],
           signal,
         );
-        audible[i] = Number(err.match(/max_volume: ([-.\d]+)/)?.[1]) > -50;
+        audible[i] = audiblePeak(err);
         if (c.originalReduction && !audible[i])
           throw Error(
             "No detecté sonido suficiente en la toma " +

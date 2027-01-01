@@ -145,10 +145,52 @@ export function Preview({
   }, [memory, pos, mute, loop]);
   const finish = draft.finish;
   const pauses = useMemo(() => musicPauses(draft.acts.flat()), [draft.acts]);
+  // A kept microphone can contain silence. Check the same stereo interval
+  // as export on both sides of an audition before starting its score.
+  const meterUrl =
+    cut.keepOriginalAudio &&
+    !cut.muteMusic &&
+    quietReturnGain(pauses, start) < 1
+      ? media(p, clip.proxyId) +
+        "?micIn=" +
+        cut.inFrame +
+        "&micOut=" +
+        cut.outFrame
+      : undefined;
+  const [measured, setMeasured] = useState<{
+    url: string;
+    audible?: boolean;
+  }>();
+  const pendingMeter = !!meterUrl && meterUrl !== measured?.url;
+  useEffect(() => {
+    if (!meterUrl) return;
+    const controller = new AbortController();
+    const signal = controller.signal;
+    async function read(url: string) {
+      let audible: boolean | undefined;
+      try {
+        const response = await fetch(url, {
+          signal: AbortSignal.any([signal, AbortSignal.timeout(10000)]),
+        });
+        if (response.ok) {
+          const result = await response.json();
+          if (typeof result.audible === "boolean") audible = result.audible;
+        }
+      } catch {
+        /* A missing WAV leaves the ordinary rehearsal estimate. */
+      }
+      if (!signal.aborted) setMeasured({ url, audible });
+    }
+    void read(meterUrl);
+    return () => controller.abort();
+  }, [meterUrl]);
+  const duck =
+    cut.keepOriginalAudio &&
+    !(meterUrl && measured?.url === meterUrl && measured.audible === false);
   const volume = (delta: number) =>
     0.8 *
     Math.min(
-      cut.keepOriginalAudio ? attenuation(finish.duckDb) : 1,
+      duck ? attenuation(finish.duckDb) : 1,
       finish.quietEnding ? endingGain(total, start + delta, pauses) : 1,
       finish.quietReturn ? quietReturnGain(pauses, start + delta) : 1,
     ) *
@@ -248,7 +290,7 @@ export function Preview({
       } else a?.pause();
       tick = requestAnimationFrame(next);
     };
-    if (playing && audition.ready) {
+    if (playing && audition.ready && !pendingMeter) {
       if (a) {
         a.currentTime = scoreTime(start + frame);
         a.volume = volume(frame);
@@ -267,7 +309,16 @@ export function Preview({
       v.pause();
       a?.pause();
     };
-  }, [at, draft, playing, loop, audition.ready, audition.url]);
+  }, [
+    at,
+    draft,
+    playing,
+    loop,
+    audition.ready,
+    audition.url,
+    pendingMeter,
+    duck,
+  ]);
   function locate(n: number, resume = false) {
     play(resume);
     let i = 0;
@@ -348,6 +399,16 @@ export function Preview({
           src={audition.recompose ? audition.url : media(p, p.grid.musicHash)}
         />
       )}
+      {meterUrl &&
+        (pendingMeter ? (
+          <small role="status">Comprobando el nivel de la grabación…</small>
+        ) : (
+          measured?.audible === undefined && (
+            <small>
+              Mezcla aproximada. No se pudo medir esta grabación para la prueba.
+            </small>
+          )
+        ))}
       {audition.preparing && (
         <small role="status">Preparando la música para esta duración…</small>
       )}

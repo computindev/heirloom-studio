@@ -177,10 +177,10 @@ function actionFor(
   )
     return a("ending", "", 0);
   if (
-    /^(?:suavizar? la vuelta de la musica|(?:deja )?que (?:el piano|la musica) vuelva poco a poco(?: despues de (?:la risa|la voz|cada pausa))?)$/.test(
+    /^(?:suavizar? la vuelta de la musica|(?:deja )?que (?:el piano|la musica) vuelva poco a poco(?: despues de cada pausa)?)$/.test(
       s,
     ) ||
-    /^(?:ease the (?:music|piano) back in|let the (?:music|piano) come back gently)(?: after (?:the laugh|speech|each pause))?$/.test(
+    /^(?:ease the (?:music|piano) back in|let the (?:music|piano) come back gently)(?: after each pause)?$/.test(
       s,
     )
   )
@@ -407,6 +407,8 @@ export const shotOps: readonly Operation[] = [
   "photos",
   "cutaway",
 ];
+export const returnScope =
+  "La vuelta suave se aplica a todas las pausas de música. Para probarla en toda la película, pide «Suaviza la vuelta de la música».";
 export const reviewMovement =
   "Pide primero el movimiento. Después elige una toma en el nuevo orden.";
 
@@ -432,6 +434,14 @@ export function localPlan(raw: string, focus: number, count: number): Plan {
       selected = focus;
       linked = false;
     }
+    const eventScoped = normalize(input).match(
+      /^(.+) (?:despues de (?:la risa|la voz)|after (?:the laugh|speech))$/,
+    );
+    if (
+      eventScoped &&
+      actionFor(eventScoped[1], selected, count)?.op === "quietReturn"
+    )
+      return { actions: [], reply: returnScope };
     const action = actionFor(input, selected, count);
     if (!action || actions.length === 8)
       return {

@@ -1198,21 +1198,34 @@ test("a concurrent proposal remains available and stale orders require a fresh r
 test("MCP proposes and reports quiet return using the existing finish contract", async () => {
   const { p, env, projectId, db } = await workspace();
   p.finish = { ...p.finish!, title: "", credit: "" };
-  const { clean } = await import("../src/arrange");
-  const acts = clean(p.edl!);
-  acts[0][0] = { ...acts[0][0], muteMusic: true };
-  p.edl = compile({ acts }, p.catalog!, p.revision);
   db.update(p, "succeeded");
   const { call, send } = await connect(env, "--propose-only");
-  const response = await call("director", {
-    projectId,
-    expectedRevision: p.revision,
-    expectedCatalogHash: p.edl.catalogHash,
-    message: "Ease the music back in",
+  const request = (message: string) =>
+    call("director", {
+      projectId,
+      expectedRevision: p.revision,
+      expectedCatalogHash: p.edl!.catalogHash,
+      message,
+    });
+  const scoped = await request(
+    "Let the piano come back gently after the laugh",
+  );
+  expect(scoped.ok).toBe(false);
+  expect(JSON.stringify(scoped)).toContain("todas las pausas");
+  const partial = await request(
+    "Suaviza la vuelta de la música; blanco y negro",
+  );
+  expect(partial).toMatchObject({
+    ok: true,
+    hasUnconfirmedRequests: true,
+    recovery: { next: { kind: "review_partial_draft" } },
   });
+  const response = await request(
+    "Suaviza la vuelta de la música; toma 1 sin música",
+  );
   expect(response).toMatchObject({
     ok: true,
-    operations: ["quietReturn"],
+    operations: ["quietReturn", "scene"],
     command: { action: "propose", finish: { quietReturn: true } },
   });
   expect(await send(response.command)).toMatchObject({ ok: true });

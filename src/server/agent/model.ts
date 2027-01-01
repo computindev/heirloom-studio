@@ -7,7 +7,7 @@ import {
   geminiSetting,
   parseAgentKey,
 } from "../google/credentials";
-import { localPlan, reviewMovement } from "./local";
+import { localPlan, reviewMovement, returnScope } from "./local";
 import { proposedEdit } from "./proposal";
 
 const instructions = [
@@ -186,6 +186,7 @@ export async function remotePlan(p: Project, turn: Turn, signal: AbortSignal) {
       turn.shot,
       (turn.previous?.acts ?? p.edl!.acts).flat().length,
     );
+    if (expected.reply === returnScope) return { plan: expected, tokens };
     if (plan.actions.length && expected.reply === reviewMovement)
       throw Error("unconfirmed move target");
     // Check the complete request when changing duration or recording levels.

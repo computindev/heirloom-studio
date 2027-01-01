@@ -1993,8 +1993,8 @@ test("quiet return is an explicit reversible finish and keeps a protected laugh 
   for (const message of [
     "Ease the music back in",
     "Suavizar la vuelta de la música",
-    "Que el piano vuelva poco a poco después de la risa",
-    "Let the piano come back gently after the laugh",
+    "Que el piano vuelva poco a poco",
+    "Let the piano come back gently",
   ])
     expect(propose(p, message).candidate).toEqual(on);
   expect(
@@ -2018,5 +2018,28 @@ test("quiet return is an explicit reversible finish and keeps a protected laugh 
     );
     expect(noReturn.candidate).toBeUndefined();
     expect(noReturn.answer).toMatch(/pausa/i);
+  }
+});
+
+test("quiet return resolves against completed cuts and explains requests about a specific laugh", () => {
+  const p = project();
+  const start = "Toma 1 sin música",
+    finish = "Suaviza la vuelta de la música";
+  const first = propose(p, finish + "; " + start);
+  const last = propose(p, start + "; " + finish);
+  expect(first.candidate?.finish.quietReturn).toBe(true);
+  expect(first.candidate).toEqual(last.candidate);
+  const missing = propose(p, finish + "; color cálido");
+  expect(missing.hasUnconfirmedRequests).toBe(true);
+  expect(missing.answer).toMatch(/pausa/);
+  const undone = propose(p, start + "; " + finish + "; toma 1 con música");
+  expect(undone.candidate?.finish.quietReturn).toBeFalsy();
+  for (const message of [
+    "Que el piano vuelva poco a poco después de la risa",
+    "Let the piano come back gently after the laugh",
+  ]) {
+    const result = propose(p, message, 1, last.candidate);
+    expect(result.candidate).toBeUndefined();
+    expect(result.answer).toMatch(/todas las pausas/);
   }
 });
