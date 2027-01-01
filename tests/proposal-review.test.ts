@@ -18,7 +18,14 @@ const photo = {
   hasAudio: false,
   frames: 120,
 };
-const catalog = { ...p.catalog!, clips: [film, photo] as const };
+const catalog = {
+  ...p.catalog!,
+  clips: [
+    film,
+    photo,
+    { ...photo, clipId: "grandmother", sourceHash: "portrait" },
+  ] as const,
+};
 const cut = (
   start: number,
   end: number,
@@ -180,7 +187,7 @@ test("an optional gentle music return is identified at the actual end of a pause
     proposal: "Sí",
   });
   expect(reviewStops(plain, gentle)).toContainEqual(
-    expect.objectContaining({ kind: "return", side: "proposal", frame: 60 }),
+    expect.objectContaining({ kind: "return", side: "proposal", frame: 30 }),
   );
 });
 
@@ -213,4 +220,113 @@ test("equal totals distinguish picture order, changed trims, and a per-shot mix 
     [cut(120, 180)],
   ]);
   expect(selectionChange(saved, replaced)).toMatch(/1 archivo nuevo/);
+});
+
+test("skip a shared opening pause and photo to find the first changed moment on its own side", () => {
+  const acts = (proposed: boolean): Sequence => [
+    [cut(0, 90, { muteMusic: true, cutawayPhotoId: "photo" })],
+    [cut(90, 180), cut(180, 270, { muteMusic: proposed })],
+    [cut(0, 90, proposed ? {} : { cutawayPhotoId: "grandmother" })],
+  ];
+  const before = version(acts(false)),
+    after = version(acts(true));
+  for (const [a, b, added, removed] of [
+    [before, after, "proposal", "saved"],
+    [after, before, "saved", "proposal"],
+  ] as const) {
+    const stops = reviewStops(a, b);
+    expect(stops.find((s) => s.kind === "pause")).toMatchObject({
+      side: added,
+      frame: 180,
+    });
+    expect(stops.find((s) => s.kind === "overlay")).toMatchObject({
+      side: removed,
+      frame: 292,
+    });
+  }
+  const unchanged = reviewStops(before, before);
+  expect(unchanged.find((s) => s.kind === "pause")).toMatchObject({
+    label: expect.stringMatching(/ejemplo/i),
+    frame: 0,
+  });
+  expect(unchanged.find((s) => s.kind === "overlay")).toMatchObject({
+    label: expect.stringMatching(/ejemplo/i),
+    frame: 22,
+  });
+});
+
+test("seek inside a partly shared pause and distinguish replacement pictures at the same frame", () => {
+  const before = version([
+    [cut(0, 60, { muteMusic: true })],
+    [cut(60, 120)],
+    [cut(120, 210, { cutawayPhotoId: "photo" })],
+  ]);
+  const after = version([
+    [cut(0, 60, { muteMusic: true })],
+    [cut(60, 120, { muteMusic: true })],
+    [cut(120, 210, { cutawayPhotoId: "grandmother" })],
+  ]);
+  expect(reviewStops(before, after)).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ kind: "pause", side: "proposal", frame: 60 }),
+      expect.objectContaining({
+        kind: "overlay",
+        side: "proposal",
+        frame: 142,
+      }),
+    ]),
+  );
+});
+
+test("rank a changed return before unchanged examples and allow one second to hear the end of a joined pause", () => {
+  const acts = [
+    [cut(0, 90, { muteMusic: true })],
+    [cut(90, 160, { muteMusic: true })],
+    [cut(160, 225)],
+  ];
+  const plain = version(acts);
+  const finish = {
+    color: "natural",
+    dissolve: false,
+    title: "",
+    credit: "",
+    quietReturn: true,
+  } as const;
+  const gentle = version(acts, finish);
+  expect(reviewStops(plain, gentle)[0]).toMatchObject({
+    kind: "return",
+    side: "proposal",
+    frame: 130,
+  });
+  expect(reviewStops(gentle, plain)[0]).toMatchObject({
+    kind: "return",
+    side: "saved",
+    frame: 130,
+  });
+});
+
+test("start an ending audition in the scored part when the ramp begins during a pause", () => {
+  const acts = [
+    [cut(0, 180)],
+    [cut(0, 90, { muteMusic: true })],
+    [cut(0, 180)],
+  ];
+  const quiet = {
+    color: "natural" as const,
+    dissolve: false,
+    title: "",
+    credit: "",
+    quietEnding: true,
+  };
+  expect(reviewStops(version(acts), version(acts, quiet))[0]).toMatchObject({
+    kind: "ending",
+    side: "proposal",
+    frame: 270,
+  });
+  const muted = acts.map((a) => a.map((c) => ({ ...c, muteMusic: true })));
+  expect(
+    reviewStops(version(muted), version(muted, quiet)).some(
+      (s) => s.kind === "ending",
+    ),
+  ).toBe(false);
 });

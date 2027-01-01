@@ -145,7 +145,7 @@ function ActDetails({
                         </div>
                         <button
                           type="button"
-                          aria-label={"Comparar toma " + ordinal}
+                          aria-label={`Comparar toma ${ordinal} · ${timecode(shot.start)}`}
                           onClick={() => inspect(side, shot.start)}
                         >
                           {timecode(shot.start)}{" "}

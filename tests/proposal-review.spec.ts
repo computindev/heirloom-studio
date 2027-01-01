@@ -1,10 +1,47 @@
 import { expect, test } from "@playwright/test";
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { mkdirSync } from "node:fs";
+import { copyFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { compile } from "../src/server/editorial/bounds";
 import { captionProject } from "./caption-project";
+
+function seedReview(root: string, p: ReturnType<typeof captionProject>) {
+  const dir = join(root, p.id, "artifacts");
+  mkdirSync(dir, { recursive: true });
+  const duration = p.catalog!.clips[0].frames / 30;
+  execFileSync("ffmpeg", [
+    "-v",
+    "error",
+    "-f",
+    "lavfi",
+    "-i",
+    "testsrc2=s=160x90:r=30:d=" + duration,
+    "-f",
+    "lavfi",
+    "-i",
+    "sine=f=300:d=" + duration,
+    "-threads",
+    "1",
+    "-c:v",
+    "libx264",
+    "-c:a",
+    "aac",
+    join(dir, p.catalog!.clips[0].proxyId),
+  ]);
+  const db = new DatabaseSync(join(root, "jobs.sqlite"));
+  db.exec(
+    "PRAGMA busy_timeout=5000; CREATE TABLE IF NOT EXISTS projects(id TEXT PRIMARY KEY,data TEXT)",
+  );
+  db.prepare("INSERT INTO projects (id,data) VALUES (?,?)").run(
+    p.id,
+    JSON.stringify(p),
+  );
+  const saved = () =>
+    db.prepare("SELECT data FROM projects WHERE id=?").get(p.id)!.data;
+  return { db, saved, dir };
+}
 
 test("a family can audit a long pending edit on a phone without changing the saved version", async ({
   page,
@@ -13,7 +50,7 @@ test("a family can audit a long pending edit on a phone without changing the sav
   const p = captionProject(null, {
     clipId: "voice",
     sourceHash: "a".repeat(64),
-    frames: 180,
+    frames: 39 * 96,
     description: "Grabación del jardín",
     proxyId: "a".repeat(64) + ".mp4",
   });
@@ -26,8 +63,8 @@ test("a family can audit a long pending edit on a phone without changing the sav
     return [0, 1, 2].map((i) => {
       const cut = (j: number) => ({
         clipId: "voice",
-        inFrame: proposed ? 12 : 6,
-        outFrame: 96,
+        inFrame: (13 * i + j) * 96 + (proposed ? 12 : 6),
+        outFrame: (13 * i + j + 1) * 96,
         keepOriginalAudio: !proposed || j === 1,
         muteMusic: proposed && j === 1,
         locked: true,
@@ -39,13 +76,8 @@ test("a family can audit a long pending edit on a phone without changing the sav
       ] as const;
     });
   }
-  p.edl = { ...p.edl!, acts: acts(false), durationFrames: 3510 };
-  p.proposal = {
-    ...p.edl,
-    revision: p.revision + 1,
-    acts: acts(true),
-    durationFrames: 3276,
-  };
+  p.edl = compile({ acts: acts(false) }, p.catalog, p.revision);
+  p.proposal = compile({ acts: acts(true) }, p.catalog, p.revision + 1);
   p.proposalId = randomUUID();
   p.proposalSource = "agent";
   p.proposalFinish = {
@@ -54,37 +86,7 @@ test("a family can audit a long pending edit on a phone without changing the sav
     title: "Las tardes en casa",
     credit: "",
   };
-  const dir = join(root, p.id, "artifacts");
-  mkdirSync(dir, { recursive: true });
-  execFileSync("ffmpeg", [
-    "-v",
-    "error",
-    "-f",
-    "lavfi",
-    "-i",
-    "testsrc2=s=160x90:r=30:d=6",
-    "-f",
-    "lavfi",
-    "-i",
-    "sine=f=300:d=6",
-    "-threads",
-    "1",
-    "-c:v",
-    "libx264",
-    "-c:a",
-    "aac",
-    join(dir, source.proxyId),
-  ]);
-  const db = new DatabaseSync(join(root, "jobs.sqlite"));
-  db.exec(
-    "PRAGMA busy_timeout=5000; CREATE TABLE IF NOT EXISTS projects(id TEXT PRIMARY KEY,data TEXT)",
-  );
-  db.prepare("INSERT INTO projects (id,data) VALUES (?,?)").run(
-    p.id,
-    JSON.stringify(p),
-  );
-  const saved = () =>
-    db.prepare("SELECT data FROM projects WHERE id=?").get(p.id)!.data;
+  const { db, saved } = seedReview(root, p);
   const initial = saved();
   try {
     await page.setViewportSize({ width: 375, height: 812 });
@@ -135,9 +137,9 @@ test("a family can audit a long pending edit on a phone without changing the sav
     await act.focus();
     await page.keyboard.press("Enter");
     const shot = review.getByRole("button", { name: "Comparar toma 14" });
-    await expect(shot).toBeVisible();
+    await expect(shot).toHaveAccessibleName("Comparar toma 14 · 00:36:12");
     await expect(shot.locator("..")).toContainText(
-      "Entrada 12 f · Salida 96 f",
+      "Entrada 1260 f · Salida 1344 f",
     );
     await shot.click();
     await expect(compare.getByLabel("Posición del montaje")).toHaveValue(
@@ -149,11 +151,119 @@ test("a family can audit a long pending edit on a phone without changing the sav
       review.getByText("Detalle de la versión guardada", { exact: true }),
     ).toBeVisible();
     await review.getByText(/Acto 2 · 13 tomas/).click();
-    await expect(shot.locator("..")).toContainText("Entrada 6 f · Salida 96 f");
+    await expect(shot.locator("..")).toContainText(
+      "Entrada 1254 f · Salida 1344 f",
+    );
     await compare
       .getByRole("button", { name: "Propuesta", exact: true })
       .click();
     await expect(accept).toBeEnabled();
+    expect(saved()).toBe(initial);
+  } finally {
+    db.close();
+  }
+});
+
+test("keyboard audition skips the shared cake photo and pause to inspect the added pause and removed portrait", async ({
+  page,
+}) => {
+  const { WORKSPACE_ROOT: root } = JSON.parse(process.env.HS_TEST_ENV!);
+  const p = captionProject(null, {
+    frames: 450,
+    proxyId: "a".repeat(64) + ".mp4",
+  });
+  p.id = randomUUID();
+  p.name = "El cumpleaños";
+  p.output = undefined;
+  const source = p.catalog!.clips[0];
+  const photos = ["La torta", "Retrato de la abuela"].map((description, i) => {
+    const clipId = (i ? "b" : "c").repeat(64),
+      still = clipId + ".jpg";
+    return {
+      ...source,
+      clipId,
+      sourceHash: clipId,
+      description,
+      photo: true,
+      frames: 120,
+      hasAudio: false,
+      keyframeIds: [still, still, still],
+    };
+  });
+  p.catalog = { ...p.catalog!, projectId: p.id, clips: [source, ...photos] };
+  function acts(proposed: boolean) {
+    const cut = (i: number, photo?: string) => ({
+      clipId: source.clipId,
+      cutId: String(i),
+      locked: true,
+      inFrame: i * 90,
+      outFrame: (i + 1) * 90,
+      keepOriginalAudio: true,
+      muteMusic: i === 0 || (proposed && i === 2),
+      ...(photo ? { cutawayPhotoId: photo } : {}),
+    });
+    return [
+      [cut(0, photos[0].clipId)],
+      [cut(1), cut(2)],
+      [cut(3, proposed ? undefined : photos[1].clipId), cut(4)],
+    ] as const;
+  }
+  p.edl = compile({ acts: acts(false) }, p.catalog, p.revision);
+  p.proposal = compile({ acts: acts(true) }, p.catalog, p.revision + 1);
+  p.proposalId = randomUUID();
+  p.proposalSource = "agent";
+  p.proposalFinish = {
+    color: "natural",
+    dissolve: false,
+    title: "",
+    credit: "",
+    quietEnding: true,
+  };
+  const { db, saved, dir } = seedReview(root, p);
+  try {
+    for (const [i, c] of photos.entries())
+      copyFileSync(
+        join(
+          "public/demo",
+          i
+            ? "1470770841072-f978cf4d019e.jpg"
+            : "1470071459604-3b5ec3a7fe05.jpg",
+        ),
+        join(dir, c.keyframeIds[0]),
+      );
+    const initial = saved();
+    await page.setViewportSize({ width: 320, height: 750 });
+    await page.goto("/projects/" + p.id + "/director");
+    const r = page.getByRole("region", { name: "Propuesta pendiente" });
+    const c = r.getByRole("region", { name: "Comparación de montaje" });
+    const accept = r.getByRole("button", { name: "Aceptar y exportar" });
+    for (const [kind, frame, side] of [
+      ["pause", 180, "Propuesta"],
+      ["overlay", 292, "Versión guardada"],
+      ["ending", 270, "Propuesta"],
+    ] as const) {
+      await r.getByLabel("Momento para comparar").selectOption(kind);
+      await r.getByRole("button", { name: "Ir al momento" }).focus();
+      await page.keyboard.press("Enter");
+      await expect(
+        r.getByText("Comparar cortes y sonido", { exact: true }),
+      ).toBeFocused();
+      await expect(c.getByLabel("Posición del montaje")).toHaveValue(
+        String(frame),
+      );
+      await expect(
+        c.getByRole("button", { name: side, exact: true }),
+      ).toHaveAttribute("aria-pressed", "true");
+      if (side === "Versión guardada") {
+        await expect(accept).toBeDisabled();
+        await expect(
+          c.getByRole("img", { name: /Retrato de la abuela/ }),
+        ).toBeVisible();
+      } else await expect(accept).toBeEnabled();
+    }
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth),
+    ).toBe(320);
     expect(saved()).toBe(initial);
   } finally {
     db.close();

@@ -165,6 +165,37 @@ function removedAudioFrame(saved: Version, proposal: Version) {
   }
 }
 
+type CueWindow = { start: number; end: number; value: string };
+
+// Pauses and pictures may share an opening or overlap for only part of a
+// shot. Their states can change only at one of these movie-time boundaries.
+function firstWindowChange(before: CueWindow[], after: CueWindow[]) {
+  const boundaries = new Set(
+    [...before, ...after].flatMap((w) => [w.start, w.end]),
+  );
+  let left = 0,
+    right = 0;
+  for (const frame of [...boundaries].sort((a, b) => a - b)) {
+    while (before[left]?.end <= frame) left++;
+    while (after[right]?.end <= frame) right++;
+    const previous =
+      before[left]?.start <= frame ? before[left].value : undefined;
+    const next = after[right]?.start <= frame ? after[right].value : undefined;
+    if (previous !== next)
+      return { frame, proposed: next !== undefined, example: false };
+  }
+  if (after.length)
+    return { frame: after[0].start, proposed: true, example: true };
+}
+
+function pictureWindows(v: Version): CueWindow[] {
+  return v.overlayShots.map(({ cut, start, overlay }) => ({
+    start: start + overlay!.start,
+    end: start + overlay!.end,
+    value: v.clips.get(cut.cutawayPhotoId!)?.sourceHash ?? cut.cutawayPhotoId!,
+  }));
+}
+
 type Stop = {
   kind: string;
   label: string;
@@ -172,24 +203,38 @@ type Stop = {
   frame: number;
 };
 export function reviewStops(saved: Version, proposal: Version) {
-  const stops: Stop[] = [];
-  const add = (kind: string, label: string, version: Version, frame: number) =>
-    stops.push({
+  const stops: Stop[] = [],
+    examples: Stop[] = [];
+  const add = (
+    kind: string,
+    label: string,
+    version: Version,
+    frame: number,
+    example = false,
+  ) =>
+    (example ? examples : stops).push({
       kind,
-      label,
+      label: example ? "Ejemplo · " + label : label,
       side: version === proposal ? "proposal" : "saved",
       frame,
     });
   const missing = removedAudioFrame(saved, proposal);
   if (missing !== undefined)
     add("removedAudio", "Original que se retira", saved, missing);
-  const pauseVersion = proposal.pauses ? proposal : saved;
-  if (pauseVersion.pauses)
+  const pauseWindows = (v: Version) =>
+    v.pauseWindows.map((w) => ({ ...w, value: "pause" }));
+  const pause = firstWindowChange(pauseWindows(saved), pauseWindows(proposal));
+  if (pause)
     add(
       "pause",
-      "Pausa de la música",
-      pauseVersion,
-      pauseVersion.pauseWindows[0].start,
+      pause.example
+        ? "Pausa de la música"
+        : pause.proposed
+          ? "Pausa que se añade"
+          : "Pausa que se retira",
+      pause.proposed ? proposal : saved,
+      pause.frame,
+      pause.example,
     );
   const revisedLevel = proposal.audio.find(({ cut, start }) => {
     if (start >= saved.frames) return false;
@@ -212,15 +257,27 @@ export function reviewStops(saved: Version, proposal: Version) {
       original.cut.muteMusic ? "Sonido original" : "Original con música",
       proposal,
       original.start,
+      !revisedLevel &&
+        (saved.finish.sourceReduction ?? 0) ===
+          (proposal.finish.sourceReduction ?? 0) &&
+        (original.cut.muteMusic ||
+          (saved.finish.duckDb ?? 14) === (proposal.finish.duckDb ?? 14)),
     );
-  const overlayVersion = proposal.overlays ? proposal : saved;
-  const overlay = overlayVersion.overlayShots[0];
-  if (overlay?.overlay)
+  const overlay = firstWindowChange(
+    pictureWindows(saved),
+    pictureWindows(proposal),
+  );
+  if (overlay)
     add(
       "overlay",
-      "Foto sobre la grabación",
-      overlayVersion,
-      overlay.start + overlay.overlay.start,
+      overlay.example
+        ? "Foto sobre la grabación"
+        : overlay.proposed
+          ? "Cambio de foto superpuesta"
+          : "Foto superpuesta que se retira",
+      overlay.proposed ? proposal : saved,
+      overlay.frame,
+      overlay.example,
     );
   for (const key of ["title", "credit"] as const) {
     if (
@@ -247,18 +304,30 @@ export function reviewStops(saved: Version, proposal: Version) {
   }
   if (!!saved.finish.quietEnding !== !!proposal.finish.quietEnding) {
     const version = proposal.finish.quietEnding ? proposal : saved;
-    if (hasScoredEnding(version.frames, version.pauseWindows))
-      add(
-        "ending",
-        "Música del cierre",
-        version,
-        endingRamp(version.frames, version.pauseWindows).start,
+    if (hasScoredEnding(version.frames, version.pauseWindows)) {
+      const ramp = endingRamp(version.frames, version.pauseWindows).start;
+      const scored = version.timeline.shots.find(
+        (s) => s.end > ramp && !s.cut.muteMusic,
       );
+      if (scored)
+        add(
+          "ending",
+          "Música del cierre",
+          version,
+          Math.max(scored.start, ramp),
+        );
+    }
   }
   if (!!saved.finish.quietReturn !== !!proposal.finish.quietReturn) {
     const version = proposal.finish.quietReturn ? proposal : saved;
     const pause = version.pauseWindows.find((p) => p.end < version.frames);
-    if (pause) add("return", "Vuelta de la música", version, pause.end);
+    if (pause)
+      add(
+        "return",
+        "Vuelta suave de la música",
+        version,
+        Math.max(pause.start, pause.end - 30),
+      );
   }
-  return stops;
+  return [...stops, ...examples];
 }
