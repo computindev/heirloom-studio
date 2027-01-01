@@ -1,3 +1,4 @@
+import { archivalSilence } from "./archival-silence";
 import {
   candidate,
   completeAudioAt,
@@ -377,6 +378,7 @@ export function ideas(
   const cat = p.catalog!,
     total = p.edl!.durationFrames,
     all = planningClips(cat.clips, p.edl!);
+  const archival = p.musicId === archivalSilence;
   const { subject, mute, sound, muteMusic } = audioRequest(text);
   const mark = draft === undefined ? p.edl?.keptMoment : draft?.keptMoment;
   const roles = brief(subject),
@@ -384,6 +386,7 @@ export function ideas(
   const byId = new Map(all.map((c) => [c.clipId, c]));
   const originalSound = sound || /audio original/.test(request);
   const shape = (acts: Sequence) => {
+    if (archival) return acts;
     if (mute) {
       const pauses = p.edl!.acts.flat().filter((c) => c.muteMusic);
       return acts.map((act) =>
@@ -432,7 +435,9 @@ export function ideas(
           }),
       ),
     );
-    if (muteMusic && acts.flat().some((c) => !c.muteMusic))
+    if (archival && (muteMusic === false || originalSound))
+      missing.push("esta película conserva el silencio original");
+    if (!archival && muteMusic && acts.flat().some((c) => !c.muteMusic))
       missing.push("sin música");
     if (
       mark &&
@@ -653,6 +658,14 @@ export function ideas(
     const key = JSON.stringify(framed);
     if (variants.has(key)) return [];
     variants.add(key);
-    return [{ name, detail, acts: framed, missing: missingFrom(framed) }];
+    const description =
+      archival && style
+        ? style === 1
+          ? "Más tiempo para los gestos y las miradas."
+          : "Cortes breves que siguen el movimiento."
+        : detail;
+    return [
+      { name, detail: description, acts: framed, missing: missingFrom(framed) },
+    ];
   });
 }

@@ -3,6 +3,7 @@ import {
   recoveredFamilyFiles,
   isFamilyDirectory,
 } from "../family/source";
+import { archivalSilence } from "../../archival-silence";
 import { basename, join } from "node:path";
 import { existsSync, readdirSync } from "node:fs";
 import type { Project } from "../../schemas/commands";
@@ -28,7 +29,7 @@ export function selectionFiles(
   p?: Pick<
     Project,
     "archive" | "catalog" | "familyLocal" | "familyFiles" | "fromGooglePhotos"
-  >,
+  > & { musicId?: string },
 ) {
   if (p?.familyLocal || isFamilyDirectory(dir))
     return [
@@ -39,7 +40,21 @@ export function selectionFiles(
   // Neither the intake limit nor the next edit should include those files.
   const past = new Set(p?.catalog ? p?.archive?.originalHashes : undefined);
   for (const clip of p?.catalog?.clips ?? []) past.delete(clip.sourceHash);
-  const files = readdirSync(dir, { withFileTypes: true })
+  const entries = readdirSync(dir, { withFileTypes: true });
+  if (
+    p?.musicId === archivalSilence &&
+    entries.some(
+      (entry) =>
+        entry.isFile() &&
+        /\.(?:wav|mp3|m4a|aac|flac|oga|ogg|opus|aiff?|aifc|wma)$/i.test(
+          entry.name,
+        ),
+    )
+  )
+    throw Error(
+      "La carpeta contiene una grabación de audio. Elige una carpeta con fotos y vídeos sin pista de audio.",
+    );
+  const files = entries
     .filter(
       (x) =>
         !past.has(x.name.split(".")[0]) &&

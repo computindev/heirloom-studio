@@ -1,3 +1,4 @@
+import { archivalSilence } from "../../archival-silence";
 import { envelope } from "./envelope";
 import { indexPhoto } from "./photo";
 import { formats } from "../../schemas/formats";
@@ -177,6 +178,10 @@ export function MediaProbeLive(p: Project, dir: string, tmp: string) {
       hasAudioStream,
       streams,
     } = await probe(path, signal, photo);
+    // Check the pinned original before reading any cached proxy. Unsupported
+    // and all-zero audio tracks are still recordings the owner selected.
+    if (p.musicId === archivalSilence && hasAudioStream)
+      throw Error("Contiene una pista de audio.");
     const legacy = chooseAudio(streams, "legacy");
     const legacyId = hash(identity);
     const pin = p.refreshAudio?.[sourceHash];

@@ -306,3 +306,351 @@ test("el audio principal del MOV se oye en el proxy y en la película", async ()
     rmSync(root, { recursive: true, force: true });
   }
 }, 120000);
+
+test("archival silence stays local through edits, full and compact copies, and rejects every recorded source", async () => {
+  const { readFileSync, readdirSync, copyFileSync, unlinkSync } =
+    await import("node:fs");
+  const { archivalSilence } = await import("../src/archival-silence");
+  const root = mkdtempSync(join(tmpdir(), "archival-project-"));
+  const inputs = join(root, "inputs"),
+    work = join(root, "work");
+  const album = join(inputs, "Archivo");
+  mkdirSync(album, { recursive: true });
+  vi.resetModules();
+  vi.stubEnv("IMPORT_ROOT", inputs);
+  vi.stubEnv("WORKSPACE_ROOT", work);
+  vi.stubEnv("RENDER_ENGINE", "ffmpeg");
+  vi.stubEnv("MEDIA_CONCURRENCY", "1");
+  const network = vi.fn(() => {
+    throw Error("Unexpected network call");
+  });
+  vi.stubGlobal("fetch", network);
+  const ff = (...args: string[]) =>
+    execFileSync("ffmpeg", [
+      "-y",
+      "-v",
+      "error",
+      "-filter_threads",
+      "1",
+      ...args,
+    ]);
+  try {
+    const video = join(album, "A.mp4");
+    ff(
+      "-f",
+      "lavfi",
+      "-i",
+      "testsrc2=s=128x72:r=30:d=2.3",
+      "-c:v",
+      "libx264",
+      "-threads",
+      "1",
+      video,
+    );
+    ff(
+      "-f",
+      "lavfi",
+      "-i",
+      "color=c=orange:s=96x72",
+      "-frames:v",
+      "1",
+      "-threads",
+      "1",
+      join(album, "B.png"),
+    );
+    const db = await import("../src/server/jobs/db");
+    const { processJob } = await import("../src/server/effect/pipeline/run");
+    const { exportProject } = await import("../src/server/archive/export");
+    const { duplicateProject, verifyProject } =
+      await import("../src/server/archive/restore");
+    const { readManifest } = await import("../src/server/archive/format");
+    const { sha256 } = await import("../src/server/archive/files");
+    const { candidates } = await import("../src/tv/library");
+    const { hash } = await import("../src/server/editorial/bounds");
+    const { folders, music } = db.sources();
+    expect(music.some((m) => m.id === archivalSilence)).toBe(false);
+    const order = {
+      action: "create",
+      name: "Ventana",
+      commandId: "archivo",
+      folderId: folders[0].id,
+      targetFrames: 59,
+      musicId: archivalSilence,
+      photos: true,
+      mode: "manual",
+    };
+    for (const change of [
+      { mode: "automatic", consent: true },
+      { mode: "fixture" },
+      { consent: true },
+      { interpretDialogue: true },
+    ])
+      expect(() => db.command({ ...order, ...change })).toThrow(/manual/);
+    expect(() => db.agentCommand(order)).toThrow(/Nuevo proyecto/);
+    const { projectId } = db.command(order);
+    async function run(id = projectId) {
+      await processJob(db.claim(id)!);
+      return db.get(id);
+    }
+    const first = await run();
+    expect(first.run.status, first.run.error).toBe("succeeded");
+    expect(first).toMatchObject({
+      mode: "manual",
+      localOnly: true,
+      consent: false,
+      protectVoices: false,
+      grid: { method: "none", confidence: null, beats: [], onsets: [] },
+      excluded: [],
+      selectionSummary: { files: 2, distinct: 2, excluded: 0 },
+      output: {
+        frames: 59,
+        receipt: {
+          final: {
+            passed: true,
+            lufs: null,
+            peakDbtp: null,
+            archivalSilence: { digitalZero: true },
+          },
+        },
+      },
+    });
+    const receipt = first.output!.receipt!;
+    expect(receipt.mixId).not.toBe(
+      hash([first.grid!.musicHash, first.edl!.acts]),
+    );
+    expect(first.edl!.acts.flat().some((c) => c.keepOriginalAudio)).toBe(false);
+    const base = { projectId, expectedRevision: 1 };
+    expect(() =>
+      db.command({
+        ...base,
+        commandId: "musica",
+        action: "music",
+        musicId: music[0].id,
+      }),
+    ).toThrow(/silencio/);
+    expect(() =>
+      db.command({
+        ...base,
+        commandId: "sonido",
+        action: "scene",
+        cutId: first.edl!.acts.flat()[0].cutId,
+        instruction: "con música",
+      }),
+    ).toThrow(/silencio/);
+    const { askStudio } = await import("../src/server/agent/turn.server");
+    const req = new Request("http://localhost:3000/chat", {
+      method: "POST",
+      headers: { origin: "http://localhost:3000" },
+    });
+    const turn = {
+      ...base,
+      expectedCatalogHash: first.edl!.catalogHash,
+      context: [],
+      shot: 1,
+      message: "Añade música",
+      remote: true,
+      provider: "gemini",
+      useAnalysisKey: false,
+    };
+    expect(await askStudio(req, turn)).toMatchObject({
+      error: true,
+      answer: expect.stringMatching(/solo funciona en local/),
+    });
+    db.command({ ...base, commandId: "otra-vez", action: "render" });
+    expect((await run()).output?.receipt).toMatchObject({
+      reuse: true,
+      final: receipt.final,
+    });
+    // A silent project can extend the last photograph past its initial target.
+    const { clean } = await import("../src/arrange");
+    const acts = clean(first.edl!);
+    const lastAct = acts.at(-1)!;
+    const lastCut = lastAct.at(-1)!;
+    lastAct[lastAct.length - 1] = {
+      ...lastCut,
+      outFrame: lastCut.outFrame + 12,
+    };
+    db.command({
+      ...base,
+      commandId: "alargar",
+      action: "save",
+      draft: { acts },
+    });
+    const edited = await run();
+    expect(edited.run.status, edited.run.error).toBe("succeeded");
+    expect(edited.output?.frames).toBe(71);
+    expect(edited.grid?.musicHash).not.toBe(first.grid?.musicHash);
+    expect(db.editVersions(projectId, 2).map((v) => v.revision)).toContain(1);
+    expect(
+      candidates()
+        .filter((c) => c.project === projectId && !c.playbackOnly)
+        .map((c) => c.revision)
+        .sort(),
+    ).toEqual([1, 2]);
+    for (const originals of [false, true]) {
+      const dest = join(root, originals ? "full" : "compact");
+      await exportProject(projectId, dest, {
+        work,
+        inputs,
+        originals,
+        transcripts: false,
+      });
+      expect(await verifyProject(dest)).toMatchObject({ revisions: 2 });
+      const path = join(dest, "project.json");
+      const manifest = readManifest(JSON.parse(readFileSync(path, "utf8")));
+      expect(
+        manifest.revisions.every((r) => r.scoreId === archivalSilence),
+      ).toBe(true);
+      expect(() =>
+        readManifest({ ...manifest, localOnly: undefined }),
+      ).toThrow();
+      const fork = await duplicateProject(dest, await sha256(path));
+      const restored = db.get(fork);
+      expect(restored).toMatchObject({
+        musicId: archivalSilence,
+        localOnly: true,
+        mode: "manual",
+        archive: { originals },
+      });
+      // Rebuild from the restored editing masters and the pinned bed, with no published picture to reuse.
+      unlinkSync(db.artifact(restored, restored.output!.id));
+      db.command({
+        projectId: fork,
+        expectedRevision: 2,
+        commandId: "restaurada-" + fork,
+        action: "render",
+      });
+      const rerendered = await run(fork);
+      expect(rerendered.run.status, rerendered.run.error).toBe("succeeded");
+      expect(rerendered.output!.receipt!).toMatchObject({
+        reuse: false,
+        final: { frames: 71, archivalSilence: { digitalZero: true } },
+      });
+      expect(rerendered.run.pictureReuse).toBe(false);
+      expect(db.sources().music).toEqual(music);
+      if (originals) {
+        const library = join(root, "recovered");
+        execFileSync(process.execPath, [
+          "--import",
+          "tsx",
+          "scripts/archive.ts",
+          "restore",
+          dest,
+          library,
+        ]);
+        expect(
+          readdirSync(join(library, "imports")).some((name) =>
+            name.endsWith(".wav"),
+          ),
+        ).toBe(false);
+      }
+    }
+    const bad = join(album, "C.mov");
+    const rejectedSelection = async (tag: string, action = "index") => {
+      db.command({ projectId, expectedRevision: 2, commandId: tag, action });
+      const failed = await run();
+      expect(failed.run.status).toBe("failed");
+      expect(failed.output).toEqual(edited.output);
+      expect(failed.catalog).toEqual(edited.catalog);
+      expect(failed.edl).toEqual(edited.edl);
+      expect(failed.revision).toBe(2);
+      return failed.run.error;
+    };
+    for (const [tag, audio] of [
+      ["recorded", "sine=f=631:r=48000"],
+      ["zero", "anullsrc=r=48000:cl=stereo"],
+    ]) {
+      ff(
+        "-i",
+        video,
+        "-f",
+        "lavfi",
+        "-i",
+        audio,
+        "-t",
+        "2.3",
+        "-map",
+        "0:v",
+        "-map",
+        "1:a",
+        "-c:v",
+        "copy",
+        "-c:a",
+        "aac",
+        bad,
+      );
+      expect(await rejectedSelection(tag)).toMatch(/C.mov.*pista de audio/);
+    }
+    // An unknown MP4 audio sample entry remains a sound stream in the original.
+    const bytes = readFileSync(bad);
+    const entry = bytes.indexOf("mp4a");
+    expect(entry).toBeGreaterThan(0);
+    bytes.write("apac", entry);
+    writeFileSync(bad, bytes);
+    expect(await rejectedSelection("unsupported")).toMatch(
+      /C.mov.*pista de audio/,
+    );
+    expect(await rejectedSelection("new-edit", "ingest")).toMatch(
+      /C.mov.*pista de audio/,
+    );
+    writeFileSync(bad, "unreadable");
+    expect(await rejectedSelection("unreadable")).toMatch(/C.mov.*comprobar/);
+    unlinkSync(bad);
+    const recording = join(album, "Archivo.m4a");
+    ff(
+      "-f",
+      "lavfi",
+      "-i",
+      "anullsrc=r=48000:cl=stereo",
+      "-t",
+      "0.2",
+      "-c:a",
+      "aac",
+      recording,
+    );
+    expect(() =>
+      db.command({
+        projectId,
+        expectedRevision: 2,
+        commandId: "audio-only",
+        action: "index",
+      }),
+    ).toThrow(/grabación de audio/);
+    unlinkSync(recording);
+    db.command({
+      projectId,
+      expectedRevision: 2,
+      commandId: "nuevas-fuentes",
+      action: "ingest",
+    });
+    const refreshed = await run();
+    expect(refreshed.run.status, refreshed.run.error).toBe("succeeded");
+    expect(refreshed).toMatchObject({
+      revision: 3,
+      output: {
+        revision: 3,
+        receipt: { final: { archivalSilence: { digitalZero: true } } },
+      },
+    });
+    // An uploaded zero WAV has ordinary soundtrack policy even if the bytes
+    // are exactly the same as the private bed in the silent project.
+    copyFileSync(
+      db.artifact(first, first.grid!.musicHash),
+      join(inputs, "Cero.wav"),
+    );
+    const own = db.sources().music.find((m) => m.label === "Cero.wav")!;
+    const ordinary = db.command({
+      ...order,
+      commandId: "pista-propia",
+      musicId: own.id,
+    });
+    const denied = await run(ordinary.projectId);
+    expect(denied.run.error).toMatch(/silencio/);
+    expect(denied.output).toBeUndefined();
+    expect(network).not.toHaveBeenCalled();
+  } finally {
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+    rmSync(root, { recursive: true, force: true });
+  }
+}, 120000);

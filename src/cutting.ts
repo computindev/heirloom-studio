@@ -1,5 +1,5 @@
 import { canUseOriginalAudio, reading } from "./dialogue";
-import { scoreFor } from "./scores";
+import { editFrameLimit } from "./scores";
 import { clippedSpeech, phrase } from "./phrasing";
 import { lengthOf, similar, type Piece, type Sequence } from "./arrange";
 import { editableFrames } from "./photo-time";
@@ -155,8 +155,7 @@ export function review(
       );
     else {
       const duration = cuts.reduce((n, c) => n + lengthOf(c), 0);
-      const room =
-        (scoreFor(p.musicId) ? 18000 : (p.musicFrames ?? 0)) - duration;
+      const room = editFrameLimit(p) - duration;
       if (room <= 0) continue;
       const extended = phrase(acts, p.catalog!, gap.at, room);
       if (!extended.flat()[gap.at].keepOriginalAudio) continue;
@@ -267,7 +266,7 @@ export function review(
     const { originalReduction, ...previous } = c;
     add(
       "Variar dos planos parecidos",
-      "Prueba otra toma del álbum sin cambiar la duración ni la música.",
+      "Prueba otra toma del álbum de la misma duración.",
       i,
       replaceAt(acts, i, {
         ...previous,

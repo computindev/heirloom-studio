@@ -1,3 +1,6 @@
+import { archivalSilence } from "../../../archival-silence";
+import { digitalSilence } from "../../media/silence";
+import { mixIdentity } from "../../render/identity";
 import { voiceSilence, voiceRanges } from "../../../voice-note";
 import { familyLocalNotice } from "../../../family-contribution";
 import { isFamilyDirectory, stageFamilyOriginals } from "../../family/source";
@@ -26,7 +29,7 @@ import {
   fromGoogle,
   limitedUseNotice,
   sourceDirectory,
-  startRecoveredEdit,
+  startReimportedEdit,
   sourceTrack,
   update,
 } from "../../jobs/db";
@@ -35,7 +38,12 @@ import {
   fingerprint,
   WorkspaceStorageLive,
 } from "../../media/ingest";
-import { MediaProbe, RenderEngine, WorkspaceStorage } from "../services";
+import {
+  MediaProbe,
+  IngestError,
+  RenderEngine,
+  WorkspaceStorage,
+} from "../services";
 import { AiService } from "../services";
 import { AiServiceLive } from "../services/ai";
 import { fit, snapToBeat } from "../../editorial/direct";
@@ -87,6 +95,20 @@ export async function processJob(p: Project, stop = new AbortController()) {
     if (!update(p)) stop.abort();
   }, 800);
   const work = Effect.gen(function* () {
+    const archival = p.musicId === archivalSilence;
+    if (
+      archival &&
+      (!p.localOnly ||
+        p.mode !== "manual" ||
+        p.consent ||
+        p.limitedUse ||
+        p.protectVoices ||
+        p.interpretDialogue ||
+        p.voiceNote)
+    )
+      throw Error(
+        "El silencio de archivo requiere un proyecto manual sin análisis de voz.",
+      );
     const operation = p.run.operation;
     if (operation === "direct" && localOtherCut(p)) {
       if (!p.catalog) throw Error("Falta el catálogo del montaje.");
@@ -113,7 +135,26 @@ export async function processJob(p: Project, stop = new AbortController()) {
     let music = join(tmp, "score.wav");
     let tempo = p.tempo;
     const saved = p.grid?.musicHash;
-    if (p.musicId === voiceSilence && !saved) {
+    const privateBed = archival || p.musicId === voiceSilence;
+    const pinned =
+      saved && /^[a-f0-9]{64}\.(mp3|wav)$/.test(saved)
+        ? artifact(p, saved)
+        : undefined;
+    const extendSilence = archival && saved && length > (p.musicFrames ?? 0);
+    if (privateBed && saved && (!pinned || !existsSync(pinned)))
+      throw Error(
+        "Falta la pista silenciosa de esta edición. Recupera una copia del proyecto.",
+      );
+    if (
+      extendSilence &&
+      ((yield* Effect.promise((s) => fingerprint(pinned!, s))) + ".wav" !==
+        saved ||
+        !digitalSilence(pinned!, p.musicFrames ?? 0))
+    )
+      throw Error(
+        "La pista silenciosa guardada cambió. Recupera una copia del proyecto.",
+      );
+    if (privateBed && (!saved || extendSilence)) {
       // The render contract requires a bed. Real digital silence also keeps
       // music-pause envelopes and later mix edits free of unexpected sound.
       yield* Effect.promise((s) =>
@@ -124,7 +165,7 @@ export async function processJob(p: Project, stop = new AbortController()) {
             "-i",
             "anullsrc=r=48000:cl=stereo",
             "-t",
-            String((p.targetFrames / 30).toFixed(8)),
+            String(((archival ? length : p.targetFrames) / 30).toFixed(8)),
             "-c:a",
             "pcm_s16le",
             music,
@@ -153,22 +194,16 @@ export async function processJob(p: Project, stop = new AbortController()) {
     } else {
       // Once indexed, the revision refers to a particular recording. Replacing
       // the import with a file of the same name must not change the mix.
-      const pinned =
-        saved && /^[a-f0-9]{64}\.(mp3|wav)$/.test(saved)
-          ? artifact(p, saved)
-          : undefined;
-      if (p.musicId === voiceSilence && (!pinned || !existsSync(pinned)))
-        throw Error(
-          "Falta la pista silenciosa de esta edición. Recupera una copia del proyecto.",
-        );
       music = pinned && existsSync(pinned) ? pinned : sourceTrack(p.musicId)!;
     }
     let musicId =
       (yield* Effect.promise((s) => fingerprint(music, s))) +
       extname(music).toLowerCase();
-    if (!mood && saved && saved !== musicId)
+    if (!mood && !extendSilence && saved && saved !== musicId)
       throw Error(
-        "La pista guardada cambió. Restaura el original o elige otra pista para una versión nueva.",
+        archival
+          ? "La pista silenciosa guardada cambió. Recupera una copia del proyecto."
+          : "La pista guardada cambió. Restaura el original o elige otra pista para una versión nueva.",
       );
     if (music !== artifact(p, musicId)) {
       copyFileSync(music, join(tmp, musicId));
@@ -195,7 +230,17 @@ export async function processJob(p: Project, stop = new AbortController()) {
     const localAssembly = operation === "localAssembly";
     if (localAssembly && (!p.catalog || (!p.edl && !readyForAssembly(p))))
       throw Error("El catálogo guardado no está listo para montar en local.");
-    if (!p.grid || p.grid.musicHash !== musicId) {
+    if (archival) {
+      if (!digitalSilence(artifact(p, musicId), p.musicFrames))
+        throw Error("No se pudo comprobar el silencio de la pista guardada.");
+      p.grid = {
+        musicHash: musicId,
+        method: "none",
+        confidence: null,
+        beats: [],
+        onsets: [],
+      };
+    } else if (!p.grid || p.grid.musicHash !== musicId) {
       p.grid = yield* Effect.promise((s) =>
         analyze(
           artifact(p, musicId),
@@ -211,8 +256,8 @@ export async function processJob(p: Project, stop = new AbortController()) {
       !!p.catalog &&
       !!Object.keys(p.indexErrors ?? {}).length &&
       (operation === "retryClip" || operation === "retryIndex");
-    const recoveredIngest =
-      !!p.archive &&
+    const replacingIngest =
+      (!!p.archive || archival) &&
       operation === "ingest" &&
       !!p.catalog &&
       p.edl?.revision === p.revision;
@@ -221,12 +266,12 @@ export async function processJob(p: Project, stop = new AbortController()) {
     const preparedLocal =
       p.localOnly && p.catalog && !p.edl && operation !== "index";
     const willIndex =
-      recoveredIngest ||
+      replacingIngest ||
       !p.catalog ||
       operation === "index" ||
       retryIndex ||
       preparedLocal;
-    if (mood && p.edl && !willIndex)
+    if ((mood || archival) && p.edl && !willIndex)
       p.edl = { ...p.edl, beatsHash: hash(p.grid) };
     const dir =
       willIndex && !retryIndex && !preparedLocal
@@ -287,6 +332,15 @@ export async function processJob(p: Project, stop = new AbortController()) {
               throw Error(
                 "Cambió un archivo recuperado. El montaje anterior sigue disponible.",
               );
+            if (
+              archival &&
+              (yield* Effect.promise((signal) =>
+                probe(join(mediaDir, name), signal),
+              )).hasAudioStream
+            )
+              throw Error(
+                "El original recuperado contiene una pista de audio. Elige una copia con fotos y vídeos sin pista de audio.",
+              );
             retained.add(c.clipId);
             included.add(name);
             clips.push(c);
@@ -319,6 +373,25 @@ export async function processJob(p: Project, stop = new AbortController()) {
             (name) =>
               probeService.ingest(name).pipe(
                 Effect.catchTag("IngestError", (e) => {
+                  if (archival) {
+                    const label = name
+                      .replace(/[\p{Cc}\p{Cf}\\/]/gu, " ")
+                      .slice(0, 45);
+                    const reason =
+                      e.reason === "Contiene una pista de audio."
+                        ? " tiene una pista de audio."
+                        : " no se pudo comprobar.";
+                    return Effect.fail(
+                      new IngestError({
+                        reason:
+                          "«" +
+                          label +
+                          "»" +
+                          reason +
+                          " Elige solo fotos y vídeos sin pista de audio o crea un proyecto con música.",
+                      }),
+                    );
+                  }
                   excludedFiles.push(name + " · " + e.reason);
                   return Effect.succeed(null);
                 }),
@@ -380,7 +453,7 @@ export async function processJob(p: Project, stop = new AbortController()) {
                 ? a.photo
                   ? "Fotografía " + i
                   : "Grabación con el álbum completo"
-                : automatic || p.localOnly
+                : automatic || (p.localOnly && !archival)
                   ? (saved?.description ?? "Clip " + (i + 1))
                   : files[i],
               transcript: null,
@@ -424,7 +497,7 @@ export async function processJob(p: Project, stop = new AbortController()) {
         });
       // Reject a missing source, cutaway or protected passage before any
       // provider request. Revalidate the completed catalog before publication.
-      if (dir && p.edl && !recoveredIngest) {
+      if (dir && p.edl && !replacingIngest) {
         const candidate = candidateCatalog();
         validate({ ...p.edl, catalogHash: hash(candidate) }, candidate);
       }
@@ -503,22 +576,28 @@ export async function processJob(p: Project, stop = new AbortController()) {
         errors = result.errors;
         evidence = result.evidence;
       }
+      if (archival && clips.some((c) => c.hasAudio))
+        throw Error(
+          "El catálogo contiene una grabación con audio. Revisa la selección de originales.",
+        );
+      if (archival && replacingIngest) checkDuration(clips, p.targetFrames);
       const next = candidateCatalog();
-      if (p.edl && !recoveredIngest) {
+      if (p.edl && !replacingIngest) {
         const edl = { ...p.edl, catalogHash: hash(next) };
         validate(edl, next);
         p.edl = edl;
         p.proposal = undefined;
       }
-      if (mood && p.edl) p.edl = { ...p.edl, beatsHash: hash(p.grid) };
+      if ((mood || archival) && p.edl)
+        p.edl = { ...p.edl, beatsHash: hash(p.grid) };
       p.catalog = next;
       if (!p.localOnly) p.refreshAudio = undefined;
       p.excluded = excludedFiles;
       p.selectionSummary = selectionSummary;
       p.evidence = evidence;
       p.indexErrors = errors;
-      if (recoveredIngest) {
-        if (!startRecoveredEdit(p)) {
+      if (replacingIngest) {
+        if (!startReimportedEdit(p)) {
           stop.abort();
           return;
         }
@@ -537,6 +616,10 @@ export async function processJob(p: Project, stop = new AbortController()) {
       if (p.edl && (operation === "index" || retryIndex)) return;
     }
     const cat = S.decodeUnknownSync(Catalog)(p.catalog);
+    if (archival && cat.clips.some((c) => c.hasAudio))
+      throw Error(
+        "El catálogo contiene una grabación con audio. Revisa la selección de originales.",
+      );
     if (!p.edl && p.voiceNote) {
       const clip = cat.clips.find((c) => !c.photo && c.hasAudio);
       if (
@@ -694,7 +777,8 @@ export async function processJob(p: Project, stop = new AbortController()) {
     let plan = S.decodeUnknownSync(RenderPlan)({
       edl,
       musicId,
-      mixId: hash([musicId, edl.acts]),
+      ...(archival ? { archivalSilence: true } : {}),
+      mixId: mixIdentity(p.musicId, musicId, edl.acts),
       width: formats[p.format ?? "wide"].width,
       height: formats[p.format ?? "wide"].height,
       sources: selected.map((x) => ({
@@ -838,7 +922,7 @@ export async function processJob(p: Project, stop = new AbortController()) {
           plan = {
             ...plan,
             edl: candidate,
-            mixId: hash([musicId, candidate.acts]),
+            mixId: mixIdentity(p.musicId, musicId, candidate.acts),
           };
         }
 
