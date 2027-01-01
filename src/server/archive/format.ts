@@ -1,3 +1,5 @@
+import { editingFiles } from "../media/editing-files";
+export { masterId } from "../media/editing-files";
 import { archivalSilence } from "../../archival-silence";
 import {
   detailLabel,
@@ -448,7 +450,9 @@ export function texts(m: Manifest) {
     [
       "Heirloom · Copia privada del proyecto",
       "Abre " + filmPath(latest.output) + " con un reproductor de MP4.",
-      "Las películas anteriores están en films/. Los subtítulos disponibles están junto al MP4.",
+      m.revisions.length === 1 && !m.playbackHistory.length
+        ? "Esta carpeta contiene solo esta exportación y su montaje. Los subtítulos disponibles están junto al MP4."
+        : "Las películas anteriores están en films/. Los subtítulos disponibles están junto al MP4.",
       "project.json contiene los montajes a 30 fotogramas por segundo, los créditos, el catálogo y las referencias SHA-256 de las fuentes y de la música.",
       m.originals
         ? "originals/ contiene los archivos que Heirloom importó por su huella SHA-256. Fotos o Google Fotos pueden haber entregado una conversión."
@@ -500,11 +504,6 @@ export function texts(m: Manifest) {
   }
   return files;
 }
-export function masterId(c: Catalog["clips"][number]) {
-  return (
-    c.clipId + (c.photo && c.proxyId.endsWith("-6.mp4") ? "-still.mkv" : ".mov")
-  );
-}
 // The manifest determines every permitted payload name. A checksum list can
 // never select extra filesystem paths or remove an editing dependency.
 export function payload(m: Manifest) {
@@ -518,12 +517,7 @@ export function payload(m: Manifest) {
   }
   for (const r of m.revisions) {
     for (const c of r.catalog.clips) {
-      for (const id of [
-        masterId(c),
-        c.proxyId,
-        ...c.keyframeIds,
-        ...(c.hasAudio ? [c.clipId + ".wav"] : []),
-      ])
+      for (const id of editingFiles(c))
         files.set("media/" + id, { artifact: id });
     }
     const id = r.grid.musicHash;

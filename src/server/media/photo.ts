@@ -11,7 +11,6 @@ import { shotFeatures, representativeFrames } from "./visual";
 // One decode gives the album its lightweight preview, analysis, poster and
 // a single lossless normalized frame. Unused photos never become full movies.
 export async function indexPhoto(
-  p: Project,
   input: string[],
   filter: string,
   clipId: string,
@@ -46,6 +45,9 @@ export async function indexPhoto(
       "1",
       "-c:v",
       "ffv1",
+      // Omit random Matroska IDs so a missing still can be rebuilt exactly.
+      "-fflags",
+      "+bitexact",
       "-threads",
       "1",
       temp(master),
@@ -89,8 +91,6 @@ export async function indexPhoto(
   if (pixels.length !== 16 * 32 * 18 * 3) throw Error("Foto ilegible.");
   for (const id of keyframeIds.slice(1))
     copyFileSync(temp(keyframeIds[0]), temp(id));
-  for (const id of [master, proxyId, ...keyframeIds])
-    renameSync(temp(id), artifact(p, id));
   return {
     ...shotFeatures(pixels, 120),
     photoRgb: pixels.subarray(0, 32 * 18 * 3).toString("base64"),

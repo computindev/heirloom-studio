@@ -1,5 +1,9 @@
 import type { Project } from "./schemas/commands";
 
+export function editionLabel(revision: number, movieId: string) {
+  return "Versión " + revision + " · Copia " + movieId.slice(0, 10);
+}
+
 export const frameClock = (frames: number) =>
   [Math.floor(frames / 1800), Math.floor(frames / 30) % 60]
     .map((x) => String(x).padStart(2, "0"))

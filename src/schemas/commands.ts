@@ -237,6 +237,7 @@ export type Project = {
     captionHashes?: Record<string, string>;
   };
   indexErrors?: Record<string, string>;
+  editingDigests?: Record<string, string>;
   evidence?: Record<
     string,
     {

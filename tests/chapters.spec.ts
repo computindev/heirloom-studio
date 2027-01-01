@@ -139,6 +139,8 @@ test("revisa, descarta y aprueba capítulos privados sin perder la película de 
     );
     const current = publish(projectId, "Primer verano", "orange", 3);
     const next = publish(second, "Segundo verano", "darkgreen");
+    const otherExport = publish(second, "Segundo verano", "indigo");
+    const later = publish(second, "Segundo verano", "pink", 2);
     const last = publish(third, "Tercer verano", "maroon");
     publish(unverified, "Sin verificar", "black", 1, false);
     const chapterUrl = "/api/chapters/" + projectId;
@@ -167,10 +169,69 @@ test("revisa, descarta y aprueba capítulos privados sin perder la película de 
     await expect(
       box.getByRole("button", { name: "Aprobar capítulo" }),
     ).toHaveCount(0);
+    // A second render of the same revision arrives while the owner is filling
+    // out the form. Its new copy code must be marked current in this open menu.
+    await box.getByLabel("Título de apertura").fill("Título en preparación");
+    const rerender = publish(projectId, "Primer verano", "slateblue", 3);
+    await expect(master).toHaveAttribute(
+      "href",
+      "/api/media/" + projectId + "/" + rerender.id,
+      { timeout: 15000 },
+    );
+    await expect(firstChoice.locator("option:checked")).toHaveText(
+      "Versión 3 · Copia " + rerender.id.slice(0, 10) + " · Actual",
+      { timeout: 6000 },
+    );
+    await expect(
+      firstChoice.getByRole("option", { name: /Actual/ }),
+    ).toHaveCount(1);
+    await expect(box.getByLabel("Título de apertura")).toHaveValue(
+      "Título en preparación",
+    );
+    // Another project can finish exporting in a different window while the
+    // opening remains idle. Keep an explicitly selected earlier continuation.
+    await nextChoice.selectOption({ label: "Segundo verano" });
+    const selectedEdition = box.getByLabel("Exportación del capítulo");
+    await selectedEdition.selectOption({
+      label: "Versión 1 · Copia " + next.id.slice(0, 10),
+    });
+    const newContinuation = publish(second, "Segundo verano", "gold", 2);
+    await expect(
+      selectedEdition.getByRole("option", {
+        name:
+          "Versión 2 · Copia " + newContinuation.id.slice(0, 10) + " · Actual",
+      }),
+    ).toHaveCount(1, { timeout: 12000 });
+    await expect(selectedEdition).toHaveValue("1-" + next.id);
+    // Selecting a project with a single film did not explicitly select an
+    // edition. Ask the owner once a second version becomes available.
+    await nextChoice.selectOption({ label: "Tercer verano" });
+    await expect(selectedEdition).toHaveValue("1-" + last.id);
+    const thirdExport = publish(third, "Tercer verano", "peru", 2);
+    await expect(
+      selectedEdition.getByRole("option", {
+        name: "Versión 2 · Copia " + thirdExport.id.slice(0, 10) + " · Actual",
+      }),
+    ).toHaveCount(1, { timeout: 12000 });
+    await expect(selectedEdition).toHaveValue("", { timeout: 2000 });
+    await nextChoice.selectOption("");
     const enterSecond = async (credit: string) => {
-      await firstChoice.selectOption({ label: "Versión 1 · Exportación 3" });
+      await firstChoice.selectOption({
+        label: "Versión 1 · Copia " + first.id.slice(0, 10),
+      });
       await box.getByLabel("Título de apertura").fill("El primer viaje");
-      await nextChoice.selectOption({ label: "Segundo verano · Versión 1" });
+      await nextChoice.selectOption({ label: "Segundo verano" });
+      const edition = box.getByLabel("Exportación del capítulo");
+      await expect(edition).toHaveValue("");
+      await expect(
+        edition.getByRole("option", { name: /Versión 1/ }),
+      ).toHaveCount(2);
+      await expect(
+        edition.getByRole("option", { name: /Versión 2 .* Actual/ }),
+      ).toHaveCount(1);
+      await edition.selectOption({
+        label: "Versión 1 · Copia " + next.id.slice(0, 10),
+      });
       await box.getByLabel("Título del capítulo").fill("Volvimos al lago");
       await box
         .getByRole("group", { name: "Nuevo capítulo" })
@@ -186,6 +247,9 @@ test("revisa, descarta y aprueba capítulos privados sin perder la película de 
     ).toBeFocused();
     expect(duplicateKeys).toEqual([]);
     const video = box.locator("video");
+    await expect(
+      box.getByRole("list", { name: "Orden de la propuesta" }),
+    ).toContainText("Versión 1 · Copia " + next.id.slice(0, 10));
     const abandoned = (await video.getAttribute("src"))!;
     expect(abandoned).toMatch(/\/1\?propuesta=[a-f0-9]{64}$/);
     expect((await request.get(chapterUrl + "/1")).status()).toBe(404);
@@ -201,6 +265,9 @@ test("revisa, descarta y aprueba capítulos privados sin perder la película de 
       "bytes 0-15/" + next.bytes.length,
     );
     expect(await pendingRange.body()).toEqual(next.bytes.subarray(0, 16));
+    expect(await (await request.get(abandoned)).body()).toEqual(next.bytes);
+    expect(next.bytes.equals(otherExport.bytes)).toBe(false);
+    expect(next.bytes.equals(later.bytes)).toBe(false);
     const nonlocal = await request.get(abandoned, {
       headers: { Origin: "https://example.test" },
     });
@@ -235,6 +302,22 @@ test("revisa, descarta y aprueba capítulos privados sin perder la película de 
     writeFileSync(next.file, next.bytes);
     await enterSecond("Ana de prueba");
     await expect(approve).toBeEnabled();
+    const reviewedPlayer = await video.elementHandle();
+    const reviewedSrc = await video.getAttribute("src");
+    publish(second, "Segundo verano", "crimson", 3);
+    const newestOpening = publish(projectId, "Primer verano", "plum", 4);
+    await expect(
+      page.getByRole("link", {
+        name: "Descargar MP4 del proyecto · Versión 4",
+      }),
+    ).toBeVisible();
+    await expect(approve).toBeEnabled();
+    expect(
+      await (await request.get((await video.getAttribute("src"))!)).body(),
+    ).toEqual(next.bytes);
+    expect(await reviewedPlayer!.evaluate((v) => v.isConnected)).toBe(true);
+    await expect(video).toHaveAttribute("src", reviewedSrc!);
+    expect((await request.get(abandoned)).status()).toBe(404);
     await approve.click();
     await expect(
       box.getByRole("heading", { name: "Historia aprobada" }),
@@ -327,6 +410,9 @@ test("revisa, descarta y aprueba capítulos privados sin perder la película de 
     await expect(box.locator("video")).toBeInViewport({ ratio: 0.8 });
     const opening = await request.get(chapterUrl + "/0");
     expect(await opening.body()).toEqual(first.bytes);
+    expect(await (await request.get(chapterUrl + "/1")).body()).toEqual(
+      next.bytes,
+    );
     const metadata = await request.head(chapterUrl + "/1");
     expect(metadata.status()).toBe(200);
     expect(Number(metadata.headers()["content-length"])).toBe(
@@ -336,7 +422,10 @@ test("revisa, descarta y aprueba capítulos privados sin perder la película de 
     await expect(
       nextChoice.getByRole("option", { name: /Segundo verano/ }),
     ).toHaveCount(0);
-    await nextChoice.selectOption({ label: "Tercer verano · Versión 1" });
+    await nextChoice.selectOption({ label: "Tercer verano" });
+    await box.getByLabel("Exportación del capítulo").selectOption({
+      label: "Versión 1 · Copia " + last.id.slice(0, 10),
+    });
     await box.getByLabel("Título del capítulo").fill("Otro encuentro");
     await box.getByRole("button", { name: "Preparar vista previa" }).click();
     await expect(approve).toBeEnabled();
@@ -541,9 +630,13 @@ test("revisa, descarta y aprueba capítulos privados sin perder la película de 
     await expect(
       box.getByRole("link", { name: /Descargar capítulo/ }),
     ).toHaveAttribute("href", chapterUrl + "/0");
-    await expect(master).toHaveAttribute(
+    await expect(
+      page.getByRole("link", {
+        name: "Descargar MP4 del proyecto · Versión 4",
+      }),
+    ).toHaveAttribute(
       "href",
-      "/api/media/" + projectId + "/" + current.id,
+      "/api/media/" + projectId + "/" + newestOpening.id,
     );
     expect(
       await page.evaluate(() => document.documentElement.scrollWidth),
