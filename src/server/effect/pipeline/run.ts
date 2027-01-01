@@ -804,7 +804,7 @@ export async function processJob(p: Project, stop = new AbortController()) {
       (c) => used.has(c.clipId) || inserts.has(c.clipId),
     );
     stage("Comprobando las tomas del montaje", 44);
-    const confirmMedia = yield* Effect.promise((signal) =>
+    const media = yield* Effect.promise((signal) =>
       deliveryInputs(p, selected, musicId, signal),
     );
     const photos = selected.filter((c) => c.photo);
@@ -824,14 +824,21 @@ export async function processJob(p: Project, stop = new AbortController()) {
         photos,
         (c) =>
           Effect.promise((s) =>
-            preparePhoto(p, tmp, c.clipId, s, extended.has(c.clipId)),
+            preparePhoto(
+              p,
+              tmp,
+              c.clipId,
+              s,
+              media.original(c),
+              extended.has(c.clipId),
+            ),
           ),
         { concurrency: limits.media },
       );
       for (const check of prepared) if (check) confirmPhotos.push(check);
     }
     function confirmInputs() {
-      confirmMedia();
+      media.confirm();
       for (const check of confirmPhotos) check();
     }
     confirmInputs();

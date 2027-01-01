@@ -14,6 +14,14 @@ import { fingerprint } from "../media/ingest";
 import { ff, probe } from "../media/process";
 import { viewingTags } from "../media/metadata";
 import { hash } from "../editorial/bounds";
+import { stamp } from "../archive/files";
+
+// A rejected attempt may have left frames or blur scores from a changed
+// movie. Use the current local file identity for these disposable samples.
+export function sampleInput(p: Project, clipId: string, source: string) {
+  const pin = p.editingDigests?.[clipId];
+  return pin ? [pin, stamp(artifact(p, source))] : [];
+}
 
 export function sampleHit(p: Project, cached: boolean) {
   p.run.stillCount = (p.run.stillCount ?? 0) + 1;

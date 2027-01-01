@@ -20,7 +20,13 @@ import {
 import { pictureCuts } from "../../cutaway";
 import { finishFilters } from "./finish";
 import { validateAudioPlan } from "./identity";
-import { findRender, sampleHit, keepMovie, previousPicture } from "./cache";
+import {
+  findRender,
+  sampleHit,
+  sampleInput,
+  keepMovie,
+  previousPicture,
+} from "./cache";
 import { Layer, Effect } from "effect";
 import { renameSync, existsSync } from "node:fs";
 import { join } from "node:path";
@@ -761,6 +767,7 @@ export function FfmpegEngineLive(p: Project, tmp: string, picture?: string) {
             c.clipId,
             frame + c.inFrame,
             "still4",
+            ...sampleInput(p, c.clipId, c.sourceId),
             p.evidence?.[c.clipId]?.encoder,
           ]) + ".jpg";
         if (!sampleHit(p, existsSync(file(id)))) {

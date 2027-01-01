@@ -117,7 +117,13 @@ export const photoMovie = (clipId: string, extended: boolean) =>
 // the worker will actually read before committing the owner's first choice.
 export function photoInput(p: Project, clipId: string, extended: boolean) {
   const mov = artifact(p, photoMovie(clipId, extended));
-  const input = existsSync(mov) ? mov : artifact(p, clipId + "-still.mkv");
+  const pinnedStill =
+    p.editingDigests?.[clipId] &&
+    p.catalog?.clips.some(
+      (c) => c.clipId === clipId && c.proxyId.endsWith("-6.mp4"),
+    );
+  const input =
+    !pinnedStill && existsSync(mov) ? mov : artifact(p, clipId + "-still.mkv");
   return unchangedFile(inside(root, input));
 }
 
@@ -126,6 +132,7 @@ export async function preparePhoto(
   tmp: string,
   clipId: string,
   signal: AbortSignal,
+  confirmMaster: () => void,
   extended = false,
 ) {
   const frames = extended ? longPhotoFrames : 120;
@@ -140,7 +147,9 @@ export async function preparePhoto(
     ? p.editingDigests?.[clipId]
     : undefined;
   const master = artifact(p, clipId + "-still.mkv");
-  const checkMaster = pin ? unchangedFile(master) : undefined;
+  // Retain the preflight identity even if the photo waited for an encoder.
+  // A rejected job must never leave a valid receipt for a replacement.
+  confirmMaster();
   function check(file: string) {
     const verify = unchangedFile(file);
     return () => {
@@ -201,7 +210,7 @@ export async function preparePhoto(
   const receipt = pin
     ? { encoder, frames, pin, sha256: await sha256(dest, signal) }
     : encoder;
-  checkMaster?.();
+  confirmMaster();
   renameSync(dest, file);
   atomic(record, receipt);
   if (evidence) evidence.encoder = encoder;

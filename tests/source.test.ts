@@ -269,7 +269,7 @@ test("el audio principal del MOV se oye en el proxy y en la película", async ()
     const wav = db.artifact(first, clip.clipId + ".wav");
     const { deliveryInputs } =
       await import("../src/server/media/delivery-inputs");
-    const confirm = await deliveryInputs(
+    const { confirm } = await deliveryInputs(
       rendered,
       [clip],
       rendered.grid!.musicHash,

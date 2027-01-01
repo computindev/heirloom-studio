@@ -2,7 +2,12 @@ import type { Project } from "../../schemas/commands";
 import type { Catalog } from "../../schemas/contracts";
 import { sha256, unchangedFile } from "../archive/files";
 import { artifact, inside } from "../jobs/db";
-import { changedRecording, editingDigest, editingFiles } from "./editing-files";
+import {
+  changedRecording,
+  editingDigest,
+  editingFiles,
+  masterId,
+} from "./editing-files";
 
 // Verify the files a cut depends on before sampling, preparing photo movies
 // or serving a cached export. Keep the identity checks until publication so
@@ -13,17 +18,17 @@ export async function deliveryInputs(
   musicId: string,
   signal: AbortSignal,
 ) {
-  const checks: Array<() => string> = [];
+  const checks = new Map<string, () => string>();
   const confirm = () => {
     try {
-      for (const check of checks) check();
+      for (const check of checks.values()) check();
     } catch {
       throw Error(changedRecording);
     }
   };
   async function read(name: string) {
     const file = inside(artifact(p, ""), artifact(p, name));
-    checks.push(unchangedFile(file));
+    checks.set(name, unchangedFile(file));
     return sha256(file, signal);
   }
   try {
@@ -39,7 +44,19 @@ export async function deliveryInputs(
         throw Error(changedRecording);
     }
     confirm();
-    return confirm;
+    return {
+      confirm,
+      original: (clip: Catalog["clips"][number]) => {
+        const check = checks.get(masterId(clip));
+        return () => {
+          try {
+            check?.();
+          } catch {
+            throw Error(changedRecording);
+          }
+        };
+      },
+    };
   } catch {
     signal.throwIfAborted();
     throw Error(changedRecording);
