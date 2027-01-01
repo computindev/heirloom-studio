@@ -34,6 +34,9 @@ import { verifiedFile } from "../media/verified";
 import { DateReviewChanged, reviewJpegDates } from "./year-capture.server";
 import { local } from "./local.server";
 
+import { checkAlbumDismissal } from "./album-traditions.server";
+export { firstAlbumTradition } from "./album-traditions.server";
+
 function currentCatalog(id: string) {
   const catalog = get(id).catalog;
   if (!catalog || catalog.projectId !== id)
@@ -89,6 +92,7 @@ export function getYearNotes(input: unknown) {
         catalog.clips.some((clip) => clip.sourceHash === entry.sourceHash),
       ) ?? [],
     home: state.home,
+    albumEvents: state.albumEvents ?? [],
     discarded: state.dismissed.length,
     ideas: matchingIdeas(state.entries, catalog).filter(
       (i) => !state.dismissed.includes(i.id),
@@ -104,7 +108,12 @@ export function editYears(input: unknown) {
       throw new NoteError(
         "Las notas cambiaron en otra pestaña. Revisa la versión guardada antes de continuar.",
       );
-    const next = applyYearChange(state, currentCatalog(projectId), action);
+    if (action.kind === "dismissAlbumEvent")
+      checkAlbumDismissal(db, projectId, action);
+    const next =
+      action.kind === "dismissAlbumEvent"
+        ? { ...state, dismissed: [...state.dismissed, action.id] }
+        : applyYearChange(state, currentCatalog(projectId), action);
     if (action.kind === "clarify" && action.reuseCredit === true) {
       const project = get(projectId);
       const current = next.contributions!.find(

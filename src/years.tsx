@@ -19,6 +19,7 @@ import type { Project } from "./schemas/commands";
 import type { Catalog } from "./schemas/contracts";
 import type { YearIdea, YearNote, YearUpdate } from "./server/editorial/years";
 import {
+  albumTradition,
   approveYearFilm,
   changeYears,
   homeYears,
@@ -97,6 +98,11 @@ function useNotes(
         await refresh();
         warn(result.error);
         return false;
+      }
+      if (typeof BroadcastChannel !== "undefined") {
+        const channel = new BroadcastChannel("heirloom-year-notes");
+        channel.postMessage("changed");
+        channel.close();
       }
       await refresh();
       report(success);
@@ -1156,6 +1162,194 @@ function NoteForm({
   );
 }
 
+function AlbumComparison({
+  projectId,
+  revision,
+  editing,
+  correct,
+}: {
+  projectId: string;
+  revision: number;
+  editing: Editing;
+  correct: (hash: string) => void;
+}) {
+  const query = useQuery({
+    ...privateQuery,
+    queryKey: ["albumTradition", projectId, revision],
+    queryFn: ({ signal }) => albumTradition({ data: projectId, signal }),
+  });
+  if (query.isError || query.data?.ok === false)
+    return (
+      <p role="alert">
+        No se pudo consultar el otro álbum.{" "}
+        <button onClick={() => void query.refetch()}>
+          Reintentar comparación
+        </button>
+      </p>
+    );
+  if (query.isFetching || !query.data)
+    return <small role="status">Comparando las notas autorizadas…</small>;
+  const idea = query.data.value;
+  if (!idea)
+    return (
+      <p role="status">
+        No hay comparaciones disponibles con las notas marcadas.
+      </p>
+    );
+  return (
+    <section
+      className="yearTradition"
+      aria-label="Posible tradición entre álbumes"
+    >
+      <small>Posible tradición entre álbumes</small>
+      <h3>{idea.label}</h3>
+      <p>
+        Estas dos notas nombran el mismo evento en años distintos. ¿Reconoces
+        una tradición?
+      </p>
+      <div className="yearAlbumSources">
+        {idea.sources.map((source) => (
+          <figure key={source.projectId}>
+            {source.thumbnail && (
+              <img
+                src={`/api/media/${source.projectId}/${source.thumbnail}`}
+                alt={`Clip ${source.clipNumber} de ${source.album}`}
+              />
+            )}
+            <figcaption>
+              <strong>{date(source)}</strong>
+              <small>
+                {source.album} · Clip {source.clipNumber}
+              </small>
+              <p>{source.evidence}</p>
+              {source.projectId === projectId ? (
+                <button
+                  type="button"
+                  onClick={() => correct(source.sourceHash)}
+                >
+                  Revisar nota
+                </button>
+              ) : (
+                <a
+                  href={`/projects/${source.projectId}/catalog#nota-${source.sourceHash}`}
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  Revisar nota en {source.album} (otra pestaña)
+                </a>
+              )}
+            </figcaption>
+          </figure>
+        ))}
+      </div>
+      <button
+        type="button"
+        disabled={editing.busy}
+        onClick={async () => {
+          const saved = await editing.edit(
+            {
+              kind: "dismissAlbumEvent",
+              id: idea.id,
+              peer: idea.peer,
+              review: idea.review,
+            },
+            "Comparación descartada en ambos álbumes. Puedes restaurarla desde este álbum.",
+          );
+          if (!saved) await query.refetch();
+        }}
+      >
+        Descartar esta comparación
+      </button>
+    </section>
+  );
+}
+
+function AlbumTraditions({
+  p,
+  entries,
+  allowed,
+  revision,
+  editing,
+  correct,
+}: {
+  p: Project;
+  entries: readonly YearNote[];
+  allowed: readonly string[];
+  revision: number;
+  editing: Editing;
+  correct: (hash: string) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const client = useQueryClient();
+  const eligible = entries.flatMap((note) => {
+    if (!note.event || note.approximate || note.exclude) return [];
+    const i = p.catalog!.clips.findIndex(
+      (c) => c.sourceHash === note.sourceHash,
+    );
+    return i < 0 ? [] : [{ note, number: i + 1 }];
+  });
+  const enabled =
+    open && eligible.some(({ note }) => allowed.includes(note.sourceHash));
+  useEffect(() => {
+    if (!open || typeof BroadcastChannel === "undefined") return;
+    const channel = new BroadcastChannel("heirloom-year-notes");
+    channel.onmessage = () => {
+      void client.invalidateQueries({ queryKey: ["privateNotes", p.id] });
+      void client.resetQueries({ queryKey: ["albumTradition", p.id] });
+    };
+    return () => channel.close();
+  }, [open, client, p.id]);
+  if (!eligible.length) return null;
+  return (
+    <details
+      className="yearAlbums"
+      open={open}
+      onToggle={(e) => {
+        if (e.currentTarget === e.target) setOpen(e.currentTarget.open);
+      }}
+    >
+      <summary>Comparar un evento entre álbumes</summary>
+      {open && (
+        <>
+          <p>
+            Elige qué notas pueden mostrar su fecha, miniatura y fuente en otros
+            álbumes de este estudio. Marca también una nota en el otro álbum. Si
+            corriges una nota, tendrás que volver a marcarla.
+          </p>
+          <fieldset>
+            <legend>Notas de este álbum</legend>
+            {eligible.map(({ note, number }) => (
+              <label className="consent" key={note.sourceHash}>
+                <input
+                  type="checkbox"
+                  checked={allowed.includes(note.sourceHash)}
+                  disabled={editing.busy}
+                  onChange={(e) =>
+                    void editing.edit({
+                      kind: "albumEvent",
+                      sourceHash: note.sourceHash,
+                      enabled: e.target.checked,
+                    })
+                  }
+                />
+                {note.event} · {date(note)} · Clip {number}
+              </label>
+            ))}
+          </fieldset>
+          {enabled && (
+            <AlbumComparison
+              projectId={p.id}
+              revision={revision}
+              editing={editing}
+              correct={correct}
+            />
+          )}
+        </>
+      )}
+    </details>
+  );
+}
+
 function YearNotebook({
   p,
   ideaId,
@@ -1183,6 +1377,32 @@ function YearNotebook({
   const { busy, edit, status, warn } = editing;
   const { drafts, select } = draftEditor;
   const editor = useRef<HTMLDetailsElement>(null);
+  const [missingSource, setMissingSource] = useState(false);
+  const ready = !!data;
+  useEffect(() => {
+    if (!ready) return;
+    function followNote() {
+      const source = /^#nota-([a-f0-9]{64})$/.exec(location.hash)?.[1];
+      const missing =
+        !!source &&
+        !p.catalog!.clips.some((clip) => clip.sourceHash === source);
+      setMissingSource(missing);
+      if (!source || !editor.current) return;
+      if (missing) {
+        editor.current.open = false;
+        return;
+      }
+      select(source);
+      editor.current.open = true;
+      editor.current.scrollIntoView({ block: "nearest" });
+      editor.current
+        .querySelector<HTMLInputElement>('[name="year"]')
+        ?.focus({ preventScroll: true });
+    }
+    followNote();
+    window.addEventListener("hashchange", followNote);
+    return () => window.removeEventListener("hashchange", followNote);
+  }, [ready, p.catalog, select]);
   if (query.isError || query.data?.ok === false)
     return (
       <p role="alert">
@@ -1261,6 +1481,16 @@ function YearNotebook({
           Sugerir en Inicio con fechas y miniaturas
         </label>
       </div>
+      {!placesOnly && (
+        <AlbumTraditions
+          p={p}
+          entries={entries}
+          allowed={data.albumEvents}
+          revision={revision}
+          editing={editing}
+          correct={correct}
+        />
+      )}
       <PhotoDates
         key={[
           p.id,
@@ -1364,6 +1594,11 @@ function YearNotebook({
         )}
       </div>
       {status}
+      {missingSource && (
+        <p role="status">
+          El original de este enlace ya no está en el catálogo.
+        </p>
+      )}
       <details ref={editor} className="yearEditor">
         <summary>
           Fechas y fuentes de los originales <DraftCount drafts={drafts} />
@@ -1686,7 +1921,13 @@ export function ProjectYears({ p }: { p: Project }) {
       const places = location.hash === "#lugares";
       setPlacesOnly(places);
       choose(bookmark);
-      if (bookmark || places || location.hash === "#recuerdos") toggle(true);
+      if (
+        bookmark ||
+        places ||
+        /^#nota-[a-f0-9]{64}$/.test(location.hash) ||
+        location.hash === "#recuerdos"
+      )
+        toggle(true);
       if (places) {
         const notebook = document.getElementById("recuerdos");
         notebook?.scrollIntoView();
