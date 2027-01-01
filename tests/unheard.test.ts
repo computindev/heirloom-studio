@@ -223,7 +223,41 @@ test("try the omitted reply after shot 14 of a finished three-minute edit", () =
   expect(placeReply(p, passage)).toEqual(plan);
 });
 
-test("finish continuous and gapped dialogue before adding a reply, keeping the closing picture", () => {
+test("a rediscovered reaction comes before the later eruption, between the same two pictures", () => {
+  const { plan, draft, p } = finishedReply(
+    [next, reply],
+    [
+      [cut(0, 120, false, "photo")],
+      [cut(520, 640)],
+      [cut(0, 120, false, "closing")],
+    ],
+    {},
+  );
+  expect(plan).toMatchObject({
+    after: 1,
+    frame: 120,
+    shot: { inFrame: 331, outFrame: 462 },
+  });
+  expect(plan.reason).toContain("Antes de");
+  expect(draft.map((c) => c.inFrame)).toEqual([0, 331, 520, 0]);
+  expect(
+    clean(p.edl!)
+      .flat()
+      .map((c) => c.inFrame),
+  ).toEqual([0, 520, 0]);
+});
+
+test("an owner's initial shot stays first and a necessary jump back is disclosed", () => {
+  const { plan } = finishedReply(
+    [next, reply],
+    [[cut(520, 580)], [cut(580, 640)], [cut(0, 120, false, "photo")]],
+    {},
+  );
+  expect(plan.after).toBe(2);
+  expect(plan.reason).toContain("salto atrás");
+});
+
+test("keep continuous and gapped dialogue together including at the closing picture", () => {
   const p = captionProject(null);
   p.musicId = "walzer-tender";
   p.catalog = { ...p.catalog!, clips: [snow, { ...snow, clipId: "other" }] };
@@ -237,7 +271,11 @@ test("finish continuous and gapped dialogue before adding a reply, keeping the c
       [cut(680, 700), cut(30, 85, false, "other")],
     ],
   };
-  expect(placeReply(p, passage)).toMatchObject({ after: 6 });
+  // The first recording appears later in the source. Try its opening
+  // boundary instead of rewinding after the continuous run.
+  expect(placeReply(p, passage)).toMatchObject({ after: 1 });
+  p.edl.acts[0] = [cut(560, 600)];
+  expect(placeReply(p, passage)).toMatchObject({ after: 5 });
   p.edl = {
     ...p.edl,
     durationFrames: 150,
@@ -281,6 +319,14 @@ function finishedReply(
     clips: [
       { ...snow, voice },
       { ...snow, clipId: "other", sourceHash: "other", voice: [] },
+      {
+        ...snow,
+        clipId: "closing",
+        sourceHash: "closing",
+        photo: true,
+        hasAudio: false,
+        voice: [],
+      },
       {
         ...snow,
         clipId: "photo",
