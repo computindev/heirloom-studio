@@ -8,6 +8,27 @@ export type BackupChoice = {
   transcripts: boolean;
   notesRevision?: number;
 };
+export type StoryCopy = { projectId: string; expectedVersion: number };
+export const backupStory = createServerFn({ method: "POST" })
+  .validator((v: StoryCopy) => {
+    if (
+      typeof v?.projectId !== "string" ||
+      !Number.isSafeInteger(v.expectedVersion) ||
+      v.expectedVersion < 1
+    )
+      throw Error("Revisa la historia.");
+    return { projectId: v.projectId, expectedVersion: v.expectedVersion };
+  })
+  .handler(async ({ data }) => {
+    const { getRequest, setResponseHeader } =
+      await import("@tanstack/react-start/server");
+    const { local } = await import("./local.server");
+    local(getRequest());
+    setResponseHeader("Cache-Control", "private, no-store");
+    const { saveStoryBackup } = await import("./backup.server");
+    return saveStoryBackup(data);
+  });
+
 export const backupFilm = createServerFn({ method: "POST" })
   .validator((v: BackupChoice) => {
     if (
@@ -32,9 +53,11 @@ export const backupFilm = createServerFn({ method: "POST" })
     };
   })
   .handler(async ({ data }) => {
-    const { getRequest } = await import("@tanstack/react-start/server");
+    const { getRequest, setResponseHeader } =
+      await import("@tanstack/react-start/server");
     const { local } = await import("./local.server");
     local(getRequest());
+    setResponseHeader("Cache-Control", "private, no-store");
     const { saveBackup } = await import("./backup.server");
     return saveBackup(data);
   });
@@ -62,18 +85,22 @@ export const checkBackup = createServerFn({ method: "POST" })
     return id;
   })
   .handler(async ({ data }) => {
-    const { getRequest } = await import("@tanstack/react-start/server");
+    const { getRequest, setResponseHeader } =
+      await import("@tanstack/react-start/server");
     const { local } = await import("./local.server");
     local(getRequest());
+    setResponseHeader("Cache-Control", "private, no-store");
     const { backupProgress } = await import("./backup.server");
     return backupProgress(data);
   });
 
 export const listBackups = createServerFn({ method: "POST" }).handler(
   async () => {
-    const { getRequest } = await import("@tanstack/react-start/server");
+    const { getRequest, setResponseHeader } =
+      await import("@tanstack/react-start/server");
     const { local } = await import("./local.server");
     local(getRequest());
+    setResponseHeader("Cache-Control", "private, no-store");
     const { backups } = await import("./backup.server");
     return backups();
   },
@@ -105,9 +132,11 @@ export const openBackup = createServerFn({ method: "POST" })
     return { folder: v.folder, digest: v.digest };
   })
   .handler(async ({ data }) => {
-    const { getRequest } = await import("@tanstack/react-start/server");
+    const { getRequest, setResponseHeader } =
+      await import("@tanstack/react-start/server");
     const { local } = await import("./local.server");
     local(getRequest());
+    setResponseHeader("Cache-Control", "private, no-store");
     const { recoverBackup } = await import("./backup.server");
     return recoverBackup(data.folder, data.digest);
   });

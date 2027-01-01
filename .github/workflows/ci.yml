@@ -35,6 +35,8 @@ jobs:
           google-chrome --version
           echo "PLAYWRIGHT_CHROME_PATH=$(command -v google-chrome)" >> "$GITHUB_ENV"
           pnpm check:media
+      - name: Verify the editable Family cost model
+        run: python3 -B -m unittest discover -s docs/product/economics -p 'test_*.py'
       - run: pnpm typecheck
       - run: pnpm test
       - run: pnpm test:integration
@@ -71,6 +73,7 @@ jobs:
           cd "$RUNNER_TEMP/portable"
           test ! -e imports && test ! -e workspace && test ! -e .env
           node --import tsx scripts/archive.ts --help
+          node --import tsx scripts/chapters.ts --help
           test -s docs/portability.md
           node --import tsx scripts/tv.ts --help
           test -s docs/architecture/television.md

@@ -1,6 +1,6 @@
 import { DatabaseSync } from "node:sqlite";
-import { readdir, realpath, lstat, writeFile, mkdir } from "node:fs/promises";
-import { basename, dirname, extname, join, resolve, sep } from "node:path";
+import { readdir, realpath, lstat } from "node:fs/promises";
+import { extname, join } from "node:path";
 import { captionsFor } from "../../captions";
 import { formats } from "../../schemas/formats";
 import { ff, probe } from "../media/process";
@@ -24,18 +24,48 @@ import {
   boundedText,
   enoughSpace,
   newDirectory,
+  outside,
   regular,
+  seal,
   sha256,
   textHash,
 } from "./files";
 
-function snapshots(path: string, id: string) {
+function snapshots(path: string, id: string, chapterRevision?: number) {
   const db = new DatabaseSync(path, { readOnly: true });
   try {
     db.exec("BEGIN");
     const row = db.prepare("SELECT data FROM projects WHERE id=?").get(id);
     requireArchive(row, "No se encontró el proyecto.");
-    const current = JSON.parse(String(row.data)) as Project;
+    let current = JSON.parse(String(row.data)) as Project;
+    // Only the story command can request an earlier finished project. A
+    // failed edit often carries the previous MP4 alongside unapproved cuts.
+    // Recover the whole saved snapshot, never the failed edit's metadata.
+    if (
+      chapterRevision !== undefined &&
+      current.id === id &&
+      (current.run?.status === "failed" || current.run?.status === "cancelled")
+    ) {
+      const prior = db
+        .prepare(
+          `SELECT rev,data FROM revisions
+        WHERE project=? AND rev>=? AND rev<=?
+        AND json_extract(data,'$.run.status')='succeeded'
+        AND json_extract(data,'$.edl.revision')=rev
+        AND json_extract(data,'$.output.revision')=rev
+        ORDER BY rev DESC LIMIT 1`,
+        )
+        .get(id, chapterRevision, current.revision);
+      requireArchive(
+        prior,
+        "Falta una edición terminada para recuperar el capítulo. Conserva el MP4 aprobado y recupera el proyecto desde otra copia.",
+      );
+      current = JSON.parse(String(prior.data)) as Project;
+      requireArchive(
+        current.revision === prior.rev,
+        "La edición guardada no corresponde a la revisión.",
+      );
+    }
     requireArchive(
       current.id === id && current.run?.status === "succeeded",
       "Elige un proyecto con una exportación terminada.",
@@ -73,6 +103,8 @@ function snapshots(path: string, id: string) {
         saved.id === id && saved.revision === row.rev,
         "Una revisión guardada no corresponde al proyecto.",
       );
+      if (chapterRevision !== undefined && saved.run?.status !== "succeeded")
+        continue;
       for (const o of saved.history ?? []) collect(o);
       collect(saved.output);
       // Interrupted and queued checkpoints can refer to an older movie.
@@ -146,13 +178,18 @@ export async function exportProject(
     transcripts: boolean;
     originals: boolean;
     notes?: boolean;
+    chapterRevision?: number;
     expected?: { revision: number; outputId: string; notesRevision?: number };
     progress?: (stage: string, completed: number, total: number) => void;
   },
 ) {
   projectId(id);
   const work = await realpath(options.work);
-  const { data, history } = snapshots(await regular(work, "jobs.sqlite"), id);
+  const { data, history } = snapshots(
+    await regular(work, "jobs.sqlite"),
+    id,
+    options.chapterRevision,
+  );
   const current = data.at(-1)!;
   if (options.expected)
     requireArchive(
@@ -220,15 +257,7 @@ export async function exportProject(
   }
   for (const [name, source] of originals)
     files.set("originals/" + name, { source, pinned: name.split(".")[0] });
-  const destination = join(
-    await realpath(dirname(resolve(dest))),
-    basename(resolve(dest)),
-  );
-  for (const root of [work, resolve(options.inputs)])
-    requireArchive(
-      destination !== root && !destination.startsWith(root + sep),
-      "Elige un destino fuera de la biblioteca.",
-    );
+  const destination = await outside(dest, work, options.inputs);
   return newDirectory(destination, async (dir) => {
     let bytes = 0;
     for (const { source } of files.values())
@@ -314,19 +343,7 @@ export async function exportProject(
       "El proyecto supera el tamaño admitido para el índice.",
     );
     documents.set("project.json", json);
-    for (const [name, content] of documents) {
-      await mkdir(dirname(join(dir, name)), { recursive: true });
-      await writeFile(join(dir, name), content, { flag: "wx", mode: 0o600 });
-      sums.set(name, textHash(content));
-    }
-    await writeFile(
-      join(dir, "SHA256SUMS"),
-      [...sums.keys()]
-        .sort()
-        .map((name) => sums.get(name) + "  " + name + "\n")
-        .join(""),
-      { flag: "wx", mode: 0o600 },
-    );
+    await seal(dir, documents, sums);
     return {
       revisions: m.revisions.length,
       files: sums.size,

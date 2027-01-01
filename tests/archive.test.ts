@@ -1149,6 +1149,7 @@ test("private notes require separate consent, matching project and bytes, and re
   });
   if (!("folder" in explicit)) throw Error(explicit.error);
   const summary = await api.backupSummary(explicit.folder);
+  if (summary.kind !== "project") throw Error("Unexpected backup scope");
   expect(summary.notes).toBe(2);
   expect(JSON.stringify(summary)).not.toContain("PRIVATE-NOTE");
   // Fail *after* the notebook insert, then check both rollback and a clean retry.
