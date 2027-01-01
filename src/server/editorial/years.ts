@@ -7,6 +7,7 @@ import {
 } from "../../family-contribution";
 import { localMixedAlbumLimit, mixedAlbumLimit } from "../../album";
 import type { Catalog } from "../../schemas/contracts";
+import { StoryProject } from "../../chapters";
 import { hash } from "./bounds";
 import { isConfirmedNote, type ConfirmedNote } from "../../year-date";
 
@@ -96,6 +97,7 @@ const State = S.Struct({
     S.Array(digest).check(S.isMaxLength(mixedAlbumLimit)),
   ),
   home: S.Boolean,
+  openedFollowups: S.optionalKey(S.Array(digest)),
   dismissed: S.Array(digest),
   opened: S.Array(digest),
 });
@@ -109,6 +111,17 @@ export const emptyNotes: YearState = {
 };
 export const decodeNotes = S.decodeUnknownSync(State, strict);
 export const ProjectId = text(100);
+export const FollowupKey = S.Struct({
+  openingId: StoryProject,
+  projectId: StoryProject,
+  id: digest,
+});
+export type FollowupKey = typeof FollowupKey.Type;
+export const FollowupDecision = S.Struct({
+  ...FollowupKey.fields,
+  review: digest,
+});
+export type FollowupDecision = typeof FollowupDecision.Type;
 const reviewedFilm = {
   projectId: ProjectId,
   revision: S.Natural,
@@ -124,6 +137,11 @@ export const FilmApproval = S.Union([
   S.Struct({
     ...reviewedFilm,
     ideaId: digest,
+    clips: S.Array(text(100)).check(S.isBetweenLength(2, mixedAlbumLimit)),
+  }),
+  S.Struct({
+    ...reviewedFilm,
+    followup: S.Struct({ openingId: StoryProject, id: digest, review: digest }),
     clips: S.Array(text(100)).check(S.isBetweenLength(2, mixedAlbumLimit)),
   }),
   S.Struct({

@@ -41,6 +41,11 @@ import {
 } from "./year-capture.server";
 import { local } from "./local.server";
 
+import {
+  checkFollowup,
+  reviewFollowup,
+  clipFollowups,
+} from "./notebook-followup.server";
 import { checkAlbumDismissal } from "./album-traditions.server";
 export { firstAlbumTradition } from "./album-traditions.server";
 
@@ -70,27 +75,36 @@ export function familyPlayback(input: {
     return new Response(null, { status: 404, headers });
   }
 }
-export function getYearNotes(input: unknown) {
+export function getYearNotes(input: unknown, withFollowups = false) {
   const id = S.decodeUnknownSync(ProjectId)(input);
   const catalog = currentCatalog(id);
-  const { revision, state, folderCredits } = readStore(root, (db) => {
-    const row = readRow(id, db);
-    const folder = row.state.contributions?.length
-      ? acceptedFamilyFolder(get(id))
-      : undefined;
-    const selected =
-      row.state.contributions?.filter((entry) =>
-        catalog.clips.some((c) => c.sourceHash === entry.sourceHash),
-      ) ?? [];
-    return {
-      ...row,
-      folderCredits: folder
-        ? currentFolderCredits(db, folder.id, selected)
-        : ({} as Record<string, string>),
-    };
-  });
+  const { revision, state, folderCredits, followups } = readStore(
+    root,
+    (db) => {
+      if (withFollowups && db) db.exec("BEGIN");
+      const row = readRow(id, db);
+      const folder = row.state.contributions?.length
+        ? acceptedFamilyFolder(get(id))
+        : undefined;
+      const selected =
+        row.state.contributions?.filter((entry) =>
+          catalog.clips.some((c) => c.sourceHash === entry.sourceHash),
+        ) ?? [];
+      return {
+        ...row,
+        followups:
+          withFollowups && db && row.state.home && row.state.albumEvents?.length
+            ? clipFollowups(db, id)
+            : [],
+        folderCredits: folder
+          ? currentFolderCredits(db, folder.id, selected)
+          : ({} as Record<string, string>),
+      };
+    },
+  );
   return {
     revision,
+    followups,
     canReuseCredit: Object.keys(folderCredits).length > 0,
     folderCredits,
     entries: state.entries,
@@ -339,6 +353,19 @@ export async function approvePhotoFilm(input: unknown, signal?: AbortSignal) {
   } catch {
     throw unavailable;
   }
+  let verifyOpening: (() => string) | undefined;
+  if ("followup" in a) {
+    const idea = reviewFollowup({ ...a.followup, projectId: a.projectId });
+    if (!first || !idea || idea.review !== a.followup.review || idea.proposal)
+      throw stale;
+    try {
+      const file = mediaFile(get(idea.openingId), idea.openingFilm.movieId);
+      if (!file) throw unavailable;
+      verifyOpening = await verifiedFile(file, idea.openingFilm.sha256);
+    } catch {
+      throw unavailable;
+    }
+  }
   let dayReview: Awaited<ReturnType<typeof verifyDayPhotos>> | undefined;
   const changedDay = new NoteError(
     "La selección del día cambió. Vuelve a buscar las fechas y revisa las fotos antes de aprobar.",
@@ -397,6 +424,10 @@ export async function approvePhotoFilm(input: unknown, signal?: AbortSignal) {
       const group = cameraDays(eligible).find((g) => g.day === a.day);
       if (!group || group.photos.length !== a.clips.length) throw changedDay;
       sources = group.photos.map((c) => c.sourceHash);
+    } else if ("followup" in a) {
+      const idea = checkFollowup(db, { ...a.followup, projectId: a.projectId });
+      if (!first || idea.proposal) throw stale;
+      sources = idea.photos.map((photo) => photo.sourceHash);
     } else if ("ideaId" in a) {
       const idea = matchingIdeas(state.entries, p.catalog).find(
         (i) => i.id === a.ideaId,
@@ -431,6 +462,12 @@ export async function approvePhotoFilm(input: unknown, signal?: AbortSignal) {
       return saveReviewedEdit(
         p,
         () => {
+          if ("followup" in a) {
+            // Recheck the opening edition and story under the project write
+            // lock while this transaction still holds both notebook revisions.
+            checkFollowup(db, { ...a.followup, projectId: a.projectId });
+            verifyOpening!();
+          }
           verifyMovie?.();
           verifyMusic();
           try {

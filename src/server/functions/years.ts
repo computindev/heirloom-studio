@@ -5,7 +5,7 @@ export const projectYears = createServerFn({ method: "POST" })
   .validator((input: string) => input)
   .handler(async ({ data }) => {
     const api = await import("./years.server");
-    return api.privateResponse(() => api.getYearNotes(data));
+    return api.privateResponse(() => api.getYearNotes(data, true));
   });
 
 export const changeYears = createServerFn({ method: "POST" })
@@ -64,4 +64,50 @@ export const previewFamilyOriginal = createServerFn({ method: "POST" })
   .handler(async ({ data }) => {
     const { familyPlayback } = await import("./years.server");
     return familyPlayback(data);
+  });
+
+export const homeFollowup = createServerFn({ method: "POST" }).handler(
+  async () => {
+    const { privateResponse } = await import("./years.server");
+    const { featuredFollowup } = await import("./notebook-followup.server");
+    return privateResponse(featuredFollowup);
+  },
+);
+
+export const notebookFollowup = createServerFn({ method: "POST" })
+  .validator((input: import("../editorial/years").FollowupKey) => input)
+  .handler(async ({ data }) => {
+    const { privateResponse } = await import("./years.server");
+    const { reviewFollowup } = await import("./notebook-followup.server");
+    return privateResponse(() => reviewFollowup(data));
+  });
+
+export const hideFollowup = createServerFn({ method: "POST" })
+  .validator((input: import("../editorial/years").FollowupDecision) => input)
+  .handler(async ({ data }) => {
+    const { privateResponse } = await import("./years.server");
+    const { dismissFollowup } = await import("./notebook-followup.server");
+    return privateResponse(() => {
+      dismissFollowup(data);
+      return true;
+    });
+  });
+
+export const prepareFollowup = createServerFn({ method: "POST" })
+  .validator((input: import("../editorial/years").FollowupDecision) => input)
+  .handler(async ({ data }) => {
+    const { privateResponse } = await import("./years.server");
+    const { previewFollowup } = await import("./notebook-followup.server");
+    return privateResponse(() => previewFollowup(data));
+  });
+
+export const revisitFollowup = createServerFn({ method: "POST" })
+  .validator((input: import("../editorial/years").FollowupDecision) => input)
+  .handler(async ({ data }) => {
+    const { privateResponse } = await import("./years.server");
+    const { openFollowup } = await import("./notebook-followup.server");
+    return privateResponse(() => {
+      openFollowup(data);
+      return true;
+    });
   });

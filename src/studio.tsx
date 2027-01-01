@@ -27,6 +27,7 @@ import {
 } from "./album";
 import { scoreFor } from "./scores";
 import { OneDayReview } from "./one-day-review";
+import { FollowupCard, FollowupBookmark } from "./notebook-followup";
 import { FamilyCredits, ProjectYears, ReturnIdea } from "./years";
 import { StoryPicker } from "./story-picker";
 import { StoryChapters } from "./story-chapters";
@@ -1274,6 +1275,7 @@ export function Home() {
       {data.importsUnavailable && (
         <ImportNotice disabled={isFetching} check={() => void refetch()} />
       )}
+      {p && <FollowupCard projects={data.projects} />}
       {p && <LibraryFinder projects={data.projects} />}
       {p ? (
         <section className="hero">
@@ -2341,6 +2343,7 @@ function ClipTable({ p, listen }: { p: Project; listen: boolean }) {
   }, [p]);
   return (
     <>
+      <FollowupBookmark key={p.id + "-followup"} p={p} />
       {p.familyLocal && p.catalog && (
         <FamilyCredits key={p.id + "-aportes"} p={p} />
       )}

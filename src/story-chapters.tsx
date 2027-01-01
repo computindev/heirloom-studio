@@ -1,4 +1,10 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type FormEvent,
+  type ReactNode,
+} from "react";
 import { flushSync } from "react-dom";
 import { keepPreviousData, useMutation, useQuery } from "@tanstack/react-query";
 import { Bookmark, Download, Play } from "lucide-react";
@@ -15,6 +21,7 @@ import {
 } from "./server/functions/chapters";
 import { ViewingCopyPanel } from "./story-viewing";
 import { CopyApprovedStory } from "./portable";
+import { useNotebookChanges } from "./notebook-notifications";
 import { useProjectUpdates } from "./use-project-updates";
 import "./story-chapters.css";
 
@@ -77,11 +84,16 @@ function ChapterWorkspacePanel({ projectId, title, projects }: Props) {
     queryFn: () => openChapters({ data: projectId }),
     gcTime: 0,
     retry: false,
+    refetchInterval: (q) =>
+      q.state.data?.ok && q.state.data.value.notebook === "active"
+        ? 5000
+        : false,
     refetchOnWindowFocus: false,
     refetchOnReconnect: false,
   });
   const workspace = query.data?.ok ? query.data.value : null;
-  const [note, notify] = useState("");
+  useNotebookChanges(() => query.refetch(), !!workspace?.notebook);
+  const [note, notify] = useState<ReactNode>("");
   const [opened, expand] = useState(
     () =>
       typeof window !== "undefined" &&
@@ -101,7 +113,24 @@ function ChapterWorkspacePanel({ projectId, title, projects }: Props) {
       if ("decision" in request) {
         const approved = request.decision === "approve";
         expand(approved);
-        notify(approved ? "Capítulo aprobado." : "Propuesta descartada.");
+        const expired =
+          !approved &&
+          workspace?.notebook === "expired" &&
+          workspace.story.proposal;
+        notify(
+          expired ? (
+            <>
+              Vista previa caducada descartada.{" "}
+              <a href={`/projects/${expired.next.projectId}/catalog#recuerdos`}>
+                Volver al cuaderno de fotos
+              </a>
+            </>
+          ) : approved ? (
+            "Capítulo aprobado."
+          ) : (
+            "Propuesta descartada."
+          ),
+        );
       } else expand(false);
       await query.refetch();
     },
@@ -176,28 +205,38 @@ function ChapterWorkspacePanel({ projectId, title, projects }: Props) {
           {draft && (
             <div className="chapterReview" key={draft.id}>
               <ReviewHeading />
-              <p>
-                Escucha la continuación junto a las películas anteriores. Solo
-                tú puedes verla aquí. Aprobarla fija estas versiones y sus
-                créditos en la historia.
-              </p>
-              <ChapterPlayer
-                projectId={projectId}
-                proposalId={draft.id}
-                entries={[
-                  ...story.chapters,
-                  ...(draft.first ? [draft.first] : []),
-                  draft.next,
-                ]}
-              />
+              {workspace.notebook === "expired" ||
+              (workspace.notebook && query.isError) ? (
+                <p role="alert">
+                  Cambiaron las notas o los permisos de los cuadernos. Descarta
+                  esta propuesta y vuelve a revisar las fotos.
+                </p>
+              ) : (
+                <>
+                  <p>
+                    Escucha la continuación junto a las películas anteriores.
+                    Solo tú puedes verla aquí. Aprobarla fija estas versiones y
+                    sus créditos en la historia.
+                  </p>
+                  <ChapterPlayer
+                    projectId={projectId}
+                    proposalId={draft.id}
+                    entries={[
+                      ...story.chapters,
+                      ...(draft.first ? [draft.first] : []),
+                      draft.next,
+                    ]}
+                  />
+                  <button
+                    className="primary"
+                    disabled={busy}
+                    onClick={() => review("approve")}
+                  >
+                    Aprobar capítulo
+                  </button>
+                </>
+              )}
               <div className="actions">
-                <button
-                  className="primary"
-                  disabled={busy}
-                  onClick={() => review("approve")}
-                >
-                  Aprobar capítulo
-                </button>
                 <button disabled={busy} onClick={() => review("dismiss")}>
                   Descartar propuesta
                 </button>
