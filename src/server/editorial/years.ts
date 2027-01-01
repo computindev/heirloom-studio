@@ -97,6 +97,7 @@ const State = S.Struct({
     S.Array(digest).check(S.isMaxLength(mixedAlbumLimit)),
   ),
   home: S.Boolean,
+  openedFollowups: S.optionalKey(S.Array(digest)),
   dismissed: S.Array(digest),
   opened: S.Array(digest),
 });

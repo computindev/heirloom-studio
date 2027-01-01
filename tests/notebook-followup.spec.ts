@@ -202,11 +202,21 @@ test("desde Inicio se revisan solo las fotos documentadas y se aprueba el capít
       .getByRole("button", { name: /Restaurar ideas descartadas/ })
       .click();
     await expect(card).toContainText("2 fotos de 2005");
-    await card.getByRole("link", { name: "Revisar las 2 fotos" }).click();
+    await card.getByRole("button", { name: "Revisar las 2 fotos" }).click();
     const review = home.getByRole("region", {
       name: "Revisión de la continuación",
     });
     await expect(review).toContainText(event);
+    await home.goto("/");
+    await expect(
+      home.getByRole("heading", { name: "Mis proyectos" }),
+    ).toBeVisible();
+    await expect(card).toHaveCount(0);
+    await home.goto(`/projects/${nextId}/catalog`);
+    await home.getByText("Recuerdos entre años", { exact: true }).click();
+    await home
+      .getByRole("link", { name: /Revisar la continuación de Mesa de 1991/ })
+      .click();
     await expect(review.locator("figure")).toHaveCount(3);
     await expect(review).toContainText("15 de octubre de 2005");
     await expect(review).toContainText("16 de octubre de 2005");

@@ -5,7 +5,7 @@ export const projectYears = createServerFn({ method: "POST" })
   .validator((input: string) => input)
   .handler(async ({ data }) => {
     const api = await import("./years.server");
-    return api.privateResponse(() => api.getYearNotes(data));
+    return api.privateResponse(() => api.getYearNotes(data, true));
   });
 
 export const changeYears = createServerFn({ method: "POST" })
@@ -99,4 +99,15 @@ export const prepareFollowup = createServerFn({ method: "POST" })
     const { privateResponse } = await import("./years.server");
     const { previewFollowup } = await import("./notebook-followup.server");
     return privateResponse(() => previewFollowup(data));
+  });
+
+export const revisitFollowup = createServerFn({ method: "POST" })
+  .validator((input: import("../editorial/years").FollowupDecision) => input)
+  .handler(async ({ data }) => {
+    const { privateResponse } = await import("./years.server");
+    const { openFollowup } = await import("./notebook-followup.server");
+    return privateResponse(() => {
+      openFollowup(data);
+      return true;
+    });
   });

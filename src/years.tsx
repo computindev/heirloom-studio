@@ -38,6 +38,10 @@ import { recoveryKey } from "./draft";
 import { scoreFor } from "./scores";
 import { choosingFirstFilm, photoFilm, savedPhotoPreview } from "./year-film";
 import { Preview } from "./workbench";
+import {
+  announceNotebookChange,
+  useNotebookChanges,
+} from "./notebook-notifications";
 import "./years.css";
 
 type Clip = Catalog["clips"][number];
@@ -77,13 +81,6 @@ const ideaCopy = {
   },
 };
 const anchor = "#recuerdos-";
-
-export function announceNotebookChange() {
-  if (typeof BroadcastChannel === "undefined") return;
-  const channel = new BroadcastChannel("heirloom-year-notes");
-  channel.postMessage("changed");
-  channel.close();
-}
 
 function useNotes(
   projectId: string,
@@ -1370,15 +1367,10 @@ function AlbumTraditions({
   });
   const enabled =
     open && eligible.some(({ note }) => allowed.includes(note.sourceHash));
-  useEffect(() => {
-    if (!open || typeof BroadcastChannel === "undefined") return;
-    const channel = new BroadcastChannel("heirloom-year-notes");
-    channel.onmessage = () => {
-      void client.invalidateQueries({ queryKey: ["privateNotes", p.id] });
-      void client.resetQueries({ queryKey: ["albumTradition", p.id] });
-    };
-    return () => channel.close();
-  }, [open, client, p.id]);
+  useNotebookChanges(
+    () => client.resetQueries({ queryKey: ["albumTradition", p.id] }),
+    open,
+  );
   if (!eligible.length) return null;
   return (
     <details
@@ -1455,6 +1447,7 @@ function YearNotebook({
     queryFn: () => projectYears({ data: p.id }),
   });
   const data = query.data?.ok ? query.data.value : undefined;
+  useNotebookChanges(() => query.refetch());
   const editing = useNotes(p.id, data?.revision ?? 0, query.refetch);
   const { busy, edit, status, warn } = editing;
   const { drafts, select } = draftEditor;
@@ -1567,6 +1560,21 @@ function YearNotebook({
           Sugerir en Inicio con fechas y miniaturas
         </label>
       </div>
+      {!placesOnly && data.followups.length > 0 && (
+        <section aria-label="Continuaciones de películas">
+          <h3>Posibles continuaciones</h3>
+          <ul>
+            {data.followups.map((item) => (
+              <li key={item.id}>
+                <a href={`#continuacion-${item.openingId}.${item.id}`}>
+                  Revisar la continuación de {item.openingName} ·{" "}
+                  {item.olderYear} y {item.newerYear}
+                </a>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
       {!placesOnly && (
         <AlbumTraditions
           p={p}

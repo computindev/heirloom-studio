@@ -66,7 +66,7 @@ function openingOf(album: Album) {
   return { album, film, story, originals, last };
 }
 
-function suggestion(
+function* suggestions(
   opening: NonNullable<ReturnType<typeof openingOf>>,
   next: Album,
   wantedId?: string,
@@ -169,7 +169,7 @@ function suggestion(
         older,
         photos,
       ]);
-      return {
+      yield {
         openingId: album.id,
         projectId: next.id,
         id,
@@ -185,57 +185,67 @@ function suggestion(
   }
 }
 
+function eligibleAlbums(db: DatabaseSync) {
+  const albums: Album[] = [];
+  for (const row of db
+    .prepare(
+      `SELECT project FROM memories WHERE CASE WHEN json_valid(data) THEN
+    json_extract(data,'$.home')=1 AND json_array_length(data,'$.albumEvents')>0 END ORDER BY project`,
+    )
+    .iterate()) {
+    try {
+      const album = participatingAlbum(String(row.project), db);
+      if (album?.home && album.notes.length) albums.push(album);
+    } catch {
+      /* Unreadable notebooks cannot supply evidence. */
+    }
+  }
+  return albums;
+}
+
+function* availableFollowups(db: DatabaseSync, target?: Album) {
+  const albums = eligibleAlbums(db);
+  for (const album of albums) {
+    if (target?.id === album.id) continue;
+    let opening;
+    try {
+      opening = openingOf(album);
+    } catch {
+      continue;
+    }
+    if (!opening) continue;
+    for (const next of target ? [target] : albums) {
+      try {
+        for (const idea of suggestions(opening, next)) {
+          if (target || !next.openedFollowups?.includes(idea.id)) yield idea;
+        }
+      } catch {
+        /* Skip a damaged publication and try the next album. */
+      }
+    }
+  }
+}
+
 export function featuredFollowup() {
   return readStore(root, (db) => {
     if (!db || !initialized(db)) return null;
     db.exec("BEGIN");
-    const albums: Album[] = [];
-    for (const row of db
-      .prepare(
-        `SELECT project FROM memories WHERE CASE WHEN json_valid(data) THEN
-      json_extract(data,'$.home')=1 AND json_array_length(data,'$.albumEvents')>0 END ORDER BY project`,
-      )
-      .iterate()) {
-      try {
-        const album = participatingAlbum(String(row.project), db);
-        if (album?.home && album.notes.length) albums.push(album);
-      } catch {
-        /* Unreadable notebooks cannot supply evidence. */
-      }
-    }
-    for (const album of albums) {
-      let opening;
-      try {
-        opening = openingOf(album);
-      } catch {
-        continue;
-      }
-      if (!opening) continue;
-      for (const next of albums) {
-        try {
-          const idea = suggestion(opening, next);
-          if (!idea) continue;
-          const { openingId, projectId, id, review, older, photos } = idea;
-          // The event label and date citations stay inside Clips.
-          return {
-            openingId,
-            projectId,
-            id,
-            review,
-            openingName: older.album,
-            albumName: photos[0].album,
-            olderYear: older.year,
-            newerYear: photos[0].year,
-            olderThumbnail: older.thumbnail,
-            newerThumbnail: photos[0].thumbnail,
-            count: photos.length,
-          };
-        } catch {
-          /* Skip a damaged publication and try the next album. */
-        }
-      }
-    }
-    return null;
+    const idea = availableFollowups(db).next().value;
+    if (!idea) return null;
+    const { openingId, projectId, id, review, older, photos } = idea;
+    return {
+      openingId,
+      projectId,
+      id,
+      review,
+      openingName: older.album,
+      albumName: photos[0].album,
+      olderYear: older.year,
+      newerYear: photos[0].year,
+      olderThumbnail: older.thumbnail,
+      newerThumbnail: photos[0].thumbnail,
+      count: photos.length,
+    };
   });
 }
 
@@ -244,7 +254,28 @@ function resolve(db: DatabaseSync, key: FollowupKey) {
   const next = participatingAlbum(key.projectId, db);
   if (!album?.home || !next?.home) return;
   const opening = openingOf(album);
-  return opening && suggestion(opening, next, key.id);
+  return opening && suggestions(opening, next, key.id).next().value;
+}
+
+// The ordinary Clips entry recomputes current choices, including opened or
+// restored ideas. Multiple older supporting photos need only one review link.
+export function clipFollowups(db: DatabaseSync, projectId: string) {
+  const next = participatingAlbum(projectId, db);
+  if (!next?.home || next.notes.length < 2) return [];
+  const seen = new Set<string>();
+  const items = [];
+  for (const idea of availableFollowups(db, next)) {
+    if (seen.has(idea.id)) continue;
+    seen.add(idea.id);
+    items.push({
+      openingId: idea.openingId,
+      id: idea.id,
+      openingName: idea.older.album,
+      olderYear: idea.older.year,
+      newerYear: idea.photos[0].year,
+    });
+  }
+  return items;
 }
 
 export function reviewFollowup(input: unknown) {
@@ -265,18 +296,29 @@ export function checkFollowup(db: DatabaseSync, key: FollowupDecision) {
   return idea;
 }
 
-export function dismissFollowup(input: unknown) {
+function recordFollowup(input: unknown, open: boolean) {
   const key = S.decodeUnknownSync(FollowupDecision)(input);
   return writeStore(root, (db) => {
     checkFollowup(db, key);
     const { state, revision } = readRow(key.projectId, db);
+    const opened = state.openedFollowups ?? [];
+    if (open && opened.includes(key.id)) return;
+    const next = open
+      ? {
+          ...state,
+          openedFollowups: [...opened, key.id],
+        }
+      : { ...state, dismissed: [...state.dismissed, key.id] };
     db.prepare("UPDATE memories SET revision=?,data=? WHERE project=?").run(
       revision + 1,
-      JSON.stringify({ ...state, dismissed: [...state.dismissed, key.id] }),
+      JSON.stringify(next),
       key.projectId,
     );
   });
 }
+
+export const openFollowup = (input: unknown) => recordFollowup(input, true);
+export const dismissFollowup = (input: unknown) => recordFollowup(input, false);
 
 export async function previewFollowup(input: unknown) {
   const key = S.decodeUnknownSync(FollowupDecision)(input);

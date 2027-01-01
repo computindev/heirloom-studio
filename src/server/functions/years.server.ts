@@ -41,7 +41,11 @@ import {
 } from "./year-capture.server";
 import { local } from "./local.server";
 
-import { checkFollowup, reviewFollowup } from "./notebook-followup.server";
+import {
+  checkFollowup,
+  reviewFollowup,
+  clipFollowups,
+} from "./notebook-followup.server";
 import { checkAlbumDismissal } from "./album-traditions.server";
 export { firstAlbumTradition } from "./album-traditions.server";
 
@@ -71,27 +75,36 @@ export function familyPlayback(input: {
     return new Response(null, { status: 404, headers });
   }
 }
-export function getYearNotes(input: unknown) {
+export function getYearNotes(input: unknown, withFollowups = false) {
   const id = S.decodeUnknownSync(ProjectId)(input);
   const catalog = currentCatalog(id);
-  const { revision, state, folderCredits } = readStore(root, (db) => {
-    const row = readRow(id, db);
-    const folder = row.state.contributions?.length
-      ? acceptedFamilyFolder(get(id))
-      : undefined;
-    const selected =
-      row.state.contributions?.filter((entry) =>
-        catalog.clips.some((c) => c.sourceHash === entry.sourceHash),
-      ) ?? [];
-    return {
-      ...row,
-      folderCredits: folder
-        ? currentFolderCredits(db, folder.id, selected)
-        : ({} as Record<string, string>),
-    };
-  });
+  const { revision, state, folderCredits, followups } = readStore(
+    root,
+    (db) => {
+      if (withFollowups && db) db.exec("BEGIN");
+      const row = readRow(id, db);
+      const folder = row.state.contributions?.length
+        ? acceptedFamilyFolder(get(id))
+        : undefined;
+      const selected =
+        row.state.contributions?.filter((entry) =>
+          catalog.clips.some((c) => c.sourceHash === entry.sourceHash),
+        ) ?? [];
+      return {
+        ...row,
+        followups:
+          withFollowups && db && row.state.home && row.state.albumEvents?.length
+            ? clipFollowups(db, id)
+            : [],
+        folderCredits: folder
+          ? currentFolderCredits(db, folder.id, selected)
+          : ({} as Record<string, string>),
+      };
+    },
+  );
   return {
     revision,
+    followups,
     canReuseCredit: Object.keys(folderCredits).length > 0,
     folderCredits,
     entries: state.entries,

@@ -15,6 +15,7 @@ import {
 } from "./server/functions/chapters";
 import { ViewingCopyPanel } from "./story-viewing";
 import { CopyApprovedStory } from "./portable";
+import { useNotebookChanges } from "./notebook-notifications";
 import { useProjectUpdates } from "./use-project-updates";
 import "./story-chapters.css";
 
@@ -85,15 +86,7 @@ function ChapterWorkspacePanel({ projectId, title, projects }: Props) {
     refetchOnReconnect: false,
   });
   const workspace = query.data?.ok ? query.data.value : null;
-  const refresh = query.refetch;
-  useEffect(() => {
-    if (!workspace?.notebook || typeof BroadcastChannel === "undefined") return;
-    const channel = new BroadcastChannel("heirloom-year-notes");
-    channel.onmessage = () => {
-      void refresh();
-    };
-    return () => channel.close();
-  }, [workspace?.notebook, refresh]);
+  useNotebookChanges(() => query.refetch(), !!workspace?.notebook);
   const [note, notify] = useState("");
   const [opened, expand] = useState(
     () =>

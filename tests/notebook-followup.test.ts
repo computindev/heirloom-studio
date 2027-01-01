@@ -3,6 +3,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  renameSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -351,6 +352,19 @@ test("stale decisions fail, dismissal survives another read, and only reviewed p
   expect(
     await chapters.resolveChapter(db.root, a.id, 1, pending.proposal!.id),
   ).toBe(db.artifact(queued, queued.output!.id));
+  const notesFile = join(db.root, "private-years.sqlite");
+  renameSync(notesFile, notesFile + ".offline");
+  try {
+    expect(chapters.reviewStatus(db.root, a.id).notebook).toBe("expired");
+    await expect(
+      chapters.resolveChapter(db.root, a.id, 1, pending.proposal!.id),
+    ).rejects.toThrow();
+    await expect(
+      chapters.decideChapter(db.root, approvePending),
+    ).rejects.toThrow();
+  } finally {
+    renameSync(notesFile + ".offline", notesFile);
+  }
   const inFlight = chapters.decideChapter(db.root, approvePending);
   allow(a, 0, false);
   await expect(inFlight).rejects.toThrow(/cuaderno|permisos/);
@@ -420,4 +434,25 @@ test("stale decisions fail, dismissal survives another read, and only reviewed p
     }),
   ).toEqual(approved);
   expect(api.featuredFollowup()).toBeNull();
+});
+
+test("opening an exact Home idea keeps it reachable in Clips and skips it on Home", async () => {
+  const { api, years, prepare, a, b, allow, edit } = await setup();
+  prepare();
+  const card = api.featuredFollowup()!;
+  expect(years.getYearNotes(b.id, true).followups).toHaveLength(1);
+  api.openFollowup(card);
+  expect(api.featuredFollowup()).toBeNull();
+  expect(years.getYearNotes(b.id, true).followups).toMatchObject([
+    { id: card.id, openingId: a.id, olderYear: 1991, newerYear: 2005 },
+  ]);
+  allow(a, 0, false);
+  expect(years.getYearNotes(b.id, true).followups).toEqual([]);
+  allow(a, 0);
+  const again = api.reviewFollowup(card)!;
+  api.dismissFollowup(again);
+  expect(years.getYearNotes(b.id, true).followups).toEqual([]);
+  edit(b, { kind: "restore" });
+  expect(api.featuredFollowup()).toBeNull();
+  expect(years.getYearNotes(b.id, true).followups).toHaveLength(1);
 });

@@ -48,6 +48,7 @@ export function participatingAlbum(id: string, db: DatabaseSync) {
     notes,
     revision,
     home: state.home,
+    openedFollowups: state.openedFollowups,
     dismissed: state.dismissed,
   };
 }

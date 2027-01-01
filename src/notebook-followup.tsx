@@ -8,10 +8,15 @@ import {
   homeFollowup,
   notebookFollowup,
   prepareFollowup,
+  revisitFollowup,
 } from "./server/functions/years";
 import { editionLabel } from "./export-state";
 import { noteDateLabel } from "./year-date";
-import { announceNotebookChange, FilmProposal, privateQuery } from "./years";
+import { FilmProposal, privateQuery } from "./years";
+import {
+  announceNotebookChange,
+  useNotebookChanges,
+} from "./notebook-notifications";
 
 const queryRoot = ["notebookFollowup"] as const;
 const bookmark = "#continuacion-";
@@ -19,14 +24,7 @@ type Evidence = NonNullable<ReturnType<typeof reviewFollowup>>;
 
 function useFreshNotebook() {
   const client = useQueryClient();
-  useEffect(() => {
-    if (typeof BroadcastChannel === "undefined") return;
-    const channel = new BroadcastChannel("heirloom-year-notes");
-    channel.onmessage = () => {
-      void client.resetQueries({ queryKey: queryRoot });
-    };
-    return () => channel.close();
-  }, [client]);
+  useNotebookChanges(() => client.resetQueries({ queryKey: queryRoot }));
 }
 
 export function FollowupCard({ projects }: { projects: readonly Project[] }) {
@@ -53,6 +51,21 @@ export function FollowupCard({ projects }: { projects: readonly Project[] }) {
     },
     onError: () => report("No se pudo descartar la idea. Vuelve a intentarlo."),
   });
+  const open = useMutation({
+    mutationFn: revisitFollowup,
+    onSuccess: async (reply, request) => {
+      if (reply.ok) {
+        announceNotebookChange();
+        location.assign(
+          `/projects/${request.data.projectId}/catalog${bookmark}${request.data.openingId}.${request.data.id}`,
+        );
+      } else {
+        report(reply.error);
+        await query.refetch();
+      }
+    },
+    onError: () => report("No se pudo abrir la idea. Vuelve a intentarlo."),
+  });
   if (!idea || query.isError)
     return notice ? <p role="status">{notice}</p> : null;
   return (
@@ -78,14 +91,23 @@ export function FollowupCard({ projects }: { projects: readonly Project[] }) {
         </p>
       </div>
       <div className="actions">
-        <a
-          className="btn"
-          href={`/projects/${idea.projectId}/catalog${bookmark}${idea.openingId}.${idea.id}`}
+        <button
+          disabled={open.isPending || hide.isPending}
+          onClick={() =>
+            open.mutate({
+              data: {
+                projectId: idea.projectId,
+                openingId: idea.openingId,
+                id: idea.id,
+                review: idea.review,
+              },
+            })
+          }
         >
           Revisar las {idea.count} fotos
-        </a>
+        </button>
         <button
-          disabled={hide.isPending}
+          disabled={hide.isPending || open.isPending}
           onClick={() =>
             hide.mutate({
               data: {
@@ -179,6 +201,15 @@ function PhotoReview({ p, lookup }: { p: Project; lookup: FollowupKey }) {
       else void query.refetch();
     },
   });
+  const client = useQueryClient();
+  const hide = useMutation({
+    mutationFn: hideFollowup,
+    onSuccess: async (reply) => {
+      if (reply.ok) announceNotebookChange();
+      await client.invalidateQueries({ queryKey: ["privateNotes", p.id] });
+      await query.refetch();
+    },
+  });
   return (
     <section
       className="years yearBook"
@@ -199,7 +230,7 @@ function PhotoReview({ p, lookup }: { p: Project; lookup: FollowupKey }) {
           {p.run.status === "running" || p.run.status === "queued"
             ? "La película se está preparando. Podrás revisar el capítulo cuando termine la exportación."
             : "Esta idea ya no está disponible. Revisa los permisos, las notas y la edición actual en ambos álbumes."}{" "}
-          <a href="/">Mis proyectos</a>
+          <a href="#recuerdos">Ver las ideas del cuaderno</a>
         </p>
       ) : (
         <>
@@ -230,6 +261,14 @@ function PhotoReview({ p, lookup }: { p: Project; lookup: FollowupKey }) {
               ))}
             </div>
           </div>
+          <button
+            disabled={hide.isPending || preparing.isPending}
+            onClick={() =>
+              hide.mutate({ data: { ...lookup, review: idea.review } })
+            }
+          >
+            Descartar esta idea
+          </button>
           {idea.proposal ? (
             <div className="yearFilm">
               <strong>
@@ -271,6 +310,10 @@ function PhotoReview({ p, lookup }: { p: Project; lookup: FollowupKey }) {
             />
           )}
         </>
+      )}
+      {hide.data?.ok === false && <p role="alert">{hide.data.error}</p>}
+      {hide.isError && (
+        <p role="alert">No se pudo descartar la idea. Vuelve a intentarlo.</p>
       )}
       {preparing.data?.ok === false && (
         <p role="alert">{preparing.data.error}</p>
