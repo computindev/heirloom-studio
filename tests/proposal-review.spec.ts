@@ -450,12 +450,37 @@ test("a keyboard listener compares both local levels after an inserted photo and
       compare.getByRole("button", { name: "Reproducir montaje" }),
     ).toBeVisible({ timeout: 5000 });
     await expect(position).toHaveValue("184");
-    await position.fill("112");
-    await compare.getByRole("button", { name: "Versión guardada" }).click();
+    // The saved side remounts a video. Its edit coordinate must survive even
+    // when metadata arrives after the user has switched from the proposal.
+    const proxy = "**/api/media/" + p.id + "/" + source.proxyId;
+    let openProxy = () => {};
+    const delayed = new Promise<void>((resolve) => {
+      openProxy = resolve;
+    });
+    await page.route(proxy, async (route) => {
+      await delayed;
+      await route.continue();
+    });
+    try {
+      await position.fill("112");
+      await compare.getByRole("button", { name: "Versión guardada" }).click();
+      await expect(position).toHaveValue("77");
+      await expect(player).toHaveJSProperty("readyState", 0, { timeout: 3000 });
+    } finally {
+      openProxy();
+    }
+    await expect
+      .poll(
+        () =>
+          player.evaluate((v: HTMLVideoElement) =>
+            v.readyState >= 2 && !v.seeking
+              ? Math.round(v.currentTime * 30)
+              : null,
+          ),
+        { timeout: 8000 },
+      )
+      .toBe(77);
     await expect(position).toHaveValue("77");
-    expect(
-      await player.evaluate((v: HTMLVideoElement) => v.currentTime),
-    ).toBeCloseTo(77 / 30, 1);
     await compare
       .getByRole("button", { name: "Propuesta", exact: true })
       .click();
