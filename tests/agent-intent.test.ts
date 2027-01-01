@@ -2091,3 +2091,31 @@ test("un agente no puede abrir el intervalo de una petición privada entre dos d
     /delicada|privada|reservada|conversación/,
   );
 });
+
+test("music bridge is a reversible film-wide finish for scored photos before scanned ambience", () => {
+  const p = project(
+    { voice: [], transcript: null },
+    { photo: true, hasAudio: false },
+  );
+  const cuts = clean(p.edl!);
+  cuts[0][0] = { ...cuts[0][0], keepOriginalAudio: true };
+  cuts[2][0] = { ...cuts[0][0], inFrame: 72, outFrame: 115 };
+  p.edl = compile({ acts: cuts }, p.catalog!, 7);
+  const result = propose(p, "Suaviza la música entre las tomas");
+  expect(result.candidate?.finish.musicBridge).toBe(true);
+  expect(result.candidate?.acts).toEqual(cuts);
+  cuts[2][0] = { ...cuts[2][0], keepOriginalAudio: false };
+  p.edl = compile({ acts: cuts }, p.catalog!, 7);
+  expect(
+    propose(p, "Suaviza la música entre las tomas").candidate,
+  ).toBeUndefined();
+  p.finish = { ...result.candidate!.finish };
+  expect(
+    propose(p, "Recupera la música habitual entre las tomas").candidate?.finish
+      .musicBridge,
+  ).toBe(false);
+  expect(
+    propose(p, "Restore the usual music between shots", 1, result.candidate)
+      .candidate?.finish.musicBridge,
+  ).toBe(false);
+});

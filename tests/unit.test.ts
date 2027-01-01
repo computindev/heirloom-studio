@@ -2012,3 +2012,86 @@ test("la omisión del primer trozo afecta a toda la frase aunque el resto llegue
     reading({ ...clip, transcript: aligned.lines }, voiceSpan(0, 100))?.tone,
   ).toBe("unknown");
 });
+
+test("music bridge limits short photos and approaches a measured field recording", async () => {
+  const { photoRuns, bridgeCurves, bridgeGain, bridgeAudition } =
+    await import("../src/music-bridge");
+  const { captionProject } = await import("./caption-project");
+  const clip = captionProject().catalog!.clips[0];
+  const clips = [
+    { ...clip, transcript: null, voice: [] },
+    { ...clip, clipId: "photo", photo: true, hasAudio: false },
+  ];
+  const shot = (live: boolean, length: number) => ({
+    clipId: live ? clip.clipId : "photo",
+    inFrame: 0,
+    outFrame: length,
+    keepOriginalAudio: live,
+  });
+  const cuts = [
+    shot(true, 60),
+    shot(false, 45),
+    shot(false, 75),
+    shot(true, 60),
+  ];
+  const runs = photoRuns(cuts, clips);
+  expect(runs).toEqual([
+    { start: 60, end: 180, first: 1, after: 3, before: 0 },
+  ]);
+  const gain = (t: number, left = true, right = true) =>
+    bridgeGain(
+      bridgeCurves(runs, (i) => (i === 0 ? left : right)),
+      t,
+      18,
+    );
+  expect(gain(20)).toBe(1);
+  expect(gain(65, false)).toBe(1);
+  expect(gain(120)).toBeCloseTo(10 ** (-13.32 / 20), 8);
+  expect(gain(161.25, false)).toBeCloseTo(10 ** (-9 / 20), 8);
+  expect(gain(170, true, false)).toBe(1);
+  const lead = [shot(false, 100), shot(false, 10), shot(true, 60)];
+  expect(bridgeAudition(lead, photoRuns(lead, clips))).toEqual({
+    frame: 50,
+    shot: 0,
+    offset: 50,
+  });
+  expect(gain(180)).toBe(1);
+  const at = (frames: number, frame: number) =>
+    bridgeGain(
+      bridgeCurves(
+        photoRuns([shot(true, 60), shot(false, frames), shot(true, 60)], clips),
+        () => true,
+      ),
+      60 + frame,
+      18,
+    );
+  expect(at(9, 4.5)).toBeLessThan(0.14);
+  expect(at(150, 75)).toBeCloseTo(10 ** (-6.66 / 20), 8);
+  expect(at(180, 90)).toBe(1);
+  expect(
+    bridgeGain(
+      bridgeCurves(runs, () => true),
+      120,
+      0,
+    ),
+  ).toBe(1);
+  expect(
+    photoRuns([shot(false, 60), shot(true, 60)], clips)[0]?.before,
+  ).toBeUndefined();
+  for (const change of [
+    { voice: null },
+    { hasAudio: false },
+    { transcript: [{ inFrame: 1, outFrame: 30, text: "hola" }] },
+    { voice: [{ inFrame: 0, outFrame: 30 }] },
+    { laughter: [{ inFrame: 10, outFrame: 30 }] },
+    { reservedVoice: [{ inFrame: 10, outFrame: 20 }] },
+  ]) {
+    expect(photoRuns(cuts, [{ ...clips[0], ...change }, clips[1]])).toEqual([]);
+  }
+  expect(
+    photoRuns(
+      cuts.map((c, i) => ({ ...c, muteMusic: i === 2 })),
+      clips,
+    ),
+  ).toEqual([]);
+});
