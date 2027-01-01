@@ -16,6 +16,7 @@ import { Route as ProjectsProjectIdIndexRouteImport } from './routes/projects.$p
 import { Route as ProjectsProjectIdCatalogRouteImport } from './routes/projects.$projectId.catalog'
 import { Route as ProjectsProjectIdDirectorRouteImport } from './routes/projects.$projectId.director'
 import { Route as ProjectsProjectIdPreviewRouteImport } from './routes/projects.$projectId.preview'
+import { Route as ApiChaptersProjectIdIndexRouteImport } from './routes/api.chapters.$projectId.$index'
 import { Route as ApiMediaProjectIdArtifactIdRouteImport } from './routes/api.media.$projectId.$artifactId'
 
 const IndexRoute = IndexRouteImport.update({
@@ -56,6 +57,12 @@ const ProjectsProjectIdPreviewRoute =
     path: '/projects/$projectId/preview',
     getParentRoute: () => rootRouteImport,
   } as any)
+const ApiChaptersProjectIdIndexRoute =
+  ApiChaptersProjectIdIndexRouteImport.update({
+    id: '/api/chapters/$projectId/$index',
+    path: '/api/chapters/$projectId/$index',
+    getParentRoute: () => rootRouteImport,
+  } as any)
 const ApiMediaProjectIdArtifactIdRoute =
   ApiMediaProjectIdArtifactIdRouteImport.update({
     id: '/api/media/$projectId/$artifactId',
@@ -71,6 +78,7 @@ export interface FileRoutesByFullPath {
   '/projects/$projectId/director': typeof ProjectsProjectIdDirectorRoute
   '/projects/$projectId/preview': typeof ProjectsProjectIdPreviewRoute
   '/projects/$projectId/': typeof ProjectsProjectIdIndexRoute
+  '/api/chapters/$projectId/$index': typeof ApiChaptersProjectIdIndexRoute
   '/api/media/$projectId/$artifactId': typeof ApiMediaProjectIdArtifactIdRoute
 }
 export interface FileRoutesByTo {
@@ -81,6 +89,7 @@ export interface FileRoutesByTo {
   '/projects/$projectId/director': typeof ProjectsProjectIdDirectorRoute
   '/projects/$projectId/preview': typeof ProjectsProjectIdPreviewRoute
   '/projects/$projectId': typeof ProjectsProjectIdIndexRoute
+  '/api/chapters/$projectId/$index': typeof ApiChaptersProjectIdIndexRoute
   '/api/media/$projectId/$artifactId': typeof ApiMediaProjectIdArtifactIdRoute
 }
 export interface FileRoutesById {
@@ -92,6 +101,7 @@ export interface FileRoutesById {
   '/projects/$projectId/director': typeof ProjectsProjectIdDirectorRoute
   '/projects/$projectId/preview': typeof ProjectsProjectIdPreviewRoute
   '/projects/$projectId/': typeof ProjectsProjectIdIndexRoute
+  '/api/chapters/$projectId/$index': typeof ApiChaptersProjectIdIndexRoute
   '/api/media/$projectId/$artifactId': typeof ApiMediaProjectIdArtifactIdRoute
 }
 export interface FileRouteTypes {
@@ -104,6 +114,7 @@ export interface FileRouteTypes {
     | '/projects/$projectId/director'
     | '/projects/$projectId/preview'
     | '/projects/$projectId/'
+    | '/api/chapters/$projectId/$index'
     | '/api/media/$projectId/$artifactId'
   fileRoutesByTo: FileRoutesByTo
   to:
@@ -114,6 +125,7 @@ export interface FileRouteTypes {
     | '/projects/$projectId/director'
     | '/projects/$projectId/preview'
     | '/projects/$projectId'
+    | '/api/chapters/$projectId/$index'
     | '/api/media/$projectId/$artifactId'
   id:
     | '__root__'
@@ -124,6 +136,7 @@ export interface FileRouteTypes {
     | '/projects/$projectId/director'
     | '/projects/$projectId/preview'
     | '/projects/$projectId/'
+    | '/api/chapters/$projectId/$index'
     | '/api/media/$projectId/$artifactId'
   fileRoutesById: FileRoutesById
 }
@@ -135,6 +148,7 @@ export interface RootRouteChildren {
   ProjectsProjectIdDirectorRoute: typeof ProjectsProjectIdDirectorRoute
   ProjectsProjectIdPreviewRoute: typeof ProjectsProjectIdPreviewRoute
   ProjectsProjectIdIndexRoute: typeof ProjectsProjectIdIndexRoute
+  ApiChaptersProjectIdIndexRoute: typeof ApiChaptersProjectIdIndexRoute
   ApiMediaProjectIdArtifactIdRoute: typeof ApiMediaProjectIdArtifactIdRoute
 }
 
@@ -189,6 +203,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ProjectsProjectIdPreviewRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/chapters/$projectId/$index': {
+      id: '/api/chapters/$projectId/$index'
+      path: '/api/chapters/$projectId/$index'
+      fullPath: '/api/chapters/$projectId/$index'
+      preLoaderRoute: typeof ApiChaptersProjectIdIndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/media/$projectId/$artifactId': {
       id: '/api/media/$projectId/$artifactId'
       path: '/api/media/$projectId/$artifactId'
@@ -207,6 +228,7 @@ const rootRouteChildren: RootRouteChildren = {
   ProjectsProjectIdDirectorRoute: ProjectsProjectIdDirectorRoute,
   ProjectsProjectIdPreviewRoute: ProjectsProjectIdPreviewRoute,
   ProjectsProjectIdIndexRoute: ProjectsProjectIdIndexRoute,
+  ApiChaptersProjectIdIndexRoute: ApiChaptersProjectIdIndexRoute,
   ApiMediaProjectIdArtifactIdRoute: ApiMediaProjectIdArtifactIdRoute,
 }
 export const routeTree = rootRouteImport

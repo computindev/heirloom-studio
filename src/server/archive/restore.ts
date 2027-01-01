@@ -1,8 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { hash } from "../editorial/bounds";
+import { reclaimRecoveries, beginRecovery } from "./recovery-journal";
 import type { Project } from "../../schemas/commands";
-import { lstat, mkdir, realpath, stat, writeFile } from "node:fs/promises";
-import { dirname, join, resolve, sep } from "node:path";
+import { mkdir, realpath, rename, stat, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import {
   payload,
   parseManifest,
@@ -13,38 +14,27 @@ import {
   type Manifest,
 } from "./format";
 import {
-  boundedText,
   copy,
   enoughSpace,
   newDirectory,
+  outside,
   regular,
+  readIndex,
   sha256,
-  textHash,
 } from "./files";
 
-async function inventory(directory: string) {
+async function inventory(directory: string, expectedIndex?: string) {
   const dir = await realpath(directory);
-  const marker = await lstat(join(dir, "EN-PROCESO.txt")).catch(
-    (e: NodeJS.ErrnoException) => {
-      if (e.code !== "ENOENT") throw e;
-    },
-  );
-  requireArchive(!marker, "La copia no ha terminado.");
-  const index = await boundedText(dir, "SHA256SUMS", 32 * 1024 * 1024);
-  const sums = new Map<string, string>();
-  for (const line of index.trimEnd().split("\n")) {
-    const match = /^([a-f0-9]{64})  ([A-Za-z0-9./_-]+)$/.exec(line);
-    requireArchive(
-      match && !sums.has(match[2]),
-      "El índice de huellas no es válido.",
-    );
-    sums.set(match[2], match[1]);
-  }
-  const json = await boundedText(dir, "project.json", 128 * 1024 * 1024);
   requireArchive(
-    sums.get("project.json") === textHash(json),
-    "Cambió la huella de project.json.",
+    expectedIndex === undefined || dir === directory,
+    "La carpeta del proyecto no admite enlaces simbólicos.",
   );
+  const { sums, recheck, document } = await readIndex(
+    dir,
+    "project",
+    expectedIndex,
+  );
+  const json = await document("project.json", 128 * 1024 * 1024);
   const m = parseManifest(json);
   const documents = ["RECUPERAR.txt"];
   for (const r of m.revisions) {
@@ -80,13 +70,18 @@ async function inventory(directory: string) {
       (await sha256(await regular(dir, name))) === sums.get(name),
       "Cambió un archivo de texto de la copia.",
     );
-  return { m, files, sums, dir };
+  return { m, files, sums, dir, recheck };
 }
 export async function verifyProject(
   directory: string,
   progress?: (stage: string, completed: number, total: number) => void,
 ) {
-  const { m, files, sums, dir } = await inventory(directory);
+  return verifyPayload(await inventory(directory), progress);
+}
+async function verifyPayload(
+  { m, files, sums, dir }: Inventory,
+  progress?: (stage: string, completed: number, total: number) => void,
+) {
   let completed = sums.size - files.size - (m.originals?.length ?? 0);
   for (const path of [
     ...files.keys(),
@@ -106,14 +101,9 @@ export async function verifyProject(
     notes: m.notes?.length ?? 0,
   };
 }
-// Only the dedicated restore CLI calls this function, in a fresh Node process.
-// Set both paths before loading the application's database for the first time.
-async function install(
-  m: Manifest,
-  work: string,
-  inputs: string,
-  sums: Map<string, string>,
-) {
+// The restore CLIs run in a fresh process. Set both paths before loading
+// the application's database for the first time.
+export async function recoveryLibrary(work: string, inputs: string) {
   process.env.WORKSPACE_ROOT = work;
   process.env.IMPORT_ROOT = inputs;
   const db = await import("../jobs/db");
@@ -121,13 +111,11 @@ async function install(
     db.root === work && db.imports === inputs,
     "La recuperación requiere un proceso nuevo.",
   );
-  await register(db, m, sums);
-  db.flushNewWorkspace();
+  return db;
 }
 
 type Library = typeof import("../jobs/db");
-async function register(
-  db: Library,
+function assemble(
   m: Manifest,
   sums: Map<string, string>,
   fork?: { id: string; folder: string },
@@ -171,19 +159,23 @@ async function register(
       .map((r) => "r" + r.edl.revision + "-" + r.output.id),
   };
 
+  return versions;
+}
+
+function writeViews(db: Library, versions: Project[], dir: string) {
+  const last = versions.at(-1)!;
+  db.writeProjectViews(last, dir);
   // Seed the optional render lookup only after validating the copy. The
   // normal worker fingerprints and decodes a hit before a new publication.
-  for (const output of last.archive.films) {
+  for (const output of last.archive!.films) {
     const r = output.receipt;
     if (r?.renderKey)
-      db.atomic(db.artifact(last, r.renderKey + ".export.json"), {
+      db.atomic(join(dir, "artifacts", r.renderKey + ".export.json"), {
         id: output.id,
         backend: r.backend,
         sha256: r.final.sha256,
       });
   }
-  db.registerRecovery(versions, m.notes);
-  return last.id;
 }
 
 type Inventory = Awaited<ReturnType<typeof inventory>>;
@@ -257,12 +249,7 @@ async function copyPayload(
 export async function restoreProject(directory: string, destination: string) {
   const record = await inventory(directory);
   const { m, sums, dir } = record;
-  const parent = await realpath(dirname(resolve(destination)));
-  requireArchive(
-    parent !== dir && !parent.startsWith(dir + sep),
-    "Elige un destino fuera de la copia.",
-  );
-  return newDirectory(destination, async (dest) => {
+  return newDirectory(await outside(destination, dir), async (dest) => {
     const work = join(dest, "workspace");
     const inputs = join(dest, "imports");
     await copyPayload(
@@ -271,7 +258,12 @@ export async function restoreProject(directory: string, destination: string) {
       join(inputs, sourceFolder),
       inputs,
     );
-    await install(m, work, inputs, sums);
+    const db = await recoveryLibrary(work, inputs);
+    const versions = assemble(m, sums);
+    writeViews(db, versions, join(work, m.id));
+    record.recheck();
+    db.registerRecovery(versions, m.notes);
+    db.flushNewWorkspace();
     return {
       revisions: m.revisions.length,
       files: sums.size,
@@ -285,57 +277,72 @@ export async function restoreProject(directory: string, destination: string) {
 // installs the project, all approved snapshots, and their local runs.
 export async function duplicateProject(directory: string, digest: string) {
   const record = await inventory(directory);
-  const { m, sums } = record;
   requireArchive(
-    sums.get("project.json") === digest,
+    record.sums.get("project.json") === digest,
     "La copia cambió. Vuelve a elegirla.",
   );
   const db = await import("../jobs/db");
-  const id = randomUUID();
-  const folder = sourceFolder + " " + id;
-  const files = join(db.root, id);
-  // Staging uses a hidden directory on each of the two (possibly different)
-  // filesystems. No existing source, track or project can be overwritten.
-  const inputs = join(db.imports, folder);
-  const { rm, unlink } = await import("node:fs/promises");
-  let copied = false,
-    ready = false;
-  const created: string[] = [];
+  reclaimRecoveries(db);
+  const prepared = await stageCopy(db, record);
   try {
-    await newDirectory(files, async (stage) => {
-      const artifacts = join(stage, "artifacts");
-      await newDirectory(inputs, async (source) => {
-        await copyPayload(record, artifacts, source);
-        const seen = new Set<string>();
-        for (const r of m.revisions) {
-          const name = r.grid.musicHash;
-          if (r.scoreId || seen.has(name)) continue;
-          seen.add(name);
-          const path = join(db.imports, id + "-" + name);
-          await copy(join(artifacts, name), path, name.split(".")[0]);
-          created.push(path);
-        }
-      });
-      copied = true;
-    });
-    ready = true;
-    return await register(db, m, sums, { id, folder });
+    record.recheck();
+    prepared.recheck();
+    db.registerRecovery(prepared.versions, record.m.notes, prepared.protect);
+    prepared.complete();
+    return prepared.id;
   } catch (e) {
-    // Only this request's files are eligible for cleanup. Preserve unknown
-    // files in the visible import folder if the owner added something.
-    for (const path of created) await unlink(path).catch(() => {});
-    if (copied) {
-      const { rmdir } = await import("node:fs/promises");
-      for (const name of [
-        ...(m.originals ?? []),
-        ".heirloom-google-photos",
-        ".heirloom-edits-only",
-      ])
-        await unlink(join(inputs, name)).catch(() => {});
-      await rmdir(inputs).catch(() => {});
-    }
-    if (ready)
-      await rm(files, { recursive: true, force: true }).catch(() => {});
+    await prepared.discard();
+    throw e;
+  }
+}
+
+// Checking chapter references and copying or verifying media must use the
+// very same inventory, even if an index is replaced during recovery.
+export async function nestedProject(directory: string, expectedIndex: string) {
+  const record = await inventory(directory, expectedIndex);
+  return {
+    manifest: record.m,
+    verify: () => verifyPayload(record),
+    stage: (db: Library) => stageCopy(db, record),
+    recheck: record.recheck,
+  };
+}
+export type PreparedRecovery = Awaited<ReturnType<typeof stageCopy>>;
+async function stageCopy(db: Library, record: Inventory) {
+  const { m, sums } = record;
+  const id = randomUUID();
+  const versions = assemble(m, sums, { id, folder: sourceFolder + " " + id });
+  const stage = beginRecovery(db, id);
+  try {
+    const artifacts = join(stage.work, "artifacts");
+    await copyPayload(record, artifacts, join(stage.imports, "sources"));
+    const music = [
+      ...new Set(
+        m.revisions.filter((r) => !r.scoreId).map((r) => r.grid.musicHash),
+      ),
+    ];
+    for (const name of music)
+      await copy(
+        join(artifacts, name),
+        join(stage.imports, name),
+        name.split(".")[0],
+      );
+    // Only a completed child directory can become visible in the library.
+    const project = join(stage.work, "project");
+    await mkdir(project, { mode: 0o700 });
+    await rename(artifacts, join(project, "artifacts"));
+    writeViews(db, versions, project);
+    const recheck = await stage.publish(music);
+    return {
+      id,
+      versions,
+      recheck,
+      discard: stage.discard,
+      protect: stage.protect,
+      complete: stage.complete,
+    };
+  } catch (e) {
+    stage.discard();
     throw e;
   }
 }

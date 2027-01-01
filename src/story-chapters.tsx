@@ -1,0 +1,545 @@
+import { useEffect, useRef, useState, type FormEvent } from "react";
+import { flushSync } from "react-dom";
+import { useMutation, useQuery } from "@tanstack/react-query";
+import { Bookmark, Download, Play } from "lucide-react";
+import type {
+  ChapterProposal,
+  ChapterWorkspace,
+} from "./server/functions/chapters.server";
+import type { DecideChapter } from "./chapters";
+import {
+  openChapters,
+  prepareChapter,
+  reviewChapter,
+} from "./server/functions/chapters";
+import { CopyApprovedStory } from "./portable";
+import "./story-chapters.css";
+
+type Story = ChapterWorkspace["story"];
+type Entry = Story["chapters"][number];
+type Props = { projectId: string; title: string };
+
+export function StoryChapters(props: Props) {
+  const [open, show] = useState(false);
+  const container = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (location.hash === "#historia-aprobada") {
+      show(true);
+      container.current?.scrollIntoView({ block: "start" });
+    }
+  }, []);
+  return (
+    <section
+      className="chapters"
+      ref={container}
+      id="historia-aprobada"
+      aria-label="Capítulos de la historia"
+    >
+      <div className="row chapterHeading">
+        <div>
+          <h2>Una historia en capítulos</h2>
+          <p>
+            Continúa esta película con otra que hayas exportado. Cada capítulo
+            conserva la versión que elijas.
+          </p>
+        </div>
+        <button type="button" aria-expanded={open} onClick={() => show(!open)}>
+          <Bookmark aria-hidden="true" />
+          {open ? "Cerrar capítulos" : "Abrir capítulos"}
+        </button>
+      </div>
+      {open && <ChapterWorkspacePanel {...props} />}
+    </section>
+  );
+}
+
+function ChapterWorkspacePanel({ projectId, title }: Props) {
+  const query = useQuery({
+    queryKey: ["chapter-workspace", projectId],
+    queryFn: () => openChapters({ data: projectId }),
+    gcTime: 0,
+    retry: false,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+  });
+  const workspace = query.data?.ok ? query.data.value : null;
+  const [note, notify] = useState("");
+  const [opened, expand] = useState(
+    () =>
+      typeof window !== "undefined" &&
+      window.location.hash === "#historia-aprobada",
+  );
+  const save = useMutation({
+    retry: false,
+    mutationFn: (request: ChapterProposal | DecideChapter) =>
+      "decision" in request
+        ? reviewChapter({ data: request })
+        : prepareChapter({ data: request }),
+    onMutate() {
+      notify("");
+    },
+    async onSuccess(reply, request) {
+      if (!reply.ok) return;
+      if ("decision" in request) {
+        const approved = request.decision === "approve";
+        expand(approved);
+        notify(approved ? "Capítulo aprobado." : "Propuesta descartada.");
+      } else expand(false);
+      await query.refetch();
+    },
+  });
+  const busy = query.isFetching || save.isPending;
+  const error =
+    query.isError || save.isError
+      ? "No se pudo confirmar el estado de la historia. Vuelve a cargar los capítulos antes de continuar."
+      : query.data && !query.data.ok
+        ? query.data.error
+        : save.data && !save.data.ok
+          ? save.data.error
+          : null;
+  const story = workspace?.story;
+  const draft = story?.proposal;
+  // The hash target first mounts with a loading indicator. Wait for the
+  // approved entry to exist before positioning a newly restored story.
+  const landing = useRef(opened);
+  const approvedTitle = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    const title = approvedTitle.current;
+    if (!landing.current || !title || !opened) return;
+    landing.current = false;
+    title.focus({ preventScroll: true });
+    title.scrollIntoView({ block: "start" });
+  }, [opened, story?.chapters.length]);
+  const review = (decision: DecideChapter["decision"]) => {
+    if (draft && story)
+      save.mutate({
+        decision,
+        proposalId: draft.id,
+        expectedVersion: story.version,
+        projectId,
+      });
+  };
+  // Avoid two local soundtracks competing when playback moves from the
+  // project to a chapter (or back). Other parts of Studio keep their players.
+  useEffect(() => {
+    const silence = (event: Event) => {
+      const playing = event.target;
+      if (!(playing instanceof HTMLVideoElement)) return;
+      for (const v of document.querySelectorAll<HTMLVideoElement>(
+        ".chapters video,.summary video",
+      ))
+        if (v !== playing && !v.paused) v.pause();
+    };
+    document.addEventListener("play", silence, true);
+    return () => document.removeEventListener("play", silence, true);
+  }, []);
+  return (
+    <div className="chapterBody">
+      {note && <p role="status">{note}</p>}
+      {error && (
+        <div className="actions">
+          <p role="alert">{error}</p>
+          <button
+            disabled={busy}
+            onClick={() => {
+              save.reset();
+              notify("");
+              void query.refetch();
+            }}
+          >
+            Volver a cargar capítulos
+          </button>
+        </div>
+      )}
+      {query.isPending && <p role="status">Cargando capítulos…</p>}
+      {save.isPending && <p role="status">Comprobando las películas…</p>}
+      {workspace && story && (
+        <>
+          {draft && (
+            <div className="chapterReview" key={draft.id}>
+              <ReviewHeading />
+              <p>
+                Escucha la continuación junto a las películas anteriores. Solo
+                tú puedes verla aquí. Aprobarla fija estas versiones y sus
+                créditos en la historia.
+              </p>
+              <ChapterPlayer
+                projectId={projectId}
+                proposalId={draft.id}
+                entries={[
+                  ...story.chapters,
+                  ...(draft.first ? [draft.first] : []),
+                  draft.next,
+                ]}
+              />
+              <div className="actions">
+                <button
+                  className="primary"
+                  disabled={busy}
+                  onClick={() => review("approve")}
+                >
+                  Aprobar capítulo
+                </button>
+                <button disabled={busy} onClick={() => review("dismiss")}>
+                  Descartar propuesta
+                </button>
+              </div>
+            </div>
+          )}
+          {story.chapters.length > 0 && (
+            <div className="chapterApproved">
+              <div className="row chapterHeading">
+                <div>
+                  <h3 tabIndex={-1} ref={approvedTitle}>
+                    Historia aprobada
+                  </h3>
+                  <p>{story.chapters.length} capítulos</p>
+                </div>
+                <button aria-expanded={opened} onClick={() => expand(!opened)}>
+                  {opened ? "Ocultar reproductor" : "Ver historia aprobada"}
+                </button>
+              </div>
+              {opened && (
+                <ApprovedVersions
+                  key={"play-" + story.chapters.length}
+                  story={story}
+                />
+              )}
+              <CopyApprovedStory
+                key={"backup-" + story.version}
+                projectId={projectId}
+                version={story.version}
+                count={story.chapters.length}
+              />
+            </div>
+          )}
+          {!draft &&
+            (workspace.canPropose && workspace.available.length ? (
+              <ChapterForm
+                key={story.version}
+                workspace={workspace}
+                title={title}
+                disabled={busy}
+                submit={(proposal) => save.mutate(proposal)}
+              />
+            ) : (
+              <div className="chapterHelp">
+                <p>
+                  {workspace.canPropose
+                    ? "Exporta otra película en un proyecto distinto para añadirla como capítulo."
+                    : "Termina de exportar la versión actual de este proyecto para añadir capítulos."}
+                </p>
+                <a href="/">Mis proyectos</a>
+                <button disabled={busy} onClick={() => void query.refetch()}>
+                  Actualizar películas
+                </button>
+              </div>
+            ))}
+        </>
+      )}
+    </div>
+  );
+}
+
+function ReviewHeading() {
+  const ref = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    ref.current?.focus();
+  }, []);
+  return (
+    <h3 ref={ref} tabIndex={-1}>
+      Vista previa del capítulo
+    </h3>
+  );
+}
+
+function ChapterForm({
+  workspace,
+  title,
+  disabled,
+  submit,
+}: {
+  workspace: ChapterWorkspace;
+  title: string;
+  disabled: boolean;
+  submit: (v: ChapterProposal) => void;
+}) {
+  const { story, opening, available } = workspace;
+  // Exporting an unchanged edit can reuse a movie from a different revision.
+  const keyOf = (film: ChapterWorkspace["opening"][number]) =>
+    film.revision + "-" + film.movieId;
+  const current = opening.find((film) => film.current);
+  const fresh = story.chapters.length === 0;
+  const [next, change] = useState("");
+  const [error, say] = useState("");
+  const read = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const data = new FormData(event.currentTarget);
+    const field = (k: string) => String(data.get(k) ?? "").trim();
+    const edited = (k: string) => ({
+      title: field(k),
+      ...(field(k + "-credit") ? { credit: field(k + "-credit") } : {}),
+    });
+    const first = opening.find((x) => keyOf(x) === field("first"));
+    const item = available.find((x) => x.projectId === next);
+    if ((fresh && (!first || !field("start"))) || !item || !field("next")) {
+      say("Elige las exportaciones y completa los títulos de los capítulos.");
+      return;
+    }
+    say("");
+    submit({
+      projectId: story.projectId,
+      expectedVersion: story.version,
+      ...(fresh && first
+        ? {
+            first: {
+              projectId: story.projectId,
+              revision: first.revision,
+              movieId: first.movieId,
+              ...edited("start"),
+            },
+          }
+        : {}),
+      next: {
+        projectId: item.projectId,
+        revision: item.revision,
+        movieId: item.movieId,
+        ...edited("next"),
+      },
+    });
+  };
+  return (
+    <form className="chapterForm" onSubmit={read}>
+      {fresh && (
+        <fieldset disabled={disabled}>
+          <legend>Película de apertura</legend>
+          <label>
+            Exportación de apertura
+            <select
+              name="first"
+              defaultValue={current && keyOf(current)}
+              required
+            >
+              {opening.map((x) => (
+                <option key={keyOf(x)} value={keyOf(x)}>
+                  {x.label}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            Título de apertura
+            <input
+              name="start"
+              defaultValue={title.slice(0, 120)}
+              maxLength={120}
+              required
+            />
+          </label>
+          <label>
+            Atribución (opcional)
+            <input name="start-credit" maxLength={120} />
+          </label>
+        </fieldset>
+      )}
+      <fieldset disabled={disabled}>
+        <legend>Nuevo capítulo</legend>
+        <label>
+          Película de otro proyecto
+          <select
+            value={next}
+            required
+            onChange={(e) => change(e.target.value)}
+          >
+            <option value="">Elige una película</option>
+            {available.map((x, i) => (
+              <option key={x.projectId} value={x.projectId}>
+                {x.name} · Versión {x.revision}
+                {available.some(
+                  (y) =>
+                    y !== x && y.name === x.name && y.revision === x.revision,
+                )
+                  ? " · Proyecto " + (i + 1)
+                  : ""}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label>
+          Título del capítulo
+          <input
+            key={next}
+            name="next"
+            defaultValue={
+              available.find((x) => x.projectId === next)?.name.slice(0, 120) ??
+              ""
+            }
+            maxLength={120}
+            required
+          />
+        </label>
+        <label>
+          Atribución (opcional)
+          <input key={next} name="next-credit" maxLength={120} />
+        </label>
+      </fieldset>
+      <div className="chapterSubmit">
+        <small>
+          La historia es privada. Tendrás que aprobar cada capítulo. Añadirlo no
+          da acceso a otras pantallas.
+        </small>
+        {error && <p role="alert">{error}</p>}
+        <button className="primary" type="submit" disabled={disabled}>
+          Preparar vista previa
+        </button>
+      </div>
+    </form>
+  );
+}
+
+function ApprovedVersions({ story }: { story: Story }) {
+  const [count, prefix] = useState(story.chapters.length);
+  return (
+    <>
+      <label>
+        Versión de la historia
+        <select value={count} onChange={(e) => prefix(Number(e.target.value))}>
+          {story.chapters.map((_, i) => (
+            <option value={i + 1} key={i}>
+              {i === 0
+                ? "Película de apertura"
+                : "Historia con " + (i + 1) + " capítulos"}
+            </option>
+          ))}
+        </select>
+      </label>
+      <ChapterPlayer
+        key={count}
+        projectId={story.projectId}
+        entries={story.chapters.slice(0, count)}
+      />
+    </>
+  );
+}
+
+function ChapterPlayer({
+  entries,
+  projectId,
+  proposalId,
+}: {
+  entries: Entry[];
+  projectId: string;
+  proposalId?: string;
+}) {
+  const [at, position] = useState(proposalId ? entries.length - 1 : 0);
+  const [message, say] = useState("");
+  const player = useRef<HTMLVideoElement>(null);
+  const sequence = useRef(0);
+  const path = (i: number) =>
+    "/api/chapters/" +
+    projectId +
+    "/" +
+    i +
+    (proposalId ? "?propuesta=" + proposalId : "");
+  const play = (index: number) => {
+    const v = player.current;
+    if (!v) return;
+    say("");
+    const turn = ++sequence.current;
+    // Commit the source once, before play(). Writing src again on React's
+    // next render would abort the next chapter at time zero.
+    if (index !== at) flushSync(() => position(index));
+    else if (v.error) v.load();
+    else v.currentTime = 0;
+    void v.play().catch(() => {
+      if (
+        sequence.current === turn &&
+        player.current === v &&
+        !v.error &&
+        v.paused
+      )
+        say("Pulsa reproducir en el vídeo para continuar.");
+    });
+  };
+  const current = entries[at];
+  return (
+    <div className="chapterPlayer">
+      <div>
+        <video
+          ref={player}
+          aria-label={"Capítulo " + (at + 1) + " · " + current.title}
+          src={path(at)}
+          controls
+          playsInline
+          disableRemotePlayback
+          preload="metadata"
+          controlsList={
+            proposalId ? "nodownload noremoteplayback" : "noremoteplayback"
+          }
+          onPlaying={() => say("")}
+          onError={() =>
+            say(
+              "No se puede abrir este capítulo. Comprueba la película y vuelve a seleccionarla.",
+            )
+          }
+          onEnded={() => {
+            if (at + 1 < entries.length) play(at + 1);
+          }}
+        />
+        {message && <p role="status">{message}</p>}
+        <button type="button" onClick={() => play(0)}>
+          <Play aria-hidden="true" />
+          Reproducir desde el inicio
+        </button>
+      </div>
+      <ol
+        aria-label={
+          proposalId ? "Orden de la propuesta" : "Orden de reproducción"
+        }
+      >
+        {entries.map((entry, i) => (
+          <li key={entry.projectId}>
+            <button
+              type="button"
+              aria-current={i === at ? "true" : undefined}
+              onClick={() => play(i)}
+            >
+              <span>{i + 1}</span>
+              <span>
+                {entry.title}
+                <small>
+                  Versión {entry.revision}
+                  {entry.credit && " · Aporte de " + entry.credit}
+                </small>
+              </span>
+            </button>
+            {!proposalId && (
+              <a
+                download={
+                  String(i + 1).padStart(2, "0") +
+                  " - " +
+                  entry.title.replace(/[\\/:*?"<>|]/g, "-") +
+                  " - v" +
+                  entry.revision +
+                  ".mp4"
+                }
+                aria-label={
+                  "Descargar capítulo " +
+                  (i + 1) +
+                  " · MP4 · " +
+                  entry.title +
+                  " · Versión " +
+                  entry.revision
+                }
+                href={path(i)}
+              >
+                <Download aria-hidden="true" />
+                Descargar capítulo {i + 1} · MP4
+              </a>
+            )}
+          </li>
+        ))}
+      </ol>
+    </div>
+  );
+}

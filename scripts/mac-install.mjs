@@ -117,6 +117,7 @@ try {
       "mac/locations.mjs",
       "scripts/agent.ts",
       "scripts/archive.ts",
+      "scripts/chapters.ts",
       "scripts/tv.ts",
       "docs/architecture/television.md",
       "docs/roadmap-tv.md",
