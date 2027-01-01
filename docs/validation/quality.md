@@ -66,6 +66,14 @@ Retain other ratings and unknowns, including untested emotional relevance and lo
 
 No human preference or long-term use was measured.
 
+## Two restored films · 1 January
+
+| Outcome | Before | Now | Evidence and limit |
+| --- | ---: | ---: | --- |
+| Data ownership | 8 | 9 | M · high locally. [Two projects](chapters.md) preserved their approved order and credits, with a readable playlist and two independently checked MP4s. Legacy format migrations and long-term retention remain open. |
+| Recovery | 8 | 8 | M · high for process failure. Restored a fresh library in Studio and another by CLI. A stale database copy cannot reclaim a film published by its original process. Loss of power and media failure remain untested. |
+| Television usability | 6 | 6 | M · medium. A [restored screening](caption-language.md) kept its English captions and the legacy fallback stayed explicit. A browser on the same host provides no assurance about a physical remote or another home. |
+
 ## What to ask a family
 
 With consent, let the family choose a scene and a viewer. Have them try the controls without prompts. Ask what felt missing, what they would take out, whether the voice sounded right and what should stay private. Invite them to keep a copy. Record voluntary replay or a request for another chapter only if they choose to tell us. No background analytics or automatic messages.

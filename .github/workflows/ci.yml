@@ -35,6 +35,8 @@ jobs:
           google-chrome --version
           echo "PLAYWRIGHT_CHROME_PATH=$(command -v google-chrome)" >> "$GITHUB_ENV"
           pnpm check:media
+      - name: Verify the editable Family cost model
+        run: python3 -B -m unittest discover -s docs/product/economics -p 'test_*.py'
       - run: pnpm typecheck
       - run: pnpm test
       - run: pnpm test:integration
