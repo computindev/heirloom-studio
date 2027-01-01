@@ -384,8 +384,13 @@ export async function processJob(p: Project, stop = new AbortController()) {
                 p.speechLanguage,
               ),
             );
-            if (result.lines) {
+            if ("lines" in result) {
               scanned.transcript = result.lines;
+              if (result.reservedVoice)
+                scanned.reservedVoice = [
+                  ...(scanned.reservedVoice ?? []),
+                  ...result.reservedVoice,
+                ];
               evidence[clip.clipId].audioModel =
                 "Silero VAD v6 + Whisper · local";
             } else {
