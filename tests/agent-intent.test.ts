@@ -729,7 +729,7 @@ test("dar aire conserva las otras tomas y termina antes de otra voz o de un gest
   expect(p.edl!.durationFrames).toBe(180);
 });
 
-test("la misma petición familiar en ambos idiomas añade fotos sin tapar gestos ni partir la voz", () => {
+test("la misma petición familiar en ambos idiomas conserva los intercambios breves y permite ilustrar una toma elegida", () => {
   const p = project(
     {},
     { hasAudio: true, moments: [], voice: [{ inFrame: 18, outFrame: 59 }] },
@@ -760,19 +760,12 @@ test("la misma petición familiar en ambos idiomas añade fotos sin tapar gestos
   ).toEqual(answer);
   const result = answer.candidate!;
   const after = proposedEdit(p, result);
-  expect(
-    new Set(
-      result.acts
-        .flat()
-        .map((c) => c.cutawayPhotoId)
-        .filter(Boolean),
-    ),
-  ).toHaveLength(2);
+  expect(result.acts.flat().every((c) => !c.cutawayPhotoId)).toBe(true);
+  expect(answer.hasUnconfirmedRequests).toBe(true);
   expect(after.durationFrames).toBe(edl.durationFrames);
   expect(after.acts[1][0]).toMatchObject({
     ...shot("middle", true),
     muteMusic: true,
-    cutawayPhotoId: "photo",
   });
   expect(result.finish).toMatchObject({
     crossfade: true,
@@ -782,8 +775,10 @@ test("la misma petición familiar en ambos idiomas añade fotos sin tapar gestos
     title: "Verano",
   });
   expect(p).toEqual(before);
-  const next = propose(p, "Título: Este verano", 2, result).candidate!;
-  expect(next.acts).toEqual(result.acts);
+  const chosen = propose(p, "Show photo 4 in shot 2", 2, result).candidate!;
+  expect(chosen.acts[1][0].cutawayPhotoId).toBe("photo");
+  const next = propose(p, "Título: Este verano", 2, chosen).candidate!;
+  expect(next.acts).toEqual(chosen.acts);
   const removed = propose(
     p,
     "Quita la foto de la segunda escena",
@@ -805,6 +800,119 @@ test("la misma petición familiar en ambos idiomas añade fotos sin tapar gestos
       .keepOriginalAudio,
   ).toBe(false);
 });
+test("general photographs join a pair of stills and keep the highlighted reaction visible", () => {
+  const still = (id: string, level: number) =>
+    clip(id, {
+      photo: true,
+      signature: level.toString(16).padStart(2, "0").repeat(108),
+    });
+  const p = project(
+    { frames: 300, voice: [{ inFrame: 110, outFrame: 150 }] },
+    { moments: [], hasAudio: true },
+    [
+      still("left", 8),
+      still("dark", 1),
+      clip("same-view", { photo: true, signature: "0809".repeat(54) }),
+      still("detail", 9),
+      still("right", 10),
+    ],
+  );
+  p.musicFrames = 1000;
+  const reaction = { ...shot("talk", true, 30, 270), muteMusic: true };
+  const brief = shot("middle", true, 0, 73);
+  const pair = [shot("left", false, 0, 120), shot("right", false, 0, 120)];
+  p.edl = compile(
+    { acts: [[brief, reaction], pair, [shot("end")]] },
+    p.catalog!,
+    7,
+  );
+  const text =
+    "Make it more intimate, include more photographs and keep the original voice in the second scene.";
+  const trial = propose(p, text).candidate!;
+  expect(trial.acts[0]).toEqual([brief, reaction]);
+  expect(trial.acts[1].map((c) => c.clipId)).toEqual([
+    "left",
+    "detail",
+    "right",
+  ]);
+  expect(trial.acts[1].every((c) => c.inFrame === 0 && c.outFrame >= 72)).toBe(
+    true,
+  );
+  expect(trial.acts[1].reduce((sum, c) => sum + c.outFrame, 0)).toBe(240);
+  expect(trial.acts[2]).toEqual([shot("end")]);
+});
+
+test("general photographs preserve opening and closing still holds and respect act boundaries", () => {
+  const photos = Array.from({ length: 6 }, (_, i) =>
+    clip("p" + i, { photo: true }),
+  );
+  const p = project({}, {}, photos);
+  const full = (id: string) => shot(id, false, 0, 120);
+  p.musicFrames = 1000;
+  p.edl = compile(
+    {
+      acts: [
+        [full("p0"), full("p2")],
+        [shot("middle")],
+        [full("p3"), full("p5")],
+      ],
+    },
+    p.catalog!,
+    7,
+  );
+  expect(propose(p, "More photographs")).toMatchObject({
+    changes: [],
+    hasUnconfirmedRequests: true,
+  });
+});
+
+test("a general photo request leaves a short take and a featured exchange uncovered", () => {
+  const p = project(
+    { frames: 300, voice: [{ inFrame: 110, outFrame: 150 }] },
+    { moments: [], hasAudio: true },
+    [clip("still", { photo: true })],
+  );
+  const brief = shot("middle", true, 0, 73);
+  const exchange = { ...shot("talk", true, 30, 270), muteMusic: true };
+  p.edl = compile(
+    { acts: [[brief], [exchange], [shot("end")]] },
+    p.catalog!,
+    7,
+  );
+  const automatic = propose(p, "More photographs");
+  expect(automatic.candidate).toBeUndefined();
+  expect(automatic.hasUnconfirmedRequests).toBe(true);
+  const specific = propose(p, "Show photo 4 in the first scene");
+  expect(specific.candidate?.acts[0][0]).toEqual({
+    ...brief,
+    cutawayPhotoId: "still",
+  });
+  expect(
+    propose(p, "Keep the original voice while showing the photographs.", 2)
+      .candidate?.acts[1][0],
+  ).toEqual({ ...exchange, cutawayPhotoId: "still" });
+});
+
+test("automatic illustration skips an abrupt jump and respects an explicitly featured recording without voice labels", () => {
+  const p = project(
+    { frames: 180, voice: null, signature: "01".repeat(108) },
+    { frames: 180, hasAudio: true, moments: [], signature: "09".repeat(108) },
+    [clip("detail", { photo: true, signature: "0a".repeat(108) })],
+  );
+  const opening = shot("talk", true, 10, 160);
+  const later = shot("middle", true, 10, 160);
+  p.edl = compile({ acts: [[opening], [later], [shot("end")]] }, p.catalog!, 7);
+  const trial = propose(p, "More photographs").candidate!;
+  expect(trial.acts[0][0]).toEqual(opening);
+  expect(trial.acts[1][0]).toEqual({ ...later, cutawayPhotoId: "detail" });
+  const featured = propose(
+    p,
+    "Make it more intimate, include more photographs and keep the original voice in the second scene.",
+  );
+  expect(featured.hasUnconfirmedRequests).toBe(true);
+  expect(featured.candidate?.acts).toEqual([[opening], [later], [shot("end")]]);
+});
+
 test("una sugerencia de fotos no abre otro micrófono ni esconde un abrazo", () => {
   const p = project({}, { hasAudio: true }, [clip("photo", { photo: true })]);
   expect(propose(p, "More photos").candidate).toBeUndefined();
@@ -820,12 +928,12 @@ test("una sugerencia de fotos no abre otro micrófono ni esconde un abrazo", () 
 });
 
 test("añadir fotos a la película no selecciona el micrófono de la toma enfocada", () => {
-  const p = project({}, { hasAudio: true, moments: [] }, [
+  const p = project({}, { hasAudio: true, moments: [], frames: 180 }, [
     clip("photo", { photo: true }),
   ]);
   const acts = clean(p.edl!);
   acts[0][0] = shot("talk", true);
-  acts[1][0] = shot("middle", true);
+  acts[1][0] = shot("middle", true, 10, 160);
   p.edl = compile({ acts }, p.catalog!, 7);
   for (const request of [
     "Include more photographs and lower the original sound by 6 dB",
@@ -1225,15 +1333,16 @@ test("un final de voces sin pista hace bajar el último pasaje musical antes de 
 });
 
 test("una decisión de dejar visible al hablante sobrevive a más fotos, incluso en el siguiente mensaje", () => {
-  const p = project({}, { hasAudio: true, moments: [] }, [
-    clip("first", { photo: true }),
-    clip("other", { photo: true }),
-  ]);
+  const p = project(
+    { frames: 180, voice: null },
+    { hasAudio: true, moments: [], frames: 180 },
+    [clip("first", { photo: true }), clip("other", { photo: true })],
+  );
   p.edl = compile(
     {
       acts: [
-        [{ ...shot("talk", true), cutawayPhotoId: "first" }],
-        [shot("middle", true)],
+        [{ ...shot("talk", true, 10, 160), cutawayPhotoId: "first" }],
+        [shot("middle", true, 10, 160)],
         [shot("end")],
       ],
     },
@@ -1247,7 +1356,7 @@ test("una decisión de dejar visible al hablante sobrevive a más fotos, incluso
     propose(p, request + "; incluye más fotos"),
     propose(p, "Más fotos", 1, cleared),
   ]) {
-    expect(reply.candidate?.acts[0][0]).toEqual(shot("talk", true));
+    expect(reply.candidate?.acts[0][0]).toEqual(shot("talk", true, 10, 160));
     expect(reply.candidate?.acts[1][0].cutawayPhotoId).toBeDefined();
   }
   const explicit = propose(p, "Pon la foto 5 en la toma 1", 1, cleared);
@@ -1459,11 +1568,19 @@ test("a new ordering requires choosing a shot again before gain or voice illustr
 });
 
 test("general photographs skip a protected preferred shot and try other eligible shots", () => {
-  const p = project({}, { hasAudio: true, moments: [] }, [
-    clip("photo", { photo: true }),
-  ]);
+  const p = project(
+    { frames: 180, voice: null },
+    { hasAudio: true, moments: [], frames: 180 },
+    [clip("photo", { photo: true })],
+  );
   p.edl = compile(
-    { acts: [[shot("talk", true)], [shot("middle", true)], [shot("end")]] },
+    {
+      acts: [
+        [shot("talk", true, 10, 160)],
+        [shot("middle", true, 10, 160)],
+        [shot("end")],
+      ],
+    },
     p.catalog!,
     p.revision,
   );
