@@ -2004,7 +2004,29 @@ test("the owner offers one screen a bounded voice replay and withdraws it during
       .grants[0].film;
   await expect.poll(async () => (await shared()).position).toBeGreaterThan(0);
   const saved = await shared();
-  await button(owner, "Ofrecer Volver a la voz").click({ timeout: 4000 });
+  const checking = gate();
+  const commit = gate();
+  await owner.route("**/manage", async (route) => {
+    if (route.request().postDataJSON()?.action !== "voice-replay")
+      return route.continue();
+    checking.release();
+    await commit.wait;
+    await route.continue();
+  });
+  try {
+    await button(owner, "Ofrecer Volver a la voz").click({ timeout: 4000 });
+    await checking.wait;
+    await expect(button(owner, "Ofrecer Volver a la voz")).toBeDisabled();
+    // Verifying one large MP4 must leave authority over this screen available.
+    await expect(button(owner, "Retirar")).toBeEnabled({ timeout: 1500 });
+    await expect(button(owner, "Desvincular pantalla")).toBeEnabled();
+    await button(owner, "Sala sin acceso a la voz").click();
+    await expect(button(owner, "Ofrecer Volver a la voz")).toBeEnabled();
+    await button(owner, "Salón con voz").click();
+    await expect(button(owner, "Ofrecer Volver a la voz")).toBeDisabled();
+  } finally {
+    commit.release();
+  }
   await expect(replay).toBeVisible();
   await expect(otherReplay).toHaveCount(0);
   const ready = await (

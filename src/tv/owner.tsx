@@ -380,6 +380,7 @@ function Share({
 
 function Profile({
   busy,
+  checkingReplay,
   screen,
   data,
   send,
@@ -387,6 +388,7 @@ function Profile({
   arrivals,
 }: {
   arrivals: () => void;
+  checkingReplay?: string;
   publish: ShareFilm;
   screen: Device;
   busy: boolean;
@@ -441,6 +443,7 @@ function Profile({
                     </small>
                     <button
                       className="replay-choice"
+                      disabled={checkingReplay === f.id}
                       onClick={() =>
                         send({
                           action: "voice-replay",
@@ -596,10 +599,17 @@ function Manager() {
     !!data?.shelf && (selected === "shelf" || selected === undefined);
   const gift = selected === "gift" && !!data?.outbox;
   function change(id: string) {
-    mutation.reset();
+    if (mutation.isError) mutation.reset();
     if (data?.screens.some((s) => s.id === id)) prefer(id);
     select(id);
   }
+  const checkingReplay =
+    mutation.isPending &&
+    mutation.variables.action === "voice-replay" &&
+    mutation.variables.replay
+      ? mutation.variables.film
+      : undefined;
+  const savingAccess = mutation.isPending && !checkingReplay;
   const failedPair = mutation.variables?.action === "approve";
   const requested = data && fromStudio(data.candidates);
   return (
@@ -648,7 +658,7 @@ function Manager() {
                   key={s.id}
                   aria-pressed={s === screen}
                   onClick={() => change(s.id)}
-                  disabled={mutation.isPending}
+                  disabled={savingAccess}
                 >
                   <Tv />
                   {s.name}
@@ -657,7 +667,7 @@ function Manager() {
               <button
                 aria-pressed={!screen && !arrivals && !gift}
                 onClick={() => change("")}
-                disabled={mutation.isPending}
+                disabled={savingAccess}
               >
                 <Plus />
                 Vincular TV{" "}
@@ -742,9 +752,13 @@ function Manager() {
                     : "No se pudo completar el cambio. Comprueba la versión, el permiso y el espacio en disco."}
                 </p>
               )}
-              {mutation.isPending && <p role="status">Guardando…</p>}
+              {mutation.isPending && (
+                <p role="status">
+                  {checkingReplay ? "Comprobando la película…" : "Guardando…"}
+                </p>
+              )}
               <fieldset
-                disabled={mutation.isPending}
+                disabled={savingAccess}
                 onChange={() => {
                   if (mutation.isError) mutation.reset();
                 }}
@@ -791,6 +805,7 @@ function Manager() {
                 ) : screen ? (
                   <Profile
                     key={screen.id}
+                    checkingReplay={checkingReplay}
                     busy={!!(data.preparing || request)}
                     screen={screen}
                     data={data}

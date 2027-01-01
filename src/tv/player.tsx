@@ -193,27 +193,29 @@ export function Player({
       if (finished) return;
       checkpoint();
       finished = true;
+      if (replay) v.pause();
       end();
     }
-    // Media fragments let supporting decoders stop at the requested boundary.
-    // Check the visible clock each frame as well for TV browsers with partial support.
-    let animation = 0;
+    // A TV can throttle animation frames even while audio is playing. Arm a
+    // deadline on the media clock and remeasure after a seek, rate change or stall.
+    let boundaryTimer: number;
     function boundary() {
-      if (finished || v.paused) return;
-      if (v.currentTime >= until) {
-        done();
-        v.pause();
-      } else animation = requestAnimationFrame(boundary);
+      clearTimeout(boundaryTimer);
+      if (finished || v.paused || v.seeking || v.playbackRate <= 0) return;
+      const remaining = until - v.currentTime;
+      if (remaining <= 0) return done();
+      boundaryTimer = window.setTimeout(
+        boundary,
+        Math.max(4, (remaining * 1000) / v.playbackRate),
+      );
     }
-    function started() {
-      arm();
-      if (replay) {
-        cancelAnimationFrame(animation);
-        animation = requestAnimationFrame(boundary);
-      }
+    if (replay) {
+      v.addEventListener("playing", boundary);
+      v.addEventListener("seeked", boundary);
+      v.addEventListener("ratechange", boundary);
     }
     v.addEventListener("pause", stopped);
-    v.addEventListener("play", started);
+    v.addEventListener("play", arm);
     v.addEventListener("loadeddata", arm);
     v.addEventListener("seeking", arm);
     v.addEventListener("error", interrupt);
@@ -227,11 +229,14 @@ export function Player({
     if (v.error) interrupt();
     return () => {
       clearTimeout(deadline);
-      cancelAnimationFrame(animation);
+      clearTimeout(boundaryTimer);
+      v.removeEventListener("playing", boundary);
+      v.removeEventListener("seeked", boundary);
+      v.removeEventListener("ratechange", boundary);
       clearTimeout(hide.current);
       checkpoint();
       v.removeEventListener("pause", stopped);
-      v.removeEventListener("play", started);
+      v.removeEventListener("play", arm);
       v.removeEventListener("loadeddata", arm);
       v.removeEventListener("seeking", arm);
       v.removeEventListener("error", interrupt);
