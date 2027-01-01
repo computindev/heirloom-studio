@@ -43,3 +43,13 @@ pnpm exec vitest run tests/unit.test.ts tests/agent-intent.test.ts tests/agent-t
 pnpm exec vitest run tests/integration.test.ts -t 'closing photograph'
 pnpm exec playwright test tests/music-bridge.spec.ts tests/quiet-return.spec.ts tests/proposal-review.spec.ts --workers=1
 ```
+
+## Making the same change on a recovered edition
+
+I used the [single-edition recovery](last-good-copy.md) after a failed fifth revision. The opening project still had the failed attempt. The recovered project opened with all three shots, music hash and settings from version 4. At 1150 px I chose **Hablar con el director → Mantener la música baja al pasar a las fotos** and sent the message. The two auditions at frame 186 used player gains of 0.4942 and 0.1048. Approval preserved the entire shot list and changed only the finish's photo ending. Its next export kept v4 in the new project's own history.
+
+Restored projects use FFmpeg. The independent Bloodshot version 5 had identical AAC bytes when extracted with FFmpeg and remuxed to ADTS, SHA-256 `3d12b95ea90b5e8ddc557a81f61734bbd6cfc9fef00d2427814bf40627c0cf9b`. Whole films differ. Over 300 decoded frames at 192 × 108, structural similarity averaged 0.998695, minimum 0.997737. Preview and export opened on the visitors and closed on the resting calf. The two cuts, the call in the field and the low chord at the last image survived the repeat. Offline Chromium finished all ten seconds unmuted with no dropped frames on that run.
+
+All eight MP4s including the repeat carried 300 H.264 frames and ten seconds of stereo 48 kHz AAC, start time zero, no rotation. For each film the lowest sampled frame mean was over 101 on a 0–255 scale. All 80 consecutive frame pairs within the moving herd differed. Still pictures on either side were deliberate. No quarter-second mono block fell below −65 dBFS. The loudest measured true peak was −1.30 dBTP.
+
+For the six cuts using the microphone, compare 3.5333–5.8333 s against the herd source at 9.3–11.6 s. Filter mono 48 kHz PCM above 3200 Hz with a sixth-order Butterworth filter to reduce the score's contribution. Search normalized correlation within ±250 ms. Each peak was one sample from nominal. The field-only reference scored 0.9874, the two music-only controls stayed under 0.019. This is evidence about time alignment on this recording. It is not a general sync detector.
