@@ -2,7 +2,8 @@ import { defineConfig } from "@playwright/test";
 import { existsSync } from "node:fs";
 export default defineConfig({
   testDir: ".",
-  testMatch: "tv.spec.ts",
+  testMatch: ["tv.spec.ts", "tv-household.spec.ts"],
+  workers: 1,
   timeout: 120000,
   expect: { timeout: 15000 },
   use: {
