@@ -207,6 +207,34 @@ afterAll(() => {
 
 for (const provider of ["gemini", "openai"] as const) {
   const tokens = provider === "gemini" ? 20 : 24;
+  test.each([
+    ["Remove the repetitive shots.", "deduplicate"],
+    [
+      "Make a shorter version without losing the important moments.",
+      "shorterFilm",
+    ],
+  ] as const)(
+    provider + " leaves evidence checks on the local cut · %s",
+    async (message, op) => {
+      transport.mockResolvedValueOnce(
+        stream(
+          provider,
+          JSON.stringify({
+            reply: "",
+            actions: [{ op, shot: 2, amount: 0, text: "" }],
+          }),
+        ),
+      );
+      const result = await ask({ provider, message });
+      const local = await ask({ provider: "local", remote: false, message });
+      expect(result).toEqual({ ...local, tokens });
+      expect(result).toMatchObject({
+        hasUnconfirmedRequests: true,
+        changes: [],
+      });
+      expect(JSON.stringify(result)).not.toContain("PRIVADO");
+    },
+  );
   test(
     provider +
       " acepta el nivel solicitado sin cambiar otras tomas ni abrir otro micrófono",
@@ -242,6 +270,14 @@ for (const provider of ["gemini", "openai"] as const) {
     ["Lower the original sound of shot 2 by 6 dB", "shotGain", 2, 9],
     ["Restaura el nivel original de la toma 1", "gain", 1, 0],
     ["Baja la música en 6 dB", "shotGain", 1, 6],
+    ["Remove the repetitive shots.", "shorterFilm", 1, 0],
+    [
+      "Make a shorter version without losing the important moments.",
+      "shorten",
+      1,
+      15,
+    ],
+    ["Color cálido", "deduplicate", 1, 0],
     ["No bajes la voz de la toma 2", "shotGain", 2, 6],
     ["Apaga el sonido original de la toma 2", "gain", 1, 12],
   ] as const)(

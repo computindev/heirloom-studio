@@ -540,7 +540,7 @@ function director(
     if (action.op === "scene") checkScene(action.text, permissions);
     if (action.op === "cutaway" && action.text === "voz")
       requireTranscripts(permissions);
-    if (action.op === "arrange" || action.op === "fix")
+    if (["arrange", "fix", "deduplicate", "shorterFilm"].includes(action.op))
       requireGestures(permissions);
   }
   const { candidate, hasUnconfirmedRequests } = applyPlan(p, plan);

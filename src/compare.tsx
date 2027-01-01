@@ -4,6 +4,7 @@ import {
   changedRanges,
   comparisonSide,
   indexTimeline,
+  removedIntervals,
   type ReviewSide,
 } from "./comparison";
 import { clean, type Sequence } from "./arrange";
@@ -73,6 +74,12 @@ export function CompareEdits({
     [acts, photos],
   );
   const changed = useMemo(() => changedRanges(before, after), [before, after]);
+  const removed = useMemo(
+    () => removedIntervals(before, after),
+    [before, after],
+  );
+  const [removalIndex, chooseRemoval] = useState(0);
+  const removal = removed[Math.min(removalIndex, removed.length - 1)];
   const creditOnly =
     (finish?.credit ?? "") !== (p.finish?.credit ?? "") &&
     (finish?.title ?? "") === (p.finish?.title ?? "");
@@ -201,6 +208,36 @@ export function CompareEdits({
               </button>
             )}
           </div>
+          {removal && (
+            <div className="actions">
+              <label>
+                Recorte que quieres comparar
+                <select
+                  value={removed.indexOf(removal)}
+                  onChange={(event) => {
+                    const index = Number(event.currentTarget.value);
+                    chooseRemoval(index);
+                    visit(false, removed[index].start);
+                  }}
+                >
+                  {removed.map((item, index) => (
+                    <option key={item.start} value={index}>
+                      Toma {item.shot} · {timecode(item.start)} · −
+                      {item.end - item.start} f
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <button type="button" onClick={() => visit(false, removal.start)}>
+                Ver fragmento retirado
+              </button>
+              <button type="button" onClick={() => visit(true, removal.join)}>
+                {removal.join < after.frames
+                  ? "Ver unión en la propuesta"
+                  : "Ver final de la propuesta"}
+              </button>
+            </div>
+          )}
           <small>
             {onlyPhotos ? "Foto" : "Toma"} {selected + 1} de {cuts.length} ·{" "}
             {onlyPhotos

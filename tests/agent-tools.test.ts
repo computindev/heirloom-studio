@@ -576,6 +576,13 @@ test("el director local prepara sin escribir, preserva títulos privados y exige
       message: "Busca una sonrisa en la toma 1",
     }),
   ).toMatchObject(rejected("transcripts_disabled"));
+  for (const message of [
+    "Remove the repetitive shots.",
+    "Make a shorter version without losing the important moments.",
+  ])
+    expect(await call("director", { ...request, message })).toMatchObject(
+      rejected("transcripts_disabled"),
+    );
   const preview = await call("director", request);
   expect(preview).toMatchObject({
     ok: true,
@@ -874,3 +881,65 @@ test("el permiso de propuesta permite una entrega sin derechos de aceptación, d
     cli(env, ["capabilities", "--propose-only", "--allow-external"]),
   ).toMatchObject(rejected("invalid_permissions"));
 }, 30000);
+
+test("MCP prepares both locally verified pacing operations with scoped access and no transcript disclosure", async () => {
+  const { p, env, projectId, db } = await workspace();
+  const photo = (id: string) => ({
+    ...clip(id),
+    sourceHash: hash("same photo"),
+    frames: 120,
+    photo: true,
+    hasAudio: false,
+    transcript: null,
+    moments: [],
+  });
+  p.catalog = {
+    ...p.catalog!,
+    clips: [clip("alpha"), photo("one"), photo("two"), clip("beta")],
+  };
+  const piece = (clipId: string, inFrame: number, outFrame: number) => ({
+    clipId,
+    inFrame,
+    outFrame,
+    keepOriginalAudio: false,
+  });
+  const acts = [
+    [piece("alpha", 0, 30)],
+    [piece("one", 0, 120), piece("two", 0, 120), piece("beta", 0, 30)],
+    [piece("alpha", 45, 75)],
+  ];
+  p.edl = compile({ acts }, p.catalog, p.revision);
+  db.update(p, "succeeded");
+  const base = {
+    projectId,
+    expectedRevision: p.revision,
+    expectedCatalogHash: p.edl.catalogHash,
+  };
+  const listener = await connect(env, "--transcripts");
+  const full = await connect(env, "--labels", "--transcripts");
+  for (const [message, op] of [
+    ["Remove the repetitive shots.", "deduplicate"],
+    [
+      "Make a shorter version without losing the important moments.",
+      "shorterFilm",
+    ],
+  ]) {
+    expect(await listener.call("director", { ...base, message })).toMatchObject(
+      rejected("labels_disabled"),
+    );
+    const result = await full.call("director", { ...base, message });
+    expect(result).toMatchObject({
+      ok: true,
+      operations: [op],
+      command: { action: "propose", ...base },
+    });
+    expect(result).toHaveProperty(
+      "command.draft.acts.1",
+      op === "deduplicate"
+        ? [acts[1][0], acts[1][2]]
+        : [acts[1][0], { ...acts[1][1], outFrame: 105 }, acts[1][2]],
+    );
+    expect(JSON.stringify(result)).not.toMatch(privateData);
+  }
+  expect(db.get(projectId).edl).toEqual(p.edl);
+});

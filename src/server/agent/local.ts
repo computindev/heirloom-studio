@@ -170,6 +170,18 @@ function actionFor(
     )
   )
     return a("ending", "", 0);
+  if (
+    /^(?:remove (?:the )?(?:repetitive|repeated|duplicate) shots|(?:quita|elimina|retira) (?:las (?:tomas|escenas)|los planos) (?:repetitiv[ao]s|repetid[ao]s|duplicad[ao]s|que se repiten))$/.test(
+      s,
+    )
+  )
+    return a("deduplicate");
+  if (
+    /^(?:make (?:a shorter version|the film shorter)|(?:haz|crea|prepara) una version mas (?:corta|breve)|hazla mas (?:corta|breve)|acorta (?:la pelicula|el montaje))(?: without losing (?:the )?important moments| sin perder (?:los )?momentos importantes)?$/.test(
+      s,
+    )
+  )
+    return a("shorterFilm");
   const fix = s.match(
     /^(?:mejora|corrige|aplica (?:la )?sugerencia|fix|apply suggestion)(?: #?(\d+))?$/,
   );
@@ -364,6 +376,18 @@ function actionFor(
 }
 
 export function localPlan(raw: string, focus: number, count: number): Plan {
+  if (
+    /^(?:make (?:a|the) shorter,? (?:and )?less repetitive (?:version|film)|(?:haz|crea|prepara) una version mas (?:corta|breve) y menos repetitiva)[.!]?$/.test(
+      normalize(raw),
+    )
+  )
+    return {
+      reply: "",
+      actions: [
+        { op: "deduplicate", shot: focus, amount: 0, text: "" },
+        { op: "shorterFilm", shot: focus, amount: 0, text: "" },
+      ],
+    };
   const actions: Action[] = [];
   let selected = focus;
   for (const { input, reset } of clauses(raw.trim())) {
