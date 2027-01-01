@@ -9,6 +9,7 @@ import { previewNeedsReview, previewRange } from "../../clip-search";
 import type { PassageInput } from "../media/passage";
 import type { Project } from "../../schemas/commands";
 import { local } from "./local.server";
+import { currentVoicePassage } from "./unheard.server";
 // Return the audibility or ordinary-ambience decision for a catalogued proxy. The stereo
 // source WAV stays local, including when the shot is a user's temporary trim.
 export async function measureMic(
@@ -111,6 +112,7 @@ export async function listenMoment(
       outFrame = Number(end);
     const reviewed = params.get("reviewed");
     const still = params.get("still");
+    const home = params.get("homeVoice");
     if (
       basename(projectId) !== projectId ||
       projectId === "." ||
@@ -135,6 +137,10 @@ export async function listenMoment(
       );
       if (
         !clip ||
+        (home !== null &&
+          (still ||
+            reviewed ||
+            !currentVoicePassage(home, projectId, clipId, frame, outFrame))) ||
         !Number.isSafeInteger(clip.frames) ||
         frame >= outFrame ||
         outFrame > clip.frames
