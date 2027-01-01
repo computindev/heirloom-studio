@@ -567,15 +567,13 @@ test("acortar o reintentar una actualización fallida usa el álbum actual", asy
     wavId: null,
     audioOffsetSamples: 0,
   });
-  const indexed = vi
-    .spyOn(index, "indexClips")
-    .mockImplementation((p, clips) =>
-      Effect.succeed({
-        clips: [...clips],
-        errors: {},
-        evidence: p.evidence ?? {},
-      }),
-    );
+  const indexed = vi.spyOn(index, "indexClips").mockImplementation((p, clips) =>
+    Effect.succeed({
+      clips: [...clips],
+      errors: {},
+      evidence: p.evidence ?? {},
+    }),
+  );
   const direct = vi.fn(() => Effect.die(Error("dirección simulada")));
   vi.spyOn(ai, "AiServiceLive").mockReturnValue(
     Layer.succeed(AiService, {
@@ -643,6 +641,126 @@ test("acortar o reintentar una actualización fallida usa el álbum actual", asy
       initial.catalog?.clips[1].sourceHash,
     );
     expect(shortened.selectionSummary).toMatchObject({ files: 1, distinct: 1 });
+  } finally {
+    vi.restoreAllMocks();
+  }
+});
+
+test("si falla el espacio para una foto no se cobra un álbum parcial ni se excluye la toma", async () => {
+  const { Effect } = await import("effect");
+  const db = await import("../src/server/jobs/db");
+  const index = await import("../src/server/effect/pipeline/index-clips");
+  const { processJob } = await import("../src/server/effect/pipeline/run");
+  const name = "Sin espacio";
+  const dir = join(root, name);
+  mkdirSync(dir);
+  writeFileSync(join(dir, "01.png"), png);
+  writeFileSync(join(dir, "02.png"), Buffer.concat([png, Buffer.alloc(1)]));
+  const { projectId } = db.command({
+    action: "create",
+    commandId: "espacio",
+    name,
+    photos: true,
+    mode: "fixture",
+    folderId: db.sources().folders.find((f) => f.label === name)!.id,
+    musicId: "walzer-tender",
+    targetFrames: 90,
+  });
+  const paid = vi
+    .spyOn(index, "indexClips")
+    .mockImplementation(() => Effect.die(Error("analysis started")));
+  const copy = fs.promises.copyFile;
+  vi.spyOn(fs.promises, "copyFile").mockImplementation(async (...args) => {
+    if (args[0] === join(dir, "02.png"))
+      throw Object.assign(new Error("full"), { code: "ENOSPC" });
+    return copy(...args);
+  });
+  syncBuiltinESMExports();
+  try {
+    await processJob(db.claim(projectId)!);
+    const failed = db.get(projectId);
+    expect(paid).not.toHaveBeenCalled();
+    expect(failed.run).toMatchObject({
+      status: "failed",
+      error: expect.stringMatching(/almacenamiento|espacio/i),
+    });
+    expect(failed.excluded).toEqual([]);
+    expect(failed.catalog).toBeUndefined();
+    expect(failed.usage).toEqual([]);
+  } finally {
+    vi.restoreAllMocks();
+    syncBuiltinESMExports();
+  }
+});
+
+test("una carpeta incompatible con el montaje no se envía ni sustituye los recuentos", async () => {
+  const { Effect } = await import("effect");
+  const db = await import("../src/server/jobs/db");
+  const index = await import("../src/server/effect/pipeline/index-clips");
+  const { processJob } = await import("../src/server/effect/pipeline/run");
+  const { assemble, compile } = await import("../src/server/editorial/bounds");
+  const name = "Otra carpeta";
+  const dir = join(root, name);
+  mkdirSync(dir);
+  for (const n of ["01.png", "02.png", "03.png"])
+    writeFileSync(join(dir, n), png);
+  const { projectId } = db.command({
+    action: "create",
+    commandId: "incompatible",
+    name,
+    photos: true,
+    mode: "fixture",
+    folderId: db.sources().folders.find((f) => f.label === name)!.id,
+    musicId: "walzer-tender",
+    targetFrames: 90,
+  });
+  const p = db.claim(projectId)!;
+  p.selectionSummary = { files: 2, distinct: 2, duplicates: 0, excluded: 0 };
+  const photo = (id: string) => ({
+    clipId: id,
+    sourceHash: id,
+    photo: true,
+    frames: 120,
+    hasAudio: false,
+    proxyId: id + ".mp4",
+    keyframeIds: ["a", "b", "c"],
+    description: id,
+    transcript: null,
+    voice: null,
+    laughter: null,
+    emotionScore: null,
+    visualQuality: null,
+  });
+  p.catalog = {
+    version: 1,
+    fps: 30,
+    projectId,
+    targetFrames: 90,
+    clips: [photo("a"), photo("b")],
+  };
+  p.edl = compile(assemble(p.catalog), p.catalog, p.revision);
+  expect(db.update(p, "succeeded")).toBe(true);
+  db.command({
+    action: "index",
+    commandId: "otra",
+    projectId,
+    expectedRevision: 1,
+  });
+  const paid = vi.spyOn(index, "indexClips").mockImplementation((p, clips) =>
+    Effect.succeed({
+      clips: [...clips],
+      errors: {},
+      evidence: p.evidence ?? {},
+    }),
+  );
+  try {
+    await processJob(db.claim(projectId)!);
+    const stopped = db.get(projectId);
+    expect(stopped.run.status).toBe("failed");
+    expect.soft(stopped.edl).toEqual(p.edl);
+    expect(stopped.catalog).toEqual(p.catalog);
+    expect.soft(stopped.selectionSummary).toEqual(p.selectionSummary);
+    expect(paid).not.toHaveBeenCalled();
   } finally {
     vi.restoreAllMocks();
   }

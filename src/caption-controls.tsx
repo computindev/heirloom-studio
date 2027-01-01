@@ -10,16 +10,40 @@ import {
   captionFile,
   captionTimestamp,
   searchCaptions,
-  type Caption,
+  type FilmCue,
 } from "./captions";
 import { captionLabel } from "./caption-language";
 import "./captions.css";
 
-function fileUrl(cues: readonly Caption[], format: "srt" | "vtt") {
+function fileUrl(cues: readonly FilmCue[], format: "srt" | "vtt") {
   const type = format === "vtt" ? "text/vtt" : "application/x-subrip";
   return URL.createObjectURL(
     new Blob([captionFile(cues, format)], { type: type + ";charset=utf-8" }),
   );
+}
+
+type CaptionSource = "studio" | "local" | "draft";
+export function downloadCaptions(
+  cues: readonly FilmCue[],
+  format: "srt" | "vtt",
+  revision: number,
+  language: "en" | "es" | undefined,
+  source: CaptionSource,
+  film?: string,
+) {
+  const link = document.createElement("a");
+  link.href = fileUrl(cues, format);
+  link.download = [
+    "heirloom-v" + revision + (film ? "-" + film.slice(0, 12) : ""),
+    source !== "studio" && "local",
+    source === "draft" && "borrador",
+    language,
+    format,
+  ]
+    .filter(Boolean)
+    .join(".");
+  link.click();
+  window.setTimeout(() => URL.revokeObjectURL(link.href), 1000);
 }
 
 export function CaptionControls({
@@ -27,11 +51,15 @@ export function CaptionControls({
   cues,
   revision,
   language,
+  source = "studio",
+  film,
 }: {
   video: RefObject<HTMLVideoElement | null>;
-  cues: readonly Caption[];
+  cues: readonly FilmCue[];
   revision: number;
   language?: "en" | "es";
+  source?: CaptionSource;
+  film?: string;
 }) {
   const panel = useId();
   const [enabled, enable] = useState(false);
@@ -85,7 +113,7 @@ export function CaptionControls({
     };
   }, [video, open]);
 
-  function seek(cue?: Caption) {
+  function seek(cue?: FilmCue) {
     const player = video.current;
     if (!player || !cue) return;
     // Land inside the frame even when WebVTT rounds its time up to a millisecond.
@@ -93,18 +121,11 @@ export function CaptionControls({
     setFrame(cue.inFrame);
   }
 
-  function download(format: "vtt" | "srt") {
-    const link = document.createElement("a");
-    link.href = fileUrl(cues, format);
-    link.download = ["heirloom-v" + revision, language, format]
-      .filter(Boolean)
-      .join(".");
-    link.click();
-    window.setTimeout(() => URL.revokeObjectURL(link.href), 1000);
-  }
-
   return (
     <section className="captions" aria-label="Subtítulos y diálogo">
+      {source === "draft" && (
+        <small role="status">Vista previa del borrador sin guardar</small>
+      )}
       <div className="captionActions">
         <button
           aria-pressed={enabled}
@@ -134,8 +155,9 @@ export function CaptionControls({
         {open && (
           <div className="captionPanel">
             <small>
-              Solo se incluyen frases completas del audio original. Se omiten
-              las conversaciones detectadas como delicadas.
+              {source !== "studio"
+                ? "Frases y sonidos escritos por ti para esta película."
+                : "Solo se incluyen frases completas del audio original. Se omiten las conversaciones detectadas como delicadas."}
             </small>
             <div className="captionSearch">
               <input
@@ -193,15 +215,48 @@ export function CaptionControls({
             <small>
               Los subtítulos se muestran en este reproductor. Se descargan
               completos y por separado del MP4.
+              {film && (
+                <>
+                  {" "}
+                  El nombre incluye el código de esta película,{" "}
+                  <code>{film.slice(0, 12)}</code>.
+                </>
+              )}
             </small>
             <div className="captionActions">
-              <button onClick={() => download("vtt")}>
+              <button
+                onClick={() =>
+                  downloadCaptions(
+                    cues,
+                    "vtt",
+                    revision,
+                    language,
+                    source,
+                    film,
+                  )
+                }
+              >
                 <Download aria-hidden />
-                Descargar WebVTT
+                {source === "draft"
+                  ? "Descargar borrador WebVTT"
+                  : "Descargar WebVTT"}
               </button>
-              <button onClick={() => download("srt")}>
+              <button
+                onClick={() =>
+                  downloadCaptions(
+                    cues,
+                    "srt",
+                    revision,
+                    language,
+                    source,
+                    film,
+                  )
+                }
+              >
                 <Download aria-hidden />
-                Descargar SRT
+                {source === "draft"
+                  ? "Descargar borrador SRT"
+                  : "Descargar SRT"}
               </button>
             </div>
           </div>

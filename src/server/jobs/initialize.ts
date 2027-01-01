@@ -37,6 +37,12 @@ CREATE TABLE IF NOT EXISTS published_films(
 CREATE TABLE IF NOT EXISTS job_scratch(
   id TEXT PRIMARY KEY,project TEXT,directory TEXT,container TEXT,work TEXT,guard TEXT
 );
+CREATE TABLE IF NOT EXISTS owner_captions(
+  project TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  revision INTEGER NOT NULL, artifact TEXT NOT NULL, sha256 TEXT NOT NULL,
+  generation INTEGER NOT NULL, frames INTEGER NOT NULL, track TEXT,
+  PRIMARY KEY(project,revision,artifact,sha256)
+);
 CREATE TABLE IF NOT EXISTS recovery_stages(project TEXT PRIMARY KEY,pid INTEGER,data TEXT);
 CREATE TABLE IF NOT EXISTS runs(id TEXT PRIMARY KEY,data TEXT);`);
 }

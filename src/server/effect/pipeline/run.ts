@@ -192,7 +192,6 @@ export async function processJob(p: Project, stop = new AbortController()) {
         ),
       );
     }
-    if (mood && p.edl) p.edl = { ...p.edl, beatsHash: hash(p.grid) };
     const retryIndex =
       !!p.catalog &&
       !!Object.keys(p.indexErrors ?? {}).length &&
@@ -204,6 +203,8 @@ export async function processJob(p: Project, stop = new AbortController()) {
       p.edl?.revision === p.revision;
     const willIndex =
       recoveredIngest || !p.catalog || operation === "index" || retryIndex;
+    if (mood && p.edl && !willIndex)
+      p.edl = { ...p.edl, beatsHash: hash(p.grid) };
     const dir = willIndex && !retryIndex ? sourceDirectory(p) : undefined;
     if (dir && isFamilyDirectory(dir) && !p.familyLocal)
       throw Error(familyLocalNotice);
@@ -219,12 +220,14 @@ export async function processJob(p: Project, stop = new AbortController()) {
     if (willIndex) {
       let clips: Catalog["clips"][number][] = [];
       let evidence: Project["evidence"] = {};
+      let selectionSummary: Project["selectionSummary"] = p.selectionSummary;
+      let excludedFiles = p.excluded;
       const retained = new Set<string>();
       if (!dir) {
         clips = [...p.catalog!.clips];
         evidence = p.evidence ?? {};
       } else {
-        p.selectionSummary = undefined;
+        selectionSummary = undefined;
         stage("Preparando clips", 5);
         let files = selectionFiles(dir, p.photos, p);
         // Family receipts pin their originals before the worker starts decoding.
@@ -278,7 +281,7 @@ export async function processJob(p: Project, stop = new AbortController()) {
           }
           files = incoming;
         }
-        p.excluded = [];
+        excludedFiles = [];
         let done = 0;
         p.run.totalClips = files.length;
         p.run.completedClips = 0;
@@ -289,7 +292,7 @@ export async function processJob(p: Project, stop = new AbortController()) {
             (name) =>
               probeService.ingest(name).pipe(
                 Effect.catchTag("IngestError", (e) => {
-                  p.excluded.push(name + " · " + e.reason);
+                  excludedFiles.push(name + " · " + e.reason);
                   return Effect.succeed(null);
                 }),
                 Effect.tap(() =>
@@ -355,16 +358,36 @@ export async function processJob(p: Project, stop = new AbortController()) {
         // directory, a narration and a credited contribution have other rules.
         if (!p.archive && !p.familyLocal && !p.voiceNote) {
           const excluded = assets.filter((a) => !a).length;
-          p.selectionSummary = {
+          selectionSummary = {
             files: files.length,
             distinct: added.length,
             duplicates: files.length - added.length - excluded,
             excluded,
           };
         }
+        // Before the first edit the owner needs attempted counts even on
+        // a short selection. Keep a published catalog and its counts together.
+        if (!p.catalog) {
+          p.selectionSummary = selectionSummary;
+          p.excluded = excludedFiles;
+        }
         p.run.completedClips = p.run.totalClips = undefined;
         if (!clips.length)
           throw Error("No hay clips utilizables de al menos 1,5 s.");
+      }
+      const candidateCatalog = () =>
+        S.decodeUnknownSync(Catalog)({
+          version: 1,
+          projectId: p.id,
+          fps: 30,
+          targetFrames: p.targetFrames,
+          clips,
+        });
+      // Reject a missing source, cutaway or protected passage before any
+      // provider request. Revalidate the completed catalog before publication.
+      if (dir && p.edl && !recoveredIngest) {
+        const candidate = candidateCatalog();
+        validate({ ...p.edl, catalogHash: hash(candidate) }, candidate);
       }
       if (p.protectVoices && !automatic) {
         p.transcriptionWarnings = 0;
@@ -440,20 +463,18 @@ export async function processJob(p: Project, stop = new AbortController()) {
         errors = result.errors;
         evidence = result.evidence;
       }
-      const next = S.decodeUnknownSync(Catalog)({
-        version: 1,
-        projectId: p.id,
-        fps: 30,
-        targetFrames: p.targetFrames,
-        clips,
-      });
+      const next = candidateCatalog();
       if (p.edl && !recoveredIngest) {
         const edl = { ...p.edl, catalogHash: hash(next) };
         validate(edl, next);
         p.edl = edl;
         p.proposal = undefined;
       }
+      if (mood && p.edl) p.edl = { ...p.edl, beatsHash: hash(p.grid) };
       p.catalog = next;
+      p.refreshAudio = undefined;
+      p.excluded = excludedFiles;
+      p.selectionSummary = selectionSummary;
       p.evidence = evidence;
       p.indexErrors = errors;
       if (recoveredIngest) {

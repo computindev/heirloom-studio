@@ -1410,6 +1410,37 @@ test("la exportación muestra solo fotogramas completos, incluso con datos parci
   expect(steps).toEqual([12, 33, 300]);
 });
 
+test("la escucha usa los contadores finales aunque FFmpeg informe cero al empezar", async () => {
+  const { completePassage } = await import("../src/server/media/passage");
+  const audio = "samples=50176+1024\n";
+  const final = "frame=32\nfps=0.00\nprogress=end\n";
+  // FFmpeg 6 on Ubuntu prints an immediate zero, even with a long -stats_period.
+  const start = "frame=0\nprogress=continue\n";
+  expect(completePassage(start + audio + final, 32, true)).toBe(true);
+  expect(completePassage(audio + final, 32, true)).toBe(true);
+  expect(completePassage(start + audio + "progress=end\n", 32, false)).toBe(
+    true,
+  );
+  expect(completePassage(start + audio + "progress=end\n", 32, true)).toBe(
+    false,
+  );
+  expect(
+    completePassage(start + audio + "frame=32\nprogress=continue\n", 32, true),
+  ).toBe(false);
+  expect(
+    completePassage(
+      "frame=32\nprogress=continue\n" + audio + "frame=31\nprogress=end\n",
+      32,
+      true,
+    ),
+  ).toBe(false);
+  expect(completePassage(audio + "samples=51200+1\n" + final, 32, true)).toBe(
+    false,
+  );
+  expect(completePassage("samples=50176+1023\n" + final, 32, true)).toBe(false);
+  expect(completePassage(final, 32, true)).toBe(false);
+});
+
 test("la energía del corte limita la corrección de los sonidos fuertes", () => {
   expect(ambienceReduction(-31, -27.6)).toBeCloseTo(4.4);
   expect(ambienceReduction(-31.3, -27.4)).toBeCloseTo(4.6);
