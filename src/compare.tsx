@@ -1,3 +1,4 @@
+import { canReduceWind, fieldMix } from "./wind";
 import { archivalSilence } from "./archival-silence";
 import {
   bridgeAudition,
@@ -38,6 +39,7 @@ function finishDescription(
   look: Look,
   onlyPhotos = false,
   photoEnding = false,
+  unscored = false,
 ) {
   const reduction = (db: number) => (db ? "−" + db : "0") + " dB";
   return [
@@ -53,8 +55,11 @@ function finishDescription(
     look.lowerTitle && look.title && "Título abajo",
     look.largeCards && (look.title || look.credit) && "Rótulos grandes",
     look.credit && "Crédito «" + look.credit + "»",
-    !onlyPhotos && "Música bajo el original " + reduction(look.duckDb ?? 14),
+    !onlyPhotos &&
+      !unscored &&
+      "Música bajo el original " + reduction(look.duckDb ?? 14),
     !onlyPhotos && "Sonido original " + reduction(look.sourceReduction ?? 0),
+    look.reduceWind && "Viento reducido",
     look.softenAmbience && "Ambiente suave al exportar",
     look.quietEnding &&
       (photoEnding
@@ -265,6 +270,7 @@ export function CompareEdits({
   const selected = Math.min(position, cuts.length - 1);
   const seconds = (timeline.frames / 30).toFixed(1);
   const archival = p.musicId === archivalSilence;
+  const field = !!fieldMix(p) && canReduceWind(p, sequence, look, !!mark);
   const onlyPhotos =
     (!!savedPreview || !!fileReview) &&
     cuts.every((c) => photos.has(c.clipId) && !c.keepOriginalAudio);
@@ -365,7 +371,13 @@ export function CompareEdits({
             </div>
           )}
           <small>
-            {onlyPhotos ? "Foto" : "Toma"} {selected + 1} de {cuts.length} ·{" "}
+            {field
+              ? "Una grabación continua"
+              : (onlyPhotos ? "Foto " : "Toma ") +
+                (selected + 1) +
+                " de " +
+                cuts.length}{" "}
+            ·{" "}
             {onlyPhotos
               ? ""
               : cuts[selected].keepOriginalAudio
@@ -405,16 +417,23 @@ export function CompareEdits({
             onPosition={useNew ? undefined : follow}
           />
           <small>
-            {seconds} s · {cuts.length} {onlyPhotos ? "fotos" : "tomas"} ·{" "}
+            {seconds} s ·{" "}
+            {!field && (
+              <>
+                {cuts.length} {onlyPhotos ? "fotos" : "tomas"} ·{" "}
+              </>
+            )}
             {finishDescription(
               look,
               onlyPhotos || archival,
               !!closingMix(look, cuts, p.catalog!.clips),
+              field,
             )}
           </small>
           <small>
-            Prueba con copias ligeras. Las transiciones y el acabado final se
-            aplican al exportar.
+            {field
+              ? "Prueba con imagen ligera y sonido de exportación."
+              : "Prueba con copias ligeras. Las transiciones y el acabado final se aplican al exportar."}
           </small>
         </section>
       )}

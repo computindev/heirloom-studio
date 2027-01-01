@@ -1,3 +1,4 @@
+import { canReduceWind, withWind } from "../../wind";
 import { archivalSilence, archivalSoundNotice } from "../../archival-silence";
 import { setOriginalReduction } from "../../mix";
 import {
@@ -128,6 +129,7 @@ function snapshot(acts: Sequence, finish: Look) {
     finish.duckDb ?? 14,
     finish.sourceReduction ?? 0,
     !!finish.softenAmbience,
+    !!finish.reduceWind,
     !!finish.quietEnding,
     !!finish.quietEnding && !!finish.photoEnding,
     !!finish.quietReturn,
@@ -1340,6 +1342,12 @@ export function applyPlan(
     edl = proposedEdit(p, { acts });
   }
   finishMix();
+  if (finish.reduceWind && !canReduceWind(p, acts, finish, !!edl.keptMoment)) {
+    finish = withWind(finish, false);
+    changes.push(
+      "Quitar la reducción de viento al cambiar la grabación o la mezcla",
+    );
+  }
   const warning = unconfirmed ? { hasUnconfirmedRequests: true } : {};
   if (!changes.length || original === snapshot(acts, finish))
     return {

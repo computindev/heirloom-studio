@@ -11,7 +11,7 @@ import { suggestedScore } from "../../../dialogue";
 import { localOtherCut, readyForAssembly } from "../../../assembly";
 import { transcribe } from "../../media/transcribe";
 import { phrase } from "../../../phrasing";
-import { localVoices } from "../../media/speech";
+import { localVoices, channelHasSpeech } from "../../media/speech";
 import { scoreFor } from "../../../scores";
 import { writeScore } from "../../media/score";
 import { pictureCuts } from "../../../cutaway";
@@ -57,7 +57,7 @@ import { discoverStories } from "../../editorial/discovery";
 import { storyDraft, protectSound } from "../../editorial/story";
 import { compile, validate, hash, withMoment } from "../../editorial/bounds";
 import { withEngine } from "../../render/bloodshot";
-import { verify } from "../../render/ffmpeg";
+import { verify, canDeliverRecording } from "../../render/ffmpeg";
 
 export async function processJob(p: Project, stop = new AbortController()) {
   const start = Date.now();
@@ -290,6 +290,7 @@ export async function processJob(p: Project, stop = new AbortController()) {
       (p.fromGooglePhotos ?? fromGoogle(sourceDirectory(p)))
     )
       throw Error(limitedUseNotice);
+    let audition: string | undefined;
     if (willIndex) {
       let clips: Catalog["clips"][number][] = [];
       let receipts = p.editingDigests;
@@ -433,6 +434,7 @@ export async function processJob(p: Project, stop = new AbortController()) {
               audioOffsetSamples: a.audioOffsetSamples ?? 0,
               provider: "local",
             };
+        audition = assets.find((a) => a?.auditionDigest)?.auditionDigest;
         receipts = { ...p.editingDigests };
         for (const a of assets)
           if (a?.editingDigest) receipts[a.clipId] = a.editingDigest;
@@ -682,7 +684,7 @@ export async function processJob(p: Project, stop = new AbortController()) {
       checkDuration(cat.clips, cat.targetFrames);
       if (p.discover && !p.edl && !automatic) {
         stage("Buscando historias", 43, true);
-        p.stories = discoverStories(
+        const stories = discoverStories(
           cat,
           p.grid,
           p.revision,
@@ -691,6 +693,24 @@ export async function processJob(p: Project, stop = new AbortController()) {
             ? p.evidence
             : undefined,
         );
+        const recording = stories.find((s) => s.kind === "ambience");
+        const excerpt = recording?.soundExcerpt;
+        let ready = true;
+        if (recording && excerpt) {
+          stage("Comprobando el sonido original", 43);
+          const wav = artifact(p, excerpt.clipId + ".wav");
+          ready = yield* Effect.promise(
+            async (s) =>
+              !(await channelHasSpeech(wav, excerpt, tmp, s)) &&
+              (await canDeliverRecording(p, tmp, recording.edl, musicId, s)),
+          );
+        }
+        // Keep an option only for the exact microphone and picture
+        // checked together above. A new import must earn its own receipt.
+        p.fieldRecording = ready && recording ? audition : undefined;
+        p.stories = ready
+          ? stories
+          : discoverStories(cat, p.grid, p.revision, false);
         return;
       }
       const proposal = operation === "direct" && !!p.edl;
@@ -766,7 +786,7 @@ export async function processJob(p: Project, stop = new AbortController()) {
       p.localAssembly = localAssembly || undefined;
       p.changes = adjusted.changes;
     }
-    if (operation === "music") {
+    if (operation === "music" && !p.finish?.reduceWind) {
       const changed = snapToBeat(p.edl, p.grid, cat);
       p.edl = changed.edl;
       p.changes = changed.changes;
@@ -972,10 +992,16 @@ export async function processJob(p: Project, stop = new AbortController()) {
       return yield* (yield* WorkspaceStorage).localFile(id);
     }).pipe(Effect.provide(WorkspaceStorageLive(p)));
     const final = yield* Effect.promise((s) =>
-      verify(path, edl.durationFrames, s, plan, (done) => {
-        p.run.frameProgress = { done, total: edl.durationFrames };
-        p.run.progress = 92 + Math.floor((7 * done) / edl.durationFrames);
-      }),
+      verify(
+        path,
+        edl.durationFrames,
+        s,
+        { ...plan, checkMetadata: true },
+        (done) => {
+          p.run.frameProgress = { done, total: edl.durationFrames };
+          p.run.progress = 92 + Math.floor((7 * done) / edl.durationFrames);
+        },
+      ),
     );
     p.qa = S.decodeUnknownSync(QaReport)({ ...p.qa, final });
     if (!final.passed)

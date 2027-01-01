@@ -1,4 +1,5 @@
 import { createServerFn } from "@tanstack/react-start";
+import type { VoiceChange } from "./unheard.server";
 import type { FinderInput } from "../../library-finder-contract";
 
 export const searchLibrary = createServerFn({ method: "POST" })
@@ -6,4 +7,23 @@ export const searchLibrary = createServerFn({ method: "POST" })
   .handler(async ({ data }) => {
     const api = await import("./finder.server");
     return api.searchOwnerLibrary(data);
+  });
+export const voiceIdea = createServerFn({ method: "POST" }).handler(
+  async () => {
+    const api = await import("./unheard.server");
+    return api.readVoiceIdea();
+  },
+);
+export const changeVoiceIdea = createServerFn({ method: "POST" })
+  .validator((data: VoiceChange) => data)
+  .handler(async ({ data }) => {
+    const api = await import("./unheard.server");
+    return api.changeVoiceIdea(data);
+  });
+
+export const voiceReply = createServerFn({ method: "POST" })
+  .validator((playback: string) => playback)
+  .handler(async ({ data }) => {
+    const api = await import("./unheard.server");
+    return api.reviewVoiceReply(data);
   });

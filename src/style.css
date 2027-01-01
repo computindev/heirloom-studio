@@ -1479,6 +1479,7 @@ dialog:has(.drop) form .audition {
   gap: 5px;
   font-size: 13px;
 }
+.storyNote label.ambienceCheck,
 .mixControl label.ambienceCheck {
   display: flex;
   align-items: center;

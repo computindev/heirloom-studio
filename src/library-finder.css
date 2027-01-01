@@ -101,3 +101,39 @@
 .memoryPreview video {
   max-height: 32vh;
 }
+.voiceSettings {
+  margin-top: -10px;
+}
+.voiceIdea {
+  background: #fcf6ef;
+  border-top: 1px solid var(--line);
+  padding-top: 16px;
+  border-radius: 0 0 12px 12px;
+  overflow-wrap: anywhere;
+}
+.voiceIdea p,
+.voiceChoice p {
+  margin: 6px 0 12px;
+}
+.voiceIdea .actions {
+  flex-wrap: wrap;
+}
+.voiceIdea button,
+.voiceChoice button {
+  min-height: 44px;
+  white-space: normal;
+}
+.voiceChoice {
+  border-block: 1px solid var(--line);
+  padding-bottom: 6px;
+}
+.voiceChoice label {
+  display: block;
+}
+.voiceChoice select {
+  width: 100%;
+  max-width: 100%;
+  min-height: 44px;
+  display: block;
+  margin-top: 6px;
+}

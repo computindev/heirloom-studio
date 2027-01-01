@@ -142,7 +142,8 @@
         background: var(--clay);
         border-color: var(--clay);
       }
-      #cc[aria-pressed="true"] {
+      #cc[aria-pressed="true"],
+      #raise[aria-pressed="true"] {
         color: var(--clay);
         border-color: currentColor;
       }
@@ -321,7 +322,8 @@
           font-size: 0.94rem;
           padding: 0.55rem 0.5rem;
         }
-        #play {
+        #play,
+        #raise:not([hidden]) {
           grid-column: 1/-1;
         }
       }
@@ -360,6 +362,9 @@
           <button id="start" type="button" hidden>Desde el inicio</button>
           <button id="cc" type="button" hidden aria-pressed="true">
             Subtítulos
+          </button>
+          <button id="raise" type="button" hidden aria-pressed="false">
+            <span aria-hidden="true" id="mark">↑</span> Subtítulos arriba
           </button>
         </div>
         <div aria-live="polite">
@@ -400,6 +405,7 @@
       const film = byId("film"),
         state = byId("state"),
         cc = byId("cc"),
+        raise = byId("raise"),
         primary = byId("play"),
         restart = byId("start");
       const link = (file, label) => {
@@ -447,8 +453,26 @@
               ? "Continuar"
               : "Reproducir historia";
       }
+      function positionCues() {
+        const top = raise.getAttribute("aria-pressed") === "true";
+        for (const cue of Array.from(track?.cues ?? []))
+          if ("line" in cue) cue.line = top ? 1 : "auto";
+      }
+      raise.onclick = () => {
+        raise.setAttribute(
+          "aria-pressed",
+          String(raise.getAttribute("aria-pressed") !== "true"),
+        );
+        byId("mark").textContent =
+          raise.getAttribute("aria-pressed") === "true" ? "✓" : "↑";
+        positionCues();
+      };
       function renderCC() {
+        const active = document.activeElement;
         cc.hidden = !track;
+        raise.hidden = !track || track.mode !== "showing";
+        if ((active === raise && raise.hidden) || (active === cc && cc.hidden))
+          (cc.hidden ? primary : cc).focus();
         cc.setAttribute(
           "aria-pressed",
           String(!!track && track.mode === "showing"),
@@ -495,6 +519,7 @@
           track.mode = "disabled";
           const old = film.querySelector("track");
           if (old) {
+            old.onload = null;
             old.onerror = null;
             old.remove();
             URL.revokeObjectURL(old.src);
@@ -520,7 +545,8 @@
             stamp.textContent = duration(Math.floor(cue.inFrame / 30) * 30);
             line.append(stamp, cue.text);
             line.onclick = () => {
-              film.currentTime = cue.inFrame / 30;
+              // Enter the cue even if WebVTT rounded the first frame up.
+              film.currentTime = Math.ceil((cue.inFrame * 1000) / 30) / 1000;
               resume();
             };
             words.append(line);
@@ -542,6 +568,7 @@
             new Blob([item.vtt], { type: "text/vtt;charset=utf-8" }),
           );
           el.default = show;
+          el.onload = positionCues;
           el.onerror = () => {
             if (track === el.track)
               state.textContent =
@@ -555,8 +582,10 @@
         if (play) resume();
       }
       function resume() {
-        const attempt = sequence;
-        film.play().catch(() => {
+        const attempt = ++sequence;
+        film.play().catch((error) => {
+          // The viewer may have pressed pause before play() settled.
+          if (error?.name === "AbortError" && film.paused) return;
           if (attempt === sequence && !film.error)
             state.textContent = "Pulsa reproducir en el vídeo para continuar.";
         });
@@ -568,6 +597,7 @@
       };
       restart.onclick = () => choose(0, true);
       film.onpause = controls;
+      film.onplay = controls;
       film.ontimeupdate = () => {
         const reading = byId("reading");
         if (!reading.open || reading.hidden || !items[selected].track) return;
@@ -593,7 +623,7 @@
         )
           return;
         const i = buttons.indexOf(e.target);
-        const nav = [primary, restart, cc].filter((b) => !b.hidden);
+        const nav = [primary, restart, cc, raise].filter((b) => !b.hidden);
         const pos = nav.indexOf(e.target);
         const here = buttons[selected];
         let focus;

@@ -200,3 +200,13 @@
 .chapterGift .consent {
   margin: 0.45rem 0;
 }
+
+.returnedChapter {
+  margin-top: 0.85rem;
+}
+.returnedChapter .chapterHelp label {
+  width: min(100%, 32rem);
+}
+.returnedChapter select {
+  width: 100%;
+}
