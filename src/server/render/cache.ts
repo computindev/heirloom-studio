@@ -1,4 +1,5 @@
-import { hasScoredEnding, musicPauses } from "../../mix";
+import { photoRuns } from "../../music-bridge";
+import { firstReturnShot, hasScoredEnding, musicPauses } from "../../mix";
 import { movieId, matchesMovie } from "./identity";
 import { existsSync, readFileSync, linkSync } from "node:fs";
 import type { Project } from "../../schemas/commands";
@@ -15,17 +16,29 @@ export function sampleHit(p: Project, cached: boolean) {
 }
 
 function renderKey(p: Project, plan: RenderPlan, version: string) {
+  // Keep approved render receipts reusable, including after turning the
+  // option back off or when the final pause runs through the credits.
+  const { quietReturn, musicBridge, ...look } = p.finish ?? {};
+  const cuts = plan.edl.acts.flat();
+  const reducedMic = cuts.some(
+    (c) => c.originalReduction && c.keepOriginalAudio,
+  );
+  const returnChangesMix = quietReturn && firstReturnShot(cuts) >= 0;
   return hash([
     "export-9",
-    ...(plan.edl.acts
-      .flat()
-      .some((c) => c.originalReduction && c.keepOriginalAudio)
-      ? ["relative-mic-1"]
+    ...(reducedMic ? ["relative-mic-1"] : []),
+    ...(p.finish ? ["finish-4", look] : []),
+    ...(musicBridge &&
+    p.finish?.duckDb !== 0 &&
+    photoRuns(cuts, p.catalog?.clips ?? []).length
+      ? ["music-bridge-1", plan.edl.catalogHash]
       : []),
-    ...(p.finish ? ["finish-4", p.finish] : []),
+    ...(returnChangesMix
+      ? [reducedMic ? "quiet-return-1" : "quiet-return-2"]
+      : []),
     ...(p.finish?.quietEnding &&
-    plan.edl.acts.flat().at(-1)?.muteMusic &&
-    hasScoredEnding(plan.edl.durationFrames, musicPauses(plan.edl.acts.flat()))
+    cuts.at(-1)?.muteMusic &&
+    hasScoredEnding(plan.edl.durationFrames, musicPauses(cuts))
       ? ["score-ending-2"]
       : []),
     ...(p.finish?.credit.trim() ? ["credit-3"] : []),
@@ -42,6 +55,36 @@ function renderKey(p: Project, plan: RenderPlan, version: string) {
   ]);
 }
 
+function renderKeys(p: Project, plan: RenderPlan, version: string) {
+  const primary = renderKey(p, plan, version);
+  const f = p.finish;
+  // A project with no stored finish acquires the four default fields on
+  // its first manual edit. Try its old receipt only after an explicit switch off.
+  if (
+    !f ||
+    (f.quietReturn !== false && f.musicBridge !== false) ||
+    f.quietReturn ||
+    f.musicBridge ||
+    f.title !== "" ||
+    f.credit !== "" ||
+    f.color !== "natural" ||
+    f.dissolve !== false ||
+    Object.keys(f).some(
+      (k) =>
+        ![
+          "title",
+          "credit",
+          "color",
+          "dissolve",
+          "quietReturn",
+          "musicBridge",
+        ].includes(k),
+    )
+  )
+    return [primary];
+  return [primary, renderKey({ ...p, finish: undefined }, plan, version)];
+}
+
 // Check the published artifact before starting an expensive picture render.
 // The stored backend describes the bytes on disk, not a newly probed GPU.
 export async function findRender(
@@ -54,31 +97,37 @@ export async function findRender(
   )?.[1];
   if (!version) throw Error("Versión de FFmpeg desconocida.");
   if (p.run.effective === "ffmpeg") p.run.engineVersion = version;
-  const key = renderKey(p, plan, version);
-  p.run.renderKey = key;
+  const keys = renderKeys(p, plan, version);
+  p.run.renderKey = keys[0];
   p.run.reuse = false;
   p.run.pictureReuse = false;
-  const path = artifact(p, key + ".export.json");
-  if (!existsSync(path)) return;
-  let cached;
-  try {
-    cached = JSON.parse(readFileSync(path, "utf8"));
-  } catch (error) {
-    if (error instanceof SyntaxError) return;
-    throw error;
+  for (const key of keys) {
+    const path = artifact(p, key + ".export.json");
+    if (!existsSync(path)) continue;
+    let cached;
+    try {
+      cached = JSON.parse(readFileSync(path, "utf8"));
+    } catch (error) {
+      if (error instanceof SyntaxError) continue;
+      throw error;
+    }
+    if (
+      !cached ||
+      typeof cached.id !== "string" ||
+      !matchesMovie(cached.id, key, cached.backend, cached.sha256)
+    )
+      continue;
+    const file = artifact(p, cached.id);
+    if (
+      !existsSync(file) ||
+      (await fingerprint(file, signal)) !== cached.sha256
+    )
+      continue;
+    p.run.renderKey = key;
+    p.run.reuse = true;
+    p.run.backend = cached.backend;
+    return cached.id as string;
   }
-  if (
-    !cached ||
-    typeof cached.id !== "string" ||
-    !matchesMovie(cached.id, key, cached.backend, cached.sha256)
-  )
-    return;
-  const file = artifact(p, cached.id);
-  if (!existsSync(file) || (await fingerprint(file, signal)) !== cached.sha256)
-    return;
-  p.run.reuse = true;
-  p.run.backend = cached.backend;
-  return cached.id as string;
 }
 
 // A remix may only change sound. Preserve title cards, act boundaries,
@@ -138,11 +187,11 @@ export async function previousPicture(
   const mixId = hash([saved.musicId, saved.edl.acts]);
   if (
     mixId !== r.mixId ||
-    renderKey(
+    !renderKeys(
       { ...p, finish: saved.finish },
       { ...plan, edl: saved.edl, musicId: saved.musicId, mixId },
       r.version,
-    ) !== r.renderKey
+    ).includes(r.renderKey)
   )
     return;
   if (!existsSync(artifact(p, output.id))) return;

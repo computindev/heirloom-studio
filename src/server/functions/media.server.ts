@@ -1,8 +1,52 @@
 import { createReadStream, statSync } from "node:fs";
 import { Readable } from "node:stream";
-import { mediaFile, get } from "../jobs/db";
+import { artifact, inside, mediaFile, get } from "../jobs/db";
 import { range } from "../../tv/stream";
 import { local } from "./local.server";
+// Return the audibility or ordinary-ambience decision for a catalogued proxy. The stereo
+// source WAV stays local, including when the shot is a user's temporary trim.
+export async function measureMic(
+  req: Request,
+  projectId: string,
+  proxyId: string,
+) {
+  try {
+    local(req);
+    const p = get(projectId),
+      clip = p.catalog?.clips.find((c) => c.proxyId === proxyId);
+    const params = new URL(req.url).searchParams;
+    const start = params.get("micIn"),
+      end = params.get("micOut");
+    if (
+      !clip?.hasAudio ||
+      !/^[a-f0-9]{64}$/.test(clip.clipId) ||
+      !start ||
+      !end ||
+      !/^\d+$/.test(start) ||
+      !/^\d+$/.test(end) ||
+      Number(end) <= Number(start) ||
+      Number(end) > clip.frames ||
+      Number(end) - Number(start) > 18000
+    )
+      throw Error("Intervalo no válido.");
+    const wav = inside(artifact(p, ""), artifact(p, clip.clipId + ".wav"));
+    const { measureAudibleCut } = await import("../render/ffmpeg");
+    const audible = await measureAudibleCut(
+      wav,
+      Number(start),
+      Number(end),
+      req.signal,
+      params.get("ordinaryAmbience") === "1",
+    );
+    return Response.json(
+      { audible },
+      { headers: { "Cache-Control": "private, max-age=86400" } },
+    );
+  } catch {
+    return new Response(null, { status: 404 });
+  }
+}
+
 export function stream(req: Request, projectId: string, id: string) {
   try {
     local(req);

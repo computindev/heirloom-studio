@@ -158,7 +158,12 @@ async function setup(finish?: Project["finish"]) {
   };
 }
 
-test.each([previousFinish, undefined])(
+test.each([
+  previousFinish,
+  { ...previousFinish, quietReturn: true },
+  { ...previousFinish, musicBridge: true },
+  undefined,
+])(
   "volver crea una propuesta exacta con la pista actual y acabado %o",
   async (finish) => {
     const { first, current, publish, db, base, restore, read } =
@@ -323,7 +328,12 @@ test("rechaza revisiones obsoletas, ajenas, con catálogo distinto, o sin export
   expect(read().proposal).toBeUndefined();
 });
 
-test.each([previousFinish, undefined])(
+test.each([
+  previousFinish,
+  { ...previousFinish, quietReturn: true },
+  { ...previousFinish, musicBridge: true },
+  undefined,
+])(
   "el acabado opcional de una propuesta del agente solo se aplica al aceptar (%o)",
   async (finish) => {
     const { current, publish, db, base, read } = await setup();

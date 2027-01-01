@@ -305,3 +305,128 @@ test.each(["wide", "portrait"] as const)(
     }
   },
 );
+
+test("quiet return reuses an approved mix when disabled or without a return, and reuses its picture when enabled", async () => {
+  const { findRender, pictureKey } = await import("../src/server/render/cache");
+  for (const mutedShot of [0, 2, -1]) {
+    const changed = structuredClone(plan);
+    if (mutedShot >= 0)
+      Object.assign(changed.edl.acts[mutedShot][0], { muteMusic: true });
+    const p = {
+      id: "return",
+      run: { effective: "ffmpeg" },
+      finish: look,
+    } as Project;
+    const signal = new AbortController().signal;
+    await findRender(p, changed, signal);
+    const legacyKey = p.run.renderKey;
+    const picture = pictureKey(changed.edl, p.finish);
+    for (const quietReturn of [false, true]) {
+      p.finish = { ...look, quietReturn };
+      await findRender(p, changed, signal);
+      expect(p.run.renderKey === legacyKey).toBe(
+        !quietReturn || mutedShot !== 0,
+      );
+      expect(pictureKey(changed.edl, p.finish)).toBe(picture);
+    }
+  }
+});
+
+test("turning off quiet return finds the verified legacy export with an absent finish", async () => {
+  const { findRender, keepMovie, publishRender } =
+    await import("../src/server/render/cache");
+  const { artifact } = await import("../src/server/jobs/db");
+  const { mkdirSync, writeFileSync } = await import("node:fs");
+  const { fingerprint } = await import("../src/server/media/ingest");
+  const p = { id: "quiet-legacy", run: { effective: "ffmpeg" } } as Project;
+  const signal = new AbortController().signal;
+  const changed = structuredClone(plan);
+  Object.assign(changed.edl.acts[0][0], { muteMusic: true });
+  mkdirSync(artifact(p, ""), { recursive: true });
+  const movie = artifact(p, "synthetic.mp4");
+  writeFileSync(movie, "previous approved bytes");
+  await findRender(p, changed, signal);
+  const key = p.run.renderKey;
+  const id = await keepMovie(p, movie, signal);
+  publishRender(p, id, await fingerprint(movie, signal));
+  p.finish = { ...look, quietReturn: true };
+  expect(await findRender(p, changed, signal)).toBeUndefined();
+  p.finish = { ...look, quietReturn: false };
+  expect(await findRender(p, changed, signal)).toBe(id);
+  expect(p.run.renderKey).toBe(key);
+  p.finish = { ...look, musicBridge: false };
+  expect(await findRender(p, changed, signal)).toBe(id);
+  expect(p.run.renderKey).toBe(key);
+  p.finish = { ...p.finish, duckDb: 7 };
+  expect(await findRender(p, changed, signal)).toBeUndefined();
+});
+
+test("quiet return mastering retires only receipts with an effective return and no per-shot reduction", async () => {
+  const { findRender } = await import("../src/server/render/cache");
+  for (const reduced of [false, true]) {
+    const changed = structuredClone(plan);
+    Object.assign(changed.edl.acts[0][0], {
+      muteMusic: true,
+      keepOriginalAudio: true,
+      ...(reduced ? { originalReduction: 6 } : {}),
+    });
+    const p = {
+      id: "return-receipts",
+      run: { effective: "ffmpeg" },
+      finish: { ...look, quietReturn: true },
+    } as Project;
+    await findRender(p, changed, new AbortController().signal);
+    const version = p.run.engineVersion;
+    const previous = hash([
+      "export-9",
+      ...(reduced ? ["relative-mic-1"] : []),
+      "finish-4",
+      look,
+      "quiet-return-1",
+      changed.edl.acts,
+      plan.musicId,
+      plan.mixId,
+      plan.width,
+      plan.height,
+      "ffmpeg",
+      version,
+      version,
+      [],
+    ]);
+    expect(p.run.renderKey === previous).toBe(reduced);
+  }
+});
+
+test("music bridge cache preserves ordinary mix and picture keys across edits", async () => {
+  const { captionProject } = await import("./caption-project");
+  const { findRender, pictureKey } = await import("../src/server/render/cache");
+  const p = captionProject(null),
+    src = p.catalog!.clips[0];
+  p.catalog = {
+    ...p.catalog!,
+    clips: [
+      { ...src, clipId: "a", photo: true, hasAudio: false },
+      { ...src, clipId: "b", voice: [] },
+    ],
+  };
+  const changed = structuredClone(plan);
+  Object.assign(changed.edl.acts[1][0], { keepOriginalAudio: true });
+  const signal = new AbortController().signal;
+  for (const active of [true, false]) {
+    Object.assign(changed.edl.acts[0][0], { muteMusic: !active });
+    for (const duckDb of [0, 7] as const) {
+      p.finish = { ...look, duckDb };
+      await findRender(p, changed, signal);
+      const base = p.run.renderKey,
+        picture = pictureKey(changed.edl, p.finish);
+      for (const musicBridge of [true, false]) {
+        p.finish = { ...look, duckDb, musicBridge };
+        await findRender(p, changed, signal);
+        expect(p.run.renderKey === base).toBe(
+          !active || !musicBridge || !duckDb,
+        );
+        expect(pictureKey(changed.edl, p.finish)).toBe(picture);
+      }
+    }
+  }
+});

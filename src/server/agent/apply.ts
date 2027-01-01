@@ -24,7 +24,8 @@ import {
   hasCompleteLaughter,
   reading,
 } from "../../dialogue";
-import { musicPauses, hasScoredEnding } from "../../mix";
+import { photoRuns } from "../../music-bridge";
+import { musicPauses, hasScoredEnding, firstReturnShot } from "../../mix";
 import { momentAt } from "../../kept-moment";
 import { cutawayWindow } from "../../cutaway";
 import { scoreFor } from "../../scores";
@@ -111,6 +112,8 @@ function snapshot(acts: Sequence, finish: Look) {
     finish.sourceReduction ?? 0,
     !!finish.softenAmbience,
     !!finish.quietEnding,
+    !!finish.quietReturn,
+    !!finish.musicBridge,
     !!finish.largeCards,
   ]);
 }
@@ -339,6 +342,8 @@ export function applyPlan(
             "gain",
             "intimate",
             "ending",
+            "quietReturn",
+            "musicBridge",
             "status",
           ].includes(op),
       ))
@@ -399,7 +404,14 @@ export function applyPlan(
   // Every displaced position points to another recording, including the slots in between.
   // Ask for a fresh command instead of guessing which one the person meant.
   const vacated = new Set<number>();
-  for (const a of plan.actions) {
+  // Film-wide score options depend on the resulting sequence.
+  const deferred = (a: Plan["actions"][number]) =>
+    a.op === "quietReturn" || a.op === "musicBridge";
+  const ordered = [
+    ...plan.actions.filter((a) => !deferred(a)),
+    ...plan.actions.filter(deferred),
+  ];
+  for (const a of ordered) {
     const { op, text, amount, shot } = a;
     if (shotOps.includes(op) && vacated.has(shot))
       fail(
@@ -663,6 +675,47 @@ export function applyPlan(
         }
         break;
       }
+      case "musicBridge": {
+        if (text || (amount !== 0 && amount !== 1))
+          fail(
+            "Indica si quieres suavizar la música entre las tomas o recuperar la mezcla habitual.",
+          );
+        if (
+          amount === 1 &&
+          (!photoRuns(cuts, catalog.clips).length || finish.duckDb === 0)
+        ) {
+          unconfirmed = true;
+          notices.push(
+            "Se necesita una foto con música antes de una grabación de ambiente analizada y una mezcla que baje la pista.",
+          );
+          break;
+        }
+        finish = { ...finish, musicBridge: amount === 1 };
+        changes.push(
+          amount
+            ? "Suavizo la música de las fotos que llevan a un ambiente audible. La grabación conserva su nivel."
+            : "Recupero la música habitual entre las tomas.",
+        );
+        break;
+      }
+      case "quietReturn": {
+        if (text || (amount !== 1 && amount !== 0))
+          fail(
+            "Indica si quieres suavizar la vuelta de la música o recuperar su entrada habitual.",
+          );
+        if (amount === 1 && firstReturnShot(cuts) < 0) {
+          unconfirmed = true;
+          notices.push("No hay una pausa seguida de música en este montaje.");
+          break;
+        }
+        finish = { ...finish, quietReturn: amount === 1 };
+        changes.push(
+          amount === 1
+            ? "La música vuelve poco a poco después de cada pausa. Se conservan las grabaciones y los cortes."
+            : "Recupero la entrada habitual de la música después de cada pausa.",
+        );
+        break;
+      }
       case "ending": {
         if (text || (amount !== 1 && amount !== 0))
           fail(
@@ -890,24 +943,29 @@ export function applyPlan(
           i,
           op === "cutaway",
           seriesOnly,
-          uncovered,
+          op === "photos"
+            ? [...uncovered, ...cuts.filter((c) => mixed.has(windowKey(c)))]
+            : uncovered,
           undefined,
           edl.keptMoment,
         );
-        if (result.inserted)
+        for (const { act, photos } of result.insertions)
           changes.push(
             "Acto " +
-              result.act +
+              act +
               " · " +
-              (result.inserted === 1 ? "Una foto más" : "Dos fotos más") +
-              " y un ritmo más variado. Las voces y los vídeos siguen en su sitio.",
+              (photos.length === 1 ? "Añadí la foto " : "Añadí las fotos ") +
+              photos.join(" y ") +
+              " entre las imágenes del álbum. Ajusté su ritmo dentro del mismo intervalo.",
           );
-        if (!result.added.length && !result.inserted) {
+        if (!result.added.length && !result.insertions.length) {
           unconfirmed = true;
           notices.push(
             seriesOnly
               ? "Necesito al menos cuatro fotos seguidas de cuatro segundos y otra foto sin usar entre ellas en el álbum."
-              : "No encontré una combinación disponible. Necesito una foto sin usar y una toma de al menos dos segundos con el sonido original activo y sin gestos marcados.",
+              : op === "photos"
+                ? "No encontré un hueco para otra foto de al menos 2,4 segundos manteniendo visibles las voces y los gestos marcados. Puedes elegir una foto y una toma en Montaje."
+                : "No encontré una combinación disponible. Necesito una foto sin usar y una toma de al menos dos segundos con el sonido original activo y sin gestos marcados.",
           );
           continue;
         }
@@ -919,7 +977,7 @@ export function applyPlan(
               " · Una foto sobre la grabación, sin interrumpir el audio.",
           );
         notices.push(
-          "Elegí fotos cercanas en el orden del álbum. Comprueba que correspondan a la escena.",
+          "Revisa en la prueba si las fotos elegidas corresponden al momento.",
         );
         break;
       }
@@ -1169,8 +1227,13 @@ export function applyPlan(
       const next = acts.flat();
       for (const [index, old] of cuts.entries()) {
         const updated = next[index];
-        if (!old.cutawayPhotoId || !updated || sameWindow(old, updated))
-          continue;
+        if (!updated || sameWindow(old, updated)) continue;
+        // Retiming keeps the shot in the same slot, even when a slip
+        // shares no source frames with the previous selection. A roll
+        // can change both sides of the join. Follow either named mic.
+        if (updated.clipId === old.clipId && mixed.has(windowKey(old)))
+          mixed.add(windowKey(updated));
+        if (!old.cutawayPhotoId) continue;
         const source = catalog.clips.find(
           (clip) => clip.clipId === old.clipId,
         )!;

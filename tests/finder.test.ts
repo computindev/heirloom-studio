@@ -492,3 +492,47 @@ test("a remembered phrase made entirely of filler words still finds just the sav
   );
   expect(notes).not.toHaveBeenCalled();
 });
+
+import { alignTranscript } from "../src/server/media/transcribe";
+test("a discarded phrase breaks a literal quote without silencing the recording", () => {
+  const clip = {
+    ...base,
+    voice: [{ inFrame: 0, outFrame: 160 }],
+    transcript: null,
+  };
+  const { lines, reservedVoice } = alignTranscript(
+    {
+      transcription: [
+        { offsets: { from: 0, to: 1000 }, text: "We went" },
+        {
+          offsets: { from: 1000, to: 1400 },
+          text: "briefly east",
+          tokens: [{ text: " briefly", p: 0.05 }],
+        },
+        { offsets: { from: 1400, to: 3500 }, text: "home together" },
+      ],
+    },
+    clip,
+  );
+  expect(lines.map((l) => l.text)).toEqual(["We went", "home together"]);
+  expect(reservedVoice).toBeUndefined();
+  const movie = project("east", { ...clip, transcript: lines });
+  expect(
+    findMemories([movie], input("«We went home together»")).matches,
+  ).toHaveLength(0);
+  expect(findMemories([movie], input("«home together»")).matches).toHaveLength(
+    1,
+  );
+});
+
+test("a trailing omission ends a literal match even without a subsequent leading marker", () => {
+  const film = project("summer", {
+    ...base,
+    transcript: [
+      { inFrame: 0, outFrame: 20, text: "We went", omissionAfter: true },
+      { inFrame: 21, outFrame: 40, text: "home together" },
+    ],
+  });
+  expect(findMemories([film], input("«we went home»")).matches).toHaveLength(0);
+  expect(findMemories([film], input("«we went»")).matches).toHaveLength(1);
+});
