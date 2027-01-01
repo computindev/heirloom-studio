@@ -21,6 +21,7 @@ import {
 } from "../editorial/year-store";
 import type { YearNote } from "../editorial/years";
 import { matchesMovie } from "../render/identity";
+import { albumInventory } from "./album-preview";
 import { fromGoogle, selectionFiles } from "./selection";
 export { fromGoogle, pickerMarker } from "./selection";
 import { scores, scoreFor } from "../../scores";
@@ -132,6 +133,15 @@ export function sources() {
       ...music.filter((x) => recovered(x.name)).map(item),
     ],
   };
+}
+export function albumPreview(id: string) {
+  const source = sources().folders.find((f) => f.id === id);
+  if (!source || source.familyLocal) throw Error("Vuelve a elegir la carpeta.");
+  return albumInventory(
+    inside(imports, join(imports, source.label)),
+    id,
+    source.fromGoogle,
+  );
 }
 function familyFolder(source: { id: string; label: string }) {
   const dir = inside(imports, join(imports, source.label));
@@ -594,8 +604,8 @@ function queued(): Run {
     progress: 0,
   };
 }
-export function command(raw: unknown) {
-  return executeCommand(raw);
+export function command(raw: unknown, albumVersion?: string) {
+  return executeCommand(raw, { albumVersion });
 }
 
 // The owner UI can replace a draft. A connected agent must first accept or
@@ -605,6 +615,7 @@ export function agentCommand(raw: unknown) {
 }
 
 type CommandContext = {
+  albumVersion?: string;
   reviewed?: { p: Project; recheck: () => void };
   preserveProposal?: boolean;
   voiceNote?: Project["voiceNote"];
@@ -665,6 +676,11 @@ function executeCommand(raw: unknown, context?: CommandContext) {
     // A lost response can be retried even after the owner disconnects or moves the sources.
     const existing = commandReceipt(a);
     if (existing) return existing;
+    if (
+      context?.albumVersion !== undefined &&
+      albumPreview(a.folderId).version !== context.albumVersion
+    )
+      throw Error("La carpeta cambió. Revisa de nuevo las fotos y los vídeos.");
     if ((a.musicId === voiceSilence) !== !!voiceNote)
       throw Error("Crea esta película desde Una historia en voz propia.");
     const source = sources().folders.find((f) => f.id === a.folderId);

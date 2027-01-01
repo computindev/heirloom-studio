@@ -10,7 +10,13 @@ import { momentAt, sameMoment } from "./kept-moment";
 import { configured, type GoogleAction } from "./schemas/google";
 import { FolderPreview } from "./family-import";
 import { familyFolderChoices } from "./server/functions/years";
-import { moods, albumLength, type measureAlbum } from "./album";
+import {
+  moods,
+  albumLength,
+  projectAlbum,
+  importedAlbumVersion,
+  type measureAlbum,
+} from "./album";
 import { scoreFor } from "./scores";
 import { FamilyCredits, ProjectYears, ReturnIdea } from "./years";
 import { StoryPicker } from "./story-picker";
@@ -62,7 +68,13 @@ import {
   ArrowDown,
   Search,
 } from "lucide-react";
-import { library, send, trackDuration } from "./server/functions/api";
+import {
+  folderAlbum,
+  library,
+  send,
+  trackDuration,
+  type StudioOrder,
+} from "./server/functions/api";
 import type { Command, Library, Project } from "./schemas/commands";
 import type { Catalog, Edl } from "./schemas/contracts";
 const media = (p: Project, id: string) => "/api/media/" + p.id + "/" + id;
@@ -112,7 +124,7 @@ function useCommand() {
   const q = useQueryClient();
   const [error, setError] = useState(""),
     [busy, setBusy] = useState(false);
-  async function submit(data: Command, onAccepted?: () => void) {
+  async function submit(data: StudioOrder, onAccepted?: () => void) {
     setBusy(true);
     setError("");
     try {
@@ -171,6 +183,9 @@ function Modal({
     </dialog>
   );
 }
+function mediaCount(photos: number, videos: number) {
+  return `${photos} ${photos === 1 ? "foto" : "fotos"} · ${videos} ${videos === 1 ? "vídeo" : "vídeos"}`;
+}
 function Create({
   data,
   close,
@@ -195,19 +210,23 @@ function Create({
     mode === "automatic" ? gemini : mode === "manual" && data.whisper;
   const interpretDialogue = !!(available && protectVoices && interpret);
   const [transition, setTransition] = useState("cut");
-  const [album, setAlbum] =
-    useState<Awaited<ReturnType<typeof measureAlbum>>>();
+  const [measurement, setAlbum] = useState<
+    Awaited<ReturnType<typeof measureAlbum>> & { version?: string }
+  >();
   const durationEdited = useRef(false);
   const durationFocused = useRef(false);
   const [showTitle, toggleTitle] = useState(false);
   const [importing, setImporting] = useState(false);
   const [format, setFormat] = useState<Format>("wide");
-  const [photos, setPhotos] = useState(false);
-  const [consent, allow] = useState(false);
-  const [limitedUse, confirmLimits] = useState(false);
+  const [photoChoice, setPhotoChoice] = useState<{
+    version: string;
+    include: boolean;
+  }>();
+  const [consentVersion, allow] = useState<string>();
+  const [limitedVersion, confirmLimits] = useState<string>();
   function resetConsent() {
-    allow(false);
-    confirmLimits(false);
+    allow(undefined);
+    confirmLimits(undefined);
   }
   const [bpm, setBpm] = useState(""),
     [first, setFirst] = useState("0");
@@ -227,8 +246,9 @@ function Create({
   const form = useForm({
     defaultValues: defaults,
     onSubmit: async ({ value: v }) => {
-      if (unavailable || importing || busy || tooLong || measuring) return;
-      const r = await submit({
+      if (unavailable || reviewing || importing || busy || tooLong || measuring)
+        return;
+      const order = {
         action: "create",
         commandId: crypto.randomUUID(),
         mode,
@@ -272,14 +292,65 @@ function Create({
         folderId: v.folderId,
         musicId: v.musicId,
         targetFrames: Math.round(v.seconds * 30),
-      });
+      } satisfies Command;
+      const r = await submit(
+        inventory ? { command: order, albumVersion: inventory.version } : order,
+      );
       if (r) location.assign("/projects/" + r.projectId);
       else if (familyLocal) await familyQuery.refetch();
+      else await albumQuery.refetch();
     },
   });
   const { folderId, musicId, seconds } = useStore(form.store, (s) => s.values);
-  const familyLocal = !!data.folders.find((f) => f.id === folderId)
-    ?.familyLocal;
+  const selectedFolder = data.folders.find((f) => f.id === folderId);
+  const familyLocal = !!selectedFolder?.familyLocal;
+  const albumQuery = useQuery({
+    queryKey: ["folderAlbum", folderId, selectedFolder?.fromGoogle],
+    queryFn: () => folderAlbum({ data: folderId }),
+    enabled: !!selectedFolder && !familyLocal && !voiceNote,
+    retry: false,
+    gcTime: 0,
+  });
+  const inventory =
+    familyLocal || !selectedFolder || albumQuery.isError
+      ? null
+      : albumQuery.data;
+  const reviewing = !familyLocal && albumQuery.isFetching;
+  const version = inventory?.version;
+  const consent = !!version && consentVersion === version;
+  const limitedUse = !!version && limitedVersion === version;
+  const storedVersion = useMemo(
+    () => importedAlbumVersion(folderId),
+    [folderId, version],
+  );
+  const importedLocally =
+    mode === "manual" &&
+    inventory &&
+    !inventory.fromGoogle &&
+    storedVersion === version;
+  const defaultChoice = inventory?.photos
+    ? importedLocally
+      ? true
+      : undefined
+    : false;
+  const choice =
+    photoChoice && photoChoice.version === version
+      ? photoChoice.include
+      : defaultChoice;
+  const photos = choice === true;
+  const selection = inventory && projectAlbum(inventory, choice);
+  useEffect(resetConsent, [version]);
+  function choosePhotos(include: boolean) {
+    if (version) setPhotoChoice({ version, include });
+    resetConsent();
+  }
+  const album =
+    familyLocal ||
+    (measurement?.version === version &&
+      choice !== undefined &&
+      photos === !!measurement?.photos)
+      ? measurement
+      : undefined;
   const [omitted, omit] = useState<{ id: string; hashes: string[] }>({
     id: "",
     hashes: [],
@@ -312,7 +383,7 @@ function Create({
     }
   }, [familyLocal]);
   const unavailable =
-    (familyLocal && !familyItems.length) ||
+    (familyLocal ? !familyItems.length : !selection || !!selection.issue) ||
     !data.folders.some((x) => x.id === folderId) ||
     !data.music.some((x) => x.id === musicId);
   const ownTrack = !!musicId && !scoreFor(musicId);
@@ -322,9 +393,13 @@ function Create({
     queryFn: () => trackDuration({ data: musicId }),
     retry: false,
   });
+  const folderSeconds =
+    inventory?.photos && selection && !selection.issue
+      ? albumLength(selection.photos, Array(inventory.videos).fill(null))
+      : undefined;
   const suggested = Math.min(
     album?.seconds ??
-      (familyLocal ? familySeconds : undefined) ??
+      (familyLocal ? familySeconds : folderSeconds) ??
       defaults.seconds,
     track ?? Infinity,
   );
@@ -377,12 +452,14 @@ function Create({
           ready={configured(data.google.photos)}
           settings={settings}
           onBusy={setImporting}
-          onImported={(folder, music, withPhotos, measured) => {
+          onImported={(folder, music, withPhotos, measured, version) => {
             if (folder) {
               omit({ id: "", hashes: [] });
               form.setFieldValue("folderId", folder);
-              setPhotos(withPhotos);
-              setAlbum(measured);
+              setPhotoChoice(
+                version ? { version, include: withPhotos } : undefined,
+              );
+              setAlbum(measured && { ...measured, version });
               if (!music && !form.getFieldMeta("musicId")?.isDirty)
                 form.setFieldValue("musicId", "walzer-tender");
             }
@@ -392,10 +469,12 @@ function Create({
         />
         {album && (
           <div className="albumHint">
-            <span>
-              {album.photos} {album.photos === 1 ? "foto" : "fotos"} ·{" "}
-              {album.videos} {album.videos === 1 ? "vídeo" : "vídeos"}
-            </span>
+            {familyLocal && (
+              <span>
+                {album.photos} {album.photos === 1 ? "foto" : "fotos"} ·{" "}
+                {album.videos} {album.videos === 1 ? "vídeo" : "vídeos"}
+              </span>
+            )}
             <button
               type="button"
               disabled={measuring || suggested < 1.5}
@@ -474,6 +553,7 @@ function Create({
                   onChange={(e) => {
                     f.handleChange(e.target.value);
                     if (k === "folderId") {
+                      setPhotoChoice(undefined);
                       setAlbum(undefined);
                       omit({ id: "", hashes: [] });
                     }
@@ -604,18 +684,56 @@ function Create({
             )}
           </details>
         ) : (
-          <label className="consent">
-            <input
-              type="checkbox"
-              checked={photos}
-              onChange={(e) => {
-                setPhotos(e.target.checked);
-                setAlbum(undefined);
-                resetConsent();
-              }}
-            />
-            Incluir fotos JPG, PNG y WebP · 4 s por foto
-          </label>
+          <section className="stack" aria-label="Álbum seleccionado">
+            {inventory && selection ? (
+              <>
+                <div role="status" aria-label="Selección del proyecto">
+                  En la carpeta ·{" "}
+                  {mediaCount(inventory.photos, inventory.videos)}
+                  {choice !== undefined && (
+                    <div>
+                      <strong>
+                        Para este montaje ·{" "}
+                        {mediaCount(selection.photos, inventory.videos)}
+                      </strong>
+                    </div>
+                  )}
+                  {selection.issue && <div>{selection.issue}</div>}
+                  {!selection.issue && selection.empty > 0 && (
+                    <div>
+                      Archivos vacíos en la selección · {selection.empty}
+                    </div>
+                  )}
+                </div>
+                {inventory.photos > 0 && (
+                  <label className="consent">
+                    <input
+                      type="checkbox"
+                      checked={photos}
+                      onChange={(e) => choosePhotos(e.target.checked)}
+                    />
+                    Incluir fotos JPG, PNG y WebP · 4 s por foto
+                  </label>
+                )}
+                {choice === undefined && inventory.videos > 0 && (
+                  <button type="button" onClick={() => choosePhotos(false)}>
+                    Usar solo los vídeos
+                  </button>
+                )}
+              </>
+            ) : !selectedFolder ? (
+              <small>Elige una carpeta para ver sus fotos y vídeos.</small>
+            ) : reviewing ? (
+              <small role="status">Contando fotos y vídeos…</small>
+            ) : (
+              <p role="alert">
+                No se pudo leer la carpeta.{" "}
+                <button type="button" onClick={() => void albumQuery.refetch()}>
+                  Reintentar
+                </button>
+              </p>
+            )}
+          </section>
         )}
 
         <label>
@@ -844,7 +962,8 @@ function Create({
               required
               type="checkbox"
               checked={consent}
-              onChange={(e) => allow(e.target.checked)}
+              disabled={!version}
+              onChange={(e) => allow(e.target.checked ? version : undefined)}
             />
             <span>
               Autorizo enviar muestras, audio de clips, transcripciones y
@@ -860,29 +979,26 @@ function Create({
             </span>
           </label>
         )}
-        {mode === "automatic" && gemini && (
-          <form.Subscribe selector={(s) => s.values.folderId}>
-            {(id) =>
-              data.folders.find((x) => x.id === id)?.fromGoogle ? (
-                <label className="consent">
-                  <input
-                    required
-                    type="checkbox"
-                    checked={limitedUse}
-                    onChange={(e) => confirmLimits(e.target.checked)}
-                  />
-                  <span>
-                    Confirmo que mi proyecto de Gemini excluye el entrenamiento
-                    con el material de Google Fotos.
-                    <small>
-                      Si tienes dudas, elige Manual para conservar los archivos
-                      en tu equipo.
-                    </small>
-                  </span>
-                </label>
-              ) : null
-            }
-          </form.Subscribe>
+        {mode === "automatic" && gemini && inventory?.fromGoogle && (
+          <label className="consent">
+            <input
+              required
+              type="checkbox"
+              checked={limitedUse}
+              disabled={!version}
+              onChange={(e) =>
+                confirmLimits(e.target.checked ? version : undefined)
+              }
+            />
+            <span>
+              Confirmo que mi proyecto de Gemini excluye el entrenamiento con el
+              material de Google Fotos.
+              <small>
+                Si tienes dudas, elige Manual para conservar los archivos en tu
+                equipo.
+              </small>
+            </span>
+          </label>
         )}
         <form.Subscribe selector={(s) => s.values.musicId}>
           {(id) =>
@@ -938,6 +1054,7 @@ function Create({
         <button
           disabled={
             unavailable ||
+            reviewing ||
             importing ||
             measuring ||
             tooLong ||

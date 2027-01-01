@@ -1,5 +1,6 @@
 import {
   localAlbumLimit,
+  importedAlbumVersion,
   measureAlbum,
   localMixedAlbumLimit,
   localVideoAlbumLimit,
@@ -22,6 +23,7 @@ export function ImportPanel({
     track: string | null,
     photos: boolean,
     album?: Awaited<ReturnType<typeof measureAlbum>>,
+    albumVersion?: string,
   ) => void;
   onBusy: (busy: boolean) => void;
 }) {
@@ -84,6 +86,7 @@ export function ImportPanel({
         folderId: string | null;
         musicId: string | null;
         photos: boolean;
+        albumVersion?: string;
       }>((resolve, reject) => {
         const xhr = new XMLHttpRequest();
         const transfer: { cancel?: () => void } = { cancel: () => xhr.abort() };
@@ -127,11 +130,14 @@ export function ImportPanel({
         { queryKey: ["library"] },
         { throwOnError: true },
       );
+      if (result.folderId && result.albumVersion && result.photos)
+        importedAlbumVersion(result.folderId, result.albumVersion);
       onImported(
         result.folderId,
         result.musicId,
         result.photos,
         await measuring,
+        result.albumVersion,
       );
       show("Importación lista · " + media.length + " archivos");
     } catch (error) {
@@ -235,9 +241,9 @@ export function ImportPanel({
               show("");
             }
           }}
-          onReady={async (folder, photos, count, album) => {
+          onReady={async (folder, photos, count, album, albumVersion) => {
             await q.invalidateQueries({ queryKey: ["library"] });
-            onImported(folder, null, photos, album);
+            onImported(folder, null, photos, album, albumVersion);
             show(
               "Google Fotos · " +
                 count +

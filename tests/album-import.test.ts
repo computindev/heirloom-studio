@@ -5,6 +5,7 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import fs from "node:fs";
@@ -73,6 +74,15 @@ test.each([
       root,
       entries.find((f) => !f.endsWith(".wav"))!,
     );
+    const { albumPreview } = await import("../src/server/jobs/db");
+    expect(albumPreview(batch.folderId)).toEqual({
+      photos,
+      videos,
+      emptyPhotos: 0,
+      emptyVideos: 0,
+      fromGoogle: false,
+      version: batch.albumVersion,
+    });
     const { selectionFiles } = await import("../src/server/jobs/selection");
     const media = selectionFiles(folder, photos > 0);
     expect(media).toHaveLength(videos + photos);
@@ -146,6 +156,72 @@ test.each([
     }
   },
 );
+
+test("la revisión del álbum se limita a la carpeta visible y caduca si cambia una toma", async () => {
+  const { albumPreview, command, projects, sources } =
+    await import("../src/server/jobs/db");
+  const { hash } = await import("../src/server/editorial/bounds");
+  const { pickerMarker } = await import("../src/server/jobs/selection");
+  const { familyMarker } = await import("../src/server/family/source");
+  const make = (name: string) => {
+    const dir = join(root, name);
+    mkdirSync(dir);
+    return dir;
+  };
+  const dir = make("Álbum con fotos privadas");
+  const id = hash("Álbum con fotos privadas");
+  make(".ingest-prueba");
+  const family = make("Aportes familiares 1234567890abcdef");
+  writeFileSync(join(family, familyMarker), "");
+  writeFileSync(join(dir, "memoria.JPG"), "original");
+  writeFileSync(join(dir, "pista.wav"), "música");
+  symlinkSync(join(dir, "memoria.JPG"), join(dir, "enlace.png"));
+  symlinkSync(dir, join(root, "atajo"));
+  expect(albumPreview(id)).toMatchObject({ photos: 1, videos: 0 });
+  const before = albumPreview(id).version;
+  writeFileSync(join(dir, "memoria.JPG"), "otra foto");
+  const current = albumPreview(id).version;
+  expect(current).not.toBe(before);
+  const create = {
+    action: "create",
+    commandId: "reopen-stale",
+    folderId: id,
+    musicId: "walzer-tender",
+    name: "Una foto",
+    photos: true,
+    mode: "manual",
+    targetFrames: 90,
+  };
+  expect(() => command(create, before)).toThrow("La carpeta cambió");
+  expect(projects().some((p) => p.folderId === id)).toBe(false);
+  const receipt = command(create, current);
+  rmSync(join(dir, "memoria.JPG"));
+  expect(command(create, current)).toEqual(receipt);
+  expect(albumPreview(id)).toMatchObject({ photos: 0, videos: 0 });
+  writeFileSync(join(dir, "vacío.webm"), "");
+  expect(albumPreview(id)).toMatchObject({
+    photos: 0,
+    videos: 1,
+    emptyVideos: 1,
+  });
+  writeFileSync(join(dir, pickerMarker), "");
+  expect(albumPreview(id).fromGoogle).toBe(true);
+  expect(JSON.stringify(albumPreview(id))).not.toMatch(
+    /memoria|privadas|vacío|webm/,
+  );
+  expect(sources().folders.find((f) => f.id === id)).not.toHaveProperty(
+    "version",
+  );
+  for (const unavailable of [
+    "../",
+    "atajo",
+    "Aportes familiares 1234567890abcdef",
+    ".ingest-prueba",
+  ])
+    expect(() => albumPreview(hash(unavailable))).toThrow();
+  rmSync(dir, { recursive: true });
+  expect(() => albumPreview(id)).toThrow();
+});
 
 test("ni una selección excesiva ni una pista sobrante dejan copias parciales", async () => {
   const before = readdirSync(root);
@@ -567,15 +643,13 @@ test("acortar o reintentar una actualización fallida usa el álbum actual", asy
     wavId: null,
     audioOffsetSamples: 0,
   });
-  const indexed = vi
-    .spyOn(index, "indexClips")
-    .mockImplementation((p, clips) =>
-      Effect.succeed({
-        clips: [...clips],
-        errors: {},
-        evidence: p.evidence ?? {},
-      }),
-    );
+  const indexed = vi.spyOn(index, "indexClips").mockImplementation((p, clips) =>
+    Effect.succeed({
+      clips: [...clips],
+      errors: {},
+      evidence: p.evidence ?? {},
+    }),
+  );
   const direct = vi.fn(() => Effect.die(Error("dirección simulada")));
   vi.spyOn(ai, "AiServiceLive").mockReturnValue(
     Layer.succeed(AiService, {

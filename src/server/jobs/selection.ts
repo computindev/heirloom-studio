@@ -17,8 +17,8 @@ export function fromGoogle(dir: string) {
   );
 }
 
-const photo = /\.(jpe?g|png|webp)$/i;
-const video = /\.(mp4|m4v|mov|webm|mkv)$/i;
+export const photo = /\.(jpe?g|png|webp)$/i;
+export const video = /\.(mp4|m4v|mov|webm|mkv)$/i;
 
 // Both the command and the worker check the current directory. A disconnected
 // import or a compact restore must never wipe the saved cut just by queueing.
