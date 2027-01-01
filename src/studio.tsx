@@ -1670,7 +1670,7 @@ export function ProjectView({
         <section className="summary" data-format={p.format}>
           <div className="stack">
             <Screening
-              key={"screen-" + p.output.id + "-" + p.revision}
+              key={"screen-" + p.id}
               p={p}
               src={media(p, p.output.id)}
               native={!!data?.macScreen}

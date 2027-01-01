@@ -499,3 +499,123 @@ test("explicitly load an older track from History and keep it on its exact publi
     0,
   );
 });
+
+test("a render in another tab keeps the unfinished line bound to its own publication", async ({
+  page,
+  context,
+}) => {
+  const p = await publishCaptionFilm(),
+    old = p.output!;
+  const path = "/projects/" + p.id + "/preview";
+  const other = await context.newPage();
+  await other.goto(path);
+  await page.goto(path);
+  await page.getByText("Subtítulos locales", { exact: true }).click();
+  await page.getByRole("button", { name: "Empezar en blanco" }).click();
+  const field = page.getByLabel("Sonido o diálogo");
+  const text = "¿Me guardas este momento?";
+  await field.fill(text);
+  const sql = new DatabaseSync(
+    join(process.env.WORKSPACE_ROOT!, "jobs.sqlite"),
+  );
+  try {
+    const update = sql.prepare("UPDATE projects SET data=? WHERE id=?");
+    update.run(
+      JSON.stringify({
+        ...p,
+        run: {
+          ...p.run,
+          id: "rerender",
+          lease: Date.now() + 180000,
+          status: "running",
+          operation: "render",
+          stage: "Exportando",
+          progress: 8,
+        },
+      }),
+      p.id,
+    );
+    const focus = (tab: typeof page) =>
+      tab.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
+    await focus(page);
+    await expect(page.getByLabel("Motor de exportación")).toBeDisabled({
+      timeout: 14000,
+    });
+    await expect(field).toHaveValue(text, { timeout: 2000 });
+    await expect(
+      page.getByText(/Tu borrador sigue en esta pestaña/),
+    ).toBeVisible();
+    update.run(JSON.stringify(p), p.id);
+    await focus(page);
+    await expect(page.getByLabel("Motor de exportación")).toBeEnabled({
+      timeout: 10000,
+    });
+    await expect(field).toHaveValue(text);
+    await expect(
+      page.getByRole("button", { name: "Marcar inicio" }),
+    ).toBeEnabled();
+    await page.getByLabel("Inicio (fotograma)").fill("0");
+    await page.getByLabel("Fin (fotograma)").fill("45");
+    await page.getByRole("button", { name: "Añadir frase" }).click();
+    await page.getByRole("button", { name: "Revisar pista" }).click();
+    const save = page.getByRole("button", { name: "Guardar pista" });
+    await expect(save).toBeEnabled();
+    await page.getByRole("button", { name: "Subtítulos", exact: true }).click();
+    await expect(page.locator(".summary video track")).toHaveCount(1);
+    // A second publication may have the same bytes but a different decision history.
+    const revision = p.revision + 1;
+    update.run(
+      JSON.stringify({
+        ...p,
+        revision,
+        edl: { ...p.edl!, revision },
+        output: { ...old, revision },
+        history: [old],
+      }),
+      p.id,
+    );
+    await focus(page);
+    await focus(other);
+    await expect(
+      other.getByRole("heading", { name: "Versión " + revision, exact: true }),
+    ).toBeVisible({ timeout: 15000 });
+    await expect(
+      page.getByText(/Tu borrador sigue en esta pestaña/),
+    ).toBeVisible({ timeout: 15000 });
+    await expect(page.locator(".summary video track")).toHaveCount(0);
+    await expect(save).toBeDisabled();
+    await expect(
+      page.getByRole("button", { name: "Ir a la frase 1" }),
+    ).toBeDisabled();
+    const saved = page.waitForEvent("download");
+    await page
+      .getByRole("button", { name: "Conservar borrador en SRT" })
+      .click();
+    const dl = await saved;
+    expect(dl.suggestedFilename()).toContain(
+      "v" +
+        old.revision +
+        "-" +
+        old.receipt!.final.sha256.slice(0, 12) +
+        ".local.borrador",
+    );
+    expect(readFileSync(await dl.path(), "utf8")).toContain(text);
+    await page.getByRole("button", { name: "Volver a editar" }).click();
+    await expect(
+      page.getByRole("button", { name: "Marcar inicio" }),
+    ).toBeDisabled();
+    await page.getByRole("button", { name: "Editar frase 1" }).click();
+    await expect(field).toHaveValue(text);
+    await page.getByRole("button", { name: "Cancelar edición" }).click();
+    await expect(
+      page.getByText(/Tu borrador sigue en esta pestaña/),
+    ).toHaveCount(0);
+    await page.getByText("Subtítulos locales", { exact: true }).click();
+    await expect(
+      page.getByRole("button", { name: "Empezar en blanco" }),
+    ).toBeVisible();
+  } finally {
+    sql.close();
+    await other.close();
+  }
+});
