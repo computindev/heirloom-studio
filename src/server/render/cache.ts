@@ -11,8 +11,17 @@ import type { Project } from "../../schemas/commands";
 import type { RenderPlan } from "../../schemas/contracts";
 import { artifact, atomic, lastPublishedEdit, mediaFile } from "../jobs/db";
 import { fingerprint } from "../media/ingest";
-import { ff } from "../media/process";
+import { ff, probe } from "../media/process";
+import { viewingTags } from "../media/metadata";
 import { hash } from "../editorial/bounds";
+import { stamp } from "../archive/files";
+
+// A rejected attempt may have left frames or blur scores from a changed
+// movie. Use the current local file identity for these disposable samples.
+export function sampleInput(p: Project, clipId: string, source: string) {
+  const pin = p.editingDigests?.[clipId];
+  return pin ? [pin, stamp(artifact(p, source))] : [];
+}
 
 export function sampleHit(p: Project, cached: boolean) {
   p.run.stillCount = (p.run.stillCount ?? 0) + 1;
@@ -26,12 +35,16 @@ function renderKey(p: Project, plan: RenderPlan, version: string) {
   const { quietReturn, musicBridge, lowerTitle, photoEnding, ...look } =
     p.finish ?? {};
   const cuts = plan.edl.acts.flat();
+  // Older renders could use a replaced microphone and still pass final
+  // container checks. Rebuild once when the selected sources carry pins.
+  const receipts = plan.sources.map((x) => p.editingDigests?.[x.clipId]);
   const reducedMic = cuts.some(
     (c) => c.originalReduction && c.keepOriginalAudio,
   );
   const returnChangesMix = quietReturn && firstReturnShot(cuts) >= 0;
   return hash([
     "export-9",
+    ...(receipts.some(Boolean) ? [["checked-media-1", receipts]] : []),
     ...(plan.archivalSilence ? ["archival-silence-1"] : []),
     ...(reducedMic ? ["relative-mic-1"] : []),
     ...(p.finish ? ["finish-4", look] : []),
@@ -138,6 +151,9 @@ export async function findRender(
       (await fingerprint(file, signal)) !== cached.sha256
     )
       continue;
+    // A legacy hit may include the first phone's GPS even with a valid
+    // digest. Keep the old publication intact and remux on the next export.
+    if (!viewingTags(await probe(file, signal))) continue;
     p.run.renderKey = key;
     p.run.reuse = true;
     p.run.backend = cached.backend;

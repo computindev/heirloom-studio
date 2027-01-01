@@ -1,3 +1,4 @@
+import { checkWind } from "../../../wind";
 import { checkStill, motionPhotoNotice } from "../../media/motion-photo";
 import { archivalSilence } from "../../../archival-silence";
 import { digitalSilence } from "../../media/silence";
@@ -11,10 +12,11 @@ import { suggestedScore } from "../../../dialogue";
 import { localOtherCut, readyForAssembly } from "../../../assembly";
 import { transcribe } from "../../media/transcribe";
 import { phrase } from "../../../phrasing";
-import { localVoices } from "../../media/speech";
+import { localVoices, channelHasSpeech } from "../../media/speech";
 import { scoreFor } from "../../../scores";
 import { writeScore } from "../../media/score";
 import { pictureCuts } from "../../../cutaway";
+import { deliveryInputs } from "../../media/delivery-inputs";
 import { preparePhoto, photoMovie } from "../../media/photo";
 import { formats } from "../../../schemas/formats";
 import { publishRender } from "../../render/cache";
@@ -57,7 +59,7 @@ import { discoverStories } from "../../editorial/discovery";
 import { storyDraft, protectSound } from "../../editorial/story";
 import { compile, validate, hash, withMoment } from "../../editorial/bounds";
 import { withEngine } from "../../render/bloodshot";
-import { verify } from "../../render/ffmpeg";
+import { verify, canDeliverRecording } from "../../render/ffmpeg";
 
 export async function processJob(p: Project, stop = new AbortController()) {
   const start = Date.now();
@@ -291,6 +293,7 @@ export async function processJob(p: Project, stop = new AbortController()) {
     )
       throw Error(limitedUseNotice);
     if (willIndex) {
+      let audition: string | undefined;
       let clips: Catalog["clips"][number][] = [];
       let receipts = p.editingDigests;
       let evidence: Project["evidence"] = {};
@@ -433,6 +436,7 @@ export async function processJob(p: Project, stop = new AbortController()) {
               audioOffsetSamples: a.audioOffsetSamples ?? 0,
               provider: "local",
             };
+        audition = assets.find((a) => a?.auditionDigest)?.auditionDigest;
         receipts = { ...p.editingDigests };
         for (const a of assets)
           if (a?.editingDigest) receipts[a.clipId] = a.editingDigest;
@@ -599,8 +603,24 @@ export async function processJob(p: Project, stop = new AbortController()) {
         );
       if (archival && replacingIngest) checkDuration(clips, p.targetFrames);
       const next = candidateCatalog();
+      // The first catalog can outlive the worker, even when its footage is
+      // shorter than requested. Persist the receipt with that exact catalog.
+      // An existing edit may keep its binding but must never acquire another.
+      const only = next.clips.length === 1 ? next.clips[0] : undefined;
+      let fieldRecording: string | undefined;
+      if (only?.hasAudio && !only.photo && p.protectVoices && !automatic) {
+        if (!p.edl && p.discover)
+          fieldRecording = dir ? audition : p.fieldRecording;
+        else if (
+          p.chosenStory === "ambience" &&
+          only.sourceHash === p.catalog?.clips[0]?.sourceHash &&
+          only.clipId === p.catalog?.clips[0]?.clipId
+        )
+          fieldRecording = p.fieldRecording;
+      }
       if (p.edl && !replacingIngest) {
         const edl = { ...p.edl, catalogHash: hash(next) };
+        checkWind({ ...p, catalog: next, evidence, fieldRecording }, edl);
         validate(edl, next);
         p.edl = edl;
         p.proposal = undefined;
@@ -608,6 +628,7 @@ export async function processJob(p: Project, stop = new AbortController()) {
       if ((mood || archival) && p.edl)
         p.edl = { ...p.edl, beatsHash: hash(p.grid) };
       p.catalog = next;
+      p.fieldRecording = fieldRecording;
       p.editingDigests = receipts;
       if (!p.localOnly) p.refreshAudio = undefined;
       p.excluded = excludedFiles;
@@ -682,7 +703,7 @@ export async function processJob(p: Project, stop = new AbortController()) {
       checkDuration(cat.clips, cat.targetFrames);
       if (p.discover && !p.edl && !automatic) {
         stage("Buscando historias", 43, true);
-        p.stories = discoverStories(
+        const stories = discoverStories(
           cat,
           p.grid,
           p.revision,
@@ -691,6 +712,24 @@ export async function processJob(p: Project, stop = new AbortController()) {
             ? p.evidence
             : undefined,
         );
+        const recording = stories.find((s) => s.kind === "ambience");
+        const excerpt = recording?.soundExcerpt;
+        let ready = true;
+        if (recording && excerpt) {
+          stage("Comprobando el sonido original", 43);
+          const wav = artifact(p, excerpt.clipId + ".wav");
+          ready = yield* Effect.promise(
+            async (s) =>
+              !(await channelHasSpeech(wav, excerpt, tmp, s)) &&
+              (await canDeliverRecording(p, tmp, recording.edl, musicId, s)),
+          );
+        }
+        // Keep an option only for the exact microphone and picture
+        // checked together above. A new import must earn its own receipt.
+        if (!ready || !recording) p.fieldRecording = undefined;
+        p.stories = ready
+          ? stories
+          : discoverStories(cat, p.grid, p.revision, false);
         return;
       }
       const proposal = operation === "direct" && !!p.edl;
@@ -766,7 +805,7 @@ export async function processJob(p: Project, stop = new AbortController()) {
       p.localAssembly = localAssembly || undefined;
       p.changes = adjusted.changes;
     }
-    if (operation === "music") {
+    if (operation === "music" && !p.finish?.reduceWind) {
       const changed = snapToBeat(p.edl, p.grid, cat);
       p.edl = changed.edl;
       p.changes = changed.changes;
@@ -787,6 +826,10 @@ export async function processJob(p: Project, stop = new AbortController()) {
     const selected = cat.clips.filter(
       (c) => used.has(c.clipId) || inserts.has(c.clipId),
     );
+    stage("Comprobando las tomas del montaje", 44);
+    const media = yield* Effect.promise((signal) =>
+      deliveryInputs(p, selected, musicId, signal),
+    );
     const photos = selected.filter((c) => c.photo);
     const extended = new Set(
       photos
@@ -797,17 +840,31 @@ export async function processJob(p: Project, stop = new AbortController()) {
         )
         .map((c) => c.clipId),
     );
+    const confirmPhotos: Array<() => unknown> = [];
     if (photos.length) {
       stage("Preparando fotos", 44);
-      yield* Effect.forEach(
+      const prepared = yield* Effect.forEach(
         photos,
         (c) =>
           Effect.promise((s) =>
-            preparePhoto(p, tmp, c.clipId, s, extended.has(c.clipId)),
+            preparePhoto(
+              p,
+              tmp,
+              c.clipId,
+              s,
+              media.original(c),
+              extended.has(c.clipId),
+            ),
           ),
         { concurrency: limits.media },
       );
+      for (const check of prepared) if (check) confirmPhotos.push(check);
     }
+    function confirmInputs() {
+      media.confirm();
+      for (const check of confirmPhotos) check();
+    }
+    confirmInputs();
     stage("Revisando encuadres", 45, true);
     let plan = S.decodeUnknownSync(RenderPlan)({
       edl,
@@ -966,22 +1023,30 @@ export async function processJob(p: Project, stop = new AbortController()) {
         return yield* engine.render(plan);
       }),
     );
+    confirmInputs();
     if (!id) return;
     stage("Verificando salida", 92);
     const path = yield* Effect.gen(function* () {
       return yield* (yield* WorkspaceStorage).localFile(id);
     }).pipe(Effect.provide(WorkspaceStorageLive(p)));
     const final = yield* Effect.promise((s) =>
-      verify(path, edl.durationFrames, s, plan, (done) => {
-        p.run.frameProgress = { done, total: edl.durationFrames };
-        p.run.progress = 92 + Math.floor((7 * done) / edl.durationFrames);
-      }),
+      verify(
+        path,
+        edl.durationFrames,
+        s,
+        { ...plan, checkMetadata: true },
+        (done) => {
+          p.run.frameProgress = { done, total: edl.durationFrames };
+          p.run.progress = 92 + Math.floor((7 * done) / edl.durationFrames);
+        },
+      ),
     );
     p.qa = S.decodeUnknownSync(QaReport)({ ...p.qa, final });
     if (!final.passed)
       throw Error("La exportación no supera el control técnico.");
     if (!p.run.effective || !p.run.engineVersion)
       throw Error("Falta identificar el motor de exportación.");
+    confirmInputs();
     publishRender(p, id, final.sha256);
     if (p.output && p.output.id !== id) {
       const old = p.output;

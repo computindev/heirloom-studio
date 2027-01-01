@@ -17,6 +17,7 @@ import {
   writeStore,
   setFolderCredit,
   currentFolderCredits,
+  clearVoiceSuggestion,
 } from "../editorial/year-store";
 import { hash } from "../editorial/bounds";
 import { choosingFirstFilm, photoFilm } from "../../year-film";
@@ -157,6 +158,7 @@ export function editYears(input: unknown) {
         );
       setFolderCredit(db, project.folderId, current, submitted);
     }
+    if (action.kind === "clear") clearVoiceSuggestion(db, projectId);
     if (next === state) return revision;
     db.prepare(
       "INSERT OR REPLACE INTO memories(project,revision,data) VALUES (?,?,?)",

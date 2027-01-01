@@ -1,3 +1,4 @@
+import { delivery } from "../media/delivery";
 import { local } from "./local.server";
 import { root } from "../jobs/db";
 import { resolveChapter } from "../chapters";
@@ -29,6 +30,7 @@ export async function chapterStream(
       projectId,
       Number(position),
       pending[0],
+      (file, sha) => delivery(file, sha, request.signal),
     );
     return sendMedia(request, path, headers);
   } catch {

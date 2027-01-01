@@ -1479,6 +1479,7 @@ dialog:has(.drop) form .audition {
   gap: 5px;
   font-size: 13px;
 }
+.storyNote label.ambienceCheck,
 .mixControl label.ambienceCheck {
   display: flex;
   align-items: center;
@@ -1916,6 +1917,31 @@ details.usage small {
   min-height: 44px;
   height: auto;
   white-space: normal;
+}
+
+.privateDraft > .stack {
+  margin: 14px 0 18px;
+  max-width: 62rem;
+}
+.privateDraft p,
+.privateDraft ul {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.privateDraft .check {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+.privateDraft .check input {
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
+}
+.privateDraft input[type="file"] {
+  max-width: 32rem;
+  height: auto;
+  padding: 10px;
 }
 
 .recordingWindow {
