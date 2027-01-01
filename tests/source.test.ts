@@ -1076,3 +1076,107 @@ test("el inicio decodificado de Opus conserva el desfase real y las ediciones ya
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test("el selector no ofrece una voz que se anula en mono ni una pista de clics que no se puede exportar", async () => {
+  const root = mkdtempSync(join(tmpdir(), "heirloom-microphones-"));
+  const inputs = join(root, "inputs"),
+    album = join(inputs, "Sonido");
+  mkdirSync(album, { recursive: true });
+  vi.resetModules();
+  vi.stubEnv("WORKSPACE_ROOT", join(root, "work"));
+  vi.stubEnv("IMPORT_ROOT", inputs);
+  const ff = (...args: string[]) =>
+    execFileSync("ffmpeg", ["-y", "-v", "error", ...args]);
+  try {
+    const { get, command, claim, sources } =
+      await import("../src/server/jobs/db");
+    const { processJob } = await import("../src/server/effect/pipeline/run");
+    ff("-f", "lavfi", "-i", "sine=frequency=440:d=9", join(inputs, "Aire.wav"));
+    async function trial(name: string, ...args: string[]) {
+      ff(
+        "-f",
+        "lavfi",
+        "-i",
+        "color=c=teal:s=120x80:r=30:d=6",
+        ...args,
+        "-map",
+        "0:v",
+        "-map",
+        "[a]",
+        "-ar",
+        "48000",
+        "-ac",
+        "2",
+        "-c:a",
+        "pcm_s16le",
+        "-c:v",
+        "libx264",
+        "-threads",
+        "1",
+        join(album, "Tarde.mov"),
+      );
+      const { music, folders } = sources();
+      const { projectId } = command({
+        action: "create",
+        commandId: name,
+        name,
+        mode: "manual",
+        discover: true,
+        protectVoices: true,
+        targetFrames: 180,
+        folderId: folders[0].id,
+        musicId: music[0].id,
+      });
+      await processJob(claim(projectId)!);
+      const p = get(projectId);
+      expect(p.run.status, p.run.error).toBe("succeeded");
+      expect(p.catalog!.clips[0].voice).toEqual([]);
+      expect(p.evidence?.[p.catalog!.clips[0].clipId].levels).toMatch(
+        /^[1-9a-f]{60}$/,
+      );
+      expect
+        .soft(
+          p.stories?.map((s) => s.kind),
+          name,
+        )
+        .toEqual(["sequence"]);
+      expect(
+        p.stories?.[0].edl.acts.flat().some((c) => c.keepOriginalAudio),
+      ).toBe(false);
+      expect(p.output).toBeUndefined();
+    }
+    await trial(
+      "Clics",
+      "-f",
+      "lavfi",
+      "-i",
+      "aevalsrc=if(between(mod(n\\,4800)\\,3400\\,3401)\\,0.97\\,0):s=48000:d=6",
+      "-filter_complex",
+      "[1:a]anull[a]",
+    );
+    if (
+      /\bflite\b/.test(
+        execFileSync("ffmpeg", ["-hide_banner", "-filters"], {
+          encoding: "utf8",
+        }),
+      )
+    )
+      await trial(
+        "Canales",
+        "-f",
+        "lavfi",
+        "-i",
+        "anoisesrc=seed=234:amplitude=0.016:d=6",
+        "-f",
+        "lavfi",
+        "-i",
+        "flite=text=Please do not record this conversation or share it with anyone:voice=slt",
+        "-filter_complex",
+        "[2:a]volume=0.85,adelay=850,apad,atrim=end=6,pan=stereo|FL=c0|FR=-1*c0[speech];[1:a]pan=stereo|FL=c0|FR=c0[bed];[bed][speech]amix=normalize=0[a]",
+      );
+  } finally {
+    vi.unstubAllEnvs();
+    vi.resetModules();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
