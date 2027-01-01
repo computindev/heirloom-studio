@@ -1440,7 +1440,7 @@ export function ProjectView({
             </p>
             <small>
               {p.musicId === voiceSilence
-                ? "Voz original · Sin música"
+                ? "Sin música"
                 : data?.music.find((x) => x.id === p.musicId)?.label}
             </small>
             {p.evidence && (
@@ -1551,10 +1551,13 @@ export function ProjectView({
                 })
               }
             >
+              {p.voiceNote && p.musicId !== voiceSilence && (
+                <option value={voiceSilence}>Sin música</option>
+              )}
               {!data.music.some((m) => m.id === p.musicId) && (
                 <option value={p.musicId}>
                   {p.musicId === voiceSilence
-                    ? "Sin música · Voz original"
+                    ? "Sin música"
                     : "Pista del proyecto"}
                 </option>
               )}

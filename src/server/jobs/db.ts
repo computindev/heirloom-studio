@@ -630,7 +630,10 @@ export function createVoiceNote(
   raw: Extract<Command, { action: "create" }>,
   voiceNote: NonNullable<Project["voiceNote"]>,
 ) {
-  return executeCommand(raw, undefined, voiceNote);
+  const receipt = executeCommand(raw, undefined, voiceNote);
+  if (get(receipt.projectId).voiceNote?.original !== voiceNote.original)
+    throw Error("Esta orden ya se usó con otra grabación.");
+  return receipt;
 }
 function commandReceipt(a: Command) {
   const seen = db.prepare("SELECT * FROM commands WHERE id=?").get(a.commandId);
@@ -686,6 +689,9 @@ function executeCommand(
           runCommand(a, reviewed, { id, files, insertNotes, voiceNote }),
         entries,
         (attached) => {
+          // This creation reviewed a named speaker just now. Folder defaults
+          // belong to the separate family-folder selection flow.
+          if (voiceNote) return entries;
           const current = applyFolderCredits(
             attached,
             "notebook",

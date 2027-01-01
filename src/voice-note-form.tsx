@@ -45,7 +45,7 @@ export function VoiceNoteForm({
   // checks the actual sample count before accepting the recording.
   const estimated = Math.ceil(seconds * 30);
   const frames =
-    memo?.name.toLowerCase().endsWith(".mp3") && estimated <= 1802
+    memo?.name.toLowerCase().endsWith(".mp3") && seconds <= 60.3
       ? Math.min(1800, estimated)
       : estimated;
   const canReview =
@@ -53,7 +53,7 @@ export function VoiceNoteForm({
     !!title.trim() &&
     !!credit.trim() &&
     photos.length >= 3 &&
-    frames >= 60 * photos.length &&
+    seconds >= 2 * photos.length &&
     frames <= 1800;
   const index = canReview
     ? Math.max(
@@ -240,7 +240,7 @@ export function VoiceNoteForm({
           {memo?.name} · {seconds.toFixed(1)} s
           {frames > 1800
             ? " · Elige una grabación de hasta 60 s."
-            : frames < Math.max(3, photos.length) * 60
+            : seconds < Math.max(3, photos.length) * 2
               ? " · Esta grabación necesita al menos 2 s por foto."
               : ""}
         </small>

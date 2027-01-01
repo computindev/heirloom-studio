@@ -91,6 +91,49 @@ test("the owner can carry a locally credited, uninterrupted photo story into a s
   body.set("permission", "local-voice-v1");
   expect((await post({ origin: "https://foreign.invalid" })).status).toBe(403);
   expect(readdirSync(inputs)).toEqual([]);
+  const encoded = join(base, "intact.m4a");
+  ff("-i", audio, "-c:a", "aac", "-movflags", "+faststart", encoded);
+  const damaged = readFileSync(encoded);
+  damaged.fill(
+    0,
+    Math.floor(damaged.length / 4),
+    Math.floor(damaged.length / 2),
+  );
+  body.set("memo", new File([damaged], "damaged.m4a"));
+  expect((await post()).status).toBe(400);
+  expect(readdirSync(inputs)).toEqual([]);
+  const gap = join(base, "gap.m4a");
+  ff("-i", audio, "-af", "aselect='not(between(t,2,3))'", gap);
+  body.set("memo", new File([readFileSync(gap)], "gap.m4a"));
+  expect((await post()).status).toBe(400);
+  expect(readdirSync(inputs)).toEqual([]);
+  const tooShort = join(base, "short.wav");
+  ff("-i", audio, "-t", "5.97", tooShort);
+  body.set("memo", new File([readFileSync(tooShort)], "short.wav"));
+  expect((await post()).status).toBe(400);
+  const silent = join(base, "silent.wav");
+  ff("-f", "lavfi", "-i", "anullsrc=r=48000:cl=mono", "-t", "7", silent);
+  body.set("memo", new File([readFileSync(silent)], "silent.wav"));
+  expect(await (await post()).text()).toMatch(/silencio/);
+  const multi = join(base, "multiple.m4a");
+  ff("-i", audio, "-map", "0:a", "-map", "0:a", "-c:a", "aac", multi);
+  body.set("memo", new File([readFileSync(multi)], "multiple.m4a"));
+  expect(await (await post()).text()).toMatch(/una sola pista/);
+  for (const [codec, ext] of [
+    ["aac", "m4a"],
+    ["alac", "m4a"],
+    ["libmp3lame", "mp3"],
+  ]) {
+    const path = join(base, codec + "." + ext);
+    ff("-i", audio, "-c:a", codec, path);
+    body.set("memo", new File([readFileSync(path)], "memo." + ext));
+    body.set("commandId", crypto.randomUUID());
+    const valid = await post();
+    expect(valid.status, codec).toBe(200);
+    expect(db.get((await valid.json()).projectId).targetFrames).toBe(182);
+  }
+  body.set("memo", new File([readFileSync(audio)], "voz.wav"));
+  body.set("commandId", crypto.randomUUID());
   const result = await post();
   expect(result.status, await result.clone().text()).toBe(200);
   const { projectId: id } = await result.json();
@@ -229,6 +272,39 @@ test("the owner can carry a locally credited, uninterrupted photo story into a s
   expect(compactManifest.voiceNote.original).toBeUndefined();
   expect(compactManifest.contributions).toBeUndefined();
   expect(existsSync(join(compact, "originals"))).toBe(false);
+  const { editYears, getYearNotes } =
+    await import("../src/server/functions/years.server");
+  const before = getYearNotes(id);
+  const speaker = before.contributions.find(
+    (c) => c.credit === "La narradora",
+  )!;
+  editYears({
+    projectId: id,
+    expectedRevision: before.revision,
+    action: {
+      kind: "clarify",
+      sourceHash: speaker.sourceHash,
+      text: "Corrección",
+      credit: "Tía",
+      reuseCredit: true,
+      expectedFolderCredit: speaker.credit,
+    },
+  });
+  expect(
+    getYearNotes(id).contributions.find(
+      (c) => c.sourceHash === speaker.sourceHash,
+    )?.credit,
+  ).toBe("Tía");
+  body.set("commandId", crypto.randomUUID());
+  const rereviewed = await post();
+  expect(rereviewed.status).toBe(200);
+  const rereviewedId = (await rereviewed.json()).projectId;
+  await processJob(db.claim(rereviewedId)!);
+  expect(
+    getYearNotes(rereviewedId).contributions.find(
+      (c) => c.sourceHash === speaker.sourceHash,
+    )?.credit,
+  ).toBe("La narradora");
   renameSync(inputs, join(base, "disconnected"));
   execFileSync(process.execPath, [
     "--import",

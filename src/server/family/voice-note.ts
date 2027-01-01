@@ -1,5 +1,5 @@
 import Busboy from "@fastify/busboy";
-import { createWriteStream } from "node:fs";
+import { createWriteStream, createReadStream } from "node:fs";
 import { link, mkdir, mkdtemp, rm, stat } from "node:fs/promises";
 import { extname, join } from "node:path";
 import { Readable } from "node:stream";
@@ -18,6 +18,8 @@ import { hash } from "../editorial/bounds";
 import { fingerprint } from "../media/ingest";
 import { ff, probe } from "../media/process";
 import { publishFamily } from "./publish";
+
+class VoiceNoteInputError extends Error {}
 
 const memoFormat: Record<string, string> = {
   ".wav": "wav",
@@ -51,6 +53,12 @@ async function prepare(
   const demux = memoFormat[extname(memo)];
   const info = await probe(memoPath, signal, false, demux);
   if (
+    info.streams.filter((stream) => stream.codec_type === "audio").length !== 1
+  )
+    throw new VoiceNoteInputError(
+      "Elige un archivo con una sola pista de voz para que coincida con la grabación revisada.",
+    );
+  if (
     !info.audio ||
     info.video ||
     !Number.isFinite(info.seconds) ||
@@ -69,6 +77,9 @@ async function prepare(
       : 61;
   await ff(
     [
+      "-xerror",
+      "-err_detect",
+      "explode",
       ...input(demux, memoPath),
       "-map",
       "0:" + info.audio.index,
@@ -84,7 +95,37 @@ async function prepare(
     ],
     signal,
   );
-  const frames = Math.ceil((await stat(pcm)).size / (4 * 1600));
+  let audible = false;
+  for await (const chunk of createReadStream(pcm, { signal })) {
+    if ((chunk as Buffer).some((byte) => byte !== 0)) {
+      audible = true;
+      break;
+    }
+  }
+  if (!audible)
+    throw new VoiceNoteInputError(
+      "La grabación está en silencio. Elige el archivo donde se oye el relato.",
+    );
+  const samples = (await stat(pcm)).size / 4;
+  // M4A timestamps can span gaps even when every surviving packet decodes.
+  // Reject these timelines instead of silently closing pauses in the story.
+  // MP3 duration estimates include codec priming and trailing packet padding.
+  const tolerance =
+    demux === "mp3"
+      ? 0.002 + (2 * 1152) / Number(info.audio.sample_rate)
+      : 0.002;
+  if (
+    samples < photos.length * 2 * 48000 ||
+    !Number.isFinite(presentation) ||
+    presentation <= 0 ||
+    Math.abs(samples / 48000 - presentation) > tolerance ||
+    (demux === "mov" &&
+      Math.abs(samples / 48000 - info.containerSeconds) > tolerance)
+  )
+    throw new VoiceNoteInputError(
+      "No se pudo comprobar la duración completa de la voz. Revisa el audio y su duración por foto.",
+    );
+  const frames = Math.ceil(samples / 1600);
   const ranges = voiceRanges(frames, photos.length);
   const args: string[] = [],
     filters: string[] = [];
@@ -142,8 +183,6 @@ async function prepare(
       "pcm_s16le",
       "-map_metadata",
       "-1",
-      "-metadata",
-      "comment=Original SHA-256 " + digest,
       join(tmp, movie),
     ],
     signal,
@@ -291,9 +330,11 @@ export async function receiveVoiceNote(request: Request) {
         { photos: photos.length, original: originalName },
       ),
     );
-  } catch {
+  } catch (error) {
     return new Response(
-      "No se pudo preparar la historia. Comprueba la duración, los formatos y que las fotos sean distintas.",
+      error instanceof VoiceNoteInputError
+        ? error.message
+        : "No se pudo preparar la historia. Comprueba la duración, los formatos y que las fotos sean distintas.",
       { status: 400 },
     );
   } finally {

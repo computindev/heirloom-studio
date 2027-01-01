@@ -192,6 +192,7 @@ export async function probe(
   return {
     hasAudioStream: data.streams.some((s) => s.codec_type === "audio"),
     seconds: Number(video?.duration ?? audio?.duration ?? data.format.duration),
+    containerSeconds: Number(data.format.duration),
     streams: data.streams,
     video,
     audio,
