@@ -7,7 +7,7 @@ import {
   geminiSetting,
   parseAgentKey,
 } from "../google/credentials";
-import { localPlan, reviewMovement, returnScope } from "./local";
+import { localPlan, reviewMovement, returnScope, windScope } from "./local";
 import { proposedEdit } from "./proposal";
 
 const instructions = [
@@ -19,7 +19,8 @@ const instructions = [
   "status informa duración y mezcla. review revisa la película. fix usa amount 1, 2 o 3 para una sugerencia de la revisión local.",
   "title o credit usan text literal de hasta 44 caracteres, vacío para limpiar. color usa text sun, natural o silver. transition usa text cut, cross o dip.",
   "duck reduce la música durante el sonido original de 0 a 24 dB en amount. shotGain ajusta solo la toma shot en 0, 6 o 9 dB. gain reduce el micrófono de toda la película en 0, 6, 12 o 18 dB en amount.",
-  "ending limita la música al final sin reducir la grabación ni cambiar cortes. Usa amount 1 si pide un final más tranquilo y 0 para recuperar la música del final.",
+  "reduceWind usa amount 1 para «Reduce el viento», «Baja el viento» o «Menos viento» y 0 para «Deja el sonido original sin filtro» o «Quita el filtro de viento». Solo como petición única para la grabación completa. Usa text vacío y shot igual a focus. El estudio comprueba en local si hay una grabación compatible.",
+  "ending limita la música al final sin reducir la grabación ni cambiar cortes. Usa amount 1 si pide un final más tranquilo y 0 para recuperar la música del final. Para mantener la música baja al pasar a las fotos del cierre usa amount 1 y text foto. En otros cierres usa text vacío.",
   "musicBridge suaviza la música entre las tomas, solo durante fotos antes de un ambiente audible analizado. Usa amount 1 para activarlo y 0 para recuperar la mezcla habitual.",
   "quietReturn limita cómo vuelve la música tras una toma sin música. Usa amount 1 para suavizar la vuelta y 0 para recuperar la entrada habitual.",
   "grandparents prepara una versión para los abuelos usando solo decisiones locales sobre fotos, mezcla y rótulos existentes. Usa amount 0 y text vacío.",
@@ -28,6 +29,7 @@ const instructions = [
   "Para una foto numerada indica cutaway con text foto y en amount el número de catálogo que la persona indique explícitamente. Nunca inventes el número. Para añadir fotos dentro de una secuencia de fotos usa photos con text serie como última acción.",
   "Si pide conservar la voz original mientras se muestran fotos, usa cutaway con text voz para ilustrar solo la toma indicada, dejando la grabación que ya se oye. No añadas scene.",
   "scene cambia una toma con una orden breve en español en text. Ejemplos válidos son sin música, con música, solo voz, sin voz, solo música, otra toma, abrazo, sonrisa, más movimiento, calma.",
+  "passage desplaza la grabación completa. Solo para la orden única «Empieza la grabación en 1:09,40» o «Start the recording at 1:09.40». Usa el inicio indicado en text con formato minutos:ss,cc y amount 0. Nunca para una toma individual.",
   "move desplaza shot a la posición amount desde 1. shorten recorta en fotogramas. slip desplaza el fragmento sin cambiar su duración. roll desplaza el límite con la toma siguiente. slip y roll aceptan amount negativo.",
   "deduplicate quita repeticiones verificables. shorterFilm prepara una versión más breve conservando los momentos importantes. Para estas operaciones usa amount 0 y text vacío. Si pide una versión más corta y menos repetitiva, usa deduplicate seguido de shorterFilm. El editor decide sobre el catálogo privado.",
   "hold alarga una toma sin acortar las demás. amount expresa los fotogramas que se añaden al final, 0 si se pide dejar respirar la escena.",
@@ -75,9 +77,16 @@ export class ModelProblem extends Error {
     super(message);
   }
 }
-export async function remotePlan(p: Project, turn: Turn, signal: AbortSignal) {
+export async function remotePlan(
+  p: Project,
+  turn: Turn,
+  signal: AbortSignal,
+  canSend: () => boolean,
+) {
   const provider = turn.provider;
   if (
+    p.localOnly ||
+    p.familyLocal ||
     (provider !== "gemini" && provider !== "openai") ||
     turn.remote !== true ||
     (turn.useAnalysisKey && provider !== "gemini")
@@ -117,6 +126,9 @@ export async function remotePlan(p: Project, turn: Turn, signal: AbortSignal) {
   const transport: typeof fetch = async (input, init) => {
     until.throwIfAborted();
     if (sent) throw Error("Consulta ya enviada.");
+    // Loading the adapter is asynchronous. An older chat must recheck the
+    // project at dispatch, before giving the request to either network SDK.
+    if (!canSend()) throw Error("El proyecto cambió.");
     sent = true;
     const response = await fetch(input, {
       ...init,
@@ -187,7 +199,8 @@ export async function remotePlan(p: Project, turn: Turn, signal: AbortSignal) {
       turn.shot,
       (turn.previous?.acts ?? p.edl!.acts).flat().length,
     );
-    if (expected.reply === returnScope) return { plan: expected, tokens };
+    if (expected.reply === returnScope || expected.reply === windScope)
+      return { plan: expected, tokens };
     if (plan.actions.length && expected.reply === reviewMovement)
       throw Error("unconfirmed move target");
     // Check the complete request when changing duration or recording levels.
@@ -195,9 +208,12 @@ export async function remotePlan(p: Project, turn: Turn, signal: AbortSignal) {
     const scopeSensitive = (actions: typeof plan.actions) =>
       actions.some(
         (a) =>
+          a.op === "reduceWind" ||
+          a.op === "passage" ||
           a.op === "deduplicate" ||
           a.op === "shorterFilm" ||
           a.op === "grandparents" ||
+          (a.op === "ending" && a.text === "foto") ||
           a.op === "musicBridge" ||
           a.op === "quietReturn" ||
           a.op === "shotGain" ||
@@ -210,12 +226,14 @@ export async function remotePlan(p: Project, turn: Turn, signal: AbortSignal) {
     ) {
       const intent = (actions: typeof plan.actions) =>
         actions.map((a) =>
-          a.op === "gain" ||
-          a.op === "duck" ||
-          a.op === "quietReturn" ||
-          a.op === "musicBridge"
-            ? [a.op, a.amount]
-            : [a.op, a.shot, a.amount, a.text],
+          a.op === "ending" && a.text === "foto"
+            ? [a.op, a.amount, a.text]
+            : a.op === "gain" ||
+                a.op === "duck" ||
+                a.op === "quietReturn" ||
+                a.op === "musicBridge"
+              ? [a.op, a.amount]
+              : [a.op, a.shot, a.amount, a.text],
         );
       if (
         JSON.stringify(intent(plan.actions)) !==

@@ -12,6 +12,7 @@ import {
   newDirectory,
   outside,
   readIndex,
+  recheckDirectory,
   seal,
   sha256,
 } from "../archive/files";
@@ -238,12 +239,13 @@ export function verifyStory(
 ) {
   return ownerRecovery(async () => {
     const story = await openStory(path, expectedDigest);
-    const checks = [story.recheck];
-    for await (const { copy } of projects(story, "Verificando", progress)) {
-      await copy.verify(itemProgress);
-      checks.push(copy.recheck);
-    }
-    for (const check of checks) check();
+    const checks = [];
+    for await (const { copy } of projects(story, "Verificando", progress))
+      checks.push(await copy.verifyPayload(itemProgress));
+    // An earlier chapter can change while a later chapter is being read.
+    for (const check of checks) await check();
+    story.recheck();
+    await recheckDirectory(path, story.dir);
     return story.chapters.length;
   });
 }
@@ -268,10 +270,12 @@ export async function exportStory(
         "La historia cambió. Vuelve a revisarla antes de guardar la copia.",
       );
       ensure(chapters.length >= 2, "Elige una historia aprobada.");
-      for (const chapter of chapters) published(db, chapter);
-      return chapters;
+      return {
+        chapters,
+        outputs: chapters.map((chapter) => published(db, chapter)),
+      };
     });
-  const chapters = approved();
+  const { chapters, outputs } = approved();
   const target = await outside(destination, work, roots.inputs);
   return newDirectory(target, async (dir) => {
     await mkdir(join(dir, "projects"), { mode: 0o700 });
@@ -283,14 +287,14 @@ export async function exportStory(
         inputs: roots.inputs,
         originals: false,
         transcripts: false,
-        chapterRevision: c.revision,
+        chapterOutput: outputs[i],
         progress: itemProgress,
       });
       sums.set(index(c), await sha256(join(dir, index(c))));
     }
     await seal(dir, documents(chapters), sums);
     const count = await verifyStory(dir, progress, undefined, itemProgress);
-    ensure(isDeepStrictEqual(chapters, approved()));
+    ensure(isDeepStrictEqual(chapters, approved().chapters));
     return count;
   });
 }

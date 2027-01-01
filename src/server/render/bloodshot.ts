@@ -1,5 +1,5 @@
 import { pictureCuts } from "../../cutaway";
-import { findRender, sampleHit } from "./cache";
+import { findRender, sampleHit, sampleInput } from "./cache";
 import { Effect, Layer } from "effect";
 import { existsSync, renameSync, mkdtempSync, rmSync, statSync } from "node:fs";
 import { relative, join } from "node:path";
@@ -151,9 +151,12 @@ export function BloodshotEngineLive(p: Project, tmp: string) {
         }
         const revision = await result;
         if (localFrame !== undefined) {
+          const clipId = document.clips[0].src.slice(3);
+          const source = plan.sources.find((c) => c.clipId === clipId)!;
           const id =
             hash([
               "bloodshot-still-v3",
+              ...sampleInput(p, clipId, source.sourceId),
               bloodshotVersion,
               revision,
               localFrame,

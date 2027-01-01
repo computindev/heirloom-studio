@@ -102,7 +102,7 @@ export async function start(receiving?: { home: string; shelf?: string }) {
   const owner = await bundle("owner"),
     receiver = await bundle("receiver");
   const house = new House(join(home, receiving ? ".pantallas" : ".television")),
-    streams = new Streams(house);
+    streams = new Streams(house, studio?.delivery);
   let publishing:
     | {
         controller: AbortController;

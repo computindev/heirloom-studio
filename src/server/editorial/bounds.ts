@@ -1,5 +1,10 @@
 import { editableFrames } from "../../photo-time";
-import { momentAt, momentConflict, validMoment } from "../../kept-moment";
+import {
+  answerConflict,
+  momentAt,
+  momentConflict,
+  validMoment,
+} from "../../kept-moment";
 import { Schema as S } from "effect";
 import { Edl, Draft, type Catalog } from "../../schemas/contracts";
 import type { Command } from "../../schemas/commands";
@@ -28,7 +33,8 @@ export function validate(e: Edl, c: Catalog) {
     hash(c) !== e.catalogHash
   )
     fail("El catálogo cambió.");
-  if (!respectsMoment(cuts, c, e.keptMoment)) fail(momentConflict);
+  if (!respectsMoment(cuts, c, e.keptMoment))
+    fail(e.keptMoment?.answer ? answerConflict : momentConflict);
   if (cuts.every((c) => c.muteMusic && !c.keepOriginalAudio))
     fail("Activa la música o el sonido original en al menos una toma.");
   let total = 0;

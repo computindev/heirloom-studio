@@ -6,6 +6,7 @@ export type Tone = typeof Intent.Type;
 const overlap = (a: Span, b: Span) =>
   a.inFrame < b.outFrame && b.inFrame < a.outFrame;
 export const exchangePauseFrames = 48;
+export const exchangeContext = { lead: 30, tail: 27 } as const;
 // A pause is part of the exchange. Join overlapping transcript / VAD evidence
 // and nearby replies before deciding whether the conversation fits.
 function groupSpans(events: Span[], frames: number, pause?: number) {
@@ -218,9 +219,12 @@ export function reading(clip: Clip, window: Span) {
       outFrame: window.outFrame,
     };
   const lines = clip.transcript?.filter((t) => overlap(t, window)) ?? [];
-  if (!clip.hasAudio || !lines.some((t) => t.intent !== undefined)) return;
-  const quote = lines.map(quoteText).join(" ");
+  if (!clip.hasAudio || !lines.length) return;
   const tone = interpretLines(lines);
+  // Older transcripts may lack intent annotations. A request for privacy
+  // still vetoes automatic use, even outside story discovery.
+  if (tone !== "delicate" && !lines.some((t) => t.intent !== undefined)) return;
+  const quote = tone === "delicate" ? "" : lines.map(quoteText).join(" ");
   return {
     ...directions[tone],
     tone,

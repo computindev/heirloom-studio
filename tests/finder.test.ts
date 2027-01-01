@@ -160,6 +160,11 @@ test("explicitly opted-in notes can narrow a saved cue by documented year or fin
       { ...note, sourceHash: "other-original" },
     ]).matches,
   ).toEqual([]);
+  const probable = { ...note, year: { from: 1925, to: 1927 } };
+  for (const query of ["1925", "1926", "1927", "2020", "Patio del Olmo"])
+    expect(
+      findMemories([newer], input(query, true), () => [probable]).matches,
+    ).toEqual([]);
   expect(
     findMemories([newer], input("confirmación", true), () => [note]).matches,
   ).toEqual([]);
@@ -203,9 +208,17 @@ test("rejects empty and malformed requests, and bounds catalog and response work
     input("   "),
     input("x".repeat(finderLimits.query + 1)),
     { query: "lago", includeYearNotes: "true" },
+    ...["", null, undefined, ["antiguo"], "../../antiguo", "x".repeat(129)].map(
+      (projectId) => ({ ...input("café"), projectId }),
+    ),
+    { ...input("café"), album: "antiguo" },
   ])
     expect(finderInput(invalid)).toBeUndefined();
   expect(finderInput(input("  café  "))).toEqual(input("café"));
+  expect(finderInput({ ...input("  café  "), projectId: "antiguo" })).toEqual({
+    ...input("café"),
+    projectId: "antiguo",
+  });
   const load = vi.fn(() => []);
   expect(findMemories([newer], input("¿De la…?", true), load).matches).toEqual(
     [],
@@ -535,4 +548,181 @@ test("a trailing omission ends a literal match even without a subsequent leading
   });
   expect(findMemories([film], input("«we went home»")).matches).toHaveLength(0);
   expect(findMemories([film], input("«we went»")).matches).toHaveLength(1);
+});
+
+const compare = {
+  query: "¡Te quiero!",
+  includeYearNotes: false,
+  compareYears: true as const,
+};
+const datedRecording = (id: string, changes: Partial<Clip> = {}) =>
+  project(id, {
+    ...base,
+    clipId: "original-" + id,
+    sourceHash: "original-" + id,
+    description: "Te quiero · descripción privada",
+    transcript: [
+      { text: "Te", inFrame: 6, outFrame: 14 },
+      { text: "quiero, mamá", inFrame: 16, outFrame: 33 },
+    ],
+    ...changes,
+  });
+const datedNote = (id: string, year: YearNote["year"]): YearNote => ({
+  sourceHash: "original-" + id,
+  year,
+  subject: "Te quiero",
+  evidence: "Carta privada",
+});
+
+test("hear the years reveals only confirmed years for distinct exact spoken recordings", () => {
+  const albums = [
+    datedRecording("new"),
+    datedRecording("old"),
+    datedRecording("other"),
+    datedRecording("same"),
+  ];
+  const load = (id: string) => [datedNote(id, id === "old" ? 1982 : 2020)];
+  const result = findMemories(albums, compare, load);
+  expect(result.matches).toMatchObject([
+    { documentedYear: 1982, projectId: "old", inFrame: 6, outFrame: 33 },
+    { documentedYear: 2020, projectId: "new", inFrame: 6, outFrame: 33 },
+  ]);
+  expect(JSON.stringify(result)).not.toMatch(
+    /original-|Carta|privada|quiero|mamá|clipId/,
+  );
+  expect(findMemories(albums.slice(2), compare, load).matches).toEqual([]);
+  expect(
+    findMemories(albums, input("te quiero", true), load).matches,
+  ).not.toHaveLength(0);
+  expect(
+    JSON.stringify(findMemories(albums, input("te quiero", true), load)),
+  ).not.toContain("documentedYear");
+  for (const compareYears of [false, null, 1, "true"])
+    expect(finderInput({ ...compare, compareYears })).toBeUndefined();
+  expect(finderInput({ ...compare, includeYearNotes: true })).toBeUndefined();
+});
+
+test("hear the years never pairs an uncertain date, repeated original, or protected and unspoken text", () => {
+  const a = datedRecording("a");
+  const b = datedRecording("b");
+  const notes = (id: string) => [datedNote(id, id === "a" ? 1990 : 2000)];
+  for (const bad of [
+    { year: { from: 1990, to: 1992 } },
+    { approximate: true },
+    { exclude: true },
+    { sourceHash: "orphan" },
+  ])
+    expect(
+      findMemories([a, b], compare, (id) =>
+        id === "a" ? [{ ...notes(id)[0], ...bad }] : notes(id),
+      ).matches,
+    ).toEqual([]);
+  for (const change of [
+    { hasAudio: false },
+    { photo: true },
+    { transcript: null },
+    {
+      transcript: [
+        { text: "Te extraño, quiero volver", inFrame: 5, outFrame: 30 },
+      ],
+    },
+    { transcript: [{ text: "[Te quiero]", inFrame: 5, outFrame: 30 }] },
+    {
+      transcript: [
+        { text: "Te", inFrame: 5, outFrame: 15, omissionAfter: true },
+        { text: "quiero", inFrame: 16, outFrame: 30 },
+      ],
+    },
+    { reservedVoice: [{ inFrame: 14, outFrame: 16 }] },
+    {
+      transcript: [
+        ...a.catalog.clips[0].transcript!,
+        { text: "No me grabes", inFrame: 34, outFrame: 48 },
+      ],
+    },
+  ])
+    expect(
+      findMemories([datedRecording("a", change), b], compare, notes).matches,
+    ).toEqual([]);
+  const copy = datedRecording("copy", {
+    sourceHash: "original-a",
+    transcript: null,
+  });
+  expect(findMemories([a, b, copy], compare, notes).matches).toEqual([]);
+  expect(
+    findMemories([a, b], compare, notes, (p) => p.id === "a"),
+  ).toMatchObject({ matches: [], mediaUnavailable: true });
+});
+
+test("hear the years applies scan and result budgets before exposing dates", () => {
+  const projects = Array.from({ length: finderLimits.projects + 1 }, (_, i) =>
+    datedRecording(String(i)),
+  );
+  const notes = vi.fn((id: string) => [datedNote(id, 1970 + Number(id))]);
+  const result = findMemories(projects, compare, notes);
+  expect(result).toMatchObject({ scanLimit: true, resultLimit: true });
+  expect(result.matches).toHaveLength(finderLimits.results);
+  expect(notes).toHaveBeenCalledTimes(finderLimits.projects);
+});
+
+test("only the owner comparison can find a privately marked phrase and it respects the reviewed interval", () => {
+  const a = datedRecording("a", { transcript: null });
+  const b = datedRecording("b");
+  const notes = (id: string) => [
+    {
+      ...datedNote(id, id === "a" ? 1970 : 1990),
+      voiceMark: {
+        sourceHash: "original-" + id,
+        words: "Te quiero mucho, abuelo",
+        inFrame: 41,
+        outFrame: 122,
+      },
+    },
+  ];
+  const got = findMemories([a, b], compare, notes);
+  expect(got.matches).toMatchObject(
+    [1970, 1990].map((documentedYear) => ({
+      documentedYear,
+      reasons: ["ownerVoice"],
+      inFrame: 41,
+      outFrame: 122,
+    })),
+  );
+  expect(JSON.stringify(got)).not.toMatch(
+    /abuelo|quiero|original-|Carta|privada/i,
+  );
+  for (const include of [true, false])
+    expect(
+      findMemories([a, b], input("abuelo", include), notes).matches,
+    ).toEqual([]);
+  expect(
+    findMemories([a, b], { ...compare, query: "te quier" }, notes).matches,
+  ).toEqual([]);
+  expect(
+    findMemories([a, b], { ...compare, query: "mucho abuelo" }, notes).matches,
+  ).toHaveLength(2);
+  for (const change of [
+    { hasAudio: false },
+    { photo: true },
+    { frames: 110 },
+    { reservedVoice: [{ inFrame: 0, outFrame: 10 }] },
+    {
+      transcript: [
+        { text: "Mira", inFrame: 90, outFrame: 125 },
+        { text: "No me grabes", inFrame: 127, outFrame: 157 },
+      ],
+    },
+  ])
+    expect(
+      findMemories(
+        [datedRecording("a", { transcript: null, ...change }), b],
+        compare,
+        notes,
+      ).matches,
+    ).toEqual([]);
+  expect(
+    findMemories([a, b], compare, (id) =>
+      id === "a" ? notes(id) : [datedNote(id, 1990)],
+    ).matches,
+  ).toMatchObject([{ reasons: ["ownerVoice"] }, { reasons: ["transcript"] }]);
 });

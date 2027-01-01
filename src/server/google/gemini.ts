@@ -83,10 +83,11 @@ export function requestObject(
   content: UserContent,
   abortSignal: AbortSignal,
   purpose: "probe" | "edit" = "edit",
+  transport?: typeof fetch,
 ) {
   const doc = S.toJsonSchemaDocument(schema);
   return generateObject({
-    model: createGoogleGenerativeAI({ apiKey })(model),
+    model: createGoogleGenerativeAI({ apiKey, fetch: transport })(model),
     schema: jsonSchema({
       ...(doc.schema as object),
       $defs: doc.definitions,

@@ -6,7 +6,7 @@ import { scoreFor } from "../scores";
 export function useAudition(
   musicId: string,
   frames: number,
-  originalFrames: number | undefined,
+  originalFrames: number | "new" | undefined,
   playing: boolean,
   from = 0,
   to = frames,

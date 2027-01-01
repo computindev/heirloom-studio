@@ -1,3 +1,5 @@
+import { captionProject } from "./caption-project";
+import { exportStatus } from "../src/export-state";
 import { test, expect, vi, onTestFinished } from "vitest";
 import {
   mkdtempSync,
@@ -561,4 +563,176 @@ test("only an owner save may replace or release protection, and approval checks 
   });
   expect(read().proposal).toBeDefined();
   expect(read().proposal?.keptMoment).toBeUndefined();
+});
+
+test("solo una exportación terminada de la edición visible puede anunciarse como lista", () => {
+  const p = captionProject(null);
+  expect(exportStatus(p, false)).toBe("Lista para ver");
+  expect(exportStatus(p, true)).toBe("Sin el borrador");
+  for (const status of ["running", "queued", "failed", "cancelled"] as const) {
+    const next = { ...p, run: { ...p.run, status } };
+    expect(exportStatus(next, false)).toBe("Última exportación");
+    expect(exportStatus({ ...next, revision: 4 }, false)).toBe(
+      "Exportación anterior",
+    );
+  }
+  expect(exportStatus({ ...p, revision: 4 }, false)).toBe(
+    "Exportación anterior",
+  );
+  expect(exportStatus({ ...p, edl: { ...p.edl!, revision: 2 } }, false)).toBe(
+    "Última exportación",
+  );
+  const receipt = p.output!.receipt!;
+  receipt.final = { ...receipt.final, passed: false };
+  expect(exportStatus(p, false)).toBe("Última exportación");
+  delete p.output!.receipt;
+  expect(exportStatus(p, false)).toBe("Última exportación");
+  delete p.output;
+  expect(exportStatus(p, false)).toBeUndefined();
+});
+
+test("an owner's answer range survives an agent photo edit and approval checks the actual pending sound", async () => {
+  const { current, base, publish, db, read, sql } = await setup();
+  const { answerChoices } = await import("../src/kept-moment");
+  const { invoke } = await import("../src/server/agent/headless");
+  const original = current.catalog!.clips[0];
+  const source = {
+    ...original,
+    frames: 210,
+    voice: [{ inFrame: 35, outFrame: 68 }],
+    transcript: [{ inFrame: 40, outFrame: 65, text: "Una mañana de lluvia." }],
+  };
+  const photo = {
+    ...original,
+    clipId: "foto",
+    hasAudio: false,
+    photo: true,
+    sourceHash: "foto",
+  };
+  current.catalog = { ...current.catalog!, clips: [source, photo] };
+  const audible = {
+    clipId: source.clipId,
+    keepOriginalAudio: true,
+    muteMusic: true,
+  };
+  const acts = [
+    [{ ...audible, inFrame: 20, outFrame: 55 }],
+    [{ ...audible, inFrame: 55, outFrame: 125 }],
+    [{ clipId: "foto", inFrame: 0, outFrame: 30, keepOriginalAudio: false }],
+  ];
+  current.edl = compile({ acts }, current.catalog, 2);
+  current.musicFrames = 200;
+  publish(current);
+  const [mark] = answerChoices(acts.flat(), 0, source);
+  const save = {
+    ...base,
+    action: "save",
+    commandId: "guardar-respuesta",
+    draft: { acts },
+    expectedCatalogHash: current.edl.catalogHash,
+    keepAnswer: mark,
+  };
+  for (const invalid of [
+    { ...save, keepShot: 1 },
+    { ...save, expectedCatalogHash: "other" },
+    { ...save, keepAnswer: { ...mark, sourceHash: "different" } },
+    {
+      ...save,
+      keepAnswer: { ...mark, answer: { ...mark.answer!, inFrame: 40 } },
+    },
+  ])
+    expect(() => db.command(invalid)).toThrow();
+  db.command(save);
+  publish(db.claim(current.id)!);
+  const readOnly = {
+    write: false,
+    allowExternal: false,
+    labels: false,
+    transcripts: false,
+  };
+  const meta = await invoke("project", { projectId: current.id }, readOnly);
+  expect(meta).toMatchObject({
+    keptMoment: {
+      shot: 1,
+      movieInFrame: 15,
+      movieOutFrame: 48,
+      answer: { inFrame: 35, outFrame: 68 },
+    },
+  });
+  expect(JSON.stringify(meta)).not.toMatch(/Una mañana|sourceHash/);
+  const candidate = [
+    [acts[0][0]],
+    [{ ...acts[1][0], cutawayPhotoId: "foto", outFrame: 118 }],
+    acts[2],
+  ];
+  const propose = {
+    ...base,
+    expectedRevision: 3,
+    action: "propose",
+    expectedCatalogHash: current.edl.catalogHash,
+    commandId: "poner-foto",
+    draft: { acts: candidate },
+  };
+  const proposeOnly = { ...readOnly, proposeOnly: true };
+  expect(
+    await invoke(
+      "command",
+      { command: { ...propose, keepAnswer: mark } },
+      proposeOnly,
+    ),
+  ).toMatchObject({ ok: false, error: { code: "proposal_only" } });
+  expect(
+    await invoke(
+      "command",
+      {
+        command: {
+          ...propose,
+          draft: {
+            acts: [
+              [{ ...acts[0][0], keepOriginalAudio: false }],
+              ...candidate.slice(1),
+            ],
+          },
+        },
+      },
+      proposeOnly,
+    ),
+  ).toMatchObject({ ok: false, error: { code: "kept_moment" } });
+  expect(
+    await invoke("command", { command: propose }, proposeOnly),
+  ).toMatchObject({ ok: true });
+  const pending = read();
+  expect(pending.proposal?.keptMoment).toEqual(mark);
+  const accept = {
+    ...base,
+    expectedRevision: 3,
+    action: "accept",
+    commandId: "aprobar",
+    proposalId: pending.proposalId,
+  };
+  const write = sql.prepare("UPDATE projects SET data=? WHERE id=?");
+  write.run(
+    JSON.stringify({
+      ...pending,
+      proposal: {
+        ...pending.proposal!,
+        keptMoment: undefined,
+        acts: [
+          [{ ...pending.proposal!.acts[0][0], keepOriginalAudio: false }],
+          ...pending.proposal!.acts.slice(1),
+        ],
+      },
+    }),
+    current.id,
+  );
+  expect(() => db.command(accept)).toThrow(
+    expect.objectContaining({
+      reason: expect.stringContaining("respuesta protegida"),
+    }),
+  );
+  expect(read().output?.revision).toBe(3);
+  write.run(JSON.stringify(pending), current.id);
+  db.command(accept);
+  expect(read().edl?.keptMoment).toEqual(mark);
+  expect(read().edl?.acts[1][0].cutawayPhotoId).toBe("foto");
 });

@@ -10,6 +10,12 @@ import { DatabaseSync } from "node:sqlite";
 import type { Project } from "../src/schemas/commands";
 import { hash } from "../src/server/editorial/bounds";
 
+// The worker and both open tabs also use this database. Match Studio's
+// writer wait without retrying any action or extending browser timeouts.
+function captionDatabase(root: string) {
+  return new DatabaseSync(join(root, "jobs.sqlite"), { timeout: 5000 });
+}
+
 test.beforeEach(async ({ context, baseURL }) => {
   const origin = new URL(baseURL!).origin;
   await context.route(/^https?:/, (route) =>
@@ -23,7 +29,7 @@ test("recover a compact film, write a private caption, correct it and download i
   page,
 }) => {
   const { WORKSPACE_ROOT } = JSON.parse(process.env.HS_TEST_ENV!);
-  const sql = new DatabaseSync(join(WORKSPACE_ROOT, "jobs.sqlite"));
+  const sql = captionDatabase(WORKSPACE_ROOT);
   function current() {
     const id = new URL(page.url()).pathname.split("/")[2];
     const row = sql.prepare("SELECT data FROM projects WHERE id=?").get(id);
@@ -148,6 +154,32 @@ test("recover a compact film, write a private caption, correct it and download i
         video.evaluate((v: HTMLVideoElement) => v.textTracks[0]?.cues?.length),
       )
       .toBe(1);
+    const place = cc.getByRole("button", { name: "Subtítulos arriba" });
+    const cueLine = () =>
+      video.evaluate(
+        (v: HTMLVideoElement) => (v.textTracks[0]?.cues?.[0] as VTTCue)?.line,
+      );
+    await expect(place).toHaveAttribute("aria-pressed", "false");
+    await video.evaluate((v: HTMLVideoElement) => {
+      v.pause();
+      v.currentTime = 0.82;
+    });
+    await expect.poll(cueLine).toBe("auto");
+    await place.click();
+    await expect.poll(cueLine).toBe(1);
+    await expect(place).toHaveAttribute("aria-pressed", "true");
+    const pending = page.waitForEvent("download");
+    await cc.getByRole("button", { name: "Descargar WebVTT" }).click();
+    expect(readFileSync(await (await pending).path(), "utf8")).not.toContain(
+      "line:",
+    );
+    await place.click();
+    await expect.poll(cueLine).toBe("auto");
+    const playerState = await video.evaluate((v: HTMLVideoElement) => [
+      v.currentTime,
+      v.paused,
+    ]);
+    expect(playerState).toEqual([0.82, true]);
     await page.setViewportSize({ width: 360, height: 780 });
     await expect
       .poll(() => page.evaluate(() => document.documentElement.scrollWidth))
@@ -232,7 +264,7 @@ async function publishCaptionFilm(
     height: 180,
   });
   expect(o.receipt!.final.passed).toBe(true);
-  const sql = new DatabaseSync(join(env.WORKSPACE_ROOT, "jobs.sqlite"));
+  const sql = captionDatabase(env.WORKSPACE_ROOT);
   try {
     sql
       .prepare("INSERT INTO projects VALUES(?,?)")
@@ -454,9 +486,7 @@ test("explicitly load an older track from History and keep it on its exact publi
   p.edl = { ...p.edl!, revision: p.revision };
   p.output = { ...old, revision: p.revision };
   p.history = [old, { ...old, revision: 1 }];
-  const sql = new DatabaseSync(
-    join(process.env.WORKSPACE_ROOT!, "jobs.sqlite"),
-  );
+  const sql = captionDatabase(process.env.WORKSPACE_ROOT!);
   try {
     sql
       .prepare("UPDATE projects SET data=? WHERE id=?")
@@ -476,6 +506,17 @@ test("explicitly load an older track from History and keep it on its exact publi
   await summary.click();
   await group.getByRole("button", { name: /Diálogo ·/ }).click();
   await expect(group.getByRole("list")).toContainText("Edición anterior");
+  await group.getByRole("button", { name: /Edición anterior/ }).click();
+  await expect(page.locator("video").last()).toBeVisible();
+  await expect
+    .poll(() =>
+      page
+        .locator("video")
+        .last()
+        .evaluate((v) => Math.floor((v as HTMLVideoElement).currentTime * 30)),
+    )
+    .toBe(8);
+  await expect(page.locator("video").first()).toBeHidden();
   const pending = page.waitForEvent("download");
   await group.getByRole("button", { name: "Descargar SRT" }).click();
   expect((await pending).suggestedFilename()).toBe(
@@ -515,9 +556,7 @@ test("a render in another tab keeps the unfinished line bound to its own publica
   const field = page.getByLabel("Sonido o diálogo");
   const text = "¿Me guardas este momento?";
   await field.fill(text);
-  const sql = new DatabaseSync(
-    join(process.env.WORKSPACE_ROOT!, "jobs.sqlite"),
-  );
+  const sql = captionDatabase(process.env.WORKSPACE_ROOT!);
   try {
     const update = sql.prepare("UPDATE projects SET data=? WHERE id=?");
     update.run(

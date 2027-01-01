@@ -1,9 +1,13 @@
 import { expect, test } from "vitest";
 import {
+  cueTime,
+  sourceTime,
   searchClips,
+  previewClock,
   previewRange,
   type ClipFilters,
 } from "../src/clip-search";
+import { clipCaptions } from "../src/captions";
 import type { Catalog, Edl } from "../src/schemas/contracts";
 
 type Clip = Catalog["clips"][number];
@@ -319,4 +323,59 @@ test("Clips indica las omisiones en las coincidencias y en las frases de una tom
     const result = searchClips(p, query);
     expect(result.hits[0]?.text).toBe("… te quiero.");
   }
+});
+
+test("subtítulos completos en el reloj del fragmento y sin palabras de un intercambio reservado", () => {
+  const source = {
+    ...base,
+    frames: 400,
+    voice: null,
+    reservedVoice: [{ inFrame: 260, outFrame: 278 }],
+    transcript: [
+      { text: "Entrada cortada", inFrame: 30, outFrame: 50 },
+      { text: "Aquí", inFrame: 55, outFrame: 65, omissionAfter: true },
+      { text: "Salida cortada", inFrame: 70, outFrame: 85 },
+      { text: "Palabras del mismo intercambio", inFrame: 245, outFrame: 257 },
+    ],
+  };
+  expect(clipCaptions(source, 45, 75)).toEqual([
+    { inFrame: 10, outFrame: 20, text: "Aquí …", cutId: base.clipId },
+  ]);
+  expect(clipCaptions(source, 0, source.frames).map((c) => c.text)).toEqual([
+    "Entrada cortada",
+    "Aquí …",
+    "Salida cortada",
+  ]);
+  expect(clipCaptions({ ...source, photo: true }, 0, source.frames)).toEqual(
+    [],
+  );
+  expect(
+    clipCaptions({ ...source, hasAudio: false }, 0, source.frames),
+  ).toEqual([]);
+});
+
+test("el reloj del fragmento conserva los centésimos al pasar del primer minuto", () => {
+  expect(previewClock(30, 53)).toBe("1,00 s – 1,77 s");
+  expect(previewClock(1799, 1801)).toBe("0:59,97 – 1:00,03");
+  expect(previewClock(16706, 16842)).toBe("9:16,87 – 9:21,40");
+  expect(previewClock(108000, 108045)).toBe("60:00,00 – 60:01,50");
+});
+
+test("desplazar por el reloj no cambia un fotograma al pasar del minuto", () => {
+  for (let n = 0; n < 5926; n++) expect(sourceTime(cueTime(n))).toBe(n);
+  for (const bad of [
+    "",
+    "-",
+    "4.",
+    "1:60",
+    "-00:02",
+    "1e2",
+    "5:09:00",
+    "000:01,2223",
+    "9007199254740991",
+  ])
+    expect(sourceTime(bad)).toBeUndefined();
+  expect(sourceTime("1:09,40")).toBe(2082);
+  expect(sourceTime("69.4")).toBe(2082);
+  expect(sourceTime("1.15")).toBe(35);
 });
