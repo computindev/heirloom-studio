@@ -1,3 +1,4 @@
+import { checkWind } from "../../../wind";
 import { checkStill, motionPhotoNotice } from "../../media/motion-photo";
 import { archivalSilence } from "../../../archival-silence";
 import { digitalSilence } from "../../media/silence";
@@ -290,8 +291,8 @@ export async function processJob(p: Project, stop = new AbortController()) {
       (p.fromGooglePhotos ?? fromGoogle(sourceDirectory(p)))
     )
       throw Error(limitedUseNotice);
-    let audition: string | undefined;
     if (willIndex) {
+      let audition: string | undefined;
       let clips: Catalog["clips"][number][] = [];
       let receipts = p.editingDigests;
       let evidence: Project["evidence"] = {};
@@ -601,8 +602,24 @@ export async function processJob(p: Project, stop = new AbortController()) {
         );
       if (archival && replacingIngest) checkDuration(clips, p.targetFrames);
       const next = candidateCatalog();
+      // The first catalog can outlive the worker, even when its footage is
+      // shorter than requested. Persist the receipt with that exact catalog.
+      // An existing edit may keep its binding but must never acquire another.
+      const only = next.clips.length === 1 ? next.clips[0] : undefined;
+      let fieldRecording: string | undefined;
+      if (only?.hasAudio && !only.photo && p.protectVoices && !automatic) {
+        if (!p.edl && p.discover)
+          fieldRecording = dir ? audition : p.fieldRecording;
+        else if (
+          p.chosenStory === "ambience" &&
+          only.sourceHash === p.catalog?.clips[0]?.sourceHash &&
+          only.clipId === p.catalog?.clips[0]?.clipId
+        )
+          fieldRecording = p.fieldRecording;
+      }
       if (p.edl && !replacingIngest) {
         const edl = { ...p.edl, catalogHash: hash(next) };
+        checkWind({ ...p, catalog: next, evidence, fieldRecording }, edl);
         validate(edl, next);
         p.edl = edl;
         p.proposal = undefined;
@@ -610,6 +627,7 @@ export async function processJob(p: Project, stop = new AbortController()) {
       if ((mood || archival) && p.edl)
         p.edl = { ...p.edl, beatsHash: hash(p.grid) };
       p.catalog = next;
+      p.fieldRecording = fieldRecording;
       p.editingDigests = receipts;
       if (!p.localOnly) p.refreshAudio = undefined;
       p.excluded = excludedFiles;
@@ -707,7 +725,7 @@ export async function processJob(p: Project, stop = new AbortController()) {
         }
         // Keep an option only for the exact microphone and picture
         // checked together above. A new import must earn its own receipt.
-        p.fieldRecording = ready && recording ? audition : undefined;
+        if (!ready || !recording) p.fieldRecording = undefined;
         p.stories = ready
           ? stories
           : discoverStories(cat, p.grid, p.revision, false);

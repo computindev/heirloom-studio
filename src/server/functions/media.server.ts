@@ -179,7 +179,7 @@ export async function listenMoment(
         );
         const candidate = fieldMix(p);
         edl = candidate?.edl ?? story?.edl;
-        finish = candidate?.finish ?? p.finish;
+        finish = candidate ? candidate.finish : p.finish;
         if (
           !edl ||
           edl.durationFrames !== outFrame ||

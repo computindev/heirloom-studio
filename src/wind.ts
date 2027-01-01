@@ -10,7 +10,7 @@ type Sequence = (typeof Draft.Type)["acts"];
 export function canReduceWind(
   p: Project,
   acts: Sequence,
-  finish = p.finish,
+  finish: Finish | undefined,
   kept = false,
 ) {
   const clip = p.catalog?.clips[0];
@@ -72,7 +72,13 @@ export function fieldMix(p: Project) {
   if (!p.edl || p.chosenStory !== "ambience" || !p.fieldRecording) return;
   for (const [edl, finish] of [
     [p.edl, p.finish],
-    [p.proposal, p.proposalFinish ?? p.finish],
+    // A historical edition with no finish is the original untreated mix.
+    [
+      p.proposal,
+      p.proposalSource === "history"
+        ? p.proposalFinish
+        : (p.proposalFinish ?? p.finish),
+    ],
   ] as const) {
     if (
       edl &&
