@@ -2,9 +2,9 @@
 
 Read the [job ledger](execution-ledger.md) for states, the [product inventory](../product/current-state.md) for boundaries and the [quality review](../validation/quality.md) for evidence and confidence. Keep this page short enough to resume after a lost session. Confirm the active branch and remote checks before starting another run.
 
-## Daily briefing · 10:26 UTC
+## Daily briefing · 10:42 UTC
 
-- Main reached 2593f07. PRs 23–62 passed both merge gates. Main passed after PR 61. Check [first start](../validation/first-start.md) if either runtime fails on a new library. The [editable cost model](../product/unit-economics.md) separates the streaming subscription from full-resolution storage.
+- Main reached a50be01. PRs 23–63 passed both merge gates. Main passed after PR 62. Check [first start](../validation/first-start.md) if either runtime fails on a new library. The [editable cost model](../product/unit-economics.md) separates the streaming subscription from full-resolution storage.
 - After the host changed, the [new showcase](../validation/rehearsal.md) produced five downloadable cuts, a stand-alone player, a verified editable project and a source kit. Use its hashes for the current downloads. No media or credentials belong in the repository.
 - Restoring the first five cuts enabled [scene protection](../validation/protected-shot.md). The following [two edits](../validation/laughter.md) moved a reaction and lowered the chord just before it. Compare the evening close and the returning laugh. Audience response remains unknown.
 - [The second collection](../validation/decade.md) covers museum photographs, recurring birthdays, readable dates, six recovered edits and two renderers. [A separate recording](../validation/hidden-voice.md) exercises a late voice in a long fictional scene.
@@ -15,7 +15,8 @@ Read the [job ledger](execution-ledger.md) for states, the [product inventory](.
 - [The viewing copy](../validation/chapter-viewing.md) played for 3:42 on a phone-sized browser with Studio offline. The receiving service resumed with the source disk absent. The four delivered files matched the ZIP. Reviews identified a misleading host instruction and a permission ambiguity. Both changed and passed a second focused trial. No living-room hardware has been verified.
 - [Two local album trials](../validation/large-local.md) covered 1,150 uploads apiece. Three defects found during review now have failing and passing controls, including a disk-full case that still reached automatic analysis. No real credentials used.
 - [A hard stop](../validation/job-scratch.md) left the first fifty completed items intact and let the next worker recover temporary disk space. Keep removable-volume testing open.
-- The revised openings left the same question, laugh and final sounds intact. The new title cleared the smile in a narrow frame. TV controls still covered it at playback start, so the follow-up trial cleared the controls and moved early captions. Both openings passed a second browser check. Review H68, H69, H75 and H80 on the integrated path.
+- The revised openings left the same question, laugh and final sounds intact. The new title cleared the smile in a narrow frame. TV controls still covered it at playback start, so the follow-up trial cleared the controls and moved early captions. Both openings passed a second browser check. The offline comparison switches without moving the playhead. Review H69, H75 and H80 on the integrated path.
+- [Choose the files first](../validation/album-start.md) shows the local selection above the music controls. [Reopening the folder](../validation/reopen-album.md) retained the intended 1,150 items. The Google denial, cancellation and success paths ran with synthetic responses.
 
 ## Resume in order of dependency
 

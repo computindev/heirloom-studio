@@ -653,6 +653,12 @@ test("Google Fotos usa una pestaña separada y devuelve el control si se deniega
   });
   const link = page.getByRole("link", { name: "Abrir Google Fotos" });
   const submit = page.getByRole("button", { name: "Crear montaje" });
+  // A previously imported mixed album may sort first. Start with a specific
+  // valid selection so denial cannot either approve it or silently replace it.
+  const folder = page.getByLabel("Carpeta de vídeos");
+  await folder.selectOption({ label: "Prueba" });
+  const chosen = await folder.inputValue();
+  await expect(submit).toBeEnabled();
   await connect.click();
   await expect(link).toHaveAttribute("target", "_blank");
   await expect(submit).toBeDisabled();
@@ -673,6 +679,7 @@ test("Google Fotos usa una pestaña separada y devuelve el control si se deniega
     page.getByRole("alert").filter({ hasText: "No se autorizó" }),
   ).toBeVisible({ timeout: 10000 });
   await expect(submit).toBeEnabled();
+  await expect(folder).toHaveValue(chosen);
   await connect.click();
   await expect(link).toBeVisible();
   await page
@@ -681,6 +688,7 @@ test("Google Fotos usa una pestaña separada y devuelve el control si se deniega
     .click();
   await expect(connect).toBeEnabled({ timeout: 10000 });
   await expect(submit).toBeEnabled();
+  await expect(folder).toHaveValue(chosen);
 });
 
 test("solo fotos · escuchar Walzer y exportar con título y encadenados", async ({
