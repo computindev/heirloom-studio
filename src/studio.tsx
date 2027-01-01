@@ -2,6 +2,7 @@ import { voiceSilence } from "./voice-note";
 import { VoiceNoteForm } from "./voice-note-form";
 import { GoogleConnections } from "./google-connections";
 import { DirectorChat } from "./agent/director-chat";
+import { currentReview, type OwnerReview } from "./agent/owner-review";
 import { projectSignal } from "./agent/project-signal";
 import { editSignal } from "./server/functions/assistant";
 import { readyForAssembly } from "./assembly";
@@ -1165,10 +1166,12 @@ export function ProjectView({
   id,
   view,
   listen = false,
+  ownerReview,
 }: {
   id: string;
   view: string;
   listen?: boolean;
+  ownerReview?: OwnerReview;
 }) {
   const { data, isError } = useLibrary();
   const p = data?.projects.find((x) => x.id === id);
@@ -1195,8 +1198,27 @@ export function ProjectView({
       /* The editor also reports in-memory changes. */
     }
   }, [id, p?.revision]);
+  const reviewHeading =
+    p && ownerReview && currentReview(p, ownerReview)
+      ? ownerReview.kind === "pending_proposal"
+        ? "pendingProposal"
+        : "savedEditReview"
+      : undefined;
+  useEffect(() => {
+    if (reviewHeading) document.getElementById(reviewHeading)?.focus();
+  }, [id, reviewHeading]);
   if (!data || !p)
     return <p>{data || isError ? "Proyecto no disponible." : "Cargando…"}</p>;
+  if (ownerReview && !reviewHeading)
+    return (
+      <section className="stack">
+        <h1>Esta revisión ya no está disponible</h1>
+        <p>Abre el proyecto para consultar su estado actual.</p>
+        <a className="btn" href={url(p)}>
+          Ver proyecto
+        </a>
+      </section>
+    );
   const choosing =
     !!p.stories?.length &&
     !p.edl &&
@@ -1656,6 +1678,16 @@ export function ProjectView({
       )}
       {view === "catalog" && p.catalog && (
         <ClipTable key={id + String(listen)} p={p} listen={listen} />
+      )}
+      {reviewHeading === "savedEditReview" && (
+        <section>
+          <h2 id="savedEditReview" tabIndex={-1}>
+            Revisar el montaje guardado
+          </h2>
+          <p>
+            Escucha el audio original antes de decidir si quieres otro corte.
+          </p>
+        </section>
       )}
       {view === "director" && p.edl && p.catalog && (
         <Director
