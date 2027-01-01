@@ -109,6 +109,7 @@ export function HistoricalCaptionPlayer({
                 cues={track.cues}
                 language={track.language}
                 source="local"
+                film={edition.sha256}
               />
             ) : (
               <small role="status">
@@ -222,6 +223,7 @@ export function OwnerCaptions({
           revision={edition.revision}
           language={local ? local.language : studioLanguage}
           source={review ? "draft" : local ? "local" : "studio"}
+          film={local ? edition.sha256 : undefined}
         />
       )}
       <details
@@ -351,6 +353,7 @@ export function OwnerCaptions({
                     edition.revision,
                     review.language,
                     "draft",
+                    edition.sha256,
                   )
                 }
               >

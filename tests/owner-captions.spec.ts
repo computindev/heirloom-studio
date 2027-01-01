@@ -134,7 +134,9 @@ test("recover a compact film, write a private caption, correct it and download i
       const pending = page.waitForEvent("download");
       await cc.getByRole("button", { name: "Descargar " + label }).click();
       const file = await pending;
-      expect(file.suggestedFilename()).toContain(".es.");
+      expect(file.suggestedFilename()).toContain(
+        `-${before.slice(0, 12)}.local.es.`,
+      );
       const text = readFileSync(await file.path(), "utf8");
       expect(text).toContain("Viento &amp; hojas");
       expect(text).toMatch(/00:00:00[.,]500 --> 00:00:01[.,]533/);
@@ -386,7 +388,9 @@ test("repair copied lines independently and retain corrections across failed rea
   await cc.getByRole("button", { name: /Diálogo ·/ }).click();
   const draft = page.waitForEvent("download");
   await cc.getByRole("button", { name: "Descargar borrador WebVTT" }).click();
-  expect((await draft).suggestedFilename()).toContain(".local.borrador.");
+  expect((await draft).suggestedFilename()).toContain(
+    `-${edition.sha256.slice(0, 12)}.local.borrador.`,
+  );
   const winner = {
     cues: [{ inFrame: 10, outFrame: 30, text: "Desde otra pestaña" }],
   };
@@ -398,7 +402,9 @@ test("repair copied lines independently and retain corrections across failed rea
   const salvage = page.waitForEvent("download");
   await page.getByRole("button", { name: "Conservar borrador en SRT" }).click();
   const file = await salvage;
-  expect(file.suggestedFilename()).toContain(".local.borrador.");
+  expect(file.suggestedFilename()).toContain(
+    `-${edition.sha256.slice(0, 12)}.local.borrador.`,
+  );
   expect(readFileSync(await file.path(), "utf8")).toContain(
     "Mi última corrección",
   );
@@ -470,6 +476,15 @@ test("explicitly load an older track from History and keep it on its exact publi
   await summary.click();
   await group.getByRole("button", { name: /Diálogo ·/ }).click();
   await expect(group.getByRole("list")).toContainText("Edición anterior");
+  const pending = page.waitForEvent("download");
+  await group.getByRole("button", { name: "Descargar SRT" }).click();
+  expect((await pending).suggestedFilename()).toBe(
+    "heirloom-v" +
+      old.revision +
+      "-" +
+      edition.sha256.slice(0, 12) +
+      ".local.srt",
+  );
   await expect(
     group.getByRole("button", { name: "Editar pista local" }),
   ).toHaveCount(0);
