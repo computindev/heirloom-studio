@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { execFileSync } from "node:child_process";
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { cameraJpeg } from "./year-capture-fixture";
@@ -287,8 +288,31 @@ test("tres años entre álbumes, con permiso, fuentes y descarte", async ({
   await zoom.evaluate((el) => {
     el.parentNode?.removeChild(el);
   });
+  const watch = idea.getByText("Ver las tres fotos con música");
+  const film = idea.getByRole("region", { name: "Película de tres años" });
+  const play = film.getByRole("button", { name: "Reproducir los tres años" });
+  await other.bringToFront();
+  await watch.focus();
+  await other.keyboard.press("Enter");
+  await expect(play).toBeEnabled({ timeout: 20000 });
+  await expect(film.locator("img").first()).toHaveAttribute(
+    "src",
+    /^data:image\/jpeg;base64,/,
+  );
+  expect(await other.evaluate(() => document.documentElement.scrollWidth)).toBe(
+    375,
+  );
+  await play.click();
+  const audio = film.locator("audio");
+  await expect(audio).toHaveJSProperty("paused", false);
+  await expect(audio).toHaveJSProperty("muted", false);
+  const listening = await audio.elementHandle();
   await c.click();
   await expect(c).not.toBeChecked();
+  await expect(film).toHaveCount(0);
+  expect(
+    await listening!.evaluate((el) => (el as HTMLAudioElement).paused),
+  ).toBe(true);
   await expect(dates).toHaveText([
     "15 de octubre de 1991",
     "14 de octubre de 2005",
@@ -298,6 +322,46 @@ test("tres años entre álbumes, con permiso, fuentes y descarte", async ({
   await c.click();
   await expect(c).toBeChecked();
   await expect(dates).toHaveCount(3);
+  await watch.click();
+  const hold = idea.getByLabel(/Dar más tiempo/);
+  await hold.check();
+  const create = film.getByRole("button", {
+    name: "Crear película independiente",
+  });
+  await expect(create).toBeEnabled({ timeout: 20000 });
+  // Hold the save reply while the owner folds the player. The receipt must
+  // still open the same independent film and should survive a pace change.
+  let release!: () => void;
+  const blocked = new Promise<void>((r) => {
+    release = r;
+  });
+  let suspended = false;
+  await other.route("**/_serverFn/**", async (route) => {
+    if (!suspended && route.request().postData()?.includes("filmReview")) {
+      suspended = true;
+      const reply = await route.fetch();
+      await blocked;
+      return route.fulfill({ response: reply });
+    }
+    return route.fallback();
+  });
+  try {
+    await create.click();
+    await expect(hold).toBeDisabled();
+    await watch.click();
+    await expect(film).toHaveCount(0);
+  } finally {
+    release();
+  }
+  await watch.click();
+  const saved = film.getByRole("link", { name: /Abrir Tres años · 18 s/ });
+  await expect(saved).toBeVisible({ timeout: 20000 });
+  const href = await saved.getAttribute("href");
+  await hold.uncheck();
+  await expect(saved).toHaveCount(0);
+  await hold.check();
+  await expect(saved).toHaveAttribute("href", href!);
+  await watch.click();
   const discard = idea.getByRole("button", {
     name: "Descartar solo la comparación de 1991 y 2005",
   });
@@ -314,6 +378,38 @@ test("tres años entre álbumes, con permiso, fuentes y descarte", async ({
   await b.click();
   await expect(b).not.toBeChecked();
   await expect(idea).toHaveCount(0);
+  await other.goto(href!);
+  await expect(
+    other.getByRole("heading", { name: "Tres años · 18 s", exact: true }),
+  ).toBeVisible();
+  await expect(
+    other.getByRole("heading", { name: "Listo", exact: true }),
+  ).toBeVisible({ timeout: 90000 });
+  await other.getByRole("link", { name: "Reproducir", exact: true }).click();
+  const download = other.getByRole("link", {
+    name: /Descargar MP4 del proyecto/,
+  });
+  await expect(download).toBeVisible();
+  const bytes = await other.request.get((await download.getAttribute("href"))!);
+  expect(bytes.ok()).toEqual(true);
+  const downloaded = testInfo.outputPath("tres-anos.mp4");
+  writeFileSync(downloaded, await bytes.body());
+  expect(
+    Number(
+      execFileSync("ffprobe", [
+        "-v",
+        "error",
+        "-count_frames",
+        "-show_entries",
+        "stream=nb_read_frames",
+        "-select_streams",
+        "v:0",
+        "-of",
+        "csv=p=0",
+        downloaded,
+      ]),
+    ),
+  ).toBe(540);
   await other.goto("/");
   await expect(
     other.getByRole("complementary", { name: "Recuerdo entre años" }),
