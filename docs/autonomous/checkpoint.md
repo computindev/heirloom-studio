@@ -2,9 +2,9 @@
 
 Read the [job ledger](execution-ledger.md) for states, the [product inventory](../product/current-state.md) for boundaries and the [quality review](../validation/quality.md) for evidence and confidence. Keep this page short enough to resume after a lost session. Confirm the active branch and remote checks before starting another run.
 
-## Daily briefing · 18:03 UTC
+## Daily briefing · 18:35 UTC
 
-- Main reached 57b99e7. PRs 23–83 passed both merge gates. Main passed after PR 82. Check [first start](../validation/first-start.md) if either runtime fails on a new library. The [editable cost model](../product/unit-economics.md) separates the streaming subscription from full-resolution storage.
+- Main reached ffbd719. PRs 23–84 passed both merge gates. Main passed after PR 83. Check [first start](../validation/first-start.md) if either runtime fails on a new library. The [editable cost model](../product/unit-economics.md) separates the streaming subscription from full-resolution storage.
 - After the host changed, the [new showcase](../validation/rehearsal.md) produced five downloadable cuts, a stand-alone player, a verified editable project and a source kit. Use its hashes for the current downloads. No media or credentials belong in the repository.
 - Restoring the first five cuts enabled [scene protection](../validation/protected-shot.md). The following [two edits](../validation/laughter.md) moved a reaction and lowered the chord just before it. Compare the evening close and the returning laugh. Audience response remains unknown.
 - [The second collection](../validation/decade.md) covers museum photographs, recurring birthdays, readable dates, six recovered edits and two renderers. [A separate recording](../validation/hidden-voice.md) exercises a late voice in a long fictional scene.
@@ -35,6 +35,8 @@ Read the [job ledger](execution-ledger.md) for states, the [product inventory](.
 - [A later year](../validation/notebook-followup.md) brings Irma from the sled to the water. The Home idea concealed the private theme. Playback stopped on withdrawal. A fresh proposal was approved and both masters survived offline recovery.
 
 - [A sled and a pool](../validation/read-the-photo.md) exposed a caption hiding the subject. Try the higher position on a paused image and in the second film. The [paired TV](../validation/screen-captions.md) has its own subtitle preference.
+
+- [A short program](../validation/family-night.md) played both museum films in the agreed order with the chosen captions. Removing the first grant ended a replay and left the second film accessible. Only the paired browser was tested.
 
 ## Resume in order of dependency
 
