@@ -1,0 +1,281 @@
+import { useMemo, useRef, useState } from "react";
+import { ArrowRight, Headphones } from "lucide-react";
+import { clean } from "./arrange";
+import { CompareEdits, type InspectMoment } from "./compare";
+import type { ReviewSide } from "./comparison";
+import {
+  reviewVersion,
+  finishChanges,
+  reviewStops,
+  selectionChange,
+} from "./proposal-review";
+import type { Project } from "./schemas/commands";
+import { timecode } from "./trim";
+import "./proposal-brief.css";
+
+type Version = ReturnType<typeof reviewVersion>;
+const decimal = new Intl.NumberFormat("es", { maximumFractionDigits: 1 });
+const seconds = (frames: number) => decimal.format(frames / 30) + "\u00a0s";
+const count = (n: number, one: string, many: string) =>
+  n + " " + (n === 1 ? one : many);
+const shots = (n: number) => count(n, "toma", "tomas");
+const nameOf = (version: Version, id: string) =>
+  version.clips.get(id)?.description || "Clip";
+
+function VersionTable({
+  saved,
+  proposal,
+  revision,
+}: {
+  saved: Version;
+  proposal: Version;
+  revision: number;
+}) {
+  const rows: [string, (v: Version) => string][] = [
+    [
+      "Duración",
+      (v) =>
+        v.frames % 1800 === 0 ? v.frames / 1800 + " min" : seconds(v.frames),
+    ],
+    ["Tomas", (v) => String(v.shots)],
+    [
+      "Imagen",
+      (v) =>
+        [
+          count(v.photos, "foto", "fotos"),
+          count(v.shots - v.photos, "vídeo", "vídeos"),
+        ].join(" · "),
+    ],
+    [
+      "Sonido original",
+      (v) => shots(v.audioShots) + " · " + seconds(v.audioFrames),
+    ],
+    [
+      "Música en pausa",
+      (v) =>
+        count(v.pauses, "pausa", "pausas") + " · " + seconds(v.pausedFrames),
+    ],
+  ];
+  if (saved.overlays || proposal.overlays)
+    rows.push(["Fotos sobre vídeo", (v) => String(v.overlays)]);
+  return (
+    <table className="versionTotals" aria-label="Comparación de versiones">
+      <thead>
+        <tr>
+          <td />
+          <th scope="col">
+            Guardada <span>· v{revision}</span>
+          </th>
+          <th scope="col">Propuesta</th>
+        </tr>
+      </thead>
+      <tbody>
+        {rows.map(([label, value]) => (
+          <tr key={label}>
+            <th scope="row">{label}</th>
+            <td>{value(saved)}</td>
+            <td>{value(proposal)}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
+
+function ActDetails({
+  display,
+  side,
+  inspect,
+}: {
+  display: Version;
+  side: "saved" | "proposal";
+  inspect: InspectMoment;
+}) {
+  const [open, setOpen] = useState(false);
+  let index = 0;
+  return (
+    <details
+      className="shotRegister"
+      onToggle={(e) => setOpen(e.currentTarget.open)}
+    >
+      <summary>Detalle de las tomas por acto</summary>
+      {open && (
+        <>
+          <p className="registerCaption">
+            {side === "saved"
+              ? "Detalle de la versión guardada"
+              : "Detalle de la propuesta"}
+          </p>
+          <small>
+            Fotogramas a 30 fps. La salida indica el primer fotograma excluido.
+          </small>
+          {display.acts.map((act, i) => {
+            const first = index;
+            index += act.length;
+            return (
+              <details key={side + i}>
+                <summary>
+                  Acto {i + 1} · {shots(act.length)}
+                </summary>
+                <ol start={first + 1}>
+                  {act.map((cut, j) => {
+                    const ordinal = first + j + 1;
+                    const shot = display.timeline.shots[ordinal - 1];
+                    return (
+                      <li key={ordinal}>
+                        <div>
+                          <b>
+                            {ordinal}. {nameOf(display, cut.clipId)}
+                          </b>
+                          <small>
+                            Entrada {cut.inFrame} f · Salida {cut.outFrame} f ·{" "}
+                            {seconds(shot.end - shot.start)}
+                          </small>
+                          <small>
+                            {cut.keepOriginalAudio
+                              ? "Audio original"
+                              : "Sin audio original"}
+                            {cut.originalReduction &&
+                              " −" + cut.originalReduction + " dB"}{" "}
+                            · {cut.muteMusic ? "Sin música" : "Con música"}
+                            {shot.overlay &&
+                              " · Foto superpuesta: " +
+                                nameOf(display, cut.cutawayPhotoId!)}
+                          </small>
+                        </div>
+                        <button
+                          type="button"
+                          aria-label={"Comparar toma " + ordinal}
+                          onClick={() => inspect(side, shot.start)}
+                        >
+                          {timecode(shot.start)}{" "}
+                          <ArrowRight aria-hidden="true" />
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ol>
+              </details>
+            );
+          })}
+        </>
+      )}
+    </details>
+  );
+}
+
+export function ProposalBrief({
+  p,
+  onReview,
+}: {
+  p: Project;
+  onReview: (side: ReviewSide) => void;
+}) {
+  const saved = useMemo(
+    () => reviewVersion(clean(p.edl!), p.catalog!, p.finish),
+    [p.edl, p.catalog, p.finish],
+  );
+  const finish =
+    p.proposalSource === "history"
+      ? p.proposalFinish
+      : (p.proposalFinish ?? p.finish);
+  const proposal = useMemo(
+    () => reviewVersion(clean(p.proposal!), p.catalog!, finish),
+    [p.proposal, p.catalog, finish],
+  );
+  const changes = finishChanges(saved, proposal);
+  const stops = useMemo(() => reviewStops(saved, proposal), [saved, proposal]);
+  const inspect = useRef<InspectMoment>(null);
+  const [audition, setAudition] = useState<ReviewSide>("closed");
+  const showSaved = audition !== "closed" && audition !== "proposal";
+  const [choice, choose] = useState("");
+  const stop = stops.find((s) => s.kind === choice) ?? stops[0];
+  return (
+    <>
+      <p className="reviewLead">{selectionChange(saved, proposal)}</p>
+      <div className="reviewColumns">
+        <div>
+          <VersionTable
+            saved={saved}
+            proposal={proposal}
+            revision={p.revision}
+          />
+          {proposal.sources === 1 && proposal.shots > 1 ? (
+            <p className="reviewNote">
+              {proposal.photos === 0
+                ? "Las tomas proceden de una sola grabación."
+                : "Las tomas proceden de un solo archivo."}
+            </p>
+          ) : (
+            proposal.audioSources === 1 &&
+            proposal.audioShots > 0 && (
+              <p className="reviewNote">
+                El sonido original de la propuesta procede de una sola
+                grabación.
+              </p>
+            )
+          )}
+        </div>
+        <div className="reviewGuide">
+          {!!changes.length && (
+            <div>
+              <h4>Acabado que cambia</h4>
+              <dl>
+                {changes.map((c) => (
+                  <div key={c.label}>
+                    <dt>{c.label}</dt>
+                    <dd>
+                      <span>{c.saved}</span> <span aria-label="pasa a">→</span>{" "}
+                      <b>{c.proposal}</b>
+                    </dd>
+                  </div>
+                ))}
+              </dl>
+            </div>
+          )}
+          {stop && (
+            <div>
+              <label>
+                Momento para comparar
+                <select
+                  value={stop.kind}
+                  onChange={(e) => choose(e.currentTarget.value)}
+                >
+                  {stops.map((s) => (
+                    <option key={s.kind} value={s.kind}>
+                      {s.label} ·{" "}
+                      {s.side === "saved" ? "guardada" : "propuesta"}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <button
+                type="button"
+                className="reviewJump"
+                onClick={() => inspect.current?.(stop.side, stop.frame)}
+              >
+                <Headphones aria-hidden="true" /> Ir al momento{" "}
+                <span>{timecode(stop.frame)}</span>
+              </button>
+            </div>
+          )}
+        </div>
+      </div>
+      <CompareEdits
+        p={p}
+        acts={proposal.acts}
+        finish={finish}
+        onReview={(side) => {
+          setAudition(side);
+          onReview(side);
+        }}
+        inspectRef={inspect}
+      />
+      <ActDetails
+        display={showSaved ? saved : proposal}
+        side={showSaved ? "saved" : "proposal"}
+        inspect={(side, frame) => inspect.current?.(side, frame)}
+      />
+    </>
+  );
+}
