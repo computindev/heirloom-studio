@@ -5,7 +5,7 @@ import { endingRamp, hasScoredEnding, musicPauses } from "./mix";
 import type { Catalog } from "./schemas/contracts";
 import type { Project } from "./schemas/commands";
 
-type Look = NonNullable<Project["finish"]> & { quietReturn?: boolean };
+type Look = NonNullable<Project["finish"]>;
 const natural: Look = {
   color: "natural",
   dissolve: false,

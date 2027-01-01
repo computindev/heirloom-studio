@@ -7,7 +7,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { endingRamp, musicPauses } from "./mix";
+import { endingRamp, musicPauses, firstReturnShot } from "./mix";
 import {
   changedRanges,
   comparisonSide,
@@ -42,6 +42,7 @@ function finishDescription(look: Look, onlyPhotos = false) {
     !onlyPhotos && "Sonido original " + reduction(look.sourceReduction ?? 0),
     look.softenAmbience && "Ambiente suave al exportar",
     look.quietEnding && "Cierre tranquilo",
+    look.quietReturn && "Vuelta suave de la música",
   ]
     .filter(Boolean)
     .join(" · ");
@@ -99,12 +100,23 @@ export function CompareEdits({
       (cardSizeChanged && !!finish?.credit.trim() && !finish?.title.trim())) &&
     (finish?.title ?? "") === (p.finish?.title ?? "");
   const endingChanged = !!finish?.quietEnding !== !!p.finish?.quietEnding;
+  const pauses = useMemo(() => musicPauses(acts.flat()), [acts]);
+  const firstReturn =
+    !!finish?.quietReturn !== !!p.finish?.quietReturn
+      ? firstReturnShot(acts.flat())
+      : -1;
+  // Hear the end of the unscored shot before either entrance.
+  const returnCue =
+    firstReturn > 0
+      ? Math.max(pauses[0].start, after.shots[firstReturn].start - 30)
+      : undefined;
   const first =
     changed[0] ??
+    returnCue ??
     (creditOnly
       ? after.shots.at(-1)!.start
       : endingChanged
-        ? endingRamp(after.frames, musicPauses(acts.flat())).start
+        ? endingRamp(after.frames, pauses).start
         : 0);
   const [open, setOpen] = useState(false);
   const [useNew, select] = useState(first < after.frames);
