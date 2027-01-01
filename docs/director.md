@@ -34,7 +34,7 @@ Si una versión anterior cambia la toma, aún puedes verla en **Vista previa** m
 
 En una película con grabaciones y fotos sin usar, escribe «Hazla más íntima, incluye más fotos y conserva la voz original en la segunda escena». También funciona “Make it more intimate, include more photographs and keep the original voice in the second scene.”
 
-El director propone hasta tres fotos distintas, guiándose por el orden del álbum. Revisa que correspondan al momento. Puede mostrar una foto durante la mitad central de una grabación de al menos dos segundos, hasta un máximo de cuatro. La grabación, el tiempo de la escena y los subtítulos continúan. Si la escena no tiene micrófono, el director te lo indica. No sustituye una voz por otra. Los gestos ya marcados quedan fuera de esta selección automática.
+El director propone hasta tres fotos. Primero busca sitio entre las fotos del álbum y conserva al menos 2,4 segundos para leer cada imagen. Si no encuentra sitio, puede ilustrar una grabación larga con el micrófono activo. Mantiene a la vista las conversaciones detectadas, los gestos marcados y la voz que has pedido destacar. Si quieres ilustrar una toma concreta, puedes elegir una grabación de al menos dos segundos y pedir la foto por su número. Revisa la relación entre las imágenes al comparar la prueba. [Ejemplo con las fotos elegidas](validation/photo-choice.md)
 
 La prueba íntima suaviza las transiciones entre actos y baja la pista musical al menos 18 dB durante las grabaciones. En la exportación también suaviza los sonidos ambientales fuertes donde no detectó voces ni risas. En **Montaje** puedes desactivar **Suavizar el ambiente al exportar**. Comprueba el resultado en el MP4.
 

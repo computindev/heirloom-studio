@@ -272,7 +272,7 @@ function actionFor(
     return a("cutaway");
   if (
     /^(?:retira|quita|elimina|remove) (?:(?:la|the) )?(?:foto(?:grafia)?|photo(?:graph)?)$/.test(
-      text,
+      target ? text.replace(/ from$/, "") : text,
     )
   )
     return a("cutaway", "quitar");
