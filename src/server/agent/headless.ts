@@ -441,7 +441,9 @@ function project(p: Project, permissions: Permissions) {
     finish: mix(p.finish, permissions),
     acts: p.edl && cuts(p.edl),
     recordingCheck:
-      listen && p.output && exportFilePresent(p, p.output.id) ? listen : undefined,
+      listen && p.output && exportFilePresent(p, p.output.id)
+        ? listen
+        : undefined,
     keptMoment: p.edl && protection(p.edl),
     stories: p.stories?.map((s) => ({
       id: s.id,
