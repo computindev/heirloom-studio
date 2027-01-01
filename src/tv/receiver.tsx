@@ -17,7 +17,7 @@ import { QRCodeSVG } from "qrcode.react";
 import type { Film, Session } from "./contract";
 import { Brand, clock, subtitles } from "./client";
 import { FamilyNight } from "./family-night";
-import { Player } from "./player";
+import { playbackFrame, Player } from "./player";
 import { progress, remote, useRemote, useSession } from "./remote";
 import "./receiver.css";
 
@@ -283,7 +283,18 @@ function Cinema({
       set("leave-program");
     } else if (screen === "forget") set("shelf");
     else if (screen === "home") finish();
-    else set("home");
+    else {
+      // Home renders before Player's cleanup. A quick exit after a seek
+      // must focus the action for the frame visible now, even when the
+      // receiver is still waiting for the next session response.
+      if (screen === "player" && film && video.current) {
+        const v = video.current;
+        v.pause();
+        const frame = playbackFrame(v, film);
+        if (frame !== undefined) progress.record(film.id, frame, true);
+      }
+      set("home");
+    }
   }
   useRemote(screen, back, browsingProgram ? undefined : film?.id);
   useEffect(() => {
