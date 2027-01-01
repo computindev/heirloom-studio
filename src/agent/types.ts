@@ -1,5 +1,6 @@
 import type { Project } from "../schemas/commands";
 import type { Sequence } from "../arrange";
+import type { PlaceHistoryStep } from "./place-history";
 
 export const operations = [
   "status",
@@ -74,6 +75,7 @@ export type Turn = {
 export type AssistantReply = {
   answer: string;
   changes: string[];
+  nextStep?: PlaceHistoryStep;
   candidate?: Candidate;
   hasUnconfirmedRequests?: boolean;
   tokens?: number;

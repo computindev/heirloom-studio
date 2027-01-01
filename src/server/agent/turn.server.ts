@@ -1,6 +1,10 @@
 import { familyLocalNotice } from "../../family-contribution";
 import { Effect } from "effect";
 import type { Turn, AssistantReply, Plan } from "../../agent/types";
+import {
+  placeHistoryLanguage,
+  placeHistoryReply,
+} from "../../agent/place-history";
 import { containsKey, readPlan, readTurn } from "./contract";
 import { get, pending } from "../jobs/db";
 import { applyPlan, report } from "./apply";
@@ -57,6 +61,11 @@ export async function askStudio(
       catch: () => failure("Proyecto no disponible."),
     });
     if (!p) return failure(changed);
+    const placeLanguage = placeHistoryLanguage(turn.message);
+    if (placeLanguage)
+      return p.catalog
+        ? placeHistoryReply(p.id, placeLanguage)
+        : failure("El cuaderno estará disponible cuando se indexen los clips.");
     if (p.familyLocal && turn.provider !== "local")
       return failure(familyLocalNotice);
     if (p.proposal)

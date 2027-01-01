@@ -8,6 +8,10 @@ import { setTimeout as delay } from "node:timers/promises";
 import { isDeepStrictEqual } from "node:util";
 import { Array as Arr, Schema as S } from "effect";
 import { plainLook } from "../../agent/types";
+import {
+  placeHistoryLanguage,
+  placeHistoryStep,
+} from "../../agent/place-history";
 import { audioRequest, laughterRequest } from "../../arrange";
 import { readyForAssembly } from "../../assembly";
 import { captionFile, captionsFor, searchCaptions } from "../../captions";
@@ -128,7 +132,7 @@ export const descriptions: Record<Method, string> = {
   captions:
     "Extrae subtítulos audibles de la exportación actual verificada en JSON, SRT o WebVTT. Los tiempos corresponden a la película.",
   director:
-    "Prepara sin conexión una orden propose y deja intacto el proyecto. Usa la revisión y catalogHash de project. Numera las tomas desde 1. Consulta recovery.next antes de seguir y pide confirmación antes de enviar la orden.",
+    "Prepara sin conexión una orden propose o un enlace al cuaderno de lugares. Usa la revisión y catalogHash de project. Numera las tomas desde 1. Consulta recovery.next y pide confirmación antes de continuar.",
   wait: "Espera un cambio de estado con after igual al stateToken anterior. Máximo 30 segundos.",
   command:
     "Ejecuta una orden local. Repite el mismo commandId solo para la misma orden. Si falla, consulta recovery.next.",
@@ -163,6 +167,7 @@ export function instructions(p: Permissions) {
 // CLI and MCP clients can use these actions without interpreting translated
 // error messages. Recovery only describes what the caller can safely do next.
 const steps = {
+  open_place_history: { readProject: false, askHuman: true },
   clarify_request: { readProject: false, askHuman: true },
   revise_request: { readProject: false, askHuman: false },
   leave_as_is: { readProject: false, askHuman: false },
@@ -634,6 +639,13 @@ function director(
     shot = 1,
   } = query;
   const p = checkedProject(query);
+  if (placeHistoryLanguage(message) && p.catalog) {
+    checkCatalog(p, expectedCatalogHash);
+    return {
+      nextStep: placeHistoryStep(p.id),
+      recovery: recovery("open_place_history", "unchanged"),
+    };
+  }
   if (pending(p)) throw Error("Ya hay un trabajo en curso.");
   if (p.proposal) throw Error("Revisa o descarta la propuesta pendiente.");
   if (!p.edl || !p.catalog) throw Error("Falta el montaje.");
