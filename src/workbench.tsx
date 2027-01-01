@@ -1,3 +1,5 @@
+import { canReduceWind, windQuery, withWind } from "./wind";
+import { momentUrl } from "./clip-search";
 import { RecordingWindow } from "./recording-window";
 import { archivalSilence } from "./archival-silence";
 import {
@@ -229,13 +231,24 @@ export function Preview({
         from: String(passage.level.sourceInFrame),
         to: String(passage.level.sourceOutFrame),
       });
+  const fieldSound =
+    !passage &&
+    p.run.status === "succeeded" &&
+    p.edl &&
+    p.editingDigests?.[clip.clipId] &&
+    canReduceWind(p, p.edl.acts, p.finish, !!p.edl.keptMoment) &&
+    canReduceWind(p, draft.acts, draft.finish)
+      ? momentUrl(sourceUrl, clip.clipId, 0, p.targetFrames) +
+        windQuery(p.run.id, !!draft.finish.reduceWind)
+      : undefined;
   const levelMedia = usePassageMedia(
-    excerptUrl,
+    fieldSound ?? excerptUrl,
     excerptUrl && hasScore && !audition.recompose
       ? excerptUrl + "&score=" + passage!.side
       : undefined,
+    fieldSound ? JSON.stringify(clip) : undefined,
   );
-  const videoUrl = passage ? levelMedia.video : sourceUrl;
+  const videoUrl = passage || fieldSound ? levelMedia.video : sourceUrl;
   useEffect(() => {
     if (levelMedia.failed) play(false);
   }, [levelMedia.failed]);
@@ -888,6 +901,11 @@ export function Workbench({
     return () => window.removeEventListener("beforeunload", warn);
   }, [changed, saved, older, dirty]);
   function commit(next: Revision, target = 0) {
+    if (
+      next.finish.reduceWind &&
+      !canReduceWind(p, next.acts, next.finish, !!next.keptMoment)
+    )
+      next = { ...next, finish: withWind(next.finish, false) };
     // Remember the shot that was visible before each operation, including a
     // manual jump since the last edit. Undo and redo restore that view too.
     const updates = [
@@ -1420,6 +1438,39 @@ export function Workbench({
                 <option value={18}>Lejano · −18 dB</option>
               </select>
             </label>
+            {(finish.reduceWind ||
+              (p.run.status === "succeeded" &&
+                !!p.editingDigests?.[p.catalog!.clips[0].clipId] &&
+                canReduceWind(p, p.edl!.acts, p.finish, !!p.edl!.keptMoment) &&
+                canReduceWind(
+                  p,
+                  active.acts,
+                  finish,
+                  !!active.keptMoment,
+                ))) && (
+              <>
+                <label className="ambienceCheck">
+                  <input
+                    type="checkbox"
+                    checked={!!finish.reduceWind}
+                    onChange={(e) =>
+                      commit(
+                        {
+                          ...active,
+                          finish: withWind(finish, e.currentTarget.checked),
+                        },
+                        at,
+                      )
+                    }
+                  />
+                  Reducir viento
+                </label>
+                <small>
+                  Escucha la toma con y sin este filtro de graves. Se desactiva
+                  al cambiar el tramo, proteger una toma o modificar su mezcla.
+                </small>
+              </>
+            )}
             <label className="ambienceCheck">
               <input
                 type="checkbox"

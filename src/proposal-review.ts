@@ -305,6 +305,7 @@ export function finishChanges(saved: Version, proposal: Version) {
       "Música bajo el original": recordingDb(f.duckDb ?? 14),
       "Nivel del original": recordingDb(f.sourceReduction ?? 0),
       "Ambiente suave": yes(f.softenAmbience),
+      "Reducir viento": yes(f.reduceWind),
       "Cierre tranquilo": closingMix(f, v.acts.flat(), [...v.clips.values()])
         ? "Sí, también al pasar a las fotos"
         : yes(f.quietEnding),

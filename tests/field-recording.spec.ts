@@ -188,7 +188,7 @@ test("una toma vertical breve permite elegir su sonido sin escuchar antes de dec
   expect(requested).toHaveLength(0);
   await listen.click();
   const v = picker.locator(".storyExcerpt video");
-  await expect(v).toHaveAttribute("src", /^blob:/);
+  await expect(v).toHaveAttribute("src", /^blob:/, { timeout: 20000 });
   await expect
     .poll(() => v.evaluate((el: HTMLVideoElement) => el.currentTime))
     .toBeGreaterThan(0.08);
@@ -201,7 +201,24 @@ test("una toma vertical breve permite elegir su sonido sin escuchar antes de dec
   expect(Math.abs(dim[0] - scoreWidth)).toBeLessThanOrEqual(1);
   expect(dim[1]).toBeGreaterThan(dim[0] * 1.7);
   expect(dim[3]).toBeGreaterThan(dim[2]);
+  const wind = page.getByRole("checkbox", { name: "Reducir viento" });
+  await expect(wind).not.toBeChecked();
   const qs = new URL(requested[0]).searchParams;
+  expect(qs.get("wind")).toBe("0");
+  const first = await v.elementHandle();
+  await wind.check();
+  await expect(v).toHaveAttribute("src", /^blob:/, { timeout: 20000 });
+  await expect
+    .poll(() => v.evaluate((el: HTMLVideoElement) => el.currentTime))
+    .toBeGreaterThan(0.1);
+  expect(await first!.evaluate((v) => (v as HTMLVideoElement).paused)).toBe(
+    true,
+  );
+  const second = new URL(requested.at(-1)!);
+  expect(second.searchParams.get("wind")).toBe("1");
+  second.searchParams.set("to", "179");
+  expect((await page.request.get(second.href)).ok()).toBe(false);
+  await expect(button("Crear esta película")).toBeEnabled();
   expect([qs.get("from"), qs.get("to")]).toEqual(["0", "180"]);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(
     320,
@@ -221,6 +238,7 @@ test("una toma vertical breve permite elegir su sonido sin escuchar antes de dec
     ),
   );
   expect(saved.chosenStory).toBe("ambience");
+  expect(saved.finish?.reduceWind).toBe(true);
   expect(
     saved.edl?.acts.flat().every((c) => c.keepOriginalAudio && c.muteMusic),
   ).toBe(true);

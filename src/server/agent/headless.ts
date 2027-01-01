@@ -1,3 +1,4 @@
+import { windOption } from "../../wind";
 import { archivalSilence } from "../../archival-silence";
 import { EditRequestError } from "../../edit-request-error";
 import { reviewRecordingLevels } from "../../proposal-review";
@@ -309,12 +310,13 @@ function text(value: string) {
     ? "[oculto]"
     : value;
 }
-function storySummary(s: NonNullable<Project["stories"]>[number]) {
+function storySummary(p: Project, s: NonNullable<Project["stories"]>[number]) {
   return {
     id: s.id,
     kind: s.kind,
     ...(s.kind === "ambience" && {
       reviewOriginalSound: true,
+      ...(windOption(p, s) ? { canReduceWind: true } : {}),
       undetectedSpeechPossible: true,
     }),
   };
@@ -351,7 +353,7 @@ function summary(p: Project, permissions: Permissions) {
     frameProgress: run.frameProgress,
     completedClips: run.completedClips,
     totalClips: run.totalClips,
-    stories: p.stories?.map(storySummary),
+    stories: p.stories?.map((s) => storySummary(p, s)),
     chosenStory: p.chosenStory,
     proposalId: p.proposalId,
     proposalSource: p.proposalSource,
@@ -410,6 +412,7 @@ function mix(f: Project["finish"], { labels }: Permissions) {
     ...(f?.quietEnding && f.photoEnding ? { photoEnding: true } : {}),
     ...(f?.musicBridge ? { musicBridge: true } : {}),
     ...(f?.quietReturn ? { quietReturn: true } : {}),
+    ...(f?.reduceWind ? { reduceWind: true } : {}),
     ...(f?.softenAmbience ? { softenAmbience: true } : {}),
     duckDb: f?.duckDb ?? 14,
     ...(labels
@@ -500,7 +503,7 @@ function project(p: Project, permissions: Permissions) {
         : undefined,
     keptMoment: p.edl && protection(p.edl),
     stories: p.stories?.map((s) => ({
-      ...storySummary(s),
+      ...storySummary(p, s),
       acts: cuts(s.edl),
     })),
     proposal: p.proposal && {

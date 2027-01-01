@@ -54,6 +54,7 @@ function finishDescription(
     look.credit && "Crédito «" + look.credit + "»",
     !onlyPhotos && "Música bajo el original " + reduction(look.duckDb ?? 14),
     !onlyPhotos && "Sonido original " + reduction(look.sourceReduction ?? 0),
+    look.reduceWind && "Viento reducido",
     look.softenAmbience && "Ambiente suave al exportar",
     look.quietEnding &&
       (photoEnding

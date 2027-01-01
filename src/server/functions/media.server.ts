@@ -1,3 +1,4 @@
+import { canReduceWind, windOption } from "../../wind";
 import { createReadStream, existsSync, statSync } from "node:fs";
 import { Readable } from "node:stream";
 import { basename } from "node:path";
@@ -69,13 +70,16 @@ async function preparePassage(
   media: PassageInput,
   current: () => boolean,
   selection?: string,
+  master?: () => Promise<Uint8Array>,
 ) {
   if (preparing >= 4)
     return new Response(null, { status: 429, headers: noStore });
   preparing++;
   try {
     const { renderPassage } = await import("../media/passage");
-    const bytes = await renderPassage(media, req.signal);
+    const bytes = master
+      ? await master()
+      : await renderPassage(media, req.signal);
     if (!current() || req.signal.aborted) throw Error();
     return new Response(new Uint8Array(bytes), {
       headers: {
@@ -113,6 +117,9 @@ export async function listenMoment(
     const reviewed = params.get("reviewed");
     const still = params.get("still");
     const home = params.get("homeVoice");
+    const run = params.get("recording");
+    const wind = params.get("wind");
+    const mastered = run !== null || wind !== null;
     if (
       basename(projectId) !== projectId ||
       projectId === "." ||
@@ -146,10 +153,45 @@ export async function listenMoment(
         outFrame > clip.frames
       )
         throw Error();
-      return { clip, selection: hash([url.pathname + url.search, hash(clip)]) };
+      let edl;
+      if (mastered) {
+        if (
+          still ||
+          reviewed ||
+          home !== null ||
+          (wind !== "0" && wind !== "1") ||
+          run !== p.run.id ||
+          p.run.status !== "succeeded" ||
+          frame !== 0 ||
+          outFrame !== p.targetFrames ||
+          params.getAll("wind").length !== 1 ||
+          params.getAll("recording").length !== 1 ||
+          params.has("score") ||
+          params.has("listen") ||
+          params.has("continuous")
+        )
+          throw Error();
+        const story = p.stories?.find(
+          (s) =>
+            windOption(p, s) && s.soundExcerpt?.clipSnapshot === hash(clip),
+        );
+        edl = p.edl ?? story?.edl;
+        if (
+          !edl ||
+          edl.durationFrames !== outFrame ||
+          edl.catalogHash !== hash(p.catalog) ||
+          !canReduceWind(p, edl.acts, p.finish, !!edl.keptMoment)
+        )
+          throw Error();
+      }
+      return {
+        clip,
+        edl,
+        selection: hash([url.pathname + url.search, hash(clip)]),
+      };
     }
     const p = get(projectId);
-    const { clip, selection } = snapshot(p);
+    const { clip, selection, edl } = snapshot(p);
     const range = still
       ? { inFrame: frame, outFrame }
       : previewRange(clip, frame, outFrame);
@@ -176,6 +218,12 @@ export async function listenMoment(
       },
       () => snapshot(get(projectId)).selection === selection,
       selection,
+      edl
+        ? async () => {
+            const { auditionRecording } = await import("../media/recording");
+            return auditionRecording(p, edl, wind === "1", req.signal);
+          }
+        : undefined,
     );
   } catch {
     return new Response(null, { status: 404, headers: noStore });

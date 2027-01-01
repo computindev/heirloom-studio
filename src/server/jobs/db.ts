@@ -1,3 +1,4 @@
+import { checkWind, windOption, withWind } from "../../wind";
 import { archivalSilence, archivalSoundNotice } from "../../archival-silence";
 import { audioRequest } from "../../arrange";
 import { voiceSilence } from "../../voice-note";
@@ -891,6 +892,8 @@ function runCommand(
     }
     let p: Project;
     if (a.action === "create") {
+      if (a.finish?.reduceWind)
+        throw Error("Elige primero una grabación para reducir el viento.");
       if (a.mode === "automatic" && !a.consent)
         throw Error("Se requiere autorización para los proveedores externos.");
       if (a.mode === "automatic" && !geminiSetting().value)
@@ -1006,6 +1009,7 @@ function runCommand(
         }));
         p.edl = undefined;
         p.chosenStory = undefined;
+        if (p.finish?.reduceWind) p.finish = withWind(p.finish, false);
         p.qa = undefined;
         p.changes = undefined;
         p.run = {
@@ -1090,6 +1094,19 @@ function runCommand(
               : edl,
             p.catalog,
           );
+          if (a.reduceWind) {
+            if (!windOption(p, choice))
+              throw Error("No se puede reducir el viento en esta historia.");
+            p.finish = withWind(
+              p.finish ?? {
+                color: "natural",
+                dissolve: false,
+                title: "",
+                credit: "",
+              },
+              true,
+            );
+          }
           p.chosenStory = choice.kind;
         }
         if (a.action === "scene") {
@@ -1102,6 +1119,7 @@ function runCommand(
           p.proposalFinish = undefined;
           p.proposal = suggestScene(p.edl, p.catalog, a.cutId, a.instruction);
           p.proposalId = randomUUID();
+          checkWind(p, p.proposal);
           p.proposalSource = "scene";
           p.proposalChanges = p.changes?.filter((c) => c.cutId !== a.cutId);
         }
@@ -1127,6 +1145,7 @@ function runCommand(
           if (p.edl && reorderedShots(p, p.proposal))
             rememberOtherCut(p, p.proposal);
           p.proposalFinish = a.finish ?? p.finish;
+          checkWind(p, p.proposal, p.proposalFinish);
           p.proposalId = randomUUID();
           p.proposalSource = "agent";
           p.proposalChanges = undefined;
@@ -1276,6 +1295,9 @@ function runCommand(
           p.qa = undefined;
         }
         if (a.action === "discard") p.proposal = undefined;
+        if (!p.edl && p.finish?.reduceWind)
+          p.finish = withWind(p.finish, false);
+        checkWind(p, p.edl);
         if (pending(p)) {
           transition(p.run, "cancelled");
           saveRun(p.run);

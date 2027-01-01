@@ -1,3 +1,4 @@
+import { windQuery } from "./wind";
 import {
   useCallback,
   useEffect,
@@ -322,6 +323,11 @@ type Preview = {
   captions?: boolean;
   clipSnapshot?: string;
   homeVoice?: string;
+  recording?: {
+    runId: string;
+    reduceWind: boolean;
+    ready: (ready: boolean) => void;
+  };
 };
 export function ClipPreview(props: Preview) {
   const reviewAudio =
@@ -336,6 +342,8 @@ export function ClipPreview(props: Preview) {
         reviewAudio,
         props.clipSnapshot,
         props.homeVoice,
+        props.recording?.runId,
+        props.recording?.reduceWind,
       ].join("/")}
       {...props}
       reviewAudio={reviewAudio}
@@ -353,6 +361,7 @@ function Player({
   captions,
   clipSnapshot,
   homeVoice,
+  recording,
 }: Preview) {
   const player = useRef<HTMLVideoElement | null>(null);
   const settings = useRef<{ muted: boolean; volume: number; rate: number }>(
@@ -397,7 +406,8 @@ function Player({
     ? momentUrl(src, clip.clipId, stillFrame, stillFrame + 1) + "&still=1"
     : limited && timed
       ? momentUrl(src, clip.clipId, frame, outFrame, reviewed) +
-        (homeVoice ? "&homeVoice=" + homeVoice : "")
+        (homeVoice ? "&homeVoice=" + homeVoice : "") +
+        (recording ? windQuery(recording.runId, recording.reduceWind) : "")
       : undefined;
   const identity = useMemo(() => JSON.stringify(clip), [clip]);
   const passage = usePassageMedia(url, undefined, identity, clipSnapshot);
@@ -511,10 +521,14 @@ function Player({
         playsInline
         src={source}
         onError={() => {
-          if (source) setBroken(true);
+          if (source) {
+            setBroken(true);
+            recording?.ready(false);
+          }
         }}
         onLoadedMetadata={(e) => {
           if (awaitingReview) return;
+          recording?.ready(true);
           const video = e.currentTarget;
           if (!limited && resumeAt.current > 0)
             video.currentTime = resumeAt.current;
@@ -549,8 +563,9 @@ function Player({
       ) : failed ? (
         <div className="clipExcerpt">
           <p role="alert">
-            Este momento ya no está disponible. Comprueba que el archivo de
-            reproducción siga en el estudio y vuelve a buscarlo.
+            {recording?.reduceWind
+              ? "No pude comprobar el sonido con menos viento. Reintenta o desmarca «Reducir viento» para oír el original."
+              : "Este momento ya no está disponible. Comprueba que el archivo de reproducción siga en el estudio y vuelve a buscarlo."}
           </p>
           {url && (
             <button
