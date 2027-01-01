@@ -2,6 +2,8 @@ import { useMemo, useRef, useState } from "react";
 import { Clapperboard, Volume2, Check } from "lucide-react";
 import { clean } from "./arrange";
 import { exchanges } from "./dialogue";
+import { ClipPreview } from "./clip-explorer";
+import { previewNeedsReview } from "./clip-search";
 import type { Project } from "./schemas/commands";
 import { Preview } from "./workbench";
 import "./story-picker.css";
@@ -36,6 +38,14 @@ export function StoryPicker({
     }),
     [story, p.finish],
   );
+  const excerpt = story.voiceExcerpt;
+  const source = excerpt && lookup.get(excerpt.clipId);
+  const canAudition = !!(
+    source &&
+    p.protectVoices &&
+    !previewNeedsReview(source, excerpt.inFrame, excerpt.outFrame)
+  );
+  const compareVoices = ideas.some((s) => s.voiceExcerpt);
   const cuts = draft.acts.flat();
   const imageCount = cuts.filter((c) => lookup.get(c.clipId)?.photo).length;
   const recorded = (c: (typeof cuts)[number]) =>
@@ -52,22 +62,34 @@ export function StoryPicker({
         !i ||
         (x.clipId === cuts[i - 1].clipId && x.inFrame === cuts[i - 1].outFrame),
     );
-  const duration = story.edl.durationFrames / 30;
+  const duration = (story.edl.durationFrames / 30).toLocaleString("es", {
+    maximumFractionDigits: 1,
+  });
   return (
     <section className="storyPicker" aria-label="Historias del álbum">
       <div className="storyHeading">
         <h2>
-          {ideas.length > 1
-            ? "¿Cómo quieres recordarlo?"
-            : "Tu historia, antes de exportar"}
+          {compareVoices
+            ? "¿Qué momento de la grabación quieres conservar?"
+            : ideas.length > 1
+              ? "¿Cómo quieres recordarlo?"
+              : "Tu historia, antes de exportar"}
         </h2>
         <p>
-          {p.catalog!.clips.length}{" "}
-          {p.catalog!.clips.length === 1
-            ? "archivo distinto"
-            : "archivos distintos"}{" "}
-          · {duration.toLocaleString("es", { maximumFractionDigits: 1 })} s ·
-          Prueba local
+          {compareVoices ? (
+            <>
+              Prueba hasta tres fragmentos con voz. La película durará{" "}
+              {duration} s.
+            </>
+          ) : (
+            <>
+              {p.catalog!.clips.length}{" "}
+              {p.catalog!.clips.length === 1
+                ? "archivo distinto"
+                : "archivos distintos"}{" "}
+              · {duration} s · Prueba local
+            </>
+          )}
         </p>
         {p.catalog!.clips.filter((c) => c.photo).length >= 2 && (
           <a href={"/projects/" + p.id + "/catalog#recuerdos"}>
@@ -99,7 +121,7 @@ export function StoryPicker({
           const shot = hero ?? shots[0];
           const img = lookup.get(shot.clipId)!;
           const thumbnail =
-            s.kind === "voice" && lookup.size === 1
+            (compareVoices || s.kind === "voice") && lookup.size === 1
               ? img.keyframeIds.find((_, i) => {
                   const frame = p.evidence?.[img.clipId]?.sampleFrames?.[i];
                   return (
@@ -131,14 +153,35 @@ export function StoryPicker({
         })}
       </div>
       <div className="storyScreen">
-        <Preview
-          key={story.id}
-          p={p}
-          draft={draft}
-          at={at}
-          jump={jump}
-          auditionRef={audition}
-        />
+        {excerpt ? (
+          <figure
+            className="storyExcerpt"
+            aria-label="Fragmento de la grabación original"
+          >
+            {source && canAudition ? (
+              <ClipPreview
+                key={story.id}
+                src={`/api/media/${p.id}/${source.proxyId}`}
+                clip={source}
+                frame={excerpt.inFrame}
+                outFrame={excerpt.outFrame}
+                clipSnapshot={excerpt.clipSnapshot}
+                excerptOnly
+              />
+            ) : (
+              <p role="alert">Este fragmento ya no está disponible.</p>
+            )}
+          </figure>
+        ) : (
+          <Preview
+            key={story.id}
+            p={p}
+            draft={draft}
+            at={at}
+            jump={jump}
+            auditionRef={audition}
+          />
+        )}
         <div className="storyNote" aria-live="polite">
           <h3>{story.title}</h3>
           <p>{story.detail}</p>
@@ -167,7 +210,7 @@ export function StoryPicker({
                     : "Vídeo sin sonido original"}
             </small>
           )}
-          {spoken !== -1 && (
+          {!excerpt && spoken !== -1 && (
             <button
               type="button"
               onClick={() => {
@@ -182,7 +225,7 @@ export function StoryPicker({
           <button
             className="primary"
             type="button"
-            disabled={busy}
+            disabled={busy || (!!excerpt && !canAudition)}
             onClick={() => onChoose(story.id)}
           >
             <Clapperboard size={18} /> Crear esta película

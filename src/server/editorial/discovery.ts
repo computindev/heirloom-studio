@@ -90,42 +90,23 @@ function anchorFor(cat: Catalog) {
   return options.sort((a, b) => b.weight - a.weight)[0];
 }
 
-// A timestamp is evidence for an audition, not for a speaker's identity.
-function singleRecordingVoice(cat: Catalog) {
-  const clip = cat.clips[0];
-  if (
-    clip.photo ||
-    !clip.hasAudio ||
-    clip.frames <= cat.targetFrames ||
-    clip.reservedVoice?.length
-  )
-    return;
-  const lines = clip.transcript ?? [];
-  // exchanges() ignores unusable intervals. Losing one could leave an
-  // apparently unambiguous cue and open the microphone on the wrong take.
-  if (
-    [...(clip.voice ?? []), ...lines].some(
-      (e) => e.inFrame >= e.outFrame || e.outFrame > clip.frames,
-    )
-  )
-    return;
-  const cues = exchanges(clip);
-  if (cues.length !== 1) return;
-  const cue = cues[0];
-  const duration = cue.outFrame - cue.inFrame;
-  if (
-    duration < 36 ||
-    duration > 900 ||
-    cat.targetFrames < duration + 30 ||
-    cue.inFrame < 15 ||
-    clip.frames - cue.outFrame < 15 ||
-    !canUseOriginalAudio(clip, cue)
-  )
-    return;
+type Span = { inFrame: number; outFrame: number };
+type Lines = NonNullable<Clip["transcript"]>;
 
-  // Older transcripts may have no intent annotations. Check the words for
-  // privacy as well as the labels, including a request split across lines.
-  if (lines.some((l) => l.omissionBefore || l.omissionAfter)) return;
+// If both tracks exist, transcript-only cues may be a mistimed duplicate of
+// a passage on the voice track. Do not present those tracks as alternatives.
+function tracksAgree(voice: Clip["voice"], lines: Lines) {
+  if (!lines.length) return true;
+  if (!voice) return lines.every((line) => line.text.trim().length > 0);
+  const ordered = [...voice].sort((a, b) => a.inFrame - b.inFrame);
+  let at = 0;
+  return lines.every((line) => {
+    while (at < ordered.length && ordered[at].outFrame <= line.inFrame) at++;
+    return at < ordered.length && ordered[at].inFrame < line.outFrame;
+  });
+}
+
+function consistentReading(lines: Lines) {
   const tones = new Set([
     interpretLines(lines),
     ...lines.flatMap((line) => [
@@ -134,8 +115,70 @@ function singleRecordingVoice(cat: Catalog) {
     ]),
   ]);
   tones.delete("unknown");
-  if (tones.has("delicate") || tones.size > 1) return;
+  return !tones.has("delicate") && tones.size <= 1;
+}
 
+// A timestamp is evidence for an audition, not for a speaker's identity.
+function singleRecordingVoices(cat: Catalog, cues: Span[]) {
+  const clip = cat.clips[0];
+  const lines = clip.transcript ?? [];
+  if (
+    clip.reservedVoice?.length ||
+    lines.some((l) => l.omissionBefore || l.omissionAfter) ||
+    [...(clip.voice ?? []), ...lines].some(
+      (e) =>
+        !Number.isSafeInteger(e.inFrame) ||
+        !Number.isSafeInteger(e.outFrame) ||
+        e.inFrame < 0 ||
+        e.inFrame >= e.outFrame ||
+        e.outFrame > clip.frames,
+    )
+  )
+    return [];
+  // Preserve the established single-cue reading. For multiple cues, order
+  // lines by source time before checking requests that can span two lines.
+  const ordered =
+    cues.length > 1 ? [...lines].sort((a, b) => a.inFrame - b.inFrame) : lines;
+  if (
+    interpretLines(ordered) === "delicate" ||
+    ordered.some((l) => interpretSpanish(l.text) === "delicate") ||
+    (cues.length > 1 && !tracksAgree(clip.voice, ordered))
+  )
+    return [];
+
+  const windows: NonNullable<ReturnType<typeof voiceWindow>>[] = [];
+  let lineAt = 0;
+  for (const [i, cue] of cues.entries()) {
+    const firstLine = lineAt;
+    while (lineAt < ordered.length && ordered[lineAt].inFrame < cue.outFrame)
+      lineAt++;
+    if (!consistentReading(ordered.slice(firstLine, lineAt))) continue;
+    const window = voiceWindow(cat, cue, cues.length > 1);
+    if (
+      !window ||
+      (i > 0 && cues[i - 1].outFrame > window.start) ||
+      (i + 1 < cues.length && cues[i + 1].inFrame < window.end) ||
+      (windows.at(-1)?.end ?? 0) > window.start
+    )
+      continue;
+    windows.push(window);
+  }
+  return spanning(windows, 3).filter((window) =>
+    canUseOriginalAudio(clip, { inFrame: window.start, outFrame: window.end }),
+  );
+}
+
+function voiceWindow(cat: Catalog, cue: Span, compare: boolean) {
+  const clip = cat.clips[0];
+  const duration = cue.outFrame - cue.inFrame;
+  if (
+    duration < 36 ||
+    duration > 900 ||
+    cat.targetFrames < duration + 30 ||
+    cue.inFrame < 15 ||
+    clip.frames - cue.outFrame < 15
+  )
+    return;
   const start = Math.max(
     0,
     Math.min(
@@ -165,7 +208,13 @@ function singleRecordingVoice(cat: Catalog) {
     maximumFractionDigits: 1,
   });
   return {
-    detail: `En el minuto ${timestamp} de la grabación original se detectó voz durante unos ${length} s. ${quietOpen && quietClose ? "Escucha solo el sonido original durante todo el montaje." : "Escucha ese tramo sin música, con el sonido ambiente antes y después."}`,
+    start,
+    end,
+    timestamp,
+    excerpt: { clipId: clip.clipId, inFrame: quietStart, outFrame: quietEnd },
+    detail: compare
+      ? `Se detectaron unos ${length} s de voz. Esta prueba reproduce el fragmento original. ${quietOpen && quietClose ? "La película conserva solo el sonido de la grabación." : "En la película, la música deja paso a la voz."}`
+      : `En el minuto ${timestamp} de la grabación original se detectó voz durante unos ${length} s. ${quietOpen && quietClose ? "Escucha solo el sonido original durante todo el montaje." : "Escucha ese tramo sin música, con el sonido ambiente antes y después."}`,
     draft: {
       acts: [
         [shot(start, quietStart, quietOpen)],
@@ -189,11 +238,19 @@ export function discoverStories(
     title: string,
     detail: string,
     prepared: Edl,
+    voiceExcerpt?: StoryOption["voiceExcerpt"],
   ) {
     const edl = snapToBeat(prepared, grid, cat).edl;
     const id = hash([edl.catalogHash, edl.beatsHash, edl.acts]);
     if (!choices.some((s) => s.id === id))
-      choices.push({ id, kind, title, detail, edl });
+      choices.push({
+        id,
+        kind,
+        title,
+        detail,
+        edl,
+        ...(voiceExcerpt && { voiceExcerpt }),
+      });
   }
   function add(
     kind: StoryOption["kind"],
@@ -236,24 +293,45 @@ export function discoverStories(
     }
     offer(kind, title, detail, prepared);
   }
-  const first = storyDraft(cat, "classic", listen);
-  add(
-    "sequence",
-    "Tal como llegó",
-    "Sigue el orden de los archivos del álbum. Una forma de recorrer la selección sin suponer cuándo ocurrió cada momento.",
-    first,
-  );
-  if (listen && cat.clips.length === 1) {
-    const voice = singleRecordingVoice(cat);
-    // The three cuts already form one intact, centred recording. Generic
-    // phrasing would treat them as a single run and change its mix.
-    if (voice)
+  const clip = cat.clips[0];
+  const cues =
+    listen &&
+    cat.clips.length === 1 &&
+    !clip.photo &&
+    clip.frames > cat.targetFrames
+      ? exchanges(clip)
+      : [];
+  const voices = cues.length ? singleRecordingVoices(cat, cues) : [];
+  const compareVoices = cues.length > 1;
+  if (compareVoices || (cues.length && !voices.length)) {
+    // Leave the microphone choice to the listener. Generic phrasing could
+    // otherwise promote a different exchange on the arrival-order card.
+    offer(
+      "sequence",
+      "Tal como llegó",
+      "Desde el principio de la grabación, sin el sonido original.",
+      fit(storyDraft(cat, "classic", false), cat, revision),
+    );
+  } else {
+    add(
+      "sequence",
+      "Tal como llegó",
+      "Sigue el orden de los archivos del álbum. Una forma de recorrer la selección sin suponer cuándo ocurrió cada momento.",
+      storyDraft(cat, "classic", listen),
+    );
+  }
+  if (voices.length) {
+    const snapshot = compareVoices ? hash(clip) : undefined;
+    for (const voice of voices) {
+      // The cuts form a continuous take. Generic phrasing would change its mix.
       offer(
         "voice",
-        "Escuchar la voz",
+        compareVoices ? `Escuchar en ${voice.timestamp}` : "Escuchar la voz",
         voice.detail,
         fit(voice.draft, cat, revision),
+        snapshot ? { ...voice.excerpt, clipSnapshot: snapshot } : undefined,
       );
+    }
   }
   if (cat.clips.length < 3 || cat.targetFrames < 90) return choices;
   const photographs = cat.clips.filter((c) => c.photo);

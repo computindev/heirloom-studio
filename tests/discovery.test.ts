@@ -282,7 +282,7 @@ test("omite la propuesta cuando faltan señales, márgenes, privacidad o acuerdo
     { voice: [{ inFrame: 35845, outFrame: 35986 }] },
     { voice: [{ inFrame: 500, outFrame: 535 }] },
     { voice: [{ inFrame: 1000, outFrame: 1901 }] },
-    { voice: [cue, { inFrame: 33000, outFrame: 33060 }] },
+    { voice: [cue, { inFrame: 32049, outFrame: 32109 }] },
     { voice: [cue, { inFrame: 475, outFrame: 456 }] },
     { transcript: [{ inFrame: 35900, outFrame: 36001, text: "Otra voz" }] },
     { reservedVoice: [cue] },
@@ -331,4 +331,142 @@ test("omite la propuesta cuando faltan señales, márgenes, privacidad o acuerdo
   expect(
     discoverStories(singleRecording(), grid, 1, false).map((s) => s.kind),
   ).toEqual(["sequence"]);
+});
+
+function recordingWithExchanges(
+  starts: number[],
+  patch: Partial<Catalog["clips"][number]> = {},
+) {
+  return singleRecording({
+    ...hiddenClip,
+    voice: starts.map((inFrame) => ({ inFrame, outFrame: inFrame + 60 })),
+    ...patch,
+  });
+}
+
+test("permite elegir hasta tres voces separadas por su minuto, con la respuesta y un margen seguro", () => {
+  const starts = [1500, 5400, 18900, 31890, 35100];
+  const cat = recordingWithExchanges(starts, {
+    voice: starts.flatMap((f) => [
+      { inFrame: f, outFrame: f + 35 },
+      { inFrame: f + 50, outFrame: f + 110 },
+    ]),
+  });
+  const choices = discoverStories(cat, grid, 1, true);
+  expect(choices.map((s) => s.title)).toEqual([
+    "Tal como llegó",
+    "Escuchar en 0:50",
+    "Escuchar en 10:30",
+    "Escuchar en 19:30",
+  ]);
+  expect(new Set(choices.map((s) => s.id)).size).toBe(4);
+  expect(discoverStories(cat, grid, 1, true)).toEqual(choices);
+  for (const [i, story] of choices.slice(1).entries()) {
+    expect(validate(story.edl, cat).durationFrames).toBe(240);
+    const [open, middle, close] = story.edl.acts.flat();
+    const f = starts[i * 2];
+    expect([open.outFrame, close.inFrame]).toEqual([
+      middle.inFrame,
+      middle.outFrame,
+    ]);
+    expect([middle.inFrame, middle.outFrame]).toEqual([f - 8, f + 137]);
+    expect(story.edl.acts.flat().every((c) => c.keepOriginalAudio)).toBe(true);
+    expect(middle.muteMusic).toBe(true);
+    expect(story.voiceExcerpt).toMatchObject({
+      clipId: hiddenClip.clipId,
+      inFrame: middle.inFrame,
+      outFrame: middle.outFrame,
+    });
+    expect(
+      starts.filter(
+        (start) => start < close.outFrame && start + 110 > open.inFrame,
+      ),
+    ).toEqual([f]);
+  }
+  expect(discoverStories(cat, grid, 1, false).map((s) => s.kind)).toEqual([
+    "sequence",
+  ]);
+});
+
+test("excluye ventanas que alcanzan otra voz, incluso si la otra señal es demasiado corta", () => {
+  const cat = recordingWithExchanges([], {
+    voice: [
+      { inFrame: 1500, outFrame: 1560 },
+      { inFrame: 1625, outFrame: 1635 },
+      { inFrame: 3000, outFrame: 3060 },
+      // The words fit separately, but the two film windows would share context.
+      { inFrame: 3210, outFrame: 3270 },
+      { inFrame: 9000, outFrame: 9060 },
+    ],
+  });
+  expect(discoverStories(cat, grid, 1, true).map((s) => s.title)).toEqual([
+    "Tal como llegó",
+    "Escuchar en 1:40",
+    "Escuchar en 5:00",
+  ]);
+});
+
+test("decide la lectura dentro de cada intercambio sin mezclar temas, texto privado ni pistas incompatibles", () => {
+  const line = (inFrame: number, text: string) => ({
+    inFrame,
+    outFrame: inFrame + 20,
+    text,
+  });
+  const starts = [1500, 6000, 9000];
+  const cat = recordingWithExchanges(starts, {
+    transcript: [
+      line(1500, "Te quiero mucho"),
+      line(6000, "Dónde dejamos las cajas"),
+      line(6030, "Feliz cumpleaños"),
+      line(9000, "Me acuerdo de la cometa"),
+    ],
+  });
+  const voices = discoverStories(cat, grid, 1, true).filter(
+    (s) => s.kind === "voice",
+  );
+  expect(voices.map((s) => s.title)).toEqual([
+    "Escuchar en 0:50",
+    "Escuchar en 5:00",
+  ]);
+  expect(voices.map((s) => s.title + s.detail).join(" ")).not.toMatch(
+    /cometa|quiero|cajas/i,
+  );
+  for (const patch of [
+    { reservedVoice: [{ inFrame: 17500, outFrame: 17530 }] },
+    { transcript: [{ ...line(9000, "hola"), omissionBefore: true }] },
+    { transcript: [line(1500, "Please don't"), line(1530, "record me")] },
+    { transcript: [line(16500, "Aquí está la cometa")] },
+    {
+      voice: null,
+      transcript: [
+        { inFrame: 1500, outFrame: 1560, text: " " },
+        { inFrame: 9000, outFrame: 9060, text: " " },
+      ],
+    },
+  ]) {
+    const guarded = recordingWithExchanges(starts, patch);
+    const stories = discoverStories(guarded, grid, 1, true);
+    expect(stories.map((s) => s.kind)).toEqual(["sequence"]);
+    expect(stories[0].edl.acts.flat().every((c) => !c.keepOriginalAudio)).toBe(
+      true,
+    );
+  }
+});
+
+test("el recorrido inicial tampoco abre un intercambio ambiguo al principio del original", () => {
+  const c = recordingWithExchanges([30, 1500, 6000], {
+    transcript: [
+      { inFrame: 30, outFrame: 90, text: "Te quiero mucho", intent: "routine" },
+      { inFrame: 1510, outFrame: 1550, text: "Hola" },
+    ],
+  });
+  const [arrival, ...voices] = discoverStories(c, grid, 1, true);
+  expect(arrival.edl.acts[0][0].inFrame).toBe(0);
+  expect(arrival.edl.acts.flat().every((cut) => !cut.keepOriginalAudio)).toBe(
+    true,
+  );
+  expect(voices.map((v) => v.title)).toEqual([
+    "Escuchar en 0:50",
+    "Escuchar en 3:20",
+  ]);
 });
