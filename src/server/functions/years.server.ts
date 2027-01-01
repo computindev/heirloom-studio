@@ -48,7 +48,10 @@ import {
   clipFollowups,
 } from "./notebook-followup.server";
 import { checkAlbumDismissal } from "./album-traditions.server";
-export { firstAlbumTradition } from "./album-traditions.server";
+export {
+  anotherAlbumYear,
+  firstAlbumTradition,
+} from "./album-traditions.server";
 
 function currentCatalog(id: string) {
   const catalog = get(id).catalog;

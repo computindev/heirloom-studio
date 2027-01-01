@@ -382,6 +382,7 @@
   width: fit-content;
 }
 .yearTradition {
+  overflow-wrap: anywhere;
   max-width: 54rem;
   background: #eeeee7;
   border-radius: 14px;
@@ -398,6 +399,13 @@
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 14px;
   margin-block: 14px;
+}
+.yearThreeSources {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 175px), 1fr));
+}
+.yearTradition .actions button {
+  max-inline-size: 100%;
+  white-space: normal;
 }
 .yearAlbumSources img {
   width: 100%;
