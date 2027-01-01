@@ -1,6 +1,8 @@
 import type { Project } from "./schemas/commands";
 import { archivalSilence } from "./archival-silence";
 
+export const recordingBreakFrames = 45;
+
 export const finderLimits = {
   query: 140,
   projects: 48,
