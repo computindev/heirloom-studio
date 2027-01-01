@@ -1,4 +1,4 @@
-import { auditionDigest, copiedDigests } from "../media/editing-files";
+import { copiedDigests } from "../media/editing-files";
 import { archivalSilence } from "../../archival-silence";
 import type { ArchiveProgress } from "../../backup-progress";
 import { voiceSilence } from "../../voice-note";
@@ -11,6 +11,7 @@ import { mkdir, realpath, rename, stat, writeFile } from "node:fs/promises";
 import { join, sep } from "node:path";
 import {
   archivedFamilyFiles,
+  checkAuditions,
   payload,
   parseManifest,
   recovered,
@@ -45,17 +46,8 @@ async function inventory(directory: string, expectedIndex?: string) {
   const json = await document("project.json", 128 * 1024 * 1024);
   const m = parseManifest(json);
   const documents = ["RECUPERAR.txt"];
+  checkAuditions(m, sums);
   for (const r of m.revisions) {
-    if (r.fieldRecording) {
-      const [clip] = r.catalog.clips;
-      requireArchive(
-        r.catalog.clips.length === 1 &&
-          !!clip.hasAudio &&
-          r.fieldRecording ===
-            auditionDigest(clip, (id) => sums.get("media/" + id)!),
-        "La prueba de sonido no coincide con esta grabación.",
-      );
-    }
     if (m.captionRevisions.includes(r.edl.revision))
       for (const ext of ["vtt", "srt"])
         documents.push(filmPath(r.output).replace(/\.mp4$/, "." + ext));
