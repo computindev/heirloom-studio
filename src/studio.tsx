@@ -1806,7 +1806,13 @@ export function ProjectView({
                   onClick={() => {
                     if (
                       confirm(
-                        "¿Volver a importar y sustituir la selección actual?",
+                        p.voiceNote && !p.archive
+                          ? "¿Volver al relato inicial? Se recuperarán la voz, las fotos y las marcas de la creación" +
+                              (p.voiceNote.detail
+                                ? ", incluida la ampliación"
+                                : "") +
+                              ". Se sustituirá el montaje actual."
+                          : "¿Volver a importar y sustituir la selección actual?",
                       )
                     )
                       run("ingest");

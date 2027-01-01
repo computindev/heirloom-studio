@@ -655,20 +655,42 @@ export function saveReviewedEdit(
     { reviewed: { p, recheck } },
   );
 }
-export function createVoiceNote(
+// Bind this id to the reviewed album before it becomes selectable. A lost
+// response or two simultaneous tabs may retry the exact same story. The
+// reservation holds only a digest and survives a crash during publication.
+export function reserveVoiceNote(
   raw: Extract<Command, { action: "create" }>,
   voiceNote: NonNullable<Project["voiceNote"]>,
 ) {
-  const receipt = executeCommand(raw, { voiceNote });
-  const saved = get(receipt.projectId).voiceNote;
-  if (
-    saved?.original !== voiceNote.original ||
-    JSON.stringify(saved?.cuts) !== JSON.stringify(voiceNote.cuts)
-  )
-    throw Error(
-      "Esta orden ya se usó con otra grabación o con otros cambios de foto.",
-    );
-  return receipt;
+  const command = S.decodeUnknownSync(Command, { onExcessProperty: "error" })(
+    raw,
+  );
+  const signature = hash([command, voiceNote]);
+  tx(() => {
+    const receipt = commandReceipt(command);
+    if (!receipt) {
+      db.prepare("INSERT OR IGNORE INTO voice_intake VALUES(?,?)").run(
+        command.commandId,
+        signature,
+      );
+      const reserved = db
+        .prepare("SELECT signature FROM voice_intake WHERE id=?")
+        .get(command.commandId);
+      if (reserved?.signature !== signature)
+        throw Error("Esta historia ya tiene otra selección de fotos.");
+      return;
+    }
+    const saved = get(receipt.projectId).voiceNote;
+    if (
+      saved?.original !== voiceNote.original ||
+      JSON.stringify(saved?.detail) !== JSON.stringify(voiceNote.detail) ||
+      JSON.stringify(saved?.cuts) !== JSON.stringify(voiceNote.cuts)
+    )
+      throw Error(
+        "Esta orden ya se usó con otra grabación o con otros cambios de foto.",
+      );
+  });
+  return () => executeCommand(command, { voiceNote });
 }
 function commandReceipt(a: Command) {
   const seen = db.prepare("SELECT * FROM commands WHERE id=?").get(a.commandId);
@@ -772,6 +794,17 @@ function runCommand(
   return tx(() => {
     const existing = commandReceipt(a);
     if (existing) return existing;
+    const intake = db
+      .prepare("SELECT signature FROM voice_intake WHERE id=?")
+      .get(a.commandId);
+    if (intake) {
+      if (
+        !context?.voiceNote ||
+        intake.signature !== hash([a, context.voiceNote])
+      )
+        throw Error("Esta orden ya se usó para otro relato.");
+      db.prepare("DELETE FROM voice_intake WHERE id=?").run(a.commandId);
+    }
     let p: Project;
     if (a.action === "create") {
       if (a.mode === "automatic" && !a.consent)

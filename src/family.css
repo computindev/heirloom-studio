@@ -121,6 +121,7 @@
   width: 100%;
   height: 100%;
 }
+.detailFields,
 .voiceTiming {
   display: grid;
   gap: 0.6rem;
@@ -137,7 +138,88 @@
   margin: 0;
   padding-inline-start: 1.75rem;
 }
+.detailFields > button,
 .voiceTiming button {
   min-height: 44px;
   white-space: normal;
+}
+
+.storyFrame {
+  display: grid;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  place-items: center;
+}
+.storyFrame > div {
+  position: relative;
+  overflow: hidden;
+}
+.storyFrame img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.voiceDetail {
+  min-width: 0;
+}
+.voiceDetail summary {
+  font-weight: 600;
+  padding-block: 0.5rem;
+}
+.voiceDetail[open] summary {
+  margin-bottom: 0.4rem;
+}
+.voiceDetail label {
+  min-width: 0;
+}
+.detailMap {
+  height: clamp(186px, 34dvh, 320px);
+  background: black;
+}
+.detailMap [role="group"] {
+  display: grid;
+  position: absolute;
+  inset: 0;
+  grid-template-columns: repeat(3, 1fr);
+  grid-template-rows: repeat(3, 1fr);
+}
+.detailMap button {
+  position: relative;
+  background: transparent;
+  border-radius: 0;
+  padding: 0;
+  min-height: 0;
+  border: 1px solid #ffffffaa;
+  box-shadow: inset 0 0 0 1px #0006;
+  transition: none;
+}
+.detailMap button:hover,
+.detailMap button:focus-visible {
+  z-index: 1;
+  transform: none;
+  filter: none;
+}
+.detailMap button:hover:not([aria-pressed="true"]) {
+  background: #ffffff24;
+}
+.detailMap button:focus-visible {
+  outline: 3px dashed #ffd687;
+  outline-offset: -5px;
+  box-shadow: inset 0 0 0 4px #16120bcc;
+}
+.detailMap .detailArea {
+  position: absolute;
+  pointer-events: none;
+  border: 2px solid white;
+  box-shadow:
+    inset 0 0 0 1px black,
+    0 0 0 500px #0005;
+}
+.voiceDetail small:empty {
+  display: none;
 }

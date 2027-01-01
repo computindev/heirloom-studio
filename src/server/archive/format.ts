@@ -1,4 +1,9 @@
-import { memoOriginalName, voiceRanges, voiceSilence } from "../../voice-note";
+import {
+  detailLabel,
+  memoOriginalName,
+  voiceRanges,
+  voiceSilence,
+} from "../../voice-note";
 import { Schema as S } from "effect";
 import { matchesMovie } from "../render/identity";
 import { captionsFor, captionFile } from "../../captions";
@@ -68,6 +73,13 @@ const Manifest = S.Struct({
     S.Struct({
       photos: S.Int.check(S.isBetween({ minimum: 3, maximum: 5 })),
       cuts: S.optionalKey(S.Array(S.Int).check(S.isMaxLength(4))),
+      detail: S.optionalKey(
+        S.Struct({
+          photo: S.Int.check(S.isBetween({ minimum: 1, maximum: 5 })),
+          cell: S.Int.check(S.isBetween({ minimum: 0, maximum: 8 })),
+          sourceHash: S.String.check(S.isPattern(/^[a-f0-9]{64}$/)),
+        }),
+      ),
       original: S.optionalKey(S.String.check(S.isPattern(memoOriginalName))),
     }),
   ),
@@ -198,7 +210,19 @@ export function readManifest(value: unknown) {
       m.familyLocal && (!m.voiceNote.original || m.originals),
       "La grabación original requiere una copia familiar con originales.",
     );
-    if (m.voiceNote.cuts) {
+    const detail = m.voiceNote.detail;
+    if (detail)
+      requireArchive(
+        detail.photo <= m.voiceNote.photos &&
+          m.revisions.every((r) =>
+            r.catalog.clips.some(
+              (c) =>
+                c.photo && !c.hasAudio && c.sourceHash === detail.sourceHash,
+            ),
+          ),
+        "Falta el detalle de la fotografía del relato.",
+      );
+    if (m.voiceNote.cuts || detail) {
       const prepared = m.revisions[0].catalog.clips.find(
         (clip) => !clip.photo && clip.hasAudio,
       );
@@ -278,11 +302,13 @@ export function captureRevision(
         ...clip,
         // Local labels may be import filenames. Use stable, path-free identifiers.
         description:
-          !include ||
-          sourceExtension.test(clip.description) ||
-          /[/\\]/.test(clip.description)
-            ? "Fuente " + (i + 1)
-            : clip.description,
+          p.voiceNote?.detail?.sourceHash === clip.sourceHash
+            ? detailLabel(p.voiceNote.detail)
+            : !include ||
+                sourceExtension.test(clip.description) ||
+                /[/\\]/.test(clip.description)
+              ? "Fuente " + (i + 1)
+              : clip.description,
         transcript: include ? clip.transcript : null,
         ...(!include && clip.transcript?.length
           ? {
