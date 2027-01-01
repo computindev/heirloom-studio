@@ -2,6 +2,7 @@ import { createReadStream, statSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { join } from "node:path";
 import type { House } from "./house";
+import type { Relay } from "./relay";
 
 export function range(header: string | undefined, size: number) {
   if (header === undefined) return { start: 0, end: size - 1 };
@@ -16,7 +17,10 @@ export function range(header: string | undefined, size: number) {
 export class Streams {
   private active = new Map<ServerResponse, { screen: string; film: string }>();
 
-  constructor(private house: House) {}
+  constructor(
+    private house: House,
+    private relay?: Relay,
+  ) {}
 
   interrupt() {
     for (const [res, { screen, film }] of this.active) {
@@ -38,9 +42,10 @@ export class Streams {
     const screen = this.house.authenticate(token);
     if (!match || !screen) throw Error();
     const [, id, name] = match;
-    const film = screen.grants.find((g) => g.film.id === id)?.film;
+    const grant = screen.grants.find((g) => g.film.id === id);
+    if (!grant) throw Error();
+    const { film } = grant;
     if (
-      !film ||
       (name === "captions.vtt" && !film.subtitles) ||
       (name.endsWith(".jpg") &&
         name !== `${film.cover}.jpg` &&
@@ -49,11 +54,13 @@ export class Streams {
       throw Error();
     // The v1 file on disk has a historical name. It carries no language
     // information. The track's label comes from the approved edit.
-    const file = join(
-        this.house.root,
-        film.id,
-        name === "captions.vtt" ? "es.vtt" : name,
-      ),
+    const file = this.relay
+        ? this.relay.file(grant, name)
+        : join(
+            this.house.root,
+            film.id,
+            name === "captions.vtt" ? "es.vtt" : name,
+          ),
       size = statSync(file).size;
     const bytes = range(req.headers.range, size);
     res.setHeader("Accept-Ranges", "bytes");

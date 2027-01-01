@@ -1,7 +1,16 @@
-import { expect, test, type Page } from "@playwright/test";
-import { execFileSync, spawn, type ChildProcess } from "node:child_process";
+import { expect, test } from "@playwright/test";
+import { execFileSync, type ChildProcess } from "node:child_process";
 import { createHash } from "node:crypto";
-import { once } from "node:events";
+import {
+  origin,
+  button,
+  ready,
+  stop,
+  manager,
+  picture,
+  capture,
+  launch,
+} from "./tv-host";
 import {
   chmod,
   cp,
@@ -16,57 +25,9 @@ import {
 import { existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import type { Dashboard } from "../src/tv/contract";
 import type { ViewingCopy } from "../src/tv/viewing-copy";
 
 const base = Number(process.env.TV_HOUSEHOLD_TEST_PORT ?? "3250");
-const origin = (port: number) => "http://127.0.0.1:" + port;
-const button = (page: Page, name: string) =>
-  page.getByRole("button", { name, exact: true });
-async function ready(child: ChildProcess, marker: string) {
-  await new Promise<void>((resolve, reject) => {
-    child.stdout!.on("data", (data) => {
-      if (String(data).includes(marker)) resolve();
-    });
-    child.once("error", reject);
-    child.once("exit", () => reject(Error("TV service exited before startup")));
-  });
-}
-async function stop(child?: ChildProcess) {
-  if (!child || child.exitCode !== null || child.signalCode !== null) return;
-  const stopped = once(child, "exit");
-  child.kill("SIGTERM");
-  await stopped;
-}
-function manager(page: Page): Promise<Dashboard> {
-  return page.evaluate(async () =>
-    (
-      await fetch("/manage", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "list" }),
-      })
-    ).json(),
-  );
-}
-async function picture(page: Page) {
-  await expect
-    .poll(() =>
-      page
-        .locator("video")
-        .evaluate(
-          (v: HTMLVideoElement) => v.getVideoPlaybackQuality().totalVideoFrames,
-        ),
-    )
-    .toBeGreaterThan(0);
-}
-async function capture(page: Page, name: string) {
-  if (process.env.TV_PROOF_DIR)
-    await page.screenshot({
-      path: join(process.env.TV_PROOF_DIR, "household-" + name + ".png"),
-      fullPage: true,
-    });
-}
 function streamHashes(path: string) {
   return execFileSync(
     "ffmpeg",
@@ -102,17 +63,6 @@ test("entrust one edition, shut Studio down, restart the receiving house and add
   const trap = join(dir, "Unused Studio");
   const receiver = "http://localhost:" + (base + 3);
   await mkdir(usb);
-  const launch = (args: string[], port: number, env: NodeJS.ProcessEnv = {}) =>
-    spawn(process.execPath, ["--import", "tsx", ...args], {
-      env: {
-        ...process.env,
-        ...env,
-        TV_OWNER_PORT: String(port),
-        TV_PORT: String(port + 1),
-        TV_LAN_IPV4: "",
-      },
-      stdio: ["ignore", "pipe", "inherit"],
-    });
   const startHouse = () =>
     launch(["scripts/tv.ts", "--household", home, "--shelf", usb], base + 2, {
       WORKSPACE_ROOT: trap,
@@ -158,7 +108,7 @@ test("entrust one edition, shut Studio down, restart the receiving house and add
     await sender.getByLabel(/Quiero entregar/).check();
     const consentBox = await sender.getByLabel(/Quiero entregar/).boundingBox();
     expect(consentBox!.width).toBeGreaterThanOrEqual(16);
-    await capture(sender, "prepare");
+    await capture(sender, "household-prepare");
     await button(sender, "Preparar copia permanente").click();
     const result = sender.getByRole("region", { name: "Copia preparada" });
     await expect(result).toBeVisible();
@@ -273,7 +223,7 @@ test("entrust one edition, shut Studio down, restart the receiving house and add
     ).toBeVisible();
     await expect(owner.getByText("De paseo", { exact: true })).toBeVisible();
     expect((await manager(owner)).candidates).toEqual([]);
-    await capture(owner, "arrival");
+    await capture(owner, "household-arrival");
     await tv.goto(receiver);
     const challenge = tv.locator(".code");
     await expect(challenge).toBeVisible();
@@ -338,7 +288,7 @@ test("entrust one edition, shut Studio down, restart the receiving house and add
         await tv.request.get(receiver + "/watch/" + other.id + "/captions.vtt")
       ).status(),
     ).toBe(404);
-    await capture(owner, "collection");
+    await capture(owner, "household-collection");
     await button(tv, "Películas (2)").click();
     await tv.getByRole("button", { name: /Atardecer/ }).click();
     await button(tv, "Ver juntos").click();

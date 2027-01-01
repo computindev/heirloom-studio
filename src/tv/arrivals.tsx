@@ -10,6 +10,15 @@ import type {
 
 export type Admit = Extract<OwnerAction, { action: "admit" }>;
 
+export const localDate = (t: number) =>
+  new Date(t).toLocaleString("es", {
+    year: "numeric",
+    month: "short",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+
 export function PermissionDays() {
   return (
     <label>
@@ -58,13 +67,15 @@ export function Arrivals({
   const screen = screens.find((s) => s.id === selected);
   return (
     <>
-      <h2>Películas recibidas</h2>
+      <h2>{shelf.relay ? "Edición autorizada" : "Películas recibidas"}</h2>
       <p>
-        {shelf.external
-          ? "Las carpetas de este disco contienen tus películas. Déjalo conectado mientras das permiso a una TV. Después podrás desconectarlo y seguir viendo esa película."
-          : "Copia aquí la carpeta completa que te entregaron. Puedes cambiarle el nombre. Cada película aparecerá al terminar de copiarse."}
+        {shelf.relay
+          ? "Elige cuánto tiempo podrá ver la película cada TV. Se guarda una sola copia en este equipo. Para retirar un permiso, elige el nombre de la TV."
+          : shelf.external
+            ? "Las carpetas de este disco contienen tus películas. Déjalo conectado mientras das permiso a una TV. Después podrás desconectarlo y seguir viendo esa película."
+            : "Copia aquí la carpeta completa que te entregaron. Puedes cambiarle el nombre. Cada película aparecerá al terminar de copiarse."}
       </p>
-      <Folder path={shelf.folder} />
+      {!shelf.relay && <Folder path={shelf.folder} />}
       {shelf.offline && (
         <p role="alert">
           La carpeta de películas está desconectada. Vuelve a conectar el disco
@@ -144,12 +155,14 @@ export function Arrivals({
                   ))}
                 </select>
               </label>
-              {screen && !screen.guest && <PermissionDays />}
+              {screen &&
+                !screen.guest &&
+                !(shelf.relay && screen.grants.length) && <PermissionDays />}
             </fieldset>
           )}
           <div className="arrivals">
             {shelf.editions.map((edition) => {
-              const visible = screen?.grants.some(
+              const visible = screen?.grants.find(
                 (g) => g.project === edition.id,
               );
               return (
@@ -176,7 +189,11 @@ export function Arrivals({
                     </small>
                     {screen &&
                       (visible ? (
-                        <p>Disponible en {screen.name}</p>
+                        <p>
+                          Disponible en {screen.name}
+                          {shelf.relay &&
+                            " hasta el " + localDate(visible.film.expires)}
+                        </p>
                       ) : (
                         <button
                           className="primary"
@@ -193,7 +210,7 @@ export function Arrivals({
           </div>
         </form>
       )}
-      {screen && (
+      {screen && !shelf.relay && (
         <small>
           Al dar permiso se comprueban los archivos y se guarda una copia para
           esa pantalla. Puedes retirarla desde el nombre de la TV. La carpeta

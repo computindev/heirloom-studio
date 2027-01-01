@@ -13,6 +13,8 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
+import { day, House, secret } from "../src/tv/house";
+import { openRelay } from "../src/tv/relay";
 import { join } from "node:path";
 import {
   index,
@@ -152,4 +154,64 @@ test("desktop bookkeeping stays on the drive and any other attachment or link is
   await rm(join(f.dir, ".DS_Store"));
   await symlink(join(f.dir, "film.mp4"), join(f.dir, ".DS_Store"));
   expect((await scan()).packages.size).toBe(0);
+});
+
+test("media recovery requires the pinned edition and verified files", async () => {
+  const { dir, work, manifest, write } = await fixture();
+  const relay = await openRelay(work, dir);
+  const media = join(work, "media");
+  const title = manifest.title;
+  expect(relay.shelf.editions[0].title).toBe(title);
+  await rm(media, { recursive: true });
+  await expect(openRelay(work)).rejects.toThrow();
+  await write({ ...manifest, title: "Another edition" });
+  await expect(openRelay(work, dir)).rejects.toThrow();
+  await write(manifest);
+  const poster = join(dir, "2.jpg");
+  const bytes = await readFile(poster);
+  await writeFile(poster, Buffer.alloc(bytes.length));
+  await expect(openRelay(work, dir)).rejects.toThrow();
+  expect(await readdir(work)).not.toContain("media");
+  await writeFile(poster, bytes);
+  await openRelay(work, dir);
+  expect((await openRelay(work)).shelf.editions[0].title).toBe(title);
+  await writeFile(join(media, "2.jpg"), Buffer.alloc(bytes.length));
+  await expect(openRelay(work)).rejects.toThrow();
+});
+
+test("an expired relay permission stays expired after a media restore", async () => {
+  const { dir, work, item } = await fixture();
+  const before = await openRelay(work, dir);
+  const state = join(work, ".relay");
+  const now = Date.now();
+  const house = new House(state, () => now);
+  const a = secret(),
+    b = secret();
+  try {
+    for (const [token, days] of [
+      [a, 1],
+      [b, 7],
+    ] as const) {
+      const challenge = house.session(token);
+      if (challenge.state !== "pair") throw Error();
+      const screen = house.approve(challenge.code, "Sala " + days, false);
+      house.publish(
+        screen,
+        before.grant(item.data.id, item.manifest, now + days * day),
+      );
+    }
+  } finally {
+    house.close();
+  }
+  await rm(join(work, "media"), { recursive: true });
+  const after = await openRelay(work, dir);
+  const restored = new House(state, () => now + day);
+  try {
+    expect(restored.session(a)).toMatchObject({ films: [] });
+    const grant = restored.authenticate(b)!.grants[0];
+    expect(grant.film.expires).toBe(now + 7 * day);
+    expect(after.file(grant, "film.mp4")).toBe(join(work, "media", "film.mp4"));
+  } finally {
+    restored.close();
+  }
 });

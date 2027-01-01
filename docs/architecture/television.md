@@ -42,6 +42,8 @@ pnpm tv --household "$HOME/Cine en casa" --shelf "/Volumes/Familia/Películas"
 3. To receive another film, add its folder to the shelf and give the paired TV permission. Each edition keeps its own progress. Restart using the same home and the same TV browser profile to continue. Keep the receiving service running during playback.
 4. Use the TV's name in the manager to withdraw one film or unlink the screen. Each action controls only that household's screen copies. The entrusted package remains playable on an ordinary MP4 player. To remove an edition from the receiving home, withdraw its screen grants and remove its package from the shelf using the file manager. Other copies stay with the people who hold them.
 
+For a temporary screening where the operator keeps the only service copy, see the [local two-TV rehearsal](../validation/relay.md). The operator can withdraw individual grants with Studio closed. This loopback experiment leaves the permanent gift workflow unchanged.
+
 ### Viewing-copy format and recovery
 
 A version 1 `heirloom-viewing-copy` has a bounded JSON manifest, one H.264/AAC MP4, the chosen JPEG cover, two additional JPEGs if three chapters were approved, and optional WebVTT. The manifest includes the new transfer ID, approved display title, edition number, frame count at 30 fps, rendition choice, cover, chapter labels and starts, and selected subtitle language when known. Each file has a byte count and SHA-256 of its delivered contents. Original-quality handoffs remux the two approved streams and discard container and stream tags, other tracks and embedded chapter tables. Captions or credits already visible in the approved picture remain visible.

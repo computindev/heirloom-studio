@@ -26,7 +26,13 @@ import type {
   OwnerAction,
   Publish,
 } from "./contract";
-import { Arrivals, Folder, PermissionDays, type Admit } from "./arrivals";
+import {
+  Arrivals,
+  Folder,
+  PermissionDays,
+  localDate,
+  type Admit,
+} from "./arrivals";
 import { sameExport } from "./selection";
 import { Brand, clock, post } from "./client";
 import "./owner.css";
@@ -39,14 +45,6 @@ type Access = Extract<
 type Send = (input: Access) => void;
 type Delivery = Publish | Entrust | Admit;
 type ShareFilm = (input: Edition, days: Publish["days"]) => void;
-const localDate = (t: number) =>
-  new Date(t).toLocaleString("es", {
-    year: "numeric",
-    month: "short",
-    day: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
 const manage = location.pathname + "manage";
 const [project, revision, artifactId] = location.hash.slice(1).split("/");
 function fromStudio(candidates: Candidate[]) {
@@ -412,7 +410,11 @@ function Profile({
         </p>
       )}
       {screen.grants.length === 0 ? (
-        <p>Aún no has compartido ninguna película.</p>
+        <p>
+          {data.shelf?.relay
+            ? "Esta TV no tiene permiso para ver la película."
+            : "Aún no has compartido ninguna película."}
+        </p>
       ) : (
         screen.grants.map(({ film: f, artifactId, rendition }) => (
           <div className="grant" key={f.id}>
@@ -440,7 +442,12 @@ function Profile({
       <hr />
       {data.shelf ? (
         <button onClick={arrivals}>
-          <Film /> Añadir una película recibida
+          <Film />{" "}
+          {data.shelf.relay
+            ? screen.grants.length
+              ? "Ver edición"
+              : "Dar permiso"
+            : "Añadir una película recibida"}
         </button>
       ) : (
         <Share
@@ -453,8 +460,10 @@ function Profile({
       )}
       <hr />
       <p>
-        Al retirar el permiso se eliminan la copia para esta pantalla y su
-        progreso. Las copias guardadas fuera de Heirloom no se pueden retirar.
+        {data.shelf?.relay
+          ? "Retirar el permiso detiene la película y borra el progreso solo en esta TV. Las demás conservan sus permisos."
+          : "Al retirar el permiso se eliminan la copia para esta pantalla y su progreso."}{" "}
+        Las copias guardadas fuera de Heirloom no se pueden retirar.
       </p>
       {confirm ? (
         <div className="confirm">
@@ -578,11 +587,19 @@ function Manager() {
         </span>
       </header>
       <main>
-        <h1>{data?.shelf ? "El cine de esta casa" : "Gestionar pantallas"}</h1>
+        <h1>
+          {data?.shelf?.relay
+            ? "Pase temporal"
+            : data?.shelf
+              ? "El cine de esta casa"
+              : "Gestionar pantallas"}
+        </h1>
         <p>
-          {data?.shelf
-            ? "Recibe las películas de tu familia y elige cuáles se ven en cada TV. Para verlas, mantén este equipo encendido."
-            : "Elige qué puede ver cada TV. Mantén el equipo encendido y Heirloom TV en marcha."}
+          {data?.shelf?.relay
+            ? "Ensayo local. Mantén este equipo encendido. Puedes retirar el permiso de cada TV aunque Studio esté cerrado."
+            : data?.shelf
+              ? "Recibe las películas de tu familia y elige cuáles se ven en cada TV. Para verlas, mantén este equipo encendido."
+              : "Elige qué puede ver cada TV. Mantén el equipo encendido y Heirloom TV en marcha."}
         </p>
         {project && data?.outbox && (
           <p>
@@ -607,7 +624,8 @@ function Manager() {
             <nav aria-label="Pantallas">
               {data.shelf && (
                 <button aria-pressed={arrivals} onClick={() => change("shelf")}>
-                  <FolderOpen /> Películas recibidas
+                  <FolderOpen />{" "}
+                  {data.shelf.relay ? "Película" : "Películas recibidas"}
                 </button>
               )}
               {data.screens.map((s) => (
@@ -677,7 +695,9 @@ function Manager() {
                     ) : publication.variables.input.action === "admit" ? (
                       "No se pudo verificar la película para " +
                       publication.variables.destination +
-                      ". Comprueba si ya tiene permiso. Si falta, vuelve a copiar la carpeta completa desde el disco de entrega y revisa el espacio disponible."
+                      (data.shelf?.relay
+                        ? ". Comprueba el permiso de esta TV y la edición del ensayo."
+                        : ". Comprueba si ya tiene permiso. Si falta, vuelve a copiar la carpeta completa desde el disco de entrega y revisa el espacio disponible.")
                     ) : (
                       <>
                         No se pudo confirmar la entrega a{" "}
