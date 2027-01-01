@@ -162,3 +162,16 @@ test("no imported draft step may introduce a microphone filter on other recordin
     );
   }
 });
+
+test("a shorter copy retains its undo and respects the score limit on the same revision", () => {
+  const { p, current } = fixture();
+  p.musicFrames = 120;
+  const shorter = structuredClone(current);
+  shorter.edit.acts[2][0] = { ...shorter.edit.acts[2][0], outFrame: 105 };
+  const reopened = readDraftFile(p, writeDraftFile(p, shorter, current));
+  expect(reopened.current.edit.acts[2][0].outFrame).toBe(105);
+  expect(reopened.previous?.edit.acts[2][0].outFrame).toBe(110);
+  expect(() => writeDraftFile({ ...p, musicFrames: 114 }, shorter)).toThrow(
+    invalidDraftFile,
+  );
+});

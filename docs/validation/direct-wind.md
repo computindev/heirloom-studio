@@ -29,6 +29,19 @@ The first run exposed a side effect in proposal compilation. Accepting just the 
 
 A regression first reproduced an empty proposal that locked all three saved cuts when accepted. The chat now compares the entire draft with the saved edit. A separate title change survives a wind reversal and can be reviewed with the original locks. The command endpoint checks again when staging the field recording. A redundant CLI or MCP proposal returns `no_change` and `leave_as_is` before creating a pending edit.
 
+## Listening again after recovery
+
+The [licensed phone recording and credit](phone-recording.md) supplied a second trial. At 390 × 844, play past the whistle, pause, switch to **Versión guardada**, verify the same frame, return to **Propuesta** and review. Discard the proposal first. The project still has exactly its earlier version. Ask again, accept the untreated sound and then ask for **Reduce el viento**. Each accepted revision retains the preceding output in history, the identical three shot windows and their original locks. The browser made no requests outside Studio.
+
+The original Bloodshot 0.1.1 project with its FFmpeg backend went from edition 3 to 5. The fourth and fifth MP4s matched [the two manual editions](wind.md) byte for byte. An independent restoration used Studio’s normal FFmpeg recovery default. Editions 6 and 7 matched restored editions 4 and 5 respectively. Both engines produced the following AAC payloads in comparison and in the delivered film. Each pair held its own picture packets constant. The video encodings differ across engines.
+
+| Source sound | AAC packet SHA-256 | LUFS | Peak, dBTP |
+| --- | --- | ---: | ---: |
+| Microphone | `ae4d0980c5744e2ec8b2c06fe097bea98ef0d1b58c92069b15b4eadfaf608118` | −14.73 | −1.50 |
+| Less wind | `1feb0b0f95811d9a6412cdab335a9ccd6e3b0db1976dfb3137350fcbcb0f1a39` | −14.77 | −1.61 |
+
+I heard the initial gust, a repeated quick call, then the whistle on both sides. Less wind made the latter easier to follow. I would keep it on this film. All exports had 330 portrait pictures, 1080 × 1920 at 30 fps, and stereo 48 kHz AAC. The restored films decoded with no unexpected black, frozen or silent intervals. The three technical cuts stay continuous. Use `ffmpeg -v error -i film.mp4 -map 0:a -c copy -f hash -hash sha256 -` on the bounded audition and the accepted file to repeat the audio check. The source WebM kept the published digest.
+
 ## Repeat
 
 ```sh
