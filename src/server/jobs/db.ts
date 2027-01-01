@@ -643,8 +643,14 @@ export function createVoiceNote(
   voiceNote: NonNullable<Project["voiceNote"]>,
 ) {
   const receipt = executeCommand(raw, { voiceNote });
-  if (get(receipt.projectId).voiceNote?.original !== voiceNote.original)
-    throw Error("Esta orden ya se usó con otra grabación.");
+  const saved = get(receipt.projectId).voiceNote;
+  if (
+    saved?.original !== voiceNote.original ||
+    JSON.stringify(saved?.cuts) !== JSON.stringify(voiceNote.cuts)
+  )
+    throw Error(
+      "Esta orden ya se usó con otra grabación o con otros cambios de foto.",
+    );
   return receipt;
 }
 function commandReceipt(a: Command) {

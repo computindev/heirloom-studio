@@ -461,14 +461,16 @@ export async function processJob(p: Project, stop = new AbortController()) {
         throw Error(
           "No se pudo preparar la grabación completa con todas sus fotos.",
         );
-      const cuts = voiceRanges(clip.frames, p.voiceNote.photos).map(
-        (range) => ({
-          ...range,
-          clipId: clip.clipId,
-          muteMusic: true,
-          keepOriginalAudio: true,
-        }),
-      );
+      const cuts = voiceRanges(
+        clip.frames,
+        p.voiceNote.photos,
+        p.voiceNote.cuts,
+      ).map((range) => ({
+        ...range,
+        clipId: clip.clipId,
+        muteMusic: true,
+        keepOriginalAudio: true,
+      }));
       p.edl = {
         ...compile(
           { acts: [[cuts[0]], cuts.slice(1, -1), [cuts.at(-1)!]] },

@@ -234,7 +234,12 @@ export async function exportProject(
     includeTranscripts: options.transcripts,
     ...(data.some((p) => p.familyLocal) ? { familyLocal: true } : {}),
     ...(current.voiceNote
-      ? { voiceNote: { photos: current.voiceNote.photos } }
+      ? {
+          voiceNote: {
+            photos: current.voiceNote.photos,
+            ...(current.voiceNote.cuts && { cuts: current.voiceNote.cuts }),
+          },
+        }
       : {}),
     captionRevisions: [...captionRevisions],
     originals: null,

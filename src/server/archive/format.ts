@@ -1,4 +1,4 @@
-import { memoOriginalName, voiceSilence } from "../../voice-note";
+import { memoOriginalName, voiceRanges, voiceSilence } from "../../voice-note";
 import { Schema as S } from "effect";
 import { matchesMovie } from "../render/identity";
 import { captionsFor, captionFile } from "../../captions";
@@ -66,6 +66,7 @@ const Manifest = S.Struct({
   voiceNote: S.optionalKey(
     S.Struct({
       photos: S.Int.check(S.isBetween({ minimum: 3, maximum: 5 })),
+      cuts: S.optionalKey(S.Array(S.Int).check(S.isMaxLength(4))),
       original: S.optionalKey(S.String.check(S.isPattern(memoOriginalName))),
     }),
   ),
@@ -191,11 +192,19 @@ export function readManifest(value: unknown) {
       ),
     "La referencia de los subtítulos no es válida.",
   );
-  if (m.voiceNote)
+  if (m.voiceNote) {
     requireArchive(
       m.familyLocal && (!m.voiceNote.original || m.originals),
       "La grabación original requiere una copia familiar con originales.",
     );
+    if (m.voiceNote.cuts) {
+      const prepared = m.revisions[0].catalog.clips.find(
+        (clip) => !clip.photo && clip.hasAudio,
+      );
+      requireArchive(prepared, "Falta el vídeo preparado con la voz.");
+      voiceRanges(prepared.frames, m.voiceNote.photos, m.voiceNote.cuts);
+    }
+  }
   if (m.contributions) {
     const sources = sourceHashes(m);
     requireArchive(

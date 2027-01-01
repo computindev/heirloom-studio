@@ -11,7 +11,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { voiceRanges } from "../src/voice-note";
+import { parseManifest } from "../src/server/archive/format";
 
 const base = mkdtempSync(join(tmpdir(), "heirloom-voice-"));
 afterAll(() => {
@@ -45,7 +45,7 @@ test("the owner can carry a locally credited, uninterrupted photo story into a s
   const { receive } = await import("../src/server/functions/import.server");
   const { processJob } = await import("../src/server/effect/pipeline/run");
   const { exportProject } = await import("../src/server/archive/export");
-  const audio = join(base, "original.wav");
+  const shortAudio = join(base, "original.wav");
   ff(
     "-f",
     "lavfi",
@@ -53,10 +53,10 @@ test("the owner can carry a locally credited, uninterrupted photo story into a s
     "aevalsrc=0.2*sin(2*PI*(210*t+25*t*t)):s=48000:d=6.041",
     "-ac",
     "2",
-    audio,
+    shortAudio,
   );
   const body = new FormData();
-  body.set("memo", new File([readFileSync(audio)], "voz.wav"));
+  body.set("memo", new File([readFileSync(shortAudio)], "voz.wav"));
   body.set("name", "El álbum");
   body.set("credit", "La narradora");
   body.set("commandId", crypto.randomUUID());
@@ -105,7 +105,7 @@ test("the owner can carry a locally credited, uninterrupted photo story into a s
   expect((await post({ origin: "https://foreign.invalid" })).status).toBe(403);
   expect(readdirSync(inputs)).toEqual([]);
   const encoded = join(base, "intact.m4a");
-  ff("-i", audio, "-c:a", "aac", "-movflags", "+faststart", encoded);
+  ff("-i", shortAudio, "-c:a", "aac", "-movflags", "+faststart", encoded);
   const damaged = readFileSync(encoded);
   damaged.fill(
     0,
@@ -116,12 +116,12 @@ test("the owner can carry a locally credited, uninterrupted photo story into a s
   expect((await post()).status).toBe(400);
   expect(readdirSync(inputs)).toEqual([]);
   const gap = join(base, "gap.m4a");
-  ff("-i", audio, "-af", "aselect='not(between(t,2,3))'", gap);
+  ff("-i", shortAudio, "-af", "aselect='not(between(t,2,3))'", gap);
   body.set("memo", new File([readFileSync(gap)], "gap.m4a"));
   expect((await post()).status).toBe(400);
   expect(readdirSync(inputs)).toEqual([]);
   const tooShort = join(base, "short.wav");
-  ff("-i", audio, "-t", "5.97", tooShort);
+  ff("-i", shortAudio, "-t", "5.97", tooShort);
   body.set("memo", new File([readFileSync(tooShort)], "short.wav"));
   expect((await post()).status).toBe(400);
   const silent = join(base, "silent.wav");
@@ -129,7 +129,7 @@ test("the owner can carry a locally credited, uninterrupted photo story into a s
   body.set("memo", new File([readFileSync(silent)], "silent.wav"));
   expect(await (await post()).text()).toMatch(/silencio/);
   const multi = join(base, "multiple.m4a");
-  ff("-i", audio, "-map", "0:a", "-map", "0:a", "-c:a", "aac", multi);
+  ff("-i", shortAudio, "-map", "0:a", "-map", "0:a", "-c:a", "aac", multi);
   body.set("memo", new File([readFileSync(multi)], "multiple.m4a"));
   expect(await (await post()).text()).toMatch(/una sola pista/);
   for (const [codec, ext] of [
@@ -138,15 +138,48 @@ test("the owner can carry a locally credited, uninterrupted photo story into a s
     ["libmp3lame", "mp3"],
   ]) {
     const path = join(base, codec + "." + ext);
-    ff("-i", audio, "-c:a", codec, path);
+    ff("-i", shortAudio, "-c:a", codec, path);
     body.set("memo", new File([readFileSync(path)], "memo." + ext));
     body.set("commandId", crypto.randomUUID());
     const valid = await post();
     expect(valid.status, codec).toBe(200);
     expect(db.get((await valid.json()).projectId).targetFrames).toBe(182);
   }
+  const audio = join(base, "relato.wav");
+  ff(
+    "-f",
+    "lavfi",
+    "-i",
+    "aevalsrc=0.2*sin(2*PI*(210*t+25*t*t)):s=48000:d=9.041",
+    "-ac",
+    "2",
+    audio,
+  );
+  const cutsAt = [70, 201];
   body.set("memo", new File([readFileSync(audio)], "voz.wav"));
   body.set("commandId", crypto.randomUUID());
+  const beforeInvalid = readdirSync(inputs).sort();
+  body.set("reviewFrames", "275");
+  const changedLength = await post();
+  expect(changedLength.status).toBe(409);
+  expect(await changedLength.json()).toEqual({ reviewFrames: 272 });
+  expect(readdirSync(inputs).sort()).toEqual(beforeInvalid);
+  body.delete("reviewFrames");
+  for (const cuts of [
+    "broken",
+    "[]",
+    "null",
+    "[70]",
+    "[70,213]",
+    "[70.5,201]",
+  ]) {
+    body.set("cuts", cuts);
+    const invalid = await post();
+    expect(invalid.status, cuts).toBe(400);
+    expect(await invalid.text()).toMatch(/cambios de foto/);
+  }
+  expect(readdirSync(inputs).sort()).toEqual(beforeInvalid);
+  body.set("cuts", JSON.stringify(cutsAt));
   const result = await post();
   expect(result.status, await result.clone().text()).toBe(200);
   const { projectId: id } = await result.json();
@@ -162,10 +195,13 @@ test("the owner can carry a locally credited, uninterrupted photo story into a s
   expect(p.run.status, p.run.error).toBe("succeeded");
   expect(p.familyLocal).toBe(true);
   expect(db.canSendAi(p)).toBe(false);
+  expect(p.voiceNote?.cuts).toEqual(cutsAt);
   const cuts = p.edl!.acts.flat();
-  expect(cuts.map(({ inFrame, outFrame }) => ({ inFrame, outFrame }))).toEqual(
-    voiceRanges(182, 3),
-  );
+  expect(cuts.map(({ inFrame, outFrame }) => ({ inFrame, outFrame }))).toEqual([
+    { inFrame: 0, outFrame: 70 },
+    { inFrame: 70, outFrame: 201 },
+    { inFrame: 201, outFrame: 272 },
+  ]);
   expect(
     cuts.every(
       (c) => c.keepOriginalAudio && c.muteMusic && c.clipId === cuts[0].clipId,
@@ -249,7 +285,7 @@ test("the owner can carry a locally credited, uninterrupted photo story into a s
     "rawvideo",
     "pipe:1",
   );
-  expect(pixels.length).toBe(182 * 3);
+  expect(pixels.length).toBe(272 * 3);
   for (const [i, cut] of cuts.entries())
     for (let n = cut.inFrame; n < cut.outFrame; n++) {
       const rgb = [...pixels.subarray(n * 3, n * 3 + 3)];
@@ -282,6 +318,18 @@ test("the owner can carry a locally credited, uninterrupted photo story into a s
   const compactManifest = JSON.parse(
     readFileSync(join(compact, "project.json"), "utf8"),
   );
+  expect(compactManifest.voiceNote.cuts).toEqual(cutsAt);
+  expect(manifest.voiceNote.cuts).toEqual(cutsAt);
+  for (const cuts of [[70], [70, 213], [70.5, 201]]) {
+    expect(() =>
+      parseManifest(
+        JSON.stringify({
+          ...compactManifest,
+          voiceNote: { ...compactManifest.voiceNote, cuts },
+        }),
+      ),
+    ).toThrow();
+  }
   expect(compactManifest.voiceNote.original).toBeUndefined();
   expect(compactManifest.contributions).toBeUndefined();
   expect(existsSync(join(compact, "originals"))).toBe(false);
@@ -319,15 +367,41 @@ test("the owner can carry a locally credited, uninterrupted photo story into a s
     )?.credit,
   ).toBe("La narradora");
   renameSync(inputs, join(base, "disconnected"));
-  execFileSync(process.execPath, [
-    "--import",
-    "tsx",
-    "--input-type=module",
-    "-e",
-    'const {restoreProject}=await import("./src/server/archive/restore.ts");await restoreProject(process.argv[1],process.argv[2]);',
-    bundle,
-    restored,
-  ]);
+  for (const [source, target] of [
+    [bundle, restored],
+    [compact, join(base, "restored-compact")],
+  ]) {
+    execFileSync(process.execPath, [
+      "--import",
+      "tsx",
+      "--input-type=module",
+      "-e",
+      'const {restoreProject}=await import("./src/server/archive/restore.ts");await restoreProject(process.argv[1],process.argv[2]);',
+      source,
+      target,
+    ]);
+    execFileSync(
+      process.execPath,
+      [
+        "--import",
+        "tsx",
+        "--input-type=module",
+        "-e",
+        `const db = await import("./src/server/jobs/db.ts");
+       const p = db.get(process.argv[1]);
+       if (JSON.stringify(p.voiceNote.cuts) !== "[70,201]" || p.edl.acts.flat()[1].inFrame !== 70)
+         throw Error("Lost reviewed changes on restore");`,
+        id,
+      ],
+      {
+        env: {
+          ...process.env,
+          WORKSPACE_ROOT: join(target, "workspace"),
+          IMPORT_ROOT: join(target, "imports"),
+        },
+      },
+    );
+  }
   expect(
     readFileSync(join(bundle, "originals", digest + ".wav")).equals(raw),
   ).toBe(true);

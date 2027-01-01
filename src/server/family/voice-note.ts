@@ -20,6 +20,11 @@ import { ff, probe } from "../media/process";
 import { publishFamily } from "./publish";
 
 class VoiceNoteInputError extends Error {}
+class ChangedPhotoReview extends Error {
+  constructor(readonly frames: number) {
+    super();
+  }
+}
 
 const memoFormat: Record<string, string> = {
   ".wav": "wav",
@@ -47,6 +52,8 @@ async function prepare(
   tmp: string,
   memo: string,
   photos: string[],
+  cuts: number[] | undefined,
+  reviewFrames: number | undefined,
   signal: AbortSignal,
 ) {
   const memoPath = join(tmp, memo);
@@ -126,7 +133,19 @@ async function prepare(
       "No se pudo comprobar la duración completa de la voz. Revisa el audio y su duración por foto.",
     );
   const frames = Math.ceil(samples / 1600);
-  const ranges = voiceRanges(frames, photos.length);
+  let ranges;
+  try {
+    ranges = voiceRanges(frames, photos.length, cuts);
+  } catch (error) {
+    throw new VoiceNoteInputError((error as Error).message);
+  }
+  // A browser can include encoder padding in its duration. An even plan
+  // may therefore place photo changes at different frames than the decoder.
+  if (reviewFrames !== undefined && reviewFrames !== frames) {
+    const reviewed = voiceRanges(reviewFrames, photos.length);
+    if (reviewed.some((range, i) => range.inFrame !== ranges[i].inFrame))
+      throw new ChangedPhotoReview(frames);
+  }
   const args: string[] = [],
     filters: string[] = [];
   for (const [i, name] of photos.entries()) {
@@ -230,12 +249,19 @@ export async function receiveVoiceNote(request: Request) {
   try {
     const bus = new Busboy({
       headers: { "content-type": request.headers.get("content-type")! },
-      limits: { files: 6, fields: 4, fieldSize: 512, fileSize: voiceLimit + 1 },
+      limits: { files: 6, fields: 5, fieldSize: 512, fileSize: voiceLimit + 1 },
     });
     bus.on("filesLimit", reject).on("fieldsLimit", reject);
     bus.on("field", (key, value, keyCut, valueCut) => {
       if (
-        !["name", "credit", "permission", "commandId"].includes(key) ||
+        ![
+          "name",
+          "credit",
+          "permission",
+          "commandId",
+          "cuts",
+          "reviewFrames",
+        ].includes(key) ||
         fields.has(key) ||
         keyCut ||
         valueCut
@@ -291,7 +317,45 @@ export async function receiveVoiceNote(request: Request) {
       throw Error();
     for (const name of [memo, ...photos])
       if ((await stat(join(tmp, name))).size > voiceLimit) throw Error();
-    const { frames, movie, digest } = await prepare(tmp, memo, photos, signal);
+    let cuts: number[] | undefined;
+    if (fields.has("cuts")) {
+      try {
+        const value: unknown = JSON.parse(fields.get("cuts")!);
+        if (
+          !Array.isArray(value) ||
+          value.length !== photos.length - 1 ||
+          !value.every(Number.isInteger)
+        )
+          throw Error();
+        cuts = value;
+      } catch {
+        throw new VoiceNoteInputError(
+          "Revisa los cambios de foto antes de crear la película.",
+        );
+      }
+    }
+    let reviewFrames: number | undefined;
+    if (fields.has("reviewFrames")) {
+      const value = fields.get("reviewFrames")!;
+      if (
+        cuts ||
+        !/^\d{1,4}$/.test(value) ||
+        Number(value) < photos.length * 60 ||
+        Number(value) > 1800
+      )
+        throw new VoiceNoteInputError(
+          "Revisa el reparto de las fotos antes de crear la película.",
+        );
+      reviewFrames = Number(value);
+    }
+    const { frames, movie, digest } = await prepare(
+      tmp,
+      memo,
+      photos,
+      cuts,
+      reviewFrames,
+      signal,
+    );
     const originalName = digest + extname(memo);
     const files = [movie, ...photos];
     const entries = [];
@@ -341,10 +405,16 @@ export async function receiveVoiceNote(request: Request) {
           mode: "manual",
           targetFrames: frames,
         },
-        { photos: photos.length, original: originalName },
+        {
+          photos: photos.length,
+          original: originalName,
+          ...(cuts && { cuts }),
+        },
       ),
     );
   } catch (error) {
+    if (error instanceof ChangedPhotoReview)
+      return Response.json({ reviewFrames: error.frames }, { status: 409 });
     return new Response(
       error instanceof VoiceNoteInputError
         ? error.message
