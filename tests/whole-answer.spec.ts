@@ -192,7 +192,40 @@ test("proteger una respuesta, cambiar la foto, recortar el plano y exportar desd
     const extended = await protect.textContent();
     await context.uncheck();
     expect(await protect.textContent()).not.toBe(extended);
+    const playChoice = bench.getByRole("button", { name: /^Oír original/ });
+    const excerpt = page.waitForResponse((r) => {
+      const url = new URL(r.url());
+      return url.searchParams.get("moment") === source.clipId;
+    });
+    await playChoice.click();
+    const preview = bench.locator(".answerPreview video");
+    await expect(preview).toHaveJSProperty("paused", false, { timeout: 12000 });
+    const requested = new URL((await excerpt).url()).searchParams;
+    expect([requested.get("from"), requested.get("to")]).toEqual([
+      String(spans[0].inFrame),
+      String(end),
+    ]);
+    // AAC priming and tail padding can extend the container clock, never the selected source.
+    const excerptDuration = await preview.evaluate(
+      (v) => (v as HTMLVideoElement).duration,
+    );
+    expect(
+      Math.abs(excerptDuration - (end - spans[0].inFrame) / 30),
+    ).toBeLessThan(0.05);
+    await expect(
+      bench.locator(".answerPreview").getByText("Seguir con el clip"),
+    ).toHaveCount(0);
+    await expect(bench.locator(".monitor video")).toHaveJSProperty(
+      "paused",
+      true,
+    );
+    await context.check();
+    await expect(preview).toHaveCount(0);
+    await context.uncheck();
     await protect.click();
+    await expect(
+      bench.locator(".filmstrip a[aria-label*='Respuesta protegida']"),
+    ).toHaveCount(2);
     await expect(bench.locator(".keptPosition")).toContainText(
       "Respuesta protegida",
     );
@@ -225,7 +258,29 @@ test("proteger una respuesta, cambiar la foto, recortar el plano y exportar desd
     await expect(save).toBeDisabled();
     await bench.getByRole("button", { name: "Deshacer", exact: true }).click();
     await expect(save).toBeEnabled();
+    await bench.getByText("Continuar otro día").click();
+    const copied = page.waitForEvent("download");
+    await bench
+      .getByRole("button", { name: "Descargar copia del borrador" })
+      .click();
+    const raw = JSON.parse(
+      readFileSync((await (await copied).path())!, "utf8"),
+    );
+    expect(raw.current.keptMoment.answer).toMatchObject({
+      inFrame: spans[0].inFrame,
+      outFrame: end,
+    });
+    // Rolling a cut gives the removed five frames to the next photograph.
+    expect(raw.current.durationFrames).toBe(original.edl!.durationFrames);
+    expect(raw.current.acts[1][0].outFrame).toBe(end + 2);
+    expect(raw.current.acts[2][0].inFrame).toBe(19);
     await page.reload();
+    await expect(
+      bench.getByText("Quedó un montaje sin exportar"),
+    ).toBeVisible();
+    await expect(
+      bench.getByText("El proyecto cambió en otra sesión"),
+    ).toHaveCount(0);
     await bench.getByRole("button", { name: "Recuperar borrador" }).click();
     await expect(bench.locator(".keptPosition")).toContainText(
       "Respuesta protegida",

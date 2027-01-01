@@ -1,3 +1,4 @@
+import { ClipPreview } from "./clip-explorer";
 import { VoiceReplyReview } from "./voice-reply-review";
 import { insertReply } from "./keep-reply";
 import { canCompareWind, canReduceWind, windQuery, withWind } from "./wind";
@@ -780,6 +781,58 @@ export function Preview({
     </div>
   );
 }
+function HearAnswer({
+  p,
+  answer,
+  original,
+}: {
+  p: Project;
+  answer: NonNullable<Revision["keptMoment"]>;
+  original: NonNullable<Project["catalog"]>["clips"][number];
+}) {
+  const [open, listen] = useState(false);
+  useEffect(() => {
+    if (!open) return;
+    const close = () => listen(false);
+    const hide = () => {
+      if (document.hidden) close();
+    };
+    document.addEventListener("heirloom:pause", close);
+    document.addEventListener("visibilitychange", hide);
+    return () => {
+      document.removeEventListener("heirloom:pause", close);
+      document.removeEventListener("visibilitychange", hide);
+    };
+  }, [open]);
+  return (
+    <>
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={() => {
+          if (!open) document.dispatchEvent(new Event("heirloom:pause"));
+          listen(!open);
+        }}
+      >
+        <Play size={16} aria-hidden />
+        {open ? "Cerrar fragmento" : "Oír original"} ·{" "}
+        {timecode(answer.inFrame)} – {timecode(answer.outFrame)}
+      </button>
+      {open && (
+        <div className="answerPreview">
+          <ClipPreview
+            clip={original}
+            src={media(p, original.proxyId)}
+            frame={answer.inFrame}
+            outFrame={answer.outFrame}
+            excerptOnly
+          />
+        </div>
+      )}
+    </>
+  );
+}
+
 export function Workbench({
   p,
   save,
@@ -1322,13 +1375,20 @@ export function Workbench({
                   n = index++,
                   start = offset;
                 offset += lengthOf(c);
+                const pinned =
+                  protectedAt === n ||
+                  (protectedAt >= 0 &&
+                    mark?.answer &&
+                    c.clipId === mark.clipId &&
+                    c.inFrame < mark.outFrame &&
+                    mark.inFrame < c.outFrame);
                 const label =
                   labels[i] +
                   " · " +
                   seconds(start) +
                   " · " +
                   clip.description +
-                  (protectedAt === n
+                  (pinned
                     ? mark?.answer
                       ? " · Respuesta protegida"
                       : " · Toma protegida"
@@ -1368,7 +1428,7 @@ export function Workbench({
                       src={media(p, clip.keyframeIds[1])}
                     />
                     <span>
-                      {protectedAt === n && <Pin size={12} />}
+                      {pinned && <Pin size={12} />}
                       {i + 1}.{j + 1}
                     </span>
                     {p.grid?.beats
@@ -1494,22 +1554,42 @@ export function Workbench({
               Incluir el contexto audible antes y después
             </label>
             {answers.map((answer) => (
-              <button
-                key={answer.answer!.inFrame}
-                disabled={sameMoment(answer, mark)}
-                onClick={() =>
-                  commit(
-                    { ...active, name: "Mi versión", keptMoment: answer },
-                    at,
-                  )
+              <div
+                className="answerChoice"
+                role="group"
+                aria-label={
+                  "Respuesta del original · " + timecode(answer.inFrame)
                 }
+                key={[
+                  at,
+                  answer.clipId,
+                  answer.inFrame,
+                  answer.outFrame,
+                  cursor,
+                ].join("/")}
               >
-                <Pin size={16} />
-                {mark && !sameMoment(answer, mark)
-                  ? "Proteger esta respuesta en su lugar"
-                  : "Proteger respuesta completa"}{" "}
-                · {timecode(answer.inFrame)} – {timecode(answer.outFrame)}
-              </button>
+                <HearAnswer p={p} original={selected} answer={answer} />
+                <button
+                  disabled={sameMoment(answer, mark)}
+                  onClick={() =>
+                    commit(
+                      { ...active, name: "Mi versión", keptMoment: answer },
+                      at,
+                    )
+                  }
+                >
+                  <Pin size={16} />
+                  {mark && !sameMoment(answer, mark)
+                    ? "Proteger esta respuesta en su lugar"
+                    : "Proteger respuesta completa"}{" "}
+                  ·{" "}
+                  {((answer.outFrame - answer.inFrame) / 30).toLocaleString(
+                    "es-CL",
+                    { maximumFractionDigits: 2 },
+                  )}{" "}
+                  s
+                </button>
+              </div>
             ))}
           </>
         )}
@@ -1546,7 +1626,7 @@ export function Workbench({
           {conflict
             ? conflictNotice
             : mark?.answer
-              ? "Puedes cambiar la foto y recortar fuera del intervalo protegido. Se conserva la grabación con su mezcla."
+              ? "Puedes cambiar la foto y recortar fuera de la respuesta. Se mantienen los niveles de cada toma y las pausas de la música. Los ajustes generales siguen disponibles."
               : archival
                 ? mark
                   ? `La toma ${protectedAt + 1} conserva sus fotogramas en otros montajes.`
