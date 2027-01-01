@@ -18,7 +18,7 @@ I prepared the I project from its verified edit index and the archive shared wit
 
 I asked “Restaura el nivel original de la toma 16” and repeated the request for shot 29. The review listed both controls before export. At 390 px wide, the keyboard selected the crowd at movie frame 1962 (source frame 57) and the chorus frog at frame 3576 (source frame 185). The saved preview gains were 0.355 and 0.501. Both proposed gains were 1. All four unmuted previews advanced inside the requested interval. The saved side disabled approval. Discarding the proposal preserved the output, timeline, revision, mix and both older revisions.
 
-The preview is for the owner and uses local media proxies. Use the verified export for playback with others. Switching away pauses a short audition and the media clock also checks the end if the browser slows animation. A busy browser can play beyond the intended instant before the next callback. In an isolated synthetic experiment a 1.6 s main thread block let roughly 0.8 s of a following tone play even with a native media fragment. The comparison control is unsuitable for redaction. The browser test simulates the visibility event. No operating system background guarantee or physical phone test is implied.
+The preview is for the owner and uses local media. Use the verified export for playback with others. The initial paired preview paused on visibility changes and checked the media clock. In a synthetic experiment, a 1.6 s main-thread block let roughly 0.8 s of a following tone play even with a native media fragment. The paired buttons now prepare a bounded excerpt. The stall measurements and codec limits are in [Listening to one shared passage](bounded-listen.md).
 
 ## Offline reproduction
 

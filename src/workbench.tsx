@@ -16,6 +16,7 @@ import { recover, recoveryKey } from "./draft";
 import { keepShot, momentAt, momentConflict, sameMoment } from "./kept-moment";
 import type { KeptMoment } from "./schemas/contracts";
 import { useAudition } from "./music/audition";
+import { useLevelMedia, type LevelPassage } from "./level-audition";
 import { scoreFor } from "./scores";
 import { cutawayWindow } from "./cutaway";
 import { clippedSpeech } from "./phrasing";
@@ -126,7 +127,7 @@ export function Preview({
   jump,
   auditionRef,
   initialOffset = 0,
-  initialListenEnd,
+  initialPassage,
   onPosition,
   memory,
 }: {
@@ -136,14 +137,19 @@ export function Preview({
   jump: (to: number) => void;
   auditionRef?: Ref<(shot: number, offset?: number) => void>;
   initialOffset?: number;
-  initialListenEnd?: number;
+  initialPassage?: LevelPassage;
   onPosition?: (frame: number) => void;
   memory?: { current: PreviewCursor };
 }) {
   const video = useRef<HTMLVideoElement>(null),
     music = useRef<HTMLAudioElement>(null);
-  const listenUntil = useRef(initialListenEnd);
-  const [playing, play] = useState(initialListenEnd !== undefined),
+  const [passage, setPassage] = useState(initialPassage);
+  const movieIn = passage?.level[passage.side].frame ?? 0;
+  const movieEnd =
+    passage &&
+    movieIn + passage.level.sourceOutFrame - passage.level.sourceInFrame;
+  const listenUntil = useRef(movieEnd);
+  const [playing, play] = useState(!!initialPassage),
     [frame, seek] = useState(initialOffset),
     [mute, silence] = useState(memory?.current.mute ?? false),
     [loop, repeat] = useState(memory?.current.loop ?? false);
@@ -179,11 +185,45 @@ export function Preview({
   // four-second silent proxy while keeping the soundtrack in movie time.
   const rate =
     clip.photo && cut.outFrame > clip.frames ? clip.frames / cut.outFrame : 1;
-  const proxyTime = (offset: number) => ((cut.inFrame + offset) * rate) / 30;
+  const sourceOrigin = passage?.level.sourceInFrame ?? 0;
+  const proxyTime = (offset: number) =>
+    ((cut.inFrame + offset - sourceOrigin) * rate) / 30;
   const start = cuts.slice(0, at).reduce((n, c) => n + lengthOf(c), 0);
   const total = cuts.reduce((n, x) => n + lengthOf(x), 0);
-  const audition = useAudition(p.musicId, total, p.musicFrames, playing);
-  const scoreTime = (pos: number) => pos / 30;
+  const hasScore = !!p.grid?.musicHash && !(passage && cut.muteMusic);
+  const audition = useAudition(
+    p.musicId,
+    total,
+    p.musicFrames,
+    playing && hasScore,
+    movieIn,
+    movieEnd,
+  );
+  const sourceUrl = media(p, clip.proxyId);
+  const excerptUrl =
+    passage &&
+    "/api/media/" +
+      encodeURIComponent(p.id) +
+      "/" +
+      encodeURIComponent(clip.proxyId) +
+      "?" +
+      new URLSearchParams({
+        listen: p.proposalId ?? "",
+        clip: passage.level.clipId,
+        from: String(passage.level.sourceInFrame),
+        to: String(passage.level.sourceOutFrame),
+      });
+  const levelMedia = useLevelMedia(
+    excerptUrl,
+    excerptUrl && hasScore && !audition.recompose
+      ? excerptUrl + "&score=" + passage!.side
+      : undefined,
+  );
+  const videoUrl = passage ? levelMedia.video : sourceUrl;
+  useEffect(() => {
+    if (levelMedia.failed) play(false);
+  }, [levelMedia.failed]);
+  const scoreTime = (pos: number) => (pos - movieIn) / 30;
   const size = lengthOf(cut),
     pos = start + frame;
   const reportPosition = useEffectEvent((frame: number) => onPosition?.(frame));
@@ -308,14 +348,23 @@ export function Preview({
       v.pause();
       a?.pause();
     };
-  }, [key, clip.proxyId]);
+  }, [key, videoUrl]);
   useEffect(() => {
     const v = video.current!,
-      a = music.current;
+      a = hasScore ? music.current : null;
     let tick = 0,
       stale = false;
-    const readPosition = () =>
-      Math.max(0, Math.round((v.currentTime * 30) / rate) - cut.inFrame);
+    const readPosition = () => {
+      const offset = Math.max(
+        0,
+        Math.round((v.currentTime * 30) / rate) - cut.inFrame + sourceOrigin,
+      );
+      // AAC may pad the final packet. Hold the last shared picture until the
+      // bounded resource ends, even with the ordinary shot loop enabled.
+      return listenUntil.current === undefined
+        ? offset
+        : Math.min(offset, listenUntil.current - start - 1);
+    };
     // A background tab can stop receiving animation frames while audio
     // continues. Pause both sources immediately, even during score setup.
     const stop = () => {
@@ -330,15 +379,11 @@ export function Preview({
     };
     const reachedEnd = () => {
       const end = listenUntil.current;
-      if (
-        stale ||
-        end === undefined ||
-        (!v.ended && start + readPosition() < end)
-      )
-        return false;
+      if (stale || end === undefined || !v.ended) return false;
       const last = end - start - 1;
       listenUntil.current = undefined;
       stop();
+      target.current = { key, frame: last };
       v.currentTime = proxyTime(last);
       seek(last);
       return true;
@@ -380,10 +425,16 @@ export function Preview({
     };
     if (playing && listenUntil.current !== undefined) {
       document.addEventListener("visibilitychange", pauseHidden);
-      v.addEventListener("timeupdate", reachedEnd);
+      v.addEventListener("ended", reachedEnd);
       pauseHidden();
     }
-    if (playing && !stale && audition.ready && !pendingMeter) {
+    if (
+      playing &&
+      !stale &&
+      videoUrl &&
+      (audition.ready || !hasScore) &&
+      !pendingMeter
+    ) {
       if (a) {
         a.currentTime = scoreTime(start + frame);
         a.volume = volume(frame);
@@ -400,13 +451,15 @@ export function Preview({
       stale = true;
       cancelAnimationFrame(tick);
       document.removeEventListener("visibilitychange", pauseHidden);
-      v.removeEventListener("timeupdate", reachedEnd);
+      v.removeEventListener("ended", reachedEnd);
       v.pause();
       a?.pause();
     };
   }, [
     at,
     draft,
+    videoUrl,
+    hasScore,
     playing,
     loop,
     audition.ready,
@@ -417,6 +470,7 @@ export function Preview({
   ]);
   function locate(n: number, resume = false) {
     listenUntil.current = undefined;
+    setPassage(undefined);
     play(resume);
     let i = 0;
     while (i < cuts.length - 1 && n >= lengthOf(cuts[i]))
@@ -424,7 +478,7 @@ export function Preview({
     target.current = { key: selection(i), frame: n };
     seek(n);
     if (i !== at) jump(i);
-    else if (video.current!.readyState)
+    else if (!passage && video.current!.readyState)
       video.current!.currentTime = proxyTime(n);
   }
   useImperativeHandle(auditionRef, () => (shot, offset = 0) => {
@@ -443,19 +497,26 @@ export function Preview({
           playsInline
           muted={mute || !cut.keepOriginalAudio}
           preload="auto"
-          poster={still ? media(p, still) : undefined}
-          src={media(p, clip.proxyId)}
+          poster={!passage && still ? media(p, still) : undefined}
+          src={videoUrl}
           aria-label="Prueba de montaje"
         />
-        {photo && windowOnScreen && (
-          <img
-            key={photo.clipId}
-            className="cutawayStill"
-            src={media(p, photo.keyframeIds[1])}
-            alt={"Foto sobre la grabación · " + photo.description}
-            hidden={frame < windowOnScreen.start || frame >= windowOnScreen.end}
-          />
-        )}
+        {photo &&
+          windowOnScreen &&
+          (!passage ||
+            (levelMedia.video &&
+              frame >= windowOnScreen.start &&
+              frame < windowOnScreen.end)) && (
+            <img
+              key={photo.clipId}
+              className="cutawayStill"
+              src={media(p, photo.keyframeIds[1])}
+              alt={"Foto sobre la grabación · " + photo.description}
+              hidden={
+                frame < windowOnScreen.start || frame >= windowOnScreen.end
+              }
+            />
+          )}
         {titleCard ? (
           <div
             className="filmCredit"
@@ -488,13 +549,36 @@ export function Preview({
           {loop ? "En bucle" : "Prueba local"} · {at + 1}/{cuts.length}
         </span>
       </div>
-      {p.grid?.musicHash && (
+      {p.grid?.musicHash && hasScore && (
         <audio
           ref={music}
           muted={mute || !!cut.muteMusic}
           preload="metadata"
-          src={audition.recompose ? audition.url : media(p, p.grid.musicHash)}
+          src={
+            audition.recompose
+              ? audition.url
+              : passage
+                ? levelMedia.score
+                : media(p, p.grid.musicHash)
+          }
         />
+      )}
+      {levelMedia.pending && (
+        <small role="status">Preparando el fragmento compartido…</small>
+      )}
+      {levelMedia.failed && (
+        <div role="alert">
+          No se pudo preparar el fragmento compartido.{" "}
+          <button
+            type="button"
+            onClick={() => {
+              levelMedia.retry();
+              play(true);
+            }}
+          >
+            Reintentar fragmento
+          </button>
+        </div>
       )}
       {pendingMeter && (
         <small role="status">Comprobando el nivel de la grabación…</small>
@@ -533,7 +617,10 @@ export function Preview({
           onClick={() => {
             if (playing) return play(false);
             document.dispatchEvent(new Event("heirloom:pause"));
+            if (passage && listenUntil.current === undefined)
+              return locate(pos, true);
             if (audition.failed) audition.retry();
+            if (levelMedia.failed) levelMedia.retry();
             play(true);
           }}
         >
