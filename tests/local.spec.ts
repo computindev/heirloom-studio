@@ -68,15 +68,17 @@ test("crear, revisar, acortar, cerrar y recuperar la revisión exportada", async
     await test.step("rechazar otra biblioteca y abrir esta exportación en TV", async () => {
       const port = Number(process.env.STUDIO_TEST_TV_OWNER_PORT ?? "3260");
       const session = randomBytes(32).toString("hex");
-      const other = createServer((_req, res) =>
+      let queries = 0;
+      const other = createServer((_req, res) => {
+        queries++;
         res
           .writeHead(204, {
             "X-Heirloom-TV": "owner",
             "X-Heirloom-Session": session,
             "X-Heirloom-Library": libraryProof(tmpdir(), session),
           })
-          .end(),
-      );
+          .end();
+      });
       other.listen(port, "127.0.0.1");
       await once(other, "listening");
       try {
@@ -85,9 +87,14 @@ test("crear, revisar, acortar, cerrar y recuperar la revisión exportada", async
         await expect(options).toContainText("No se pudo confirmar");
         await expect(options.getByRole("link")).toHaveCount(0);
       } finally {
+        const closed = once(other, "close");
         other.close();
         other.closeAllConnections();
+        await closed;
       }
+      // A delayed second answer from a previous check must never displace
+      // the owner's next action when the other library is no longer running.
+      expect(queries).toBe(1);
       await options.getByRole("button", { name: "Volver a comprobar" }).click();
       await options
         .getByRole("button", { name: "Activar Heirloom TV" })
@@ -122,6 +129,26 @@ test("crear, revisar, acortar, cerrar y recuperar la revisión exportada", async
   });
   await present.click();
   await expect(options.getByRole("status")).toContainText("Pulsa el control");
+  const managerLink = options.getByRole("link", {
+    name: "Gestionar pantallas",
+  });
+  await expect(managerLink).toBeVisible();
+  // Permission prompts may also outlive the dialog's close event.
+  await movie.evaluate((v) => {
+    v.requestFullscreen = () =>
+      new Promise((_, reject) => {
+        document
+          .querySelector('dialog[aria-label="Ver en TV"]')!
+          .addEventListener(
+            "close",
+            () => setTimeout(() => reject(new TypeError("denied")), 0),
+            { once: true },
+          );
+      });
+  });
+  await present.click();
+  await expect(options.getByRole("status")).toContainText("Pulsa el control");
+  await expect(managerLink).toBeVisible();
   // Run real playback and deliver a pending play rejection on pause, as
   // happens when the user exits before Chrome resolves the first play().
   await movie.evaluate((el) => {

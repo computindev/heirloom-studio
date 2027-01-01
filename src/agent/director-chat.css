@@ -139,6 +139,14 @@ dialog.directorChat:has(video) {
   display: block;
   margin-bottom: 3px;
 }
+.chatTurn a {
+  display: inline-block;
+  margin-top: 6px;
+  color: #8e321e;
+  font-weight: 650;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
 .chatCandidate {
   margin-top: 18px;
   display: grid;

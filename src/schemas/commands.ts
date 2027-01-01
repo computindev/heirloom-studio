@@ -181,6 +181,7 @@ export type StoryOption = {
   edl: Edl;
 };
 export type Project = {
+  voiceNote?: { photos: number; original?: string; cuts?: readonly number[] };
   familyLocal?: boolean;
   familyFiles?: readonly string[];
   discover?: boolean;

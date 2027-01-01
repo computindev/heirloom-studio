@@ -53,3 +53,11 @@ Browser contracts in `tests/captions.spec.ts`, `tests/local.spec.ts` and `tests/
 ## Limits
 
 The player emitted two waiting events in each run. Both used shared compute, with concurrent test activity. A complete decode and matching audio establish media integrity. They cannot establish smooth living-room playback. The independent control opened the same 720p bytes as a local file, with the browser offline, the same 1280 × 720 viewport and no TV UI. It ended after 181.75 s with 287 display drops and one wait. The difference from 457 drops justifies investigating delivery overhead and host load. Playback outside Heirloom also suffered, and the trials had different background loads. No single cause has been established. Browser measurements cannot confirm D-pad behavior, TLS setup or comfort on a household TV. There is no proof yet of a human choosing to rewatch the film.
+
+## Recovering the manager in Studio · H43
+
+The first Linux check on PR 43 stopped at **Activar Heirloom TV** after another library closed. The CI log lacked a response trace. A local instrumented run found two requests to the original manager on a single open. A regression count confirmed two probes under TanStack Start's development Strict Mode. A late answer can overwrite a newer result. The simple local sequence of 150 server closes and checks produced 150 expected “off” results. The exact order of the CI responses remains unknown.
+
+Studio now permits one in-flight check in this component. Its local status and activation responses ask intermediaries and the browser to skip storage. The test waits for the other service to finish closing, then explicitly checks availability. A mismatched library still yields zero links.
+
+A separate test showed that when the browser refused full screen, reopening the dialog left the owner without **Gestionar pantallas**. Both an immediate refusal and a delayed rejection after the close event must leave the original controls available. Check the dialog's live open state before hiding the manager. A real exit during a pending play must still leave the dialog closed. The updated Chromium export-to-TV journey and all 18 TV unit and service checks passed. This is a browser result, with no claim about a physical display.

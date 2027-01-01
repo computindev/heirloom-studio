@@ -1,3 +1,4 @@
+import { voiceSilence } from "../../voice-note";
 import {
   familyLocalNotice,
   familyPhoto,
@@ -228,7 +229,7 @@ export function sourceDirectory(p: Project) {
   return inside(imports, join(imports, dir));
 }
 export function sourceTrack(musicId: string) {
-  if (scoreFor(musicId)) return null;
+  if (scoreFor(musicId) || musicId === voiceSilence) return null;
   const file = sources().music.find((x) => x.id === musicId)?.label;
   if (!file) throw Error("No se encontró la pista musical.");
   return inside(imports, join(imports, file));
@@ -613,6 +614,7 @@ export function agentCommand(raw: unknown) {
 type CommandContext = {
   reviewed?: { p: Project; recheck: () => void };
   preserveProposal?: boolean;
+  voiceNote?: Project["voiceNote"];
 };
 
 // An owner can approve a local comparison without publishing a pending edit
@@ -636,6 +638,21 @@ export function saveReviewedEdit(
     { reviewed: { p, recheck } },
   );
 }
+export function createVoiceNote(
+  raw: Extract<Command, { action: "create" }>,
+  voiceNote: NonNullable<Project["voiceNote"]>,
+) {
+  const receipt = executeCommand(raw, { voiceNote });
+  const saved = get(receipt.projectId).voiceNote;
+  if (
+    saved?.original !== voiceNote.original ||
+    JSON.stringify(saved?.cuts) !== JSON.stringify(voiceNote.cuts)
+  )
+    throw Error(
+      "Esta orden ya se usó con otra grabación o con otros cambios de foto.",
+    );
+  return receipt;
+}
 function commandReceipt(a: Command) {
   const seen = db.prepare("SELECT * FROM commands WHERE id=?").get(a.commandId);
   if (seen) {
@@ -649,12 +666,16 @@ function commandReceipt(a: Command) {
   }
 }
 function executeCommand(raw: unknown, context?: CommandContext) {
+  const voiceNote = context?.voiceNote;
   const a = S.decodeUnknownSync(Command, { onExcessProperty: "error" })(raw);
   if (a.action === "create") {
     // A lost response can be retried even after the owner disconnects or moves the sources.
     const existing = commandReceipt(a);
     if (existing) return existing;
+    if ((a.musicId === voiceSilence) !== !!voiceNote)
+      throw Error("Crea esta película desde Una historia en voz propia.");
     const source = sources().folders.find((f) => f.id === a.folderId);
+    if (voiceNote && !source?.familyLocal) throw Error(familyLocalNotice);
     if (source?.familyLocal) {
       if (a.mode && a.mode !== "manual") throw Error(familyLocalNotice);
       const seed = familyFolder(source);
@@ -682,6 +703,9 @@ function executeCommand(raw: unknown, context?: CommandContext) {
         (insertNotes) => runCommand(a, context, { id, files, insertNotes }),
         entries,
         (attached) => {
+          // This creation reviewed a named speaker just now. Folder defaults
+          // belong to the separate family-folder selection flow.
+          if (voiceNote) return entries;
           const current = applyFolderCredits(
             attached,
             "notebook",
@@ -737,6 +761,7 @@ function runCommand(
       if (a.discover && a.mode && a.mode !== "manual")
         throw Error("Las sugerencias previas requieren el modo local.");
       p = {
+        ...(context?.voiceNote ? { voiceNote: context.voiceNote } : {}),
         discover: a.discover || undefined,
         speechLanguage:
           interpretDialogue && a.mode !== "automatic"
@@ -951,6 +976,8 @@ function runCommand(
           throw Error("El clip no tiene un análisis pendiente.");
         if (a.action === "render" && a.engine) p.engine = a.engine;
         if (a.action === "music") {
+          if (a.musicId === voiceSilence && !p.voiceNote)
+            throw Error("Pista no disponible.");
           p.musicId = a.musicId;
           p.adaptScore = false;
           p.tempo = undefined;

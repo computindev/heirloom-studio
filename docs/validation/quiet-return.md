@@ -35,3 +35,20 @@ In the three-minute rehearsal, mastering the edited mix independently partly rev
 For an active return, the mixer now also builds the ordinary music entrance with the same recording, ducking, closing ceiling and pause edges. The two mixes share the ordinary version's loudness envelope and limiter. Only the edited stereo pair is encoded for delivery. The encoder measures decoded AAC and checks any small constant trim against the existing −14 ± 1 LUFS and −1 dBTP limits. Where an editor has set a per-shot recording reduction, its existing reference and stricter acceptance rules take precedence. Such a film can still show some compensation for a changed music return.
 
 A 45-second CPU film with two return passages and a longer stretch of uninterrupted piano exposed a −4.05 dB entrance before this change. The regression checks both 1.5-second entrances between −10 and −6.3 dB after encoding, and checks the live recording, ducked recording and recovered piano within 1 dB of the usual mix. A separate 15-second cut consists largely of returns and a quiet ending. Applying its usual envelope produced −18.34 LUFS with a −2.10 dBTP peak. Reaching even −15 LUFS by constant gain would use 3.34 dB when only 1.10 dB of headroom is available. In this case ordinary mastering of the edited PCM produces the delivery. The test verifies its AAC bytes against that independently encoded fallback. Listen to the contrast in short or densely paused films, where meeting delivery levels can soften it.
+
+## The three-minute listening trial
+
+Two real outdoor exchanges run from frames 135 to 499 and from 1,035 to 1,262 in the same 5,400-frame cut. They come from separate public-domain National Park Service recordings. From a clean restoration of the third revision, the Director proposed only the finish change. Both sides of the comparison played past the end of each voice. The score control showed 0.80 and 0.32 respectively. The operator explicitly approved the fourth cut.
+
+| Decoded stereo at 48 kHz | First exchange | Second exchange |
+| --- | ---: | ---: |
+| Change during the recording | < 0.001 dB | < 0.001 dB |
+| First 1.5 seconds back | −7.950 dB | −7.939 dB |
+| Next 6 seconds | −4.373 dB | −2.974 dB |
+| Following 3.3 seconds | < 0.001 dB | +0.001 dB |
+
+For each interval, divide the RMS of the new stereo PCM by the original and take 20 times the base-ten logarithm. Use 1,600 stereo samples per movie frame. Correlation in both unscored recordings exceeded 0.99999. Frames 3,800–5,300 differed by −0.001 dB. The restored project used FFmpeg 7.1.5 for its new export. The three earlier renders used Bloodshot 0.1.1. All four files survived a second archive and a new restoration. The third and fourth cuts have identical shot lists. Their separately encoded pictures averaged 0.9927 SSIM across the 5,400 frames, with a minimum of 0.9787.
+
+The approved output measured −14.87 LUFS and −1.78 dBTP. With networking disabled and audio enabled, a separate Chrome player reached 180 seconds in 180.113 seconds, dropping 21 of 5,396 reported display frames. The decoder check counted 5,400 frames. SHA-256 `c3f07f34f3de41bfafb99820e1a4698c8ccba7b461fe10807741894ddf3e20ca`.
+
+In an independent listening pass, the fourth mix preserved the space after the windy second response. The same listeners heard a conspicuous rise across a four-second photograph between footsteps and birds at 01:31.700 and a short bass attack before the next recording at 02:47.500. Neither passage follows a pause. Test them separately. This is agent judgment. Listener preference at home remains unmeasured.
