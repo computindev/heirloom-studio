@@ -75,9 +75,16 @@ export class ModelProblem extends Error {
     super(message);
   }
 }
-export async function remotePlan(p: Project, turn: Turn, signal: AbortSignal) {
+export async function remotePlan(
+  p: Project,
+  turn: Turn,
+  signal: AbortSignal,
+  canSend: () => boolean,
+) {
   const provider = turn.provider;
   if (
+    p.localOnly ||
+    p.familyLocal ||
     (provider !== "gemini" && provider !== "openai") ||
     turn.remote !== true ||
     (turn.useAnalysisKey && provider !== "gemini")
@@ -117,6 +124,9 @@ export async function remotePlan(p: Project, turn: Turn, signal: AbortSignal) {
   const transport: typeof fetch = async (input, init) => {
     until.throwIfAborted();
     if (sent) throw Error("Consulta ya enviada.");
+    // Loading the adapter is asynchronous. An older chat must recheck the
+    // project at dispatch, before giving the request to either network SDK.
+    if (!canSend()) throw Error("El proyecto cambió.");
     sent = true;
     const response = await fetch(input, {
       ...init,

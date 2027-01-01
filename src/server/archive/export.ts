@@ -233,6 +233,7 @@ export async function exportProject(
         ? false
         : null,
     includeTranscripts: options.transcripts,
+    ...(data.some((p) => p.localOnly) ? { localOnly: true } : {}),
     ...(data.some((p) => p.familyLocal) ? { familyLocal: true } : {}),
     ...(current.voiceNote
       ? {

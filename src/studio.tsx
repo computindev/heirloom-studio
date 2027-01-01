@@ -6,6 +6,7 @@ import { projectSignal } from "./agent/project-signal";
 import { editSignal } from "./server/functions/assistant";
 import { exportStatus } from "./export-state";
 import {
+  canFinishHere,
   localOtherCut,
   otherCutNotices,
   readyForAssembly,
@@ -1452,6 +1453,7 @@ export function ProjectView({
   const sameRevision = p.output && p.output.revision === p.revision;
   const legacyQa = sameRevision && p.qa?.final?.passed ? p.qa : undefined;
   const canRecover = readyForAssembly(p);
+  const offerLocal = canFinishHere(p);
   const final = receipt?.final ?? legacyQa?.final;
   const available = shorterTarget(p);
   const counts = p.selectionSummary;
@@ -1463,6 +1465,7 @@ export function ProjectView({
       | "retry"
       | "index"
       | "localAssembly"
+      | "finishHere"
       | "direct"
       | "qa"
       | "accept"
@@ -1474,7 +1477,7 @@ export function ProjectView({
       commandId: crypto.randomUUID(),
       expectedRevision: p.revision,
     };
-    if (action === "cancel" || action === "retry")
+    if (action === "cancel" || action === "retry" || action === "finishHere")
       return submit({ ...base, action, runId: p.run.id });
     if (action === "accept" || action === "discard") {
       if (!p.proposalId) return;
@@ -1514,13 +1517,15 @@ export function ProjectView({
       <div className="row projectTitle">
         <h1>{p.name}</h1>
         <span className="badge">
-          {p.mode === "fixture"
-            ? "IA simulada · "
-            : p.localAssembly
-              ? "Análisis Gemini · Montaje local · "
-              : p.mode === "automatic"
-                ? "Gemini · "
-                : ""}
+          {p.localOnly
+            ? "Solo en este equipo · "
+            : p.mode === "fixture"
+              ? "IA simulada · "
+              : p.localAssembly
+                ? "Análisis Gemini · Montaje local · "
+                : p.mode === "automatic"
+                  ? "Gemini · "
+                  : ""}
           Versión {p.revision}
         </span>
       </div>
@@ -1568,7 +1573,9 @@ export function ProjectView({
         </div>
       )}
       {["failed", "cancelled"].includes(p.run.status) && (
-        <div className={canRecover ? "notice stack" : "notice row"}>
+        <div
+          className={canRecover || offerLocal ? "notice stack" : "notice row"}
+        >
           <span role="alert">
             {canRecover &&
             p.run.error?.startsWith(
@@ -1583,6 +1590,14 @@ export function ProjectView({
               equipo sin gastar más cuota de Gemini.
             </span>
           )}
+          {offerLocal && (
+            <span>
+              Si eliges «Terminar en este equipo», el montaje y el chat de este
+              proyecto serán siempre locales. Usaremos los clips preparados sin
+              las descripciones ni las transcripciones de Gemini. Los envíos y
+              posibles cargos anteriores se mantienen.
+            </span>
+          )}
           <div className="actions">
             {canRecover && (
               <button
@@ -1593,7 +1608,23 @@ export function ProjectView({
                 <Clapperboard /> Montar en local
               </button>
             )}
-            {canRecover && !configured(data.google.gemini) ? (
+            {offerLocal && (
+              <button
+                className={canRecover ? undefined : "primary"}
+                disabled={busy}
+                onClick={() => {
+                  if (
+                    confirm(
+                      "¿Terminar en este equipo y desactivar los proveedores externos para siempre en este proyecto?",
+                    )
+                  )
+                    run("finishHere");
+                }}
+              >
+                <Clapperboard /> Terminar en este equipo
+              </button>
+            )}
+            {(canRecover || offerLocal) && !configured(data.google.gemini) ? (
               <small>
                 Para reintentar con Gemini, configura la clave en Conexiones.
               </small>
@@ -1611,7 +1642,7 @@ export function ProjectView({
                 {canRecover
                   ? "Reintentar con Gemini"
                   : Object.keys(p.indexErrors ?? {}).length
-                    ? "Reintentar pendientes"
+                    ? "Reintentar pendientes con Gemini"
                     : "Reintentar"}
               </button>
             )}
@@ -1629,7 +1660,7 @@ export function ProjectView({
           </details>
         )}
       {view === "catalog" &&
-        p.localAssembly &&
+        (p.localAssembly || p.localOnly) &&
         sameRevision &&
         p.run.status === "succeeded" && (
           <div className="notice actions" role="status">

@@ -461,6 +461,45 @@ test("MCP can request and exhaust protected local orders on a disconnected autom
   expect(db.get(projectId).edl).toEqual(p.edl);
 });
 
+test("el agente reconoce la opción local del dueño sin poder imponerla", async () => {
+  const { db, p, env, projectId } = await workspace();
+  p.mode = "automatic";
+  p.consent = true;
+  p.edl = undefined;
+  p.grid = {
+    musicHash: "track",
+    method: "none",
+    beats: [],
+    onsets: [],
+    confidence: null,
+  };
+  p.musicFrames = 90;
+  db.update(p, "failed");
+  const { send, call } = await connect(env, "--write", "--allow-external");
+  const order = {
+    action: "finishHere",
+    commandId: "choose",
+    expectedRevision: 1,
+    runId: p.run.id,
+    projectId,
+  };
+  expect(
+    JSON.stringify((await call("capabilities")).commandSchema),
+  ).not.toContain("finishHere");
+  expect(await call("project", { projectId })).toMatchObject({
+    canFinishHereInStudio: true,
+    canAssembleLocally: true,
+  });
+  expect(await send(order)).toMatchObject(rejected("invalid_input"));
+  expect(db.get(projectId).mode).toBe("automatic");
+  db.command(order);
+  expect(await call("project", { projectId })).toMatchObject({
+    localOnly: true,
+    canFinishHereInStudio: false,
+    mode: "manual",
+  });
+});
+
 test("el permiso externo no suple los consentimientos de Gemini ni de Google Fotos", async () => {
   const { db, p, env, create, projectId } = await workspace();
   p.mode = "automatic";

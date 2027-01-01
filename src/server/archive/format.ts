@@ -62,6 +62,7 @@ const Manifest = S.Struct({
   includeTranscripts: S.Boolean,
   notes: S.optionalKey(YearEntries.check(S.isMinLength(1))),
   familyLocal: S.optionalKey(S.Literal(true)),
+  localOnly: S.optionalKey(S.Literal(true)),
   contributions: S.optionalKey(FamilyEntries),
   voiceNote: S.optionalKey(
     S.Struct({
@@ -351,6 +352,7 @@ export function recovered(m: Manifest, r: Revision): Project {
     musicFrames: r.musicFrames,
     targetFrames: r.catalog.targetFrames,
     fromGooglePhotos: m.fromGooglePhotos ?? undefined,
+    ...(m.localOnly ? { localOnly: true } : {}),
     ...(m.familyLocal
       ? { familyLocal: true, familyFiles: archivedFamilyFiles(m, r) }
       : {}),

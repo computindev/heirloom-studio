@@ -193,6 +193,12 @@ export function AiServiceLive(
           schema,
           payload,
           AbortSignal.any([signal, AbortSignal.timeout(limits.timeout)]),
+          "edit",
+          (input, init) => {
+            if (!canSendAi(project))
+              throw failure("El trabajo ya no está activo.");
+            return fetch(input, init);
+          },
         );
         break;
       } catch (e) {
