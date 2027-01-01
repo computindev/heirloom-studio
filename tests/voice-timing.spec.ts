@@ -310,6 +310,34 @@ test("acercar un detalle deja oír la voz y vuelve a la foto completa sin enviar
   await page.getByText("Acercar un detalle de una foto").press("Enter");
   const which = page.getByLabel("Foto para explorar");
   await expect(which).toHaveValue("1");
+  const grid = page.getByRole("group", { name: "Zona de la foto" });
+  const verifyMap = async (name: string) => {
+    await expect(page.locator(".detailMap img")).toHaveAttribute("alt", name);
+    await expect(grid).toBeVisible();
+    await expect(grid.getByRole("button")).toHaveCount(9);
+    await expect
+      .poll(() =>
+        page.locator(".detailMap").evaluate((element) => {
+          const frame = element.getBoundingClientRect();
+          const image = element.querySelector("img")!.getBoundingClientRect();
+          const menu = element
+            .querySelector("[role=group]")!
+            .getBoundingClientRect();
+          const width = Math.min(frame.width, (frame.height * 16) / 9);
+          return (
+            width > 100 &&
+            Math.abs(image.width - width) < 1 &&
+            Math.abs(image.height - (width * 9) / 16) < 1 &&
+            Math.abs(image.x - menu.x) < 1 &&
+            Math.abs(image.y - menu.y) < 1 &&
+            Math.abs(menu.width - image.width) < 1 &&
+            Math.abs(menu.height - image.height) < 1
+          );
+        }),
+      )
+      .toBe(true);
+  };
+  await verifyMap("green.png");
   const choice = button("Arriba a la izquierda");
   await choice.press("Enter");
   await expect(consent).not.toBeChecked();
@@ -359,6 +387,11 @@ test("acercar un detalle deja oír la voz y vuelve a la foto completa sin enviar
   await expect(consent).not.toBeChecked();
   await expect(button("Probar con la voz")).toHaveCount(0);
   await which.selectOption("2");
+  await verifyMap("blue.png");
+  await page.setViewportSize({ width: 1024, height: 560 });
+  await verifyMap("blue.png");
+  await page.setViewportSize({ width: 320, height: 568 });
+  await verifyMap("blue.png");
   await choice.press("Enter");
   await consent.check();
   await button("Elegir cuándo cambia cada foto").click();
