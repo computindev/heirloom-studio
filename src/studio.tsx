@@ -22,6 +22,7 @@ import { FamilyCredits, ProjectYears, ReturnIdea } from "./years";
 import { StoryPicker } from "./story-picker";
 import { StoryChapters } from "./story-chapters";
 import { Portable, RecoverCopy } from "./portable";
+import { HistoricalCaptionPlayer } from "./owner-captions";
 import { Screening, TVManager } from "./screening";
 import { recordingCheck } from "./recording-check";
 import type { ListeningSuggestion } from "./recording-suggestion";
@@ -1914,7 +1915,7 @@ export function ProjectView({
         <section className="summary" data-format={p.format}>
           <div className="stack">
             <Screening
-              key={"screen-" + p.output.id + "-" + p.revision}
+              key={"screen-" + p.id}
               p={p}
               src={media(p, p.output.id)}
               native={!!data?.macScreen}
@@ -2272,15 +2273,13 @@ function History({ p }: { p: Project }) {
       </label>
       {old && (
         <>
-          <video key={id} controls playsInline muted src={media(p, old.id)}>
-            {captions && (
-              <track
-                kind="captions"
-                src={caption("vtt")}
-                label="Subtítulos guardados"
-              />
-            )}
-          </video>
+          <HistoricalCaptionPlayer
+            key={[p.id, id, old.receipt?.final.sha256].join("/")}
+            projectId={p.id}
+            output={old}
+            src={media(p, old.id)}
+            archivedTrack={captions ? caption("vtt") : undefined}
+          />
           {captions && (
             <div className="actions">
               {["srt", "vtt"].map((ext) => (

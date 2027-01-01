@@ -659,7 +659,7 @@ test("Google Fotos usa una pestaña separada y devuelve el control si se deniega
   const auth = new URL((await link.getAttribute("href"))!);
   expect(auth.origin).toBe("https://accounts.google.com");
   expect(auth.searchParams.get("redirect_uri")).toBe(
-    "http://127.0.0.1:3157/api/google-photos",
+    new URL("/api/google-photos", page.url()).href,
   );
   const callback = await context.newPage();
   // Simulate declining the prompt. No real account, code or external call.

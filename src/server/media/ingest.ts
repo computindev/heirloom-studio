@@ -26,7 +26,7 @@ import {
 } from "../effect/services";
 import { hash } from "../editorial/bounds";
 import { representativeFrames, shotFeatures } from "./visual";
-import { chooseAudio, ff, probe } from "./process";
+import { chooseAudio, ff, isStorageFailure, probe } from "./process";
 
 export async function fingerprint(file: string, signal?: AbortSignal) {
   const h = createHash("sha256");
@@ -76,13 +76,7 @@ async function snapshotOriginal(
     if ((copiedHash ?? (await fingerprint(destination, signal))) !== sourceHash)
       throw new OriginalReadError("El original cambió durante la preparación.");
   } catch (error) {
-    const code = (error as NodeJS.ErrnoException | undefined)?.code;
-    if (
-      error instanceof OriginalReadError ||
-      code === "ENOSPC" ||
-      code === "EDQUOT" ||
-      code === "EROFS"
-    )
+    if (error instanceof OriginalReadError || isStorageFailure(error))
       throw error;
     throw new OriginalReadError("No se pudo preparar una copia del original.", {
       cause: error,
@@ -154,7 +148,12 @@ export function MediaProbeLive(p: Project, dir: string, tmp: string) {
         await rm(staged, { force: true });
       }
     };
-    const result = copies.latest ? copies.latest.catch(decode) : decode();
+    const result = copies.latest
+      ? copies.latest.catch((error) => {
+          if (isStorageFailure(error)) throw error;
+          return decode();
+        })
+      : decode();
     copies.byExtension.set(extension, result);
     copies.latest = result;
     return result;
@@ -180,10 +179,11 @@ export function MediaProbeLive(p: Project, dir: string, tmp: string) {
     } = await probe(path, signal, photo);
     const legacy = chooseAudio(streams, "legacy");
     const legacyId = hash(identity);
-    const saved = p.catalog?.clips.find(
-      (clip) => clip.sourceHash === sourceHash,
-    );
-    const savedStream = saved && p.evidence?.[saved.clipId]?.audioStream;
+    const pin = p.refreshAudio?.[sourceHash];
+    const saved =
+      p.catalog?.clips.find((clip) => clip.sourceHash === sourceHash) ?? pin;
+    const savedStream =
+      (saved && p.evidence?.[saved.clipId]?.audioStream) ?? pin?.audioStream;
     // Reindex keeps the recording already used by the catalog. A reimport
     // builds a fresh catalog and gives newly selected audio its own artifacts.
     const audio =
@@ -208,6 +208,9 @@ export function MediaProbeLive(p: Project, dir: string, tmp: string) {
         if (
           cached.clipId === clipId &&
           cached.sourceHash === sourceHash &&
+          (cached.audioStream === undefined
+            ? savedStream === undefined
+            : cached.audioStream === audio?.index) &&
           cached.frames >= 45 &&
           cached.keyframeIds.length >= 3 &&
           cached.keyframeIds.length <= 5 &&
@@ -411,9 +414,14 @@ export function MediaProbeLive(p: Project, dir: string, tmp: string) {
       Effect.tryPromise({
         try: (signal) => ingest(name, signal),
         catch: (e) =>
-          new IngestError({
-            reason: e instanceof Error ? e.message : "Error de lectura",
-          }),
+          isStorageFailure(e)
+            ? new StorageError({
+                reason:
+                  "No se pudo guardar el álbum. Revisa el espacio y los permisos de almacenamiento y vuelve a intentarlo.",
+              })
+            : new IngestError({
+                reason: e instanceof Error ? e.message : "Error de lectura",
+              }),
       }),
     analyzeMusic: (musicId) =>
       Effect.succeed({

@@ -340,3 +340,18 @@ button:disabled {
 .handoff-help code {
   overflow-wrap: anywhere;
 }
+
+.local-captions {
+  margin: 1rem 0;
+}
+.local-captions ol {
+  max-height: 15rem;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  padding: 0.5rem 1rem 0.5rem 2.5rem;
+  border: 1px solid var(--line);
+  border-radius: 0.65rem;
+}
+.local-captions li {
+  padding-bottom: 0.5rem;
+}

@@ -32,6 +32,7 @@ import { suggestScene } from "../editorial/story";
 import { proposedEdit } from "../agent/proposal";
 import { DatabaseSync } from "node:sqlite";
 import { initializeJobs } from "./initialize";
+import { createScratch, reclaimScratch } from "./scratch";
 import {
   statSync,
   existsSync,
@@ -499,10 +500,10 @@ function save(p: Project, checkpoint = false) {
     p.proposalFromRevision = undefined;
     if (p.proposalSource !== "agent") p.proposalFinish = undefined;
   }
-  db.prepare("INSERT OR REPLACE INTO projects VALUES(?,?)").run(
-    p.id,
-    JSON.stringify(p),
-  );
+  // Preserve edition-bound child rows on ordinary project updates.
+  db.prepare(
+    "INSERT INTO projects VALUES(?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data",
+  ).run(p.id, JSON.stringify(p));
   db.prepare("INSERT OR REPLACE INTO runs VALUES(?,?)").run(
     p.run.id,
     JSON.stringify(p.run),
@@ -577,7 +578,12 @@ export function registerRecovery(
 export function flushNewWorkspace() {
   db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
 }
+export function jobScratch(p: Project) {
+  reclaimScratch(db, root);
+  return createScratch(db, root, p.id);
+}
 export function restore() {
+  reclaimScratch(db, root);
   tx(() => {
     for (const p of projects()) writeProjectViews(p);
   });
@@ -1030,7 +1036,22 @@ function runCommand(
           ) {
             // An explicit refresh replaces the first selection. A retry,
             // shorter target or local assembly cannot use its previous catalog.
+            // A refresh still refers to the owner's existing recordings.
+            // Pin just the stream choice. No old words or timings are reusable.
+            if (p.catalog)
+              p.refreshAudio = Object.fromEntries(
+                p.catalog.clips
+                  .filter((c) => c.hasAudio)
+                  .map((c) => [
+                    c.sourceHash,
+                    {
+                      clipId: c.clipId,
+                      audioStream: p.evidence?.[c.clipId]?.audioStream,
+                    },
+                  ]),
+              );
             p.catalog = undefined;
+            p.excluded = [];
             p.selectionSummary = undefined;
             p.indexErrors = undefined;
             p.evidence = undefined;
@@ -1039,6 +1060,7 @@ function runCommand(
         if (a.action === "ingest" && !p.archive) {
           p.revision++;
           p.grid = undefined;
+          p.refreshAudio = undefined;
           p.catalog = undefined;
           p.selectionSummary = undefined;
           p.stories = undefined;

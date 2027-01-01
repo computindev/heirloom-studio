@@ -4,6 +4,7 @@ import { lstat, mkdir, realpath } from "node:fs/promises";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { Schema as S } from "effect";
+import type { ArchiveProgress, ChapterStage } from "../../backup-progress";
 import { Chapter } from "../../chapters";
 import { exportProject } from "../archive/export";
 import { reclaimRecoveries } from "../archive/recovery-journal";
@@ -37,7 +38,7 @@ const Story = S.Struct({
   chapters: S.Array(Chapter).check(S.isMinLength(2)),
 });
 type Chapters = typeof Story.Type.chapters;
-type Progress = (stage: string, position: number, total: number) => void;
+type Progress = (stage: ChapterStage, position: number, total: number) => void;
 const project = (c: Chapter) => "projects/" + c.projectId;
 const index = (c: Chapter) => project(c) + "/SHA256SUMS";
 const movie = (c: Chapter) =>
@@ -149,7 +150,7 @@ async function openStory(path: string, expectedDigest?: string) {
 // edition, including a film-only publication of a historical edit.
 async function* projects(
   { dir, chapters, sums }: Awaited<ReturnType<typeof openStory>>,
-  stage: string,
+  stage: ChapterStage,
   progress?: Progress,
 ) {
   for (const [i, chapter] of chapters.entries()) {
@@ -233,12 +234,13 @@ export function verifyStory(
   path: string,
   progress?: Progress,
   expectedDigest?: string,
+  itemProgress?: ArchiveProgress,
 ) {
   return ownerRecovery(async () => {
     const story = await openStory(path, expectedDigest);
     const checks = [story.recheck];
     for await (const { copy } of projects(story, "Verificando", progress)) {
-      await copy.verify();
+      await copy.verify(itemProgress);
       checks.push(copy.recheck);
     }
     for (const check of checks) check();
@@ -251,7 +253,10 @@ export async function exportStory(
   destination: string,
   roots: { work: string; inputs: string },
   progress?: Progress,
-  { expectedVersion }: { expectedVersion?: number } = {},
+  {
+    expectedVersion,
+    itemProgress,
+  }: { expectedVersion?: number; itemProgress?: ArchiveProgress } = {},
 ) {
   const work = await realpath(roots.work);
   const approved = () =>
@@ -279,11 +284,12 @@ export async function exportStory(
         originals: false,
         transcripts: false,
         chapterRevision: c.revision,
+        progress: itemProgress,
       });
       sums.set(index(c), await sha256(join(dir, index(c))));
     }
     await seal(dir, documents(chapters), sums);
-    const count = await verifyStory(dir, progress);
+    const count = await verifyStory(dir, progress, undefined, itemProgress);
     ensure(isDeepStrictEqual(chapters, approved()));
     return count;
   });

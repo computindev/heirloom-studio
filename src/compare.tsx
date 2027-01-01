@@ -20,6 +20,7 @@ import { clean, type Sequence } from "./arrange";
 import type { Project } from "./schemas/commands";
 import { Preview } from "./workbench";
 import type { RecordingLevelChange } from "./proposal-review";
+import type { LevelPassage } from "./level-audition";
 import { momentAt } from "./kept-moment";
 import { timecode } from "./trim";
 
@@ -137,7 +138,7 @@ export function CompareEdits({
   const [position, setPosition] = useState(0);
   const [offset, startAt] = useState(0);
   const pairedLevel = useRef<RecordingLevelChange | undefined>(undefined);
-  const [listenEnd, setListenEnd] = useState<number>();
+  const [passage, setPassage] = useState<LevelPassage>();
   const [seekNumber, restart] = useState(0);
   const memory = useRef({ frame: first, mute: false, loop: false });
   const timeline = useNew ? after : before;
@@ -170,9 +171,9 @@ export function CompareEdits({
   }
   function visit(toNew: boolean, time: number, audition?: LevelAudition) {
     pairedLevel.current = audition?.level;
-    setListenEnd(
+    setPassage(
       audition?.play
-        ? time + audition.level.sourceOutFrame - audition.level.sourceInFrame
+        ? { level: audition.level, side: toNew ? "proposal" : "saved" }
         : undefined,
     );
     if (audition?.play) {
@@ -358,7 +359,7 @@ export function CompareEdits({
             jump={jump}
             memory={memory}
             initialOffset={offset}
-            initialListenEnd={listenEnd}
+            initialPassage={passage}
             onPosition={useNew ? undefined : follow}
           />
           <small>

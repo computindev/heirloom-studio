@@ -30,7 +30,7 @@ jobs:
       - name: Install FFmpeg and check Chrome
         run: |
           sudo apt-get update
-          sudo apt-get install -y ffmpeg
+          sudo apt-get install -y --no-install-recommends ffmpeg
           # Use the hosted runner's Chrome for H.264/AAC playback.
           google-chrome --version
           echo "PLAYWRIGHT_CHROME_PATH=$(command -v google-chrome)" >> "$GITHUB_ENV"
@@ -40,7 +40,8 @@ jobs:
       - run: pnpm typecheck
       - run: pnpm test
       - run: pnpm test:integration
-      - run: pnpm test:e2e
+      # Name failures as they occur, including when a later test times out.
+      - run: pnpm test:e2e --reporter=list,github
       - run: pnpm build
 
   mac-launcher:

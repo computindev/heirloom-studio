@@ -253,7 +253,13 @@ export function AiServiceLive(
             ? await generate(
                 Audio,
                 transcription,
-                ["audio", a.sourceHash, !!project.interpretDialogue],
+                [
+                  "audio",
+                  a.sourceHash,
+                  a.clipId,
+                  a.audioStream ?? project.evidence?.[a.clipId]?.audioStream,
+                  !!project.interpretDialogue,
+                ],
                 () => [
                   {
                     type: "text",
