@@ -1,3 +1,4 @@
+import { familyMarker } from "../family/source";
 import { randomUUID } from "node:crypto";
 import { hash } from "../editorial/bounds";
 import { reclaimRecoveries, beginRecovery } from "./recovery-journal";
@@ -5,6 +6,7 @@ import type { Project } from "../../schemas/commands";
 import { mkdir, realpath, rename, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
+  archivedFamilyFiles,
   payload,
   parseManifest,
   recovered,
@@ -99,6 +101,7 @@ async function verifyPayload(
     revisions: m.revisions.length,
     files: sums.size,
     notes: m.notes?.length ?? 0,
+    contributions: m.contributions?.length ?? 0,
   };
 }
 // The restore CLIs run in a fresh process. Set both paths before loading
@@ -238,6 +241,19 @@ async function copyPayload(
   if (musicFolder)
     for (const id of music)
       await copy(join(artifacts, id), join(musicFolder, id), id.split(".")[0]);
+  // Keep local-use provenance even on an edits-only restore. The marker
+  // below hides the folder from import. An empty inventory must not grant
+  // access to unrelated files later placed beside it.
+  if (m.familyLocal)
+    await writeFile(
+      join(sources, familyMarker),
+      JSON.stringify({
+        version: 1,
+        entries: m.contributions ?? null,
+        files: archivedFamilyFiles(m, m.revisions.at(-1)!) ?? [],
+      }),
+      { flag: "wx", mode: 0o600 },
+    );
   if (m.originals === null)
     await writeFile(join(sources, ".heirloom-edits-only"), "", { flag: "wx" });
   if (m.fromGooglePhotos !== false)
@@ -262,12 +278,13 @@ export async function restoreProject(directory: string, destination: string) {
     const versions = assemble(m, sums);
     writeViews(db, versions, join(work, m.id));
     record.recheck();
-    db.registerRecovery(versions, m.notes);
+    db.registerRecovery(versions, m.notes, undefined, m.contributions);
     db.flushNewWorkspace();
     return {
       revisions: m.revisions.length,
       files: sums.size,
       notes: m.notes?.length ?? 0,
+      contributions: m.contributions?.length ?? 0,
     };
   });
 }
@@ -287,7 +304,12 @@ export async function duplicateProject(directory: string, digest: string) {
   try {
     record.recheck();
     prepared.recheck();
-    db.registerRecovery(prepared.versions, record.m.notes, prepared.protect);
+    db.registerRecovery(
+      prepared.versions,
+      record.m.notes,
+      prepared.protect,
+      record.m.contributions,
+    );
     prepared.complete();
     return prepared.id;
   } catch (e) {

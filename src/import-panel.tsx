@@ -5,6 +5,7 @@ import {
   videoAlbumLimit,
 } from "./album";
 import { useState, useRef } from "react";
+import { FamilyImport } from "./family-import";
 import { GooglePhotos } from "./google-photos";
 import { Images, UploadCloud } from "lucide-react";
 import { useQueryClient } from "@tanstack/react-query";
@@ -33,8 +34,9 @@ export function ImportPanel({
   const [cloud, setCloud] = useState(false),
     [copying, setCopying] = useState(false);
 
+  const [familyBusy, setFamilyBusy] = useState(false);
   async function add(files: FileList | null) {
-    if (cloud || !files?.length || request.current) return;
+    if (cloud || familyBusy || !files?.length || request.current) return;
     setError("");
     show("");
     const media = Array.from(files),
@@ -115,7 +117,7 @@ export function ImportPanel({
       <button
         type="button"
         className="drop"
-        disabled={cloud || copying}
+        disabled={cloud || copying || familyBusy}
         data-active={active}
         onClick={() => picker.current?.click()}
         onDragOver={(e) => {
@@ -136,9 +138,22 @@ export function ImportPanel({
         </span>
       </button>
       {error && <p role="alert">{error}</p>}
+      <FamilyImport
+        disabled={cloud || copying}
+        onBusy={(busy) => {
+          setFamilyBusy(busy);
+          onBusy(busy);
+        }}
+        onImported={async (folder, photos, album) => {
+          await q.invalidateQueries({ queryKey: ["library"] });
+          onImported(folder, null, photos, album);
+          show("");
+          setError("");
+        }}
+      />
       {ready ? (
         <GooglePhotos
-          disabled={copying}
+          disabled={copying || familyBusy}
           onBusy={(value) => {
             setCloud(value);
             onBusy(value);
@@ -159,7 +174,11 @@ export function ImportPanel({
         />
       ) : (
         <section className="googlePhotos">
-          <button type="button" disabled={copying} onClick={settings}>
+          <button
+            type="button"
+            disabled={copying || familyBusy}
+            onClick={settings}
+          >
             <Images size={17} /> Configurar Google Fotos
           </button>
         </section>

@@ -1313,6 +1313,219 @@ function DraftCount({ drafts }: { drafts: Drafts }) {
   );
 }
 
+export function FamilyCredits({ p }: { p: Project }) {
+  const [open, toggle] = useState(false);
+  const [draft, setDraft] = useState<{
+    hash: string;
+    revision: number;
+    credit: string;
+    reuseCredit: boolean;
+    folderCredit?: string;
+    text: string;
+  }>();
+  const query = useQuery({
+    ...privateQuery,
+    queryKey: ["privateNotes", p.id, p.catalog!.clips.map((c) => c.sourceHash)],
+    enabled: open,
+    queryFn: () => projectYears({ data: p.id }),
+  });
+  const data = query.data?.ok ? query.data.value : undefined;
+  const editing = useNotes(p.id, draft?.revision ?? 0, query.refetch);
+  return (
+    <details
+      className="familyPanel"
+      onToggle={(e) => {
+        toggle(e.currentTarget.open);
+        if (!e.currentTarget.open) setDraft(undefined);
+      }}
+    >
+      <summary>Aportes familiares</summary>
+      {open && (
+        <section aria-label="Créditos y relatos familiares">
+          {query.isError || query.data?.ok === false ? (
+            <p role="alert">
+              No se pudieron leer los aportes.{" "}
+              <button type="button" onClick={() => void query.refetch()}>
+                Reintentar
+              </button>
+            </p>
+          ) : !data ? (
+            <small role="status">Consultando los aportes…</small>
+          ) : data.contributions.length === 0 ? (
+            <p>
+              Este proyecto no tiene créditos familiares guardados para los
+              clips disponibles.
+            </p>
+          ) : (
+            <>
+              <p>
+                Si la familia corrige un nombre o un detalle, actualiza el
+                crédito o añade una aclaración. Podrás consultar lo que se
+                recibió originalmente. Puedes incluirlos en «Guardar una copia
+                privada».
+              </p>
+              {data.contributions.map((entry) => {
+                const index = p.catalog!.clips.findIndex(
+                  (c) => c.sourceHash === entry.sourceHash,
+                );
+                const clip = p.catalog!.clips[index];
+                if (!clip) return null;
+                return (
+                  <div key={entry.sourceHash} className="familyRow">
+                    {clip.keyframeIds[0] && (
+                      <img
+                        width="96"
+                        height="54"
+                        alt={`Clip ${index + 1}`}
+                        src={`/api/media/${p.id}/${clip.keyframeIds[0]}`}
+                      />
+                    )}
+                    <strong>
+                      Clip {index + 1} · {entry.credit}
+                    </strong>
+                    {entry.submittedCredit && (
+                      <small>
+                        Crédito recibido originalmente · {entry.submittedCredit}
+                      </small>
+                    )}
+                    <p>{entry.context || "Sin relato adjunto."}</p>
+                    {entry.clarification && (
+                      <p>Aclaración familiar · {entry.clarification}</p>
+                    )}
+                    {draft?.hash === entry.sourceHash ? (
+                      <>
+                        <label>
+                          Crédito del aporte
+                          <input
+                            type="text"
+                            maxLength={80}
+                            disabled={editing.busy}
+                            value={draft.credit}
+                            onChange={(e) =>
+                              setDraft({ ...draft, credit: e.target.value })
+                            }
+                          />
+                        </label>
+                        <label>
+                          Aclaración familiar
+                          <input
+                            type="text"
+                            maxLength={400}
+                            disabled={editing.busy}
+                            value={draft.text}
+                            onChange={(e) =>
+                              setDraft({ ...draft, text: e.target.value })
+                            }
+                          />
+                        </label>
+                        {data.canReuseCredit && (
+                          <>
+                            <label className="familyChoice">
+                              <input
+                                type="checkbox"
+                                disabled={editing.busy}
+                                checked={draft.reuseCredit}
+                                onChange={(e) =>
+                                  setDraft({
+                                    ...draft,
+                                    reuseCredit: e.target.checked,
+                                  })
+                                }
+                              />
+                              Usar también este crédito en proyectos nuevos de
+                              esta carpeta
+                            </label>
+                            <small>
+                              En proyectos nuevos figura «
+                              {data.folderCredits[entry.sourceHash]}». Las
+                              aclaraciones quedan en este proyecto. Las
+                              películas ya creadas conservan sus créditos. Para
+                              restablecer el crédito recibido en proyectos
+                              nuevos, escríbelo y marca esta opción.
+                            </small>
+                          </>
+                        )}
+                        {(draft.revision !== data.revision ||
+                          (draft.reuseCredit &&
+                            draft.folderCredit !==
+                              data.folderCredits[entry.sourceHash])) && (
+                          <p role="status">
+                            Las notas o el crédito cambiaron. Cancela y vuelve a
+                            editar con la versión actual.
+                          </p>
+                        )}
+                        <button
+                          type="button"
+                          disabled={
+                            editing.busy ||
+                            !draft.credit.trim() ||
+                            (draft.reuseCredit &&
+                              draft.folderCredit !==
+                                data.folderCredits[entry.sourceHash]) ||
+                            draft.revision !== data.revision
+                          }
+                          onClick={async () => {
+                            if (
+                              await editing.edit(
+                                {
+                                  kind: "clarify",
+                                  sourceHash: entry.sourceHash,
+                                  text: draft.text,
+                                  credit: draft.credit,
+                                  reuseCredit: draft.reuseCredit,
+                                  ...(draft.reuseCredit && draft.folderCredit
+                                    ? {
+                                        expectedFolderCredit:
+                                          draft.folderCredit,
+                                      }
+                                    : {}),
+                                },
+                                "Corrección guardada.",
+                              )
+                            )
+                              setDraft(undefined);
+                          }}
+                        >
+                          Guardar corrección
+                        </button>
+                        <button
+                          type="button"
+                          disabled={editing.busy}
+                          onClick={() => setDraft(undefined)}
+                        >
+                          Cancelar corrección
+                        </button>
+                      </>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={!!draft}
+                        onClick={() =>
+                          setDraft({
+                            hash: entry.sourceHash,
+                            revision: data.revision,
+                            text: entry.clarification ?? "",
+                            credit: entry.credit,
+                            reuseCredit: false,
+                            folderCredit: data.folderCredits[entry.sourceHash],
+                          })
+                        }
+                      >
+                        Corregir el aporte del clip {index + 1}
+                      </button>
+                    )}
+                  </div>
+                );
+              })}
+              {editing.status}
+            </>
+          )}
+        </section>
+      )}
+    </details>
+  );
+}
+
 export function ProjectYears({ p }: { p: Project }) {
   const [ideaId, choose] = useState("");
   const [open, toggle] = useState(false);

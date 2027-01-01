@@ -280,6 +280,8 @@ for (const provider of ["gemini", "openai"] as const) {
     ["Color cálido", "deduplicate", 1, 0],
     ["No bajes la voz de la toma 2", "shotGain", 2, 6],
     ["Apaga el sonido original de la toma 2", "gain", 1, 12],
+    ["Move shot 1 to the end; lower the crowd by 9 dB", "shotGain", 2, 9],
+    ["Hold shot 2 and lower the original sound by 6 dB", "gain", 2, 6],
   ] as const)(
     provider + " mantiene el alcance y los decibelios · %s · %s · %i · %i",
     async (message, op, shot, amount) => {

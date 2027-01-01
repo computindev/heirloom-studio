@@ -1,0 +1,339 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'none'; form-action 'none'; base-uri 'none'"
+    />
+    <title>Un recuerdo para la familia · Heirloom</title>
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        background: #f4f0e7;
+        color: #2d3027;
+        font:
+          1rem/1.55 system-ui,
+          sans-serif;
+      }
+      main {
+        max-width: 39rem;
+        margin: 0 auto;
+        padding: clamp(1.2rem, 6vw, 3.5rem) 1.3rem 4rem;
+      }
+      header {
+        border-bottom: 1px solid #b8b4a6;
+        margin-bottom: 1.5rem;
+      }
+      h1 {
+        font:
+          2.7rem/1.08 Georgia,
+          serif;
+        margin: 0.5rem 0;
+      }
+      h2 {
+        font:
+          1.4rem/1.2 Georgia,
+          serif;
+        margin: 1.6rem 0 0.5rem;
+      }
+      label,
+      strong {
+        display: block;
+        font-weight: 600;
+      }
+      small {
+        display: block;
+      }
+      input,
+      textarea,
+      button {
+        font: inherit;
+      }
+      input[type="text"],
+      textarea {
+        display: block;
+        width: 100%;
+        padding: 0.55rem 0.7rem;
+        margin: 0.3rem 0 0.7rem;
+        background: #fcfbf7;
+        border: 1px solid #8e9183;
+        border-radius: 0.35rem;
+      }
+      textarea {
+        resize: vertical;
+      }
+      input[type="file"] {
+        max-width: 100%;
+        margin: 0.6rem 0;
+      }
+      .item {
+        margin: 0.6rem 0;
+        padding: 0.8rem 1rem;
+        background: #fffdf8;
+        border-left: 3px solid #a87749;
+        overflow-wrap: anywhere;
+      }
+      .item label {
+        font-weight: 400;
+      }
+      button {
+        padding: 0.55rem 0.85rem;
+        border: 1px solid #777e70;
+        border-radius: 0.35rem;
+        color: #2d3027;
+        background: transparent;
+        margin: 0.7rem 0.5rem 0 0;
+        cursor: pointer;
+      }
+      button.primary {
+        background: #334b38;
+        color: white;
+      }
+      button:disabled {
+        opacity: 0.6;
+      }
+      fieldset {
+        margin: 0;
+        padding: 0;
+        border: 0;
+        min-width: 0;
+      }
+      :focus-visible {
+        outline: 3px solid #97682f;
+        outline-offset: 2px;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <header>
+        <small>Heirloom Studio</small>
+        <h1>Un recuerdo para la familia</h1>
+        <p>
+          Elige lo que quieres aportar y cuenta qué recuerdas. Esta invitación
+          funciona en tu navegador sin conexión y sin cuenta.
+        </p>
+      </header>
+      <noscript
+        >Abre el archivo en un navegador con JavaScript para preparar tu
+        aporte.</noscript
+      >
+      <fieldset id="fields">
+        <label for="credit"
+          >¿Qué nombre anotamos como crédito de tu aporte?</label
+        >
+        <input
+          id="credit"
+          type="text"
+          maxlength="80"
+          placeholder="Tu nombre o apodo"
+          autocomplete="off"
+        />
+        <h2>Fotos y vídeos</h2>
+        <small
+          >Elige hasta ocho originales de 32 MiB cada uno. Fotos JPG, PNG o WebP
+          y vídeos MP4, MOV, M4V, WebM o MKV de al menos 1,5 segundos. Para
+          aportar una voz, elige un vídeo donde se escuche.</small
+        >
+        <label for="files">Elegir originales</label>
+        <input
+          id="files"
+          type="file"
+          multiple
+          accept=".jpg,.jpeg,.png,.webp,.mp4,.mov,.m4v,.webm,.mkv"
+        />
+        <div id="items"></div>
+        <h2>Lo que autorizas</h2>
+        <p>
+          La persona que organiza podrá guardar los originales elegidos, montar
+          y ver películas en familia y hacer copias privadas. Tu crédito, tu
+          relato y sus aclaraciones se podrán conservar con el proyecto. Pídele
+          que consulte contigo antes de reenviar o publicar el material.
+        </p>
+        <p>
+          Puedes cancelar antes de enviarlo. Después, habla con la persona que
+          lo recibió para corregir o retirar algo. Las copias entregadas no se
+          pueden retirar a distancia.
+        </p>
+        <label
+          ><input type="checkbox" id="consent" /> Tengo permiso para compartir
+          estos recuerdos y autorizo este uso familiar local.</label
+        >
+      </fieldset>
+      <button type="button" class="primary" id="save">Guardar ficha</button>
+      <button type="button" id="cancel">Cancelar aporte</button>
+      <p id="status" role="status" aria-live="polite"></p>
+      <small
+        >Devuelve la ficha JSON y únicamente los originales que figuran en ella
+        por el medio privado que acuerdes con tu familia. Esta página no los
+        envía. Si tu aplicación de correo solo muestra una vista previa, guarda
+        esta invitación y ábrela con un navegador de escritorio.</small
+      >
+    </main>
+    <script>
+      "use strict";
+      const byId = (id) => document.getElementById(id);
+      const files = byId("files"),
+        items = byId("items"),
+        consent = byId("consent"),
+        credit = byId("credit"),
+        fields = byId("fields"),
+        save = byId("save"),
+        status = byId("status");
+      const media = /\.(jpe?g|png|webp|mp4|mov|m4v|webm|mkv)$/i;
+      const safe = (value) =>
+        !/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/u.test(value);
+      let selection = [],
+        generation = 0;
+      function showFiles() {
+        selection = [];
+        items.replaceChildren();
+        consent.checked = false;
+        status.textContent = "";
+        const chosen = Array.from(files.files);
+        if (
+          chosen.length > 8 ||
+          chosen.some(
+            (f) =>
+              !media.test(f.name) ||
+              !safe(f.name) ||
+              /[/\\]/.test(f.name) ||
+              f.name.length > 180 ||
+              !f.size ||
+              f.size > 32 * 1024 * 1024,
+          )
+        ) {
+          files.value = "";
+          status.textContent =
+            "Revisa el formato, el nombre y el tamaño. Elige hasta ocho fotos o vídeos de 32 MiB cada uno.";
+          return;
+        }
+        for (const file of chosen) {
+          const div = document.createElement("div"),
+            name = document.createElement("strong"),
+            label = document.createElement("label"),
+            note = document.createElement("input");
+          div.className = "item";
+          name.textContent = file.name;
+          label.textContent = "¿Qué recuerdas? (opcional)";
+          note.type = "text";
+          note.maxLength = 400;
+          label.append(note);
+          div.append(name, label);
+          items.append(div);
+          selection.push({ file, note });
+        }
+      }
+      files.addEventListener("change", showFiles);
+      fields.addEventListener("input", (e) => {
+        if (e.target !== consent) consent.checked = false;
+        status.textContent = "";
+      });
+      byId("cancel").addEventListener("click", () => {
+        generation++;
+        fields.disabled = false;
+        save.disabled = false;
+        credit.value = "";
+        files.value = "";
+        showFiles();
+        status.textContent =
+          "Selección vacía. Si ya guardaste una ficha y no quieres enviarla, puedes borrarla de Descargas.";
+      });
+      save.addEventListener("click", async () => {
+        if (
+          !credit.value.trim() ||
+          !safe(credit.value) ||
+          !selection.length ||
+          !consent.checked
+        ) {
+          status.textContent =
+            "Escribe tu crédito, elige al menos un original y confirma el permiso.";
+          return;
+        }
+        if (!window.crypto || !window.crypto.subtle) {
+          status.textContent =
+            "Este navegador no puede comprobar los archivos. Abre la invitación en un navegador de escritorio actualizado.";
+          return;
+        }
+        const current = ++generation;
+        fields.disabled = true;
+        save.disabled = true;
+        try {
+          const entries = [],
+            seen = new Set();
+          for (const { file, note } of selection) {
+            status.textContent =
+              "Comprobando el original " +
+              (entries.length + 1) +
+              " de " +
+              selection.length +
+              "…";
+            const digest = new Uint8Array(
+              await crypto.subtle.digest("SHA-256", await file.arrayBuffer()),
+            );
+            if (generation !== current) return;
+            const sourceHash = Array.from(digest, (n) =>
+              n.toString(16).padStart(2, "0"),
+            ).join("");
+            if (seen.has(sourceHash)) {
+              status.textContent =
+                "Hay dos copias del mismo original. Vuelve a elegir solo una de ellas.";
+              return;
+            }
+            if (!safe(note.value)) {
+              status.textContent = "Revisa el texto del recuerdo.";
+              return;
+            }
+            seen.add(sourceHash);
+            entries.push({
+              sourceHash,
+              credit: credit.value.trim(),
+              context: note.value.trim(),
+              name: file.name,
+              size: file.size,
+            });
+          }
+          const text = JSON.stringify(
+            {
+              format: "heirloom-family",
+              version: 1,
+              permission: "local-family-v1",
+              entries,
+            },
+            null,
+            2,
+          );
+          const url = URL.createObjectURL(
+              new Blob([text], { type: "application/json" }),
+            ),
+            link = document.createElement("a");
+          link.href = url;
+          link.download =
+            "recuerdos-" + crypto.randomUUID().slice(0, 8) + ".json";
+          document.body.append(link);
+          link.click();
+          link.remove();
+          setTimeout(() => URL.revokeObjectURL(url), 60000);
+          status.textContent =
+            "Ficha preparada. Devuelve el JSON descargado junto con los " +
+            entries.length +
+            " originales elegidos. Para corregirla, cambia el texto y guarda otra ficha.";
+        } catch {
+          if (generation === current)
+            status.textContent =
+              "No se pudo preparar la ficha. Vuelve a elegir los archivos o prueba con un navegador de escritorio.";
+        } finally {
+          if (generation === current) {
+            fields.disabled = false;
+            save.disabled = false;
+          }
+        }
+      });
+    </script>
+  </body>
+</html>

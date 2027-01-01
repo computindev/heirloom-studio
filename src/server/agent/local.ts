@@ -375,6 +375,20 @@ function actionFor(
     return a("arrange", "", 3);
 }
 
+export const shotOps: readonly Operation[] = [
+  "shotGain",
+  "scene",
+  "move",
+  "shorten",
+  "slip",
+  "roll",
+  "hold",
+  "photos",
+  "cutaway",
+];
+export const reviewMovement =
+  "Pide primero el movimiento. Después elige una toma en el nuevo orden.";
+
 export function localPlan(raw: string, focus: number, count: number): Plan {
   if (
     /^(?:make (?:a|the) shorter,? (?:and )?less repetitive (?:version|film)|(?:haz|crea|prepara) una version mas (?:corta|breve) y menos repetitiva)[.!]?$/.test(
@@ -390,8 +404,13 @@ export function localPlan(raw: string, focus: number, count: number): Plan {
     };
   const actions: Action[] = [];
   let selected = focus;
+  let linked = false,
+    moved = false;
   for (const { input, reset } of clauses(raw.trim())) {
-    if (reset) selected = focus;
+    if (reset) {
+      selected = focus;
+      linked = false;
+    }
     const action = actionFor(input, selected, count);
     if (!action || actions.length === 8)
       return {
@@ -399,6 +418,15 @@ export function localPlan(raw: string, focus: number, count: number): Plan {
           "No pude interpretar toda la petición. Prueba «Revisa el montaje», «Toma 2 sin música» o «Título: La primavera». Puedes separar hasta ocho cambios con punto y coma.",
         actions: [],
       };
+    // A recording named earlier in this sentence remains the target.
+    // Standalone gain requests still apply to the full soundtrack.
+    if (linked && action.op === "gain") action.op = "shotGain";
+    if (shotOps.includes(action.op)) {
+      if (moved && !linked && !shotRef.test(normalize(input)))
+        return { reply: reviewMovement, actions: [] };
+      linked = true;
+      if (action.op === "move") moved = true;
+    }
     if (action.op === "move") selected = action.amount;
     else selected = action.shot;
     actions.push(action);
