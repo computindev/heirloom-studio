@@ -3,6 +3,7 @@ import type { Piece, Sequence } from "../src/arrange";
 import {
   reviewVersion,
   reviewStops,
+  recordingLevelChanges,
   finishChanges,
   selectionChange,
 } from "../src/proposal-review";
@@ -361,4 +362,176 @@ test("jump to the four-second photo that connects two recordings, on the side wi
     side: "saved",
     frame: 80,
   });
+});
+
+test("list every local recording change at corresponding source frames after an insert and reorder", () => {
+  const picture = cut(0, 45, { clipId: "photo", keepOriginalAudio: false });
+  const cuts = Array.from({ length: 39 }, (_, i) => cut(i * 90, (i + 1) * 90));
+  // An unchanged third recording already has its own reduction.
+  cuts[6] = { ...cuts[6], originalReduction: 6 };
+  const saved = version([
+    cuts.slice(0, 13),
+    cuts.slice(13, 26),
+    cuts.slice(26),
+  ]);
+  const changed = cuts.map((c, i) =>
+    i === 15 || i === 28
+      ? { ...c, originalReduction: i === 15 ? (9 as const) : (6 as const) }
+      : c,
+  );
+  const proposed = version([
+    [picture, changed[28]],
+    changed.slice(0, 28),
+    changed.slice(29),
+  ]);
+  const levels = recordingLevelChanges(saved.timeline, proposed.timeline);
+  expect(levels).toEqual([
+    {
+      clipId: film.clipId,
+      sourceInFrame: 2520,
+      sourceOutFrame: 2610,
+      saved: { shot: 29, frame: 2520, reduction: 0 },
+      proposal: { shot: 2, frame: 45, reduction: 6 },
+    },
+    {
+      clipId: film.clipId,
+      sourceInFrame: 1350,
+      sourceOutFrame: 1440,
+      saved: { shot: 16, frame: 1350, reduction: 0 },
+      proposal: { shot: 18, frame: 1485, reduction: 9 },
+    },
+  ]);
+  const stops = reviewStops(saved, proposed).filter((s) => s.level);
+  expect(stops.map((s) => s.level)).toEqual(levels);
+  expect(stops.map((s) => s.kind)).toEqual(["original", "original-2"]);
+  expect(stops[0].label).toMatch(/Toma 2.*0 dB.*−6 dB/);
+  expect(stops[1].label).toMatch(/Toma 18.*0 dB.*−9 dB/);
+});
+
+test("pair trims and split cuts on the shared portion, including partial and full restores", () => {
+  const saved = version([[cut(30, 150, { originalReduction: 9 })]]);
+  const proposal = version([
+    [cut(100, 170)],
+    [cut(0, 90, { originalReduction: 6 })],
+  ]);
+  expect(recordingLevelChanges(saved.timeline, proposal.timeline)).toEqual([
+    {
+      clipId: film.clipId,
+      sourceInFrame: 100,
+      sourceOutFrame: 150,
+      saved: { shot: 1, frame: 70, reduction: 9 },
+      proposal: { shot: 1, frame: 0, reduction: 0 },
+    },
+    {
+      clipId: film.clipId,
+      sourceInFrame: 30,
+      sourceOutFrame: 90,
+      saved: { shot: 1, frame: 0, reduction: 9 },
+      proposal: { shot: 2, frame: 100, reduction: 6 },
+    },
+  ]);
+});
+
+test("audio toggles, unused reductions, film-wide levels and nonmatching source intervals do not create local gain changes", () => {
+  const cuts = [
+    cut(0, 30),
+    cut(60, 90, { originalReduction: 6 }),
+    cut(90, 120, { keepOriginalAudio: false }),
+  ];
+  const before = version([cuts]);
+  const after = version(
+    [
+      [
+        cut(120, 150, { originalReduction: 9 }),
+        cut(0, 30, {
+          clipId: "a different audio stream",
+          originalReduction: 6,
+        }),
+        cut(60, 90, { keepOriginalAudio: false }),
+        cut(90, 120, { originalReduction: 6 }),
+      ],
+    ],
+    { ...before.finish, sourceReduction: 12 },
+  );
+  expect(recordingLevelChanges(before.timeline, after.timeline)).toEqual([]);
+  expect(recordingLevelChanges(after.timeline, before.timeline)).toEqual([]);
+  expect(
+    recordingLevelChanges(
+      before.timeline,
+      version([[cuts[1], cuts[0], cuts[2]]]).timeline,
+    ),
+  ).toEqual([]);
+});
+
+test("an ambiguous repeated interval never attributes a change to the wrong occurrence", () => {
+  const before = version([[cut(0, 60), cut(0, 60, { originalReduction: 9 })]]);
+  const after = version([[cut(0, 60, { originalReduction: 6 })]]);
+  expect(recordingLevelChanges(before.timeline, after.timeline)).toEqual([]);
+  expect(recordingLevelChanges(after.timeline, before.timeline)).toEqual([]);
+});
+
+test("identify an enabled recording as added sound, independently of its existing local control", () => {
+  const before = version([
+    [cut(0, 45)],
+    [cut(45, 90, { keepOriginalAudio: false, originalReduction: 6 })],
+    [cut(90, 135)],
+  ]);
+  const after = version([
+    [cut(0, 45)],
+    [cut(45, 90, { originalReduction: 6 })],
+    [cut(90, 135)],
+  ]);
+  expect(reviewStops(before, after)[0]).toMatchObject({
+    kind: "original",
+    side: "proposal",
+    frame: 45,
+    label: "Original que se añade",
+  });
+  expect(reviewStops(after, before)[0]).toMatchObject({
+    kind: "removedAudio",
+    side: "saved",
+    frame: 45,
+  });
+  expect(reviewStops(before, after).some((s) => s.level)).toBe(false);
+});
+
+test("a 39-shot proposal keeps both original-level auditions alongside the piano return and photo bridge", () => {
+  const scanned = {
+    ...catalog,
+    clips: [{ ...film, frames: 39 * 90, voice: [] }, photo] as const,
+  };
+  const cuts = Array.from({ length: 39 }, (_, i) =>
+    i === 8
+      ? cut(0, 90, { clipId: "photo", keepOriginalAudio: false })
+      : cut(i * 90, (i + 1) * 90, { muteMusic: i === 1 }),
+  );
+  const acts = (cuts: Piece[]) => [
+    cuts.slice(0, 13),
+    cuts.slice(13, 26),
+    cuts.slice(26),
+  ];
+  const saved = reviewVersion(acts(cuts), scanned);
+  const changed = cuts.map((c, i) =>
+    i === 15
+      ? { ...c, originalReduction: 9 as const }
+      : i === 28
+        ? { ...c, originalReduction: 6 as const }
+        : c,
+  );
+  const proposal = reviewVersion(acts(changed), scanned, {
+    ...saved.finish,
+    musicBridge: true,
+    quietReturn: true,
+  });
+  const stops = reviewStops(saved, proposal);
+  expect(stops.filter((s) => s.level).map((s) => s.label)).toEqual([
+    "Toma 16 · Original de 0 dB a −9 dB",
+    "Toma 29 · Original de 0 dB a −6 dB",
+  ]);
+  expect(stops).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ kind: "return", frame: 150 }),
+      expect.objectContaining({ kind: "bridge", frame: 720 }),
+    ]),
+  );
 });

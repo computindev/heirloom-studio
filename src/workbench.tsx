@@ -122,6 +122,7 @@ export function Preview({
   jump,
   auditionRef,
   initialOffset = 0,
+  initialListenEnd,
   onPosition,
   memory,
 }: {
@@ -131,12 +132,14 @@ export function Preview({
   jump: (to: number) => void;
   auditionRef?: Ref<(shot: number, offset?: number) => void>;
   initialOffset?: number;
+  initialListenEnd?: number;
   onPosition?: (frame: number) => void;
   memory?: { current: PreviewCursor };
 }) {
   const video = useRef<HTMLVideoElement>(null),
     music = useRef<HTMLAudioElement>(null);
-  const [playing, play] = useState(false),
+  const listenUntil = useRef(initialListenEnd);
+  const [playing, play] = useState(initialListenEnd !== undefined),
     [frame, seek] = useState(initialOffset),
     [mute, silence] = useState(memory?.current.mute ?? false),
     [loop, repeat] = useState(memory?.current.loop ?? false);
@@ -313,6 +316,19 @@ export function Preview({
         0,
         Math.round((v.currentTime * 30) / rate) - cut.inFrame,
       );
+      if (
+        listenUntil.current !== undefined &&
+        (start + delta >= listenUntil.current || v.ended)
+      ) {
+        const last = listenUntil.current - start - 1;
+        listenUntil.current = undefined;
+        play(false);
+        v.pause();
+        a?.pause();
+        v.currentTime = proxyTime(last);
+        seek(last);
+        return;
+      }
       if (delta >= size || v.ended) {
         v.pause();
         a?.pause();
@@ -376,6 +392,7 @@ export function Preview({
     duck,
   ]);
   function locate(n: number, resume = false) {
+    listenUntil.current = undefined;
     play(resume);
     let i = 0;
     while (i < cuts.length - 1 && n >= lengthOf(cuts[i]))

@@ -1317,3 +1317,45 @@ test("MCP proposes the music bridge without changing the approved revision", asy
   expect(state).not.toHaveProperty("finish.musicBridge");
   expect(db.get(projectId).revision).toBe(p.revision);
 });
+
+test("read-only project inspection exposes the same local listening coordinates without labels or transcripts", async () => {
+  const { db, p, env, projectId } = await workspace();
+  const shot = (clipId: string, inFrame: number, outFrame: number) => ({
+    clipId,
+    inFrame,
+    outFrame,
+    keepOriginalAudio: true,
+  });
+  const retained = shot("alpha", 0, 30),
+    middle = shot("alpha", 30, 60),
+    tail = shot("beta", 0, 30);
+  p.edl = compile(
+    { acts: [[retained], [middle], [tail]] },
+    p.catalog!,
+    p.revision,
+  );
+  p.proposal = compile(
+    {
+      acts: [
+        [tail, retained],
+        [{ ...middle, originalReduction: 9 }],
+        [shot("beta", 30, 60)],
+      ],
+    },
+    p.catalog!,
+    p.revision + 1,
+  );
+  p.proposalId = "staged";
+  db.update(p, "succeeded");
+  const result = cli(env, ["project"], { projectId });
+  expect(result.proposal.recordingLevelChanges).toEqual([
+    {
+      clipId: "alpha",
+      sourceInFrame: 30,
+      sourceOutFrame: 60,
+      saved: { shot: 2, frame: 30, reduction: 0 },
+      proposal: { shot: 3, frame: 60, reduction: 9 },
+    },
+  ]);
+  expect(JSON.stringify(result)).not.toMatch(privateData);
+});

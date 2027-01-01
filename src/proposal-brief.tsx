@@ -5,6 +5,7 @@ import { CompareEdits, type InspectMoment } from "./compare";
 import type { ReviewSide } from "./comparison";
 import {
   reviewVersion,
+  recordingDb,
   finishChanges,
   reviewStops,
   selectionChange,
@@ -135,7 +136,8 @@ function ActDetails({
                             {cut.keepOriginalAudio
                               ? "Audio original"
                               : "Sin audio original"}
-                            {cut.originalReduction &&
+                            {cut.keepOriginalAudio &&
+                              cut.originalReduction &&
                               " −" + cut.originalReduction + " dB"}{" "}
                             · {cut.muteMusic ? "Sin música" : "Con música"}
                             {shot.overlay &&
@@ -189,6 +191,7 @@ export function ProposalBrief({
   const [audition, setAudition] = useState<ReviewSide>("closed");
   const showSaved = audition !== "closed" && audition !== "proposal";
   const [choice, choose] = useState("");
+  const levels = stops.flatMap((s) => s.level ?? []);
   const stop = stops.find((s) => s.kind === choice) ?? stops[0];
   return (
     <>
@@ -217,6 +220,44 @@ export function ProposalBrief({
           )}
         </div>
         <div className="reviewGuide">
+          {!!levels.length && (
+            <div className="recordingLevels">
+              <h4>Nivel del original por toma</h4>
+              {levels.map((level) => (
+                <fieldset key={level.proposal.frame}>
+                  <legend>
+                    Toma {level.proposal.shot} ·{" "}
+                    {nameOf(proposal, level.clipId)} ·{" "}
+                    {timecode(level.proposal.frame)}
+                  </legend>
+                  <div className="actions">
+                    {(["saved", "proposal"] as const).map((side) => {
+                      const position = level[side];
+                      return (
+                        <button
+                          type="button"
+                          key={side}
+                          onClick={() =>
+                            inspect.current?.(side, position.frame, {
+                              level,
+                              play: true,
+                            })
+                          }
+                        >
+                          Escuchar {side === "saved" ? "guardada" : "propuesta"}
+                          {side === "saved" &&
+                            position.shot !== level.proposal.shot &&
+                            ` · toma ${position.shot}`}
+                          {" · "}
+                          {recordingDb(position.reduction)}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </fieldset>
+              ))}
+            </div>
+          )}
           {!!changes.length && (
             <div>
               <h4>Acabado que cambia</h4>
@@ -252,7 +293,13 @@ export function ProposalBrief({
               <button
                 type="button"
                 className="reviewJump"
-                onClick={() => inspect.current?.(stop.side, stop.frame)}
+                onClick={() =>
+                  inspect.current?.(
+                    stop.side,
+                    stop.frame,
+                    stop.level ? { level: stop.level } : undefined,
+                  )
+                }
               >
                 <Headphones aria-hidden="true" /> Ir al momento{" "}
                 <span>{timecode(stop.frame)}</span>
