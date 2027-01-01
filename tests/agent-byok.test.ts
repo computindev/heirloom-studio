@@ -311,6 +311,8 @@ for (const provider of ["gemini", "openai"] as const) {
     ["Color cálido", "grandparents", 2, 0],
     ["Un final más tranquilo", "quietReturn", 2, 1],
     ["Un final más tranquilo", "musicBridge", 2, 1],
+    ["Keep the piano low over the last photo", "ending", 2, 1],
+    ["Mantener la música baja al pasar a las fotos", "duck", 2, 18],
     ["Smooth the music between shots", "duck", 2, 14],
     ["Ease the music back in", "ending", 2, 1],
     ["No bajes la voz de la toma 2", "shotGain", 2, 6],

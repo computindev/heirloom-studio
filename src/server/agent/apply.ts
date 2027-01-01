@@ -38,7 +38,7 @@ import {
   hasCompleteLaughter,
   reading,
 } from "../../dialogue";
-import { photoRuns } from "../../music-bridge";
+import { photoRuns, closingPhotos } from "../../music-bridge";
 import { musicPauses, hasScoredEnding, firstReturnShot } from "../../mix";
 import { momentAt, momentConflict } from "../../kept-moment";
 import { EditRequestError } from "../../edit-request-error";
@@ -129,6 +129,7 @@ function snapshot(acts: Sequence, finish: Look) {
     finish.sourceReduction ?? 0,
     !!finish.softenAmbience,
     !!finish.quietEnding,
+    !!finish.quietEnding && !!finish.photoEnding,
     !!finish.quietReturn,
     !!finish.musicBridge,
     !!finish.largeCards,
@@ -428,7 +429,7 @@ export function applyPlan(
   const vacated = new Set<number>();
   // Film-wide score options depend on the resulting sequence.
   const deferred = (a: Plan["actions"][number]) =>
-    a.op === "quietReturn" || a.op === "musicBridge";
+    a.op === "quietReturn" || a.op === "musicBridge" || a.op === "ending";
   const ordered = [
     ...plan.actions.filter((a) => !deferred(a)),
     ...plan.actions.filter(deferred),
@@ -753,7 +754,10 @@ export function applyPlan(
         break;
       }
       case "ending": {
-        if (text || (amount !== 1 && amount !== 0))
+        if (
+          (text && !(text === "foto" && amount === 1)) ||
+          (amount !== 1 && amount !== 0)
+        )
           fail(
             "Indica si prefieres un cierre tranquilo o recuperar la música del final.",
           );
@@ -767,10 +771,28 @@ export function applyPlan(
           notices.push("El final ya está sin música. Las pausas se mantienen.");
           break;
         }
-        finish = { ...finish, quietEnding: amount === 1 };
+        const hold =
+          amount === 1 && closingPhotos(cuts, catalog.clips, finish.duckDb);
+        if (text === "foto" && !hold) {
+          notices.push(
+            "Para mantener la música baja, el cierre necesita una foto después de una toma con ambiente analizado y música.",
+          );
+          unconfirmed = true;
+          break;
+        }
+        finish = {
+          ...finish,
+          quietEnding: amount === 1,
+          photoEnding:
+            amount === 1 && (hold || !finish.quietEnding || finish.photoEnding)
+              ? true
+              : undefined,
+        };
         changes.push(
           amount === 1
-            ? "Bajo el volumen del último tramo con música si supera el nivel de acompañamiento. Conservo las grabaciones y las pausas."
+            ? hold
+              ? "Si se oye el ambiente sin un fundido, mantengo la música baja al pasar a las fotos del cierre. Conservo la grabación."
+              : "Bajo el volumen del último tramo con música si supera el nivel de acompañamiento. Conservo las grabaciones y las pausas."
             : "Recupero la música del final sin cambiar las pausas.",
         );
         break;

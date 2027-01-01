@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { Download, Eye, EyeOff, RotateCcw } from "lucide-react";
-import { frameClock } from "./export-state";
+import { editionLabel, frameClock } from "./export-state";
 import { HistoricalCaptionPlayer } from "./owner-captions";
 import { Screening, TVManager } from "./screening";
 import type { Project } from "./schemas/commands";
@@ -287,7 +287,12 @@ export function ExportComparison({
     >
       <Download aria-hidden />
       {old
-        ? "Descargar " + side + " · Versión " + playing.revision
+        ? "Descargar " +
+          side +
+          " · " +
+          (repeats.has(playing.revision)
+            ? editionLabel(playing.revision, playing.id)
+            : "Versión " + playing.revision)
         : "Descargar MP4 del proyecto · Versión " + playing.revision}
     </a>
   );
@@ -318,12 +323,12 @@ export function ExportComparison({
               .sort((a, b) => b.revision - a.revision)
               .map((x) => (
                 <option key={label(x)} value={label(x)}>
-                  Versión {x.revision} · {frameClock(x.frames)}
-                  {repeats.has(x.revision) &&
-                    " · " +
-                      (x.receipt?.effective ?? "otra") +
-                      " " +
-                      x.id.slice(0, 5)}
+                  {repeats.has(x.revision)
+                    ? editionLabel(x.revision, x.id) +
+                      " · " +
+                      (x.receipt?.effective ?? "otra")
+                    : "Versión " + x.revision}{" "}
+                  · {frameClock(x.frames)}
                 </option>
               ))}
           </select>

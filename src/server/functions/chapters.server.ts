@@ -1,5 +1,6 @@
 import { getRequest, setResponseHeader } from "@tanstack/react-start/server";
 import { Schema as S } from "effect";
+import { editionLabel } from "../../export-state";
 import {
   Chapter,
   StoryProject,
@@ -13,7 +14,7 @@ import {
   decideChapter,
   proposeChapter,
   publishedChoices,
-  readStory,
+  reviewStatus,
 } from "../chapters";
 import { get, projects, root } from "../jobs/db";
 import { local } from "./local.server";
@@ -26,8 +27,20 @@ const RequestProposal = ProposeChapter.mapFields((fields) => ({
 }));
 export type ChapterProposal = typeof RequestProposal.Type;
 
-function chapterSummary({ projectId, revision, title, credit }: Chapter) {
-  return { projectId, revision, title, credit };
+function chapterSummary({
+  projectId,
+  revision,
+  movieId,
+  title,
+  credit,
+}: Chapter) {
+  return {
+    projectId,
+    revision,
+    title,
+    credit,
+    edition: editionLabel(revision, movieId),
+  };
 }
 
 function storySummary({ projectId, version, chapters, proposal }: LivingStory) {
@@ -43,57 +56,42 @@ function storySummary({ projectId, version, chapters, proposal }: LivingStory) {
   };
 }
 
-function currentExports(p: Project) {
-  const choices = publishedChoices(root, p.id);
-  const current =
-    p.run.status === "succeeded" &&
-    !p.proposal &&
-    p.edl?.revision === p.revision &&
-    choices.find(
-      (f) => f.revision === p.revision && f.movieId === p.output?.id,
-    );
-  return { current, choices };
+function editions(p: Project) {
+  return publishedChoices(root, p.id).map(({ movieId, revision }) => {
+    const current =
+      p.run.status === "succeeded" &&
+      !p.proposal &&
+      p.edl?.revision === revision &&
+      p.revision === revision &&
+      p.output?.id === movieId;
+    return {
+      movieId,
+      revision,
+      current,
+      label: editionLabel(revision, movieId) + (current ? " · Actual" : ""),
+    };
+  });
 }
 
 export function workspace(input: string) {
   const projectId = S.decodeUnknownSync(StoryProject)(input);
-  const p = get(projectId);
-  const story = storySummary(readStory(root, projectId));
-  const { choices, current } = currentExports(p);
+  const opening = editions(get(projectId));
+  const review = reviewStatus(root, projectId);
+  const story = storySummary(review.story);
   const occupied = new Set([
     projectId,
     ...story.chapters.map((c) => c.projectId),
   ]);
-  const opening = choices.map(({ movieId, revision }, index) => {
-    const isCurrent =
-      current && current.movieId === movieId && current.revision === revision;
-    return {
-      movieId,
-      revision,
-      current: !!isCurrent,
-      label:
-        "Versión " +
-        revision +
-        (isCurrent ? " · Actual" : " · Exportación " + (index + 1)),
-    };
-  });
-  const available = current
+  const available = opening.length
     ? projects().flatMap((other) => {
         if (occupied.has(other.id) || !S.is(StoryProject)(other.id)) return [];
-        const { current: film } = currentExports(other);
-        return film
-          ? [
-              {
-                projectId: film.projectId,
-                movieId: film.movieId,
-                revision: film.revision,
-                name: other.name,
-              },
-            ]
+        const choices = editions(other);
+        return choices.length
+          ? [{ projectId: other.id, name: other.name, choices }]
           : [];
       })
     : [];
-  return { story, opening, available, canPropose: !!current };
+  return { story, opening, available, notebook: review.notebook };
 }
 
 export type ChapterWorkspace = ReturnType<typeof workspace>;

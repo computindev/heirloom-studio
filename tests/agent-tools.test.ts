@@ -1536,6 +1536,69 @@ test("MCP proposes the music bridge without changing the approved revision", asy
   expect(db.get(projectId).revision).toBe(p.revision);
 });
 
+test("MCP can propose and inspect the new photo ending on an existing quiet cut", async () => {
+  const { p, env, projectId, db } = await workspace();
+  const field = { ...clip("field"), transcript: null, voice: [], moments: [] };
+  p.catalog = {
+    ...p.catalog!,
+    clips: [
+      field,
+      {
+        ...field,
+        clipId: "photo",
+        sourceHash: "photo",
+        photo: true,
+        hasAudio: false,
+      },
+    ],
+  };
+  const still = {
+    clipId: "photo",
+    inFrame: 0,
+    outFrame: 30,
+    keepOriginalAudio: false,
+  };
+  p.edl = compile(
+    {
+      acts: [
+        [still],
+        [{ ...still, clipId: "field", keepOriginalAudio: true }],
+        [{ ...still, inFrame: 30, outFrame: 60 }],
+      ],
+    },
+    p.catalog,
+    p.revision,
+  );
+  p.finish = {
+    ...p.finish!,
+    title: "",
+    credit: "",
+    duckDb: 18,
+    quietEnding: true,
+  };
+  db.update(p, "succeeded");
+  const { call, send } = await connect(env, "--propose-only");
+  const proposal = await call("director", {
+    projectId,
+    expectedRevision: p.revision,
+    expectedCatalogHash: p.edl.catalogHash,
+    message: "Mantener la música baja al pasar a las fotos",
+  });
+  expect(proposal).toMatchObject({
+    ok: true,
+    operations: ["ending"],
+    command: {
+      action: "propose",
+      finish: { quietEnding: true, photoEnding: true },
+    },
+  });
+  expect(await send(proposal.command)).toMatchObject({ ok: true });
+  const state = await call("project", { projectId });
+  expect(state).toHaveProperty("proposal.finish.photoEnding", true);
+  expect(state).not.toHaveProperty("finish.photoEnding");
+  expect(db.get(projectId).revision).toBe(p.revision);
+});
+
 test("read-only project inspection exposes the same local listening coordinates without labels or transcripts", async () => {
   const { db, p, env, projectId } = await workspace();
   const shot = (clipId: string, inFrame: number, outFrame: number) => ({
@@ -1725,4 +1788,111 @@ test("MCP discovers and proposes one whole passage without exporting or disclosi
   expect(result).toHaveProperty("acts.0.0.inFrame", 0);
   expect(result).not.toHaveProperty("recordingWindow");
   expect(db.get(projectId).revision).toBe(p.revision);
+});
+
+test("chooseStory conserva la grabación protegida y solo sustituye una foto parecida libre con autorización", async () => {
+  const { db, p, env, projectId } = await workspace();
+  const photo = (id: string) => ({
+    ...clip(id),
+    photo: true,
+    transcript: null,
+    sourceHash: id,
+    hasAudio: false,
+    signature: "07".repeat(108),
+  });
+  p.catalog = {
+    ...p.catalog!,
+    targetFrames: 120,
+    clips: [
+      photo("first"),
+      photo("favorite"),
+      photo("cutaway"),
+      photo("last"),
+      { ...photo("duplicate"), sourceHash: "first" },
+      { ...photo("short"), frames: 15 },
+      { ...photo("other"), signature: "01".repeat(108) },
+      { ...photo("invalid"), hasAudio: true },
+      { ...clip("voice"), signature: "07".repeat(108) },
+    ],
+  };
+  const cut = { inFrame: 0, outFrame: 30, keepOriginalAudio: false };
+  const voice = {
+    ...cut,
+    clipId: "voice",
+    outFrame: 60,
+    keepOriginalAudio: true,
+    cutawayPhotoId: "cutaway",
+    muteMusic: true,
+    originalReduction: 6 as const,
+  };
+  const edl = {
+    ...compile(
+      {
+        acts: [
+          [{ ...cut, clipId: "first" }],
+          [voice],
+          [{ ...cut, clipId: "last" }],
+        ],
+      },
+      p.catalog,
+      1,
+      false,
+    ),
+    keptMoment: { ...voice, sourceHash: "huella" },
+  };
+  p.targetFrames = 120;
+  p.discover = true;
+  p.edl = undefined;
+  p.stories = [{ id: "idea", kind: "voice", title: "Voz", detail: "", edl }];
+  db.update(p, "succeeded");
+  const order = {
+    projectId,
+    commandId: "prefer",
+    expectedRevision: 1,
+    action: "chooseStory",
+    runId: p.run.id,
+    storyId: "idea",
+    photoChoices: [{ cutId: "0-0", clipId: "favorite" }],
+  };
+  for (const clipId of [
+    "first",
+    "cutaway",
+    "last",
+    "duplicate",
+    "short",
+    "other",
+    "invalid",
+    "voice",
+    "missing",
+  ])
+    expect(() =>
+      db.command({ ...order, photoChoices: [{ cutId: "0-0", clipId }] }),
+    ).toThrow(/foto/i);
+  for (const cutId of ["1-0", "unknown"])
+    expect(() =>
+      db.command({ ...order, photoChoices: [{ cutId, clipId: "favorite" }] }),
+    ).toThrow(/foto/i);
+  for (const cutId of ["0-0", "2-0"])
+    expect(() =>
+      db.command({
+        ...order,
+        photoChoices: [...order.photoChoices, { cutId, clipId: "favorite" }],
+      }),
+    ).toThrow(/foto/i);
+  expect(() => db.command({ ...order, runId: "old" })).toThrow(/selección/);
+  expect(cli(env, ["command"], order)).toMatchObject(rejected("read_only"));
+  expect(cli(env, ["command", "--propose-only"], order)).toMatchObject(
+    rejected("proposal_only"),
+  );
+  expect(db.get(projectId).stories?.[0].edl).toEqual(edl);
+  const applied = cli(env, ["command", "--write"], order);
+  expect(applied).toMatchObject({
+    ok: true,
+    receipt: { projectId, revision: 1 },
+  });
+  expect(db.command(order)).toEqual(applied.receipt);
+  expect(() => db.command({ ...order, commandId: "again" })).toThrow();
+  const expected = structuredClone(edl);
+  Object.assign(expected.acts[0][0], { clipId: "favorite" });
+  expect(db.get(projectId).edl).toEqual(expected);
 });

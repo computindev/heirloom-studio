@@ -90,7 +90,7 @@ test("una conexión privada entre años se puede ver, corregir, descartar y recu
   await page.getByLabel("Año", { exact: true }).fill("1988");
   await page.getByLabel("Evento", { exact: true }).fill("Evento en borrador");
   await evidence.fill("Borrador del primer original");
-  await page.getByLabel(/Fecha aproximada/).check();
+  await page.getByLabel("Precisión de la fecha").selectOption("approximate");
   await originals.selectOption(entries[1].sourceHash);
   await evidence.fill("Borrador del segundo original");
   await notebook.click();
@@ -104,7 +104,9 @@ test("una conexión privada entre años se puede ver, corregir, descartar y recu
   await originals.selectOption(entries[0].sourceHash);
   await expect(evidence).toHaveValue("Borrador del primer original");
   await expect(page.getByLabel("Año", { exact: true })).toHaveValue("1988");
-  await expect(page.getByLabel(/Fecha aproximada/)).toBeChecked();
+  await expect(page.getByLabel("Precisión de la fecha")).toHaveValue(
+    "approximate",
+  );
   const warning = page.waitForEvent("dialog", { timeout: 8000 });
   const leave = page
     .getByRole("link", { name: "Resumen", exact: true })
