@@ -8,12 +8,17 @@ const overlap = (a: Span, b: Span) =>
 export const exchangePauseFrames = 48;
 // A pause is part of the exchange. Join overlapping transcript / VAD evidence
 // and nearby replies before deciding whether the conversation fits.
-function groupSpans(events: Span[], frames: number, pause: number) {
+function groupSpans(events: Span[], frames: number, pause?: number) {
   const groups: Span[] = [];
   for (const e of events.sort((a, b) => a.inFrame - b.inFrame)) {
     if (e.inFrame >= e.outFrame || e.outFrame > frames) continue;
     const prev = groups.at(-1);
-    if (prev && e.inFrame - prev.outFrame <= pause)
+    if (
+      prev &&
+      (pause === undefined
+        ? e.inFrame < prev.outFrame
+        : e.inFrame - prev.outFrame <= pause)
+    )
       prev.outFrame = Math.max(prev.outFrame, e.outFrame);
     else groups.push({ inFrame: e.inFrame, outFrame: e.outFrame });
   }
@@ -36,7 +41,7 @@ export function exchanges(clip: Clip) {
   // silence an independent reply. Older reservations keep the same rule.
   const bounded = clip.reservedVoice?.filter((v) => v.bounded);
   return bounded?.length
-    ? groupSpans([...base, ...bounded], clip.frames, 0)
+    ? groupSpans([...base, ...bounded], clip.frames)
     : base;
 }
 
@@ -183,6 +188,11 @@ export function interpretLines(lines: NonNullable<Clip["transcript"]>): Tone {
   return tones.length === 1 && !lines[0].omissionBefore ? tones[0] : "unknown";
 }
 
+export function quoteText(line: NonNullable<Clip["transcript"]>[number]) {
+  const words = line.text.trim();
+  return words && line.omissionBefore ? "… " + words : words;
+}
+
 export function reading(clip: Clip, window: Span) {
   if (clip.hasAudio && clip.reservedVoice?.some((v) => overlap(v, window)))
     return {
@@ -197,9 +207,7 @@ export function reading(clip: Clip, window: Span) {
     };
   const lines = clip.transcript?.filter((t) => overlap(t, window)) ?? [];
   if (!clip.hasAudio || !lines.some((t) => t.intent !== undefined)) return;
-  const quote = lines
-    .map((t, i) => (i && t.omissionBefore ? "… " : "") + t.text.trim())
-    .join(" ");
+  const quote = lines.map(quoteText).join(" ");
   const tone = interpretLines(lines);
   return {
     ...directions[tone],

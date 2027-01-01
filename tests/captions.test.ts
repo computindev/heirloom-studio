@@ -248,5 +248,21 @@ test("los subtítulos no unen respuestas al omitir una palabra incierta", () => 
     { inFrame: 42, outFrame: 51, text: "I think" },
     { inFrame: 53, outFrame: 64, text: "so", omissionBefore: true },
   ]);
-  expect(captionsFor(p).map((c) => c.text)).toEqual(["I think", "so"]);
+  expect(captionsFor(p).map((c) => c.text)).toEqual(["I think", "… so"]);
+});
+
+test("una omisión al empezar se ve en la cita, los subtítulos y los dos archivos", () => {
+  const p = captionProject([
+    {
+      inFrame: 52,
+      outFrame: 97,
+      text: "te quiero.",
+      omissionBefore: true,
+      intent: "unknown",
+    },
+  ]);
+  const cues = captionsFor(p);
+  expect(cues.map((c) => c.text)).toEqual(["… te quiero."]);
+  for (const format of ["vtt", "srt"] as const)
+    expect(captionFile(cues, format)).toContain("… te quiero.");
 });

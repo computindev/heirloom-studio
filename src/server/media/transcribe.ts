@@ -108,14 +108,18 @@ export function alignTranscript(
   // neighbour was uncertain. The longest sensitive phrase spans five words.
   const guards: { inFrame: number; outFrame: number; bounded: true }[] = [];
   const windows = exchanges({ ...clip, transcript: null });
+  // A hesitation can be longer than the usual pause when background
+  // voices continue. Use the actual exchange in that case.
+  const connected = (end: number, start: number) =>
+    start - end <= exchangePauseFrames ||
+    windows.some((v) => v.inFrame < end && start < v.outFrame);
   for (let i = 0; i < candidates.length; i++) {
     let text = "";
     let uncertain = false;
     const end = candidates[i];
     for (let start = i; start >= Math.max(0, i - 5); start--) {
       const line = candidates[start];
-      if (start < i && candidates[start + 1].a - line.b > exchangePauseFrames)
-        break;
+      if (start < i && !connected(line.b, candidates[start + 1].a)) break;
       text = (line.text + " " + text).trim();
       // Even a confident line may be clipped at the VAD boundary.
       // Its unaligned leading and trailing words still need review.
@@ -153,7 +157,7 @@ export function alignTranscript(
       prev.outFrame = Math.max(prev.outFrame, guard.outFrame);
     else reservedVoice.push(guard);
   }
-  let omission = false;
+  let omittedEnd: number | undefined;
   const lines: NonNullable<Clip["transcript"]>[number][] = [];
   for (const { supported, inFrame, outFrame, text } of candidates) {
     if (
@@ -162,7 +166,7 @@ export function alignTranscript(
     ) {
       // An omitted first line may be a negation. Treat the next
       // interpretation as uncertain even when no earlier quote survived.
-      omission = true;
+      omittedEnd = outFrame;
       continue;
     }
     lines.push({
@@ -170,9 +174,11 @@ export function alignTranscript(
       outFrame,
       text,
       intent: "unknown",
-      ...(omission ? { omissionBefore: true } : {}),
+      ...(omittedEnd !== undefined && connected(omittedEnd, inFrame)
+        ? { omissionBefore: true }
+        : {}),
     });
-    omission = false;
+    omittedEnd = undefined;
   }
   return { lines, ...(reservedVoice.length ? { reservedVoice } : {}) };
 }

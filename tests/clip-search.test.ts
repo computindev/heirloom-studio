@@ -295,3 +295,28 @@ test("la escucha sin transcripción cuenta sólo ventanas reproducibles de archi
     searchClips(library, { moment: "listen", text: "donde" }).rows,
   ).toEqual([]);
 });
+
+test("Clips indica las omisiones en las coincidencias y en las frases de una toma", () => {
+  const p: { catalog: Catalog } = {
+    catalog: {
+      ...catalog,
+      clips: [
+        {
+          ...base,
+          transcript: [
+            {
+              inFrame: 41,
+              outFrame: 62,
+              text: "te quiero.",
+              omissionBefore: true,
+            },
+          ],
+        },
+      ],
+    },
+  };
+  for (const query of [{ text: "quiero" }, { moment: "transcript" as const }]) {
+    const result = searchClips(p, query);
+    expect(result.hits[0]?.text).toBe("… te quiero.");
+  }
+});

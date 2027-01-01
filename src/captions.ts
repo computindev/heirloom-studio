@@ -1,4 +1,9 @@
-import { completeAudioAt, exchanges, interpretLines } from "./dialogue";
+import {
+  completeAudioAt,
+  exchanges,
+  interpretLines,
+  quoteText,
+} from "./dialogue";
 import type { Project } from "./schemas/commands";
 
 export type Caption = {
@@ -89,7 +94,7 @@ export function captionsFor(p: Project): Caption[] {
       let index = at;
       const seen = new Set<string>();
       for (const line of group) {
-        const text = clean(line.text);
+        const text = clean(quoteText(line));
         if (
           !text ||
           line.inFrame >= line.outFrame ||
