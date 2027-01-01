@@ -1,3 +1,4 @@
+import { plainLook, type Look } from "../../agent/types";
 import type { Project } from "../../schemas/commands";
 import type { Draft } from "../../schemas/contracts";
 import { completeAudioAt, exchanges, sensitiveAudio } from "../../dialogue";
@@ -65,4 +66,43 @@ export function proposedEdit(p: Project, draft: typeof Draft.Type) {
     }
   }
   return { ...edl, beatsHash: p.edl.beatsHash };
+}
+
+export const savedEditNotice =
+  "La prueba coincide con la versión guardada. No quedan cambios por revisar.";
+
+// Optional mix and transition properties carry defaults. An explicit default
+// must not turn a repeated instruction into a new version of the film.
+export function editSnapshot(
+  acts: (typeof Draft.Type)["acts"],
+  finish: Look = plainLook,
+) {
+  return JSON.stringify([
+    acts.map((act) =>
+      act.map((c) => [
+        c.clipId,
+        c.inFrame,
+        c.outFrame,
+        c.keepOriginalAudio,
+        c.originalReduction ?? 0,
+        !!c.muteMusic,
+        c.cutawayPhotoId,
+      ]),
+    ),
+    finish.title,
+    finish.credit,
+    finish.color,
+    finish.dissolve,
+    !!finish.crossfade,
+    finish.duckDb ?? 14,
+    finish.sourceReduction ?? 0,
+    !!finish.softenAmbience,
+    !!finish.reduceWind,
+    !!finish.quietEnding,
+    !!finish.quietEnding && !!finish.photoEnding,
+    !!finish.quietReturn,
+    !!finish.musicBridge,
+    !!finish.largeCards,
+    !!finish.title && !!finish.lowerTitle,
+  ]);
 }

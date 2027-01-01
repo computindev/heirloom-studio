@@ -18,6 +18,12 @@ Con «Deja respirar esta escena», el Director busca espacio antes de la respues
 
 La conversación y las pruebas del chat se mantienen en la pestaña mientras sigas en la misma página. Se pierden al recargar o cambiar de vista. Pasa a revisión antes de salir si quieres conservar la propuesta. Los tiempos se calculan a 30 fotogramas por segundo. El director comprueba el catálogo y la versión antes de aceptar una petición. Si cambió la edición, abre la versión al día y empieza otra conversación.
 
+## Comparar el viento en una grabación
+
+Si elegiste **Escuchar el ambiente** para una grabación breve y continua, abre el director local y pide «Reduce el viento». En **Comparar cortes y sonido**, reproduce la **Propuesta** y cambia a **Versión guardada** para escuchar el mismo instante. El filtro atenúa los graves del micrófono. Escucha si también cambia un sonido que te importa. Puedes pedir «Deja el sonido original sin filtro» para recuperarlo.
+
+Envía el ajuste solo, en un mensaje. **Pasar a revisión** te permite descartar la prueba o aceptar y exportar una versión con ese sonido. La comparación utiliza la imagen ligera y el audio de entrega de la grabación comprobada. Si falta el micrófono, recupera los archivos y pulsa **Reintentar fragmento**. [Prueba del director con ambos sonidos](validation/direct-wind.md)
+
 ## Proteger una toma
 
 En **Montaje**, elige una toma. Abre **Ajuste fino y sonido de la toma** para ajustar sus límites y escucharla en bucle. Para oír solo la grabación, activa **Sonido original** y desactiva la música hasta que veas **Solo original**. También puedes elegir **Foto sobre la voz**.

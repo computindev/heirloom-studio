@@ -2523,3 +2523,103 @@ test("pido un cierre sobre fotos, comparo una edición anterior y vuelvo a mezcl
     });
   }
 });
+
+test("Director compares the same approved field recording in both languages", () => {
+  const p = project();
+  const mic = clip("field", { hasAudio: true, frames: 180, voice: [] });
+  p.catalog = { ...p.catalog!, clips: [mic] };
+  p.mode = "manual";
+  p.chosenStory = "ambience";
+  p.evidence = {
+    field: {
+      provider: "local",
+      sampling: "local",
+      sampleFrames: [],
+      audioOffsetSamples: 0,
+    },
+  };
+  p.fieldRecording = hash("checked pair");
+  p.protectVoices = true;
+  p.edl = compile(
+    {
+      acts: [0, 60, 120].map((start) => [
+        { ...shot("field", true, start, start + 60), muteMusic: true },
+      ]),
+    },
+    p.catalog,
+    p.revision,
+    false,
+  );
+  const before = structuredClone(p);
+  for (const message of [
+    "Reduce el viento.",
+    "Reduce the wind noise.",
+    "Baja el viento",
+    "Menos viento",
+  ]) {
+    const filtered = propose(p, message, 2);
+    expect(filtered.candidate?.finish).toEqual({
+      ...p.finish,
+      reduceWind: true,
+    });
+    expect(filtered.candidate?.acts).toEqual(clean(p.edl));
+    expect(
+      propose(p, message, 3, filtered.candidate).candidate,
+    ).toBeUndefined();
+    for (const reset of [
+      "Deja el sonido original sin filtro",
+      "Quita el filtro de viento",
+      "Leave the original sound unfiltered",
+    ]) {
+      const original = propose(p, reset, 1, filtered.candidate);
+      expect(original.candidate).toBeUndefined();
+      expect(original.answer).toContain("versión guardada");
+      const titled = propose(p, "Título: Mar", 1, filtered.candidate);
+      const stillTitled = propose(p, reset, 1, titled.candidate);
+      expect(stillTitled.candidate?.finish).toEqual({
+        ...p.finish,
+        title: "Mar",
+      });
+      expect(stillTitled.candidate?.acts).toEqual(clean(p.edl));
+    }
+  }
+  for (const reject of [
+    { chosenStory: "sequence" as const },
+    { fieldRecording: undefined },
+    { musicId: "heirloom-archival-silence" },
+    { mode: "fixture" as const },
+    { run: { ...p.run, status: "cancelled" as const } },
+    {
+      catalog: {
+        ...p.catalog,
+        clips: [{ ...mic, voice: [{ inFrame: 5, outFrame: 10 }] }],
+      },
+    },
+  ] satisfies Partial<Project>[])
+    expect(() => propose({ ...p, ...reject }, "Reduce el viento")).toThrow();
+  expect(() =>
+    propose(p, "Reduce el viento", 1, {
+      acts: clean(p.edl!).toReversed(),
+      finish: p.finish!,
+    }),
+  ).toThrow();
+  expect(p).toEqual(before);
+});
+
+test("wind requests need a standalone, unambiguous whole-recording command", () => {
+  for (const message of [
+    "Reduce el viento y quita la música",
+    "Título: Playa; reduce el viento",
+    "Reduce el viento en la toma 2",
+    "Menos viento solo en la toma 2",
+    "Quita el filtro de viento y baja la música",
+    "¿Reduce el viento?",
+    "No reduzcas el viento",
+    "Keep the original sound unfiltered after the voice",
+    "Reduce el viento; haz algo más",
+  ])
+    expect(localPlan(message, 1, 3).actions).toEqual([]);
+  expect(localPlan('Título: "Reduce el viento"', 1, 3).actions[0].op).toBe(
+    "title",
+  );
+});

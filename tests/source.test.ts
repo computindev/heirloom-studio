@@ -3,6 +3,7 @@ import { fixture } from "./fixtures";
 import { dirname, join } from "node:path";
 import {
   existsSync,
+  copyFileSync,
   mkdtempSync,
   mkdirSync,
   rmSync,
@@ -262,6 +263,41 @@ test("el audio principal del MOV se oye en el proxy y en la película", async ()
     expect(clip.clipId).not.toBe(legacyId);
     expect(frequency(oldWav)).toBe(990);
     expect(await fingerprint(oldWav)).toBe(oldWavHash);
+    // A second, valid microphone file can replace the auditioned one between
+    // approval and export. Reject it even on a cache hit, without replacing
+    // the film that the family has already watched.
+    const wav = db.artifact(first, clip.clipId + ".wav");
+    const { deliveryInputs } =
+      await import("../src/server/media/delivery-inputs");
+    const { confirm } = await deliveryInputs(
+      rendered,
+      [clip],
+      rendered.grid!.musicHash,
+      new AbortController().signal,
+    );
+    renameSync(wav, wav + ".saved");
+    copyFileSync(oldWav, wav);
+    expect(confirm).toThrow(/huella/);
+    const again = (commandId: string) =>
+      db.command({
+        action: "render",
+        commandId,
+        projectId,
+        expectedRevision: rendered.revision,
+      });
+    again("otro-microfono");
+    await processJob(db.claim(projectId)!);
+    const refused = db.get(projectId);
+    expect(refused.run.status).toBe("failed");
+    expect(refused.run.error).toContain("huella");
+    expect(refused.output).toEqual(rendered.output);
+    expect(frequency(db.mediaFile(refused, refused.output!.id)!)).toBe(440);
+    renameSync(wav + ".saved", wav);
+    again("microfono-restaurado");
+    const heard = await run();
+    expect(heard.run.reuse).toBe(true);
+    expect(heard.output!.id).toBe(rendered.output!.id);
+    expect(frequency(db.mediaFile(heard, heard.output!.id)!)).toBe(440);
     // An explicit refresh before the first usable cut must keep the
     // microphone that was already heard on an older import.
     const previous = db.command({

@@ -16,6 +16,7 @@ import { readStore, readRow } from "../editorial/year-store";
 import { hash } from "../editorial/bounds";
 import {
   captureRevision,
+  checkAuditions,
   payload,
   portableOutput,
   projectId,
@@ -473,6 +474,7 @@ export async function exportProject(
           requireArchive(pin === copied[c.clipId], changedRecording);
       }
     }
+    checkAuditions(m, sums);
     const documents = texts(m);
     if (options.transcripts) {
       // Preserve historical caption wording even if caption generation evolves.

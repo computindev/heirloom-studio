@@ -1,3 +1,4 @@
+import { auditionDigest } from "../media/editing-files";
 import { checkWind } from "../../wind";
 import { editingFiles } from "../media/editing-files";
 export { masterId } from "../media/editing-files";
@@ -309,6 +310,21 @@ export function portableOutput(output: Project["output"]) {
   checkOutput(result);
   return result;
 }
+// Check this binding on both sides. A successful backup must pass the
+// same microphone check before the owner moves it off this machine.
+export function checkAuditions(m: Manifest, sums: ReadonlyMap<string, string>) {
+  for (const r of m.revisions) {
+    if (!r.fieldRecording) continue;
+    const [clip] = r.catalog.clips;
+    requireArchive(
+      r.catalog.clips.length === 1 &&
+        !!clip.hasAudio &&
+        r.fieldRecording ===
+          auditionDigest(clip, (id) => sums.get("media/" + id)!),
+      "La prueba de sonido no coincide con esta grabación.",
+    );
+  }
+}
 export function captureRevision(
   p: Project,
   selectedTranscripts: Set<string>,
@@ -386,7 +402,10 @@ export function captureRevision(
       ? { scoreId: p.musicId }
       : {}),
     ...(p.finish ? { finish: p.finish } : {}),
-    ...(p.fieldRecording && p.chosenStory === "ambience"
+    ...(p.fieldRecording &&
+    p.chosenStory === "ambience" &&
+    catalog.clips.length === 1 &&
+    catalog.clips[0].hasAudio
       ? { fieldRecording: p.fieldRecording }
       : {}),
     photos: !!p.photos,

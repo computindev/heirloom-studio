@@ -1,4 +1,4 @@
-import { canReduceWind, withWind } from "../../wind";
+import { canCompareWind, canReduceWind, fieldMix, withWind } from "../../wind";
 import { archivalSilence, archivalSoundNotice } from "../../archival-silence";
 import { setOriginalReduction } from "../../mix";
 import {
@@ -45,7 +45,7 @@ import { momentAt, momentConflict } from "../../kept-moment";
 import { EditRequestError } from "../../edit-request-error";
 import { cutawayWindow } from "../../cutaway";
 import { editFrameLimit } from "../../scores";
-import { edgeRequest, localPlan, normalize, shotOps } from "./local";
+import { edgeRequest, localPlan, normalize, shotOps, windScope } from "./local";
 import { edit } from "../editorial/bounds";
 import { suggestScene } from "../editorial/story";
 import {
@@ -53,11 +53,10 @@ import {
   type Plan,
   type AssistantReply,
   type Candidate,
-  type Look,
 } from "../../agent/types";
 import { addPhotographs, selectedImage } from "./photographs";
 import { tighterCut } from "./tighter-cut";
-import { proposedEdit } from "./proposal";
+import { editSnapshot, proposedEdit, savedEditNotice } from "./proposal";
 import { findOtherCut } from "../editorial/other-cut";
 import { reviewVersion, selectionChange } from "../../proposal-review";
 import { Schema as S } from "effect";
@@ -106,38 +105,6 @@ function choice<T extends string>(input: string, choices: readonly T[]) {
   return selected;
 }
 
-// Optional mix and transition properties carry defaults. An explicit default
-// must not turn a repeated instruction into a new version of the film.
-function snapshot(acts: Sequence, finish: Look) {
-  return JSON.stringify([
-    acts.map((act) =>
-      act.map((c) => [
-        c.clipId,
-        c.inFrame,
-        c.outFrame,
-        c.keepOriginalAudio,
-        c.originalReduction ?? 0,
-        !!c.muteMusic,
-        c.cutawayPhotoId,
-      ]),
-    ),
-    finish.title,
-    finish.credit,
-    finish.color,
-    finish.dissolve,
-    !!finish.crossfade,
-    finish.duckDb ?? 14,
-    finish.sourceReduction ?? 0,
-    !!finish.softenAmbience,
-    !!finish.reduceWind,
-    !!finish.quietEnding,
-    !!finish.quietEnding && !!finish.photoEnding,
-    !!finish.quietReturn,
-    !!finish.musicBridge,
-    !!finish.largeCards,
-    !!finish.title && !!finish.lowerTitle,
-  ]);
-}
 const sameWindow = (a: Piece, b: Piece) =>
   a.clipId === b.clipId && a.inFrame === b.inFrame && a.outFrame === b.outFrame;
 
@@ -391,7 +358,7 @@ export function applyPlan(
   let edl = previous ? proposedEdit(p, previous) : p.edl;
   let acts = clean(edl),
     finish = { ...(previous?.finish ?? p.finish ?? plainLook) };
-  const original = snapshot(acts, finish);
+  const original = editSnapshot(acts, finish);
   const saved = clean(p.edl).flat();
   const uncovered = [...(previous?.uncovered ?? [])];
   const changes: string[] = [];
@@ -522,7 +489,7 @@ export function applyPlan(
       }
     }
     finishMix();
-    const before = snapshot(acts, finish);
+    const before = editSnapshot(acts, finish);
     const previousFinish = finish;
     const changeIndex = changes.length;
     const working: Project = { ...p, edl, finish };
@@ -712,6 +679,22 @@ export function applyPlan(
           unconfirmed = true;
           notices.push("Sin confirmar · " + idea.missing.join(", "));
         }
+        break;
+      }
+      case "reduceWind": {
+        if (plan.actions.length !== 1 || text || (amount !== 0 && amount !== 1))
+          fail(windScope, "clarify_request");
+        if (!canCompareWind(p, acts, finish, !!edl.keptMoment))
+          throw new EditRequestError(
+            "Para comparar el filtro necesitas la grabación continua elegida en «Escuchar el ambiente», con su sonido original disponible.",
+            "review_in_studio",
+          );
+        finish = withWind(finish, amount === 1);
+        changes.push(
+          amount === 1
+            ? "Filtro de viento en la misma grabación. Escucha si cambia algún otro sonido."
+            : "Sonido original sin filtro de viento en la misma grabación.",
+        );
         break;
       }
       case "musicBridge": {
@@ -1309,7 +1292,7 @@ export function applyPlan(
         break;
       }
     }
-    if (before === snapshot(acts, finish)) {
+    if (before === editSnapshot(acts, finish)) {
       finish = previousFinish;
       changes.length = changeIndex;
       continue;
@@ -1349,7 +1332,7 @@ export function applyPlan(
     );
   }
   const warning = unconfirmed ? { hasUnconfirmedRequests: true } : {};
-  if (!changes.length || original === snapshot(acts, finish))
+  if (!changes.length || original === editSnapshot(acts, finish))
     return {
       ...warning,
       answer:
@@ -1359,6 +1342,17 @@ export function applyPlan(
           ? "El montaje ya tiene esos ajustes."
           : "¿Qué quieres cambiar en la película?"),
       changes: [],
+    };
+  if (
+    previous &&
+    fieldMix(p) &&
+    editSnapshot(acts, finish) === editSnapshot(p.edl.acts, p.finish)
+  )
+    return {
+      ...warning,
+      answer: [savedEditNotice, ...notices].join("\n"),
+      changes: [],
+      restoredSaved: true,
     };
   const candidate = {
     acts,

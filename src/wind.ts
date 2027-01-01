@@ -10,7 +10,7 @@ type Sequence = (typeof Draft.Type)["acts"];
 export function canReduceWind(
   p: Project,
   acts: Sequence,
-  finish = p.finish,
+  finish: Finish | undefined,
   kept = false,
 ) {
   const clip = p.catalog?.clips[0];
@@ -68,11 +68,31 @@ export function withWind(finish: Finish, enabled: boolean): Finish {
   return enabled ? { ...rest, reduceWind: true } : rest;
 }
 
+// A rejected catalog refresh leaves the approved edit intact. The media
+// endpoint also requires an exact published checkpoint in that case.
+export function canAuditionRecording(p: Project) {
+  return (
+    p.run.status === "succeeded" ||
+    (p.run.status === "failed" &&
+      p.run.operation === "index" &&
+      !!p.finish?.reduceWind &&
+      p.edl?.revision === p.revision &&
+      p.output?.revision === p.revision &&
+      !!p.output.receipt?.final.passed)
+  );
+}
+
 export function fieldMix(p: Project) {
   if (!p.edl || p.chosenStory !== "ambience" || !p.fieldRecording) return;
   for (const [edl, finish] of [
     [p.edl, p.finish],
-    [p.proposal, p.proposalFinish ?? p.finish],
+    // A historical edition with no finish is the original untreated mix.
+    [
+      p.proposal,
+      p.proposalSource === "history"
+        ? p.proposalFinish
+        : (p.proposalFinish ?? p.finish),
+    ],
   ] as const) {
     if (
       edl &&
@@ -81,6 +101,21 @@ export function fieldMix(p: Project) {
     )
       return { edl, finish };
   }
+}
+
+// A comparison needs a verified saved or staged source as well as a
+// compatible draft. A chat candidate alone cannot authorize the microphone.
+export function canCompareWind(
+  p: Project,
+  acts: Sequence,
+  finish: Finish | undefined,
+  kept: boolean,
+) {
+  return (
+    canAuditionRecording(p) &&
+    !!fieldMix(p) &&
+    canReduceWind(p, acts, finish, kept)
+  );
 }
 
 export function compatibleFinish(p: Project, edl: Edl, finish = p.finish) {
