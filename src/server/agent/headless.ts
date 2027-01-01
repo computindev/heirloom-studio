@@ -1,3 +1,4 @@
+import { windOption } from "../../wind";
 import { archivalSilence } from "../../archival-silence";
 import { EditRequestError } from "../../edit-request-error";
 import { reviewRecordingLevels } from "../../proposal-review";
@@ -48,8 +49,9 @@ import {
   listAvailableSources,
 } from "../jobs/db";
 import { applyPlan, DirectorEditError } from "./apply";
+import { savedEditNotice } from "./proposal";
 import { readPlan } from "./contract";
-import { localPlan, returnScope } from "./local";
+import { localPlan, returnScope, windScope } from "./local";
 
 export type Permissions = Readonly<{
   write: boolean;
@@ -309,12 +311,13 @@ function text(value: string) {
     ? "[oculto]"
     : value;
 }
-function storySummary(s: NonNullable<Project["stories"]>[number]) {
+function storySummary(p: Project, s: NonNullable<Project["stories"]>[number]) {
   return {
     id: s.id,
     kind: s.kind,
     ...(s.kind === "ambience" && {
       reviewOriginalSound: true,
+      ...(windOption(p, s) ? { canReduceWind: true } : {}),
       undetectedSpeechPossible: true,
     }),
   };
@@ -351,7 +354,7 @@ function summary(p: Project, permissions: Permissions) {
     frameProgress: run.frameProgress,
     completedClips: run.completedClips,
     totalClips: run.totalClips,
-    stories: p.stories?.map(storySummary),
+    stories: p.stories?.map((s) => storySummary(p, s)),
     chosenStory: p.chosenStory,
     proposalId: p.proposalId,
     proposalSource: p.proposalSource,
@@ -410,6 +413,7 @@ function mix(f: Project["finish"], { labels }: Permissions) {
     ...(f?.quietEnding && f.photoEnding ? { photoEnding: true } : {}),
     ...(f?.musicBridge ? { musicBridge: true } : {}),
     ...(f?.quietReturn ? { quietReturn: true } : {}),
+    ...(f?.reduceWind ? { reduceWind: true } : {}),
     ...(f?.softenAmbience ? { softenAmbience: true } : {}),
     duckDb: f?.duckDb ?? 14,
     ...(labels
@@ -500,7 +504,7 @@ function project(p: Project, permissions: Permissions) {
         : undefined,
     keptMoment: p.edl && protection(p.edl),
     stories: p.stories?.map((s) => ({
-      ...storySummary(s),
+      ...storySummary(p, s),
       acts: cuts(s.edl),
     })),
     proposal: p.proposal && {
@@ -754,9 +758,11 @@ function director(
   if (!candidate)
     throw new Problem(
       "no_change",
-      local.reply === returnScope
-        ? returnScope
-        : "No se prepararon cambios. Prueba «Acorta la toma 1 en 3 fotogramas».",
+      local.reply === returnScope || local.reply === windScope
+        ? local.reply
+        : plan.actions[0]?.op === "reduceWind"
+          ? savedEditNotice
+          : "No se prepararon cambios. Prueba «Acorta la toma 1 en 3 fotogramas».",
       !plan.actions.length
         ? "clarify_request"
         : hasUnconfirmedRequests
@@ -875,6 +881,7 @@ function submit(order: Command, permissions: Permissions) {
 
 const commandErrors = new Map<string, FailureCode>([
   [momentConflict, "kept_moment"],
+  [savedEditNotice, "no_change"],
   ["Proyecto inexistente.", "unknown_project"],
   ["La edición cambió. Recarga el proyecto.", "stale_revision"],
   ["El catálogo cambió. Vuelve a revisar el montaje.", "catalog_changed"],

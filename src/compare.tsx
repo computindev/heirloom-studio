@@ -1,3 +1,4 @@
+import { canCompareWind } from "./wind";
 import { archivalSilence } from "./archival-silence";
 import {
   bridgeAudition,
@@ -23,6 +24,7 @@ import {
   type ReviewSide,
 } from "./comparison";
 import { clean, type Sequence } from "./arrange";
+import type { DraftEdit } from "./draft";
 import type { Project } from "./schemas/commands";
 import { Preview } from "./workbench";
 import type { RecordingLevelChange } from "./proposal-review";
@@ -37,6 +39,7 @@ function finishDescription(
   look: Look,
   onlyPhotos = false,
   photoEnding = false,
+  unscored = false,
 ) {
   const reduction = (db: number) => (db ? "−" + db : "0") + " dB";
   return [
@@ -52,8 +55,11 @@ function finishDescription(
     look.lowerTitle && look.title && "Título abajo",
     look.largeCards && (look.title || look.credit) && "Rótulos grandes",
     look.credit && "Crédito «" + look.credit + "»",
-    !onlyPhotos && "Música bajo el original " + reduction(look.duckDb ?? 14),
+    !onlyPhotos &&
+      !unscored &&
+      "Música bajo el original " + reduction(look.duckDb ?? 14),
     !onlyPhotos && "Sonido original " + reduction(look.sourceReduction ?? 0),
+    look.reduceWind && "Viento reducido",
     look.softenAmbience && "Ambiente suave al exportar",
     look.quietEnding &&
       (photoEnding
@@ -79,19 +85,22 @@ export function CompareEdits({
   cursor,
   onReview,
   savedPreview,
+  fileReview,
   inspectRef,
 }: {
   p: Project;
   acts: Sequence;
   savedPreview?: Sequence;
+  fileReview?: { open: DraftEdit; keptMoment: DraftEdit["keptMoment"] };
   inspectRef?: Ref<InspectMoment>;
   finish?: Look;
   onReview?: (side: ReviewSide) => void;
   cursor?: { shot: number; request: number; focus: (shot: number) => void };
 }) {
+  const openFinish = fileReview?.open.finish ?? p.finish;
   const current = useMemo(
-    () => savedPreview ?? clean(p.edl!),
-    [p.edl, savedPreview],
+    () => savedPreview ?? fileReview?.open.acts ?? clean(p.edl!),
+    [p.edl, savedPreview, fileReview?.open.acts],
   );
   const photos = useMemo(
     () =>
@@ -117,18 +126,18 @@ export function CompareEdits({
   );
   const [removalIndex, chooseRemoval] = useState(0);
   const removal = removed[Math.min(removalIndex, removed.length - 1)];
-  const cardSizeChanged = !!finish?.largeCards !== !!p.finish?.largeCards;
+  const cardSizeChanged = !!finish?.largeCards !== !!openFinish?.largeCards;
   const creditOnly =
-    ((finish?.credit ?? "") !== (p.finish?.credit ?? "") ||
+    ((finish?.credit ?? "") !== (openFinish?.credit ?? "") ||
       (cardSizeChanged && !!finish?.credit.trim() && !finish?.title.trim())) &&
-    (finish?.title ?? "") === (p.finish?.title ?? "") &&
-    (!finish?.title || !!finish.lowerTitle === !!p.finish?.lowerTitle);
+    (finish?.title ?? "") === (openFinish?.title ?? "") &&
+    (!finish?.title || !!finish.lowerTitle === !!openFinish?.lowerTitle);
   const endingChanged =
-    !!finish?.quietEnding !== !!p.finish?.quietEnding ||
-    !!finish?.photoEnding !== !!p.finish?.photoEnding;
+    !!finish?.quietEnding !== !!openFinish?.quietEnding ||
+    !!finish?.photoEnding !== !!openFinish?.photoEnding;
   const pauses = useMemo(() => musicPauses(acts.flat()), [acts]);
   const firstReturn =
-    !!finish?.quietReturn !== !!p.finish?.quietReturn
+    !!finish?.quietReturn !== !!openFinish?.quietReturn
       ? firstReturnShot(acts.flat())
       : -1;
   // Hear the end of the unscored shot before either entrance.
@@ -137,7 +146,7 @@ export function CompareEdits({
       ? Math.max(pauses[0].start, after.shots[firstReturn].start - 30)
       : undefined;
   const bridgeCue =
-    !!finish?.musicBridge !== !!p.finish?.musicBridge
+    !!finish?.musicBridge !== !!openFinish?.musicBridge
       ? bridgeAudition(acts.flat(), photoRuns(acts.flat(), p.catalog!.clips))
           ?.frame
       : undefined;
@@ -149,7 +158,7 @@ export function CompareEdits({
       ? after.shots.at(-1)!.start
       : endingChanged
         ? (closingCue(finish, acts.flat(), p.catalog!.clips) ??
-          closingCue(p.finish, p.edl!.acts.flat(), p.catalog!.clips) ??
+          closingCue(openFinish, current.flat(), p.catalog!.clips) ??
           endingRamp(after.frames, pauses).start)
         : 0);
   const [open, setOpen] = useState(false);
@@ -247,9 +256,13 @@ export function CompareEdits({
   });
   const sequence = useNew ? acts : current;
   const cuts = sequence.flat();
-  const mark = p.edl?.keptMoment;
+  const mark = fileReview
+    ? useNew
+      ? fileReview.keptMoment
+      : fileReview.open.keptMoment
+    : p.edl?.keptMoment;
   const protectedAt = mark && !savedPreview ? momentAt(cuts, mark) : -1;
-  const look = (useNew ? finish : p.finish) ?? base;
+  const look = (useNew ? finish : openFinish) ?? base;
   const draft = useMemo(
     () => ({ acts: sequence, finish: look }),
     [sequence, look],
@@ -257,8 +270,9 @@ export function CompareEdits({
   const selected = Math.min(position, cuts.length - 1);
   const seconds = (timeline.frames / 30).toFixed(1);
   const archival = p.musicId === archivalSilence;
+  const field = canCompareWind(p, sequence, look, !!mark);
   const onlyPhotos =
-    !!savedPreview &&
+    (!!savedPreview || !!fileReview) &&
     cuts.every((c) => photos.has(c.clipId) && !c.keepOriginalAudio);
 
   return (
@@ -291,14 +305,14 @@ export function CompareEdits({
               aria-pressed={!useNew}
               onClick={() => switchVersion(false)}
             >
-              Versión guardada
+              {fileReview ? "Montaje abierto" : "Versión guardada"}
             </button>
             <button
               type="button"
               aria-pressed={useNew}
               onClick={() => switchVersion(true)}
             >
-              Propuesta
+              {fileReview ? "Borrador del archivo" : "Propuesta"}
             </button>
             {changed.length > 1 && (
               <button
@@ -347,13 +361,23 @@ export function CompareEdits({
               </button>
               <button type="button" onClick={() => visit(true, removal.join)}>
                 {removal.join < after.frames
-                  ? "Ver unión en la propuesta"
-                  : "Ver final de la propuesta"}
+                  ? fileReview
+                    ? "Ver unión en el borrador"
+                    : "Ver unión en la propuesta"
+                  : fileReview
+                    ? "Ver final del borrador"
+                    : "Ver final de la propuesta"}
               </button>
             </div>
           )}
           <small>
-            {onlyPhotos ? "Foto" : "Toma"} {selected + 1} de {cuts.length} ·{" "}
+            {field
+              ? "Una grabación continua"
+              : (onlyPhotos ? "Foto " : "Toma ") +
+                (selected + 1) +
+                " de " +
+                cuts.length}{" "}
+            ·{" "}
             {onlyPhotos
               ? ""
               : cuts[selected].keepOriginalAudio
@@ -372,8 +396,14 @@ export function CompareEdits({
             {side === "saved" &&
               cursor &&
               " · Editas la toma " + cursor.shot + " de la propuesta"}
-            {side === "different" && " · La imagen cambia en la propuesta"}
-            {side === "missing" && " · La propuesta termina antes"}
+            {side === "different" &&
+              (fileReview
+                ? " · La imagen cambia en el borrador"
+                : " · La imagen cambia en la propuesta")}
+            {side === "missing" &&
+              (fileReview
+                ? " · El borrador termina antes"
+                : " · La propuesta termina antes")}
           </small>
           <Preview
             key={seekNumber}
@@ -387,20 +417,23 @@ export function CompareEdits({
             onPosition={useNew ? undefined : follow}
           />
           <small>
-            {seconds} s · {cuts.length} {onlyPhotos ? "fotos" : "tomas"} ·{" "}
+            {seconds} s ·{" "}
+            {!field && (
+              <>
+                {cuts.length} {onlyPhotos ? "fotos" : "tomas"} ·{" "}
+              </>
+            )}
             {finishDescription(
               look,
               onlyPhotos || archival,
-              !!closingMix(
-                look,
-                (useNew ? acts : p.edl!.acts).flat(),
-                p.catalog!.clips,
-              ),
+              !!closingMix(look, cuts, p.catalog!.clips),
+              field,
             )}
           </small>
           <small>
-            Prueba con copias ligeras. Las transiciones y el acabado final se
-            aplican al exportar.
+            {field
+              ? "Prueba con imagen ligera y sonido de exportación."
+              : "Prueba con copias ligeras. Las transiciones y el acabado final se aplican al exportar."}
           </small>
         </section>
       )}

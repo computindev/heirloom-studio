@@ -20,3 +20,10 @@ export const changeVoiceIdea = createServerFn({ method: "POST" })
     const api = await import("./unheard.server");
     return api.changeVoiceIdea(data);
   });
+
+export const voiceReply = createServerFn({ method: "POST" })
+  .validator((playback: string) => playback)
+  .handler(async ({ data }) => {
+    const api = await import("./unheard.server");
+    return api.reviewVoiceReply(data);
+  });

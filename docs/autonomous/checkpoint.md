@@ -2,9 +2,9 @@
 
 Read the [job ledger](execution-ledger.md) for states, the [product inventory](../product/current-state.md) for boundaries and the [quality review](../validation/quality.md) for evidence and confidence. Keep this page short enough to resume after a lost session. Confirm the active branch and remote checks before starting another run.
 
-## Daily briefing · 19:24 UTC
+## Daily briefing · 21:00 UTC
 
-- Main reached eca20d4. PRs 23–86 passed both merge gates. Main passed after PR 85. Check [first start](../validation/first-start.md) if either runtime fails on a new library. The [editable cost model](../product/unit-economics.md) separates the streaming subscription from full-resolution storage.
+- Main reached 8dbfb33. PRs 23–89 passed both merge gates. Main passed after PR 88. Check [first start](../validation/first-start.md) if either runtime fails on a new library. The [editable cost model](../product/unit-economics.md) separates the streaming subscription from full-resolution storage.
 - After the host changed, the [new showcase](../validation/rehearsal.md) produced five downloadable cuts, a stand-alone player, a verified editable project and a source kit. Use its hashes for the current downloads. No media or credentials belong in the repository.
 - Restoring the first five cuts enabled [scene protection](../validation/protected-shot.md). The following [two edits](../validation/laughter.md) moved a reaction and lowered the chord just before it. Compare the evening close and the returning laugh. Audience response remains unknown.
 - [The second collection](../validation/decade.md) covers museum photographs, recurring birthdays, readable dates, six recovered edits and two renderers. [A separate recording](../validation/hidden-voice.md) exercises a late voice in a long fictional scene.
@@ -39,6 +39,10 @@ Read the [job ledger](execution-ledger.md) for states, the [product inventory](.
 - [A short program](../validation/family-night.md) played both museum films in the agreed order with the chosen captions. Removing the first grant ended a replay and left the second film accessible. Only the paired browser was tested.
 
 - The [missing exchange](../validation/unheard.md) played only after a request on Home. The owner can dismiss it. A separate phone trial exposed GPS in a direct FFmpeg chapter download. [Checked both downloads](../validation/location.md) and a [paired screen](../validation/private-tv.md) without GPS. Keep the original and editing archives private.
+
+- [A return from a relative](../validation/returned-chapter.md) reached an existing story. A delayed refresh had opened the older player during approval. A repeat browser check followed all three approved chapters in order. [The phone microphone](../validation/phone-recording.md) revealed an Opus timing offset and a second recording substituted after review. Both are now exercised before publication.
+
+- [A field recording](../validation/phone-recording.md) kept the microphone the owner chose. [The whistle](../validation/wind.md) sounded clearer after reducing the low wind. Prefer the original if a lower voice or the wind itself is part of the memory.
 
 ## Resume in order of dependency
 

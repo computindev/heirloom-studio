@@ -1,9 +1,21 @@
+import {
+  canAuditionRecording,
+  canReduceWind,
+  windOption,
+  fieldMix,
+} from "../../wind";
 import { delivery } from "../media/delivery";
 import { unchangedFile, sha256 } from "../archive/files";
 import { createReadStream, existsSync, statSync } from "node:fs";
 import { Readable } from "node:stream";
 import { basename } from "node:path";
-import { artifact, inside, mediaFile, get } from "../jobs/db";
+import {
+  artifact,
+  inside,
+  mediaFile,
+  get,
+  matchesCurrentPublishedEdit,
+} from "../jobs/db";
 import { hash } from "../editorial/bounds";
 import { scoreFor } from "../../scores";
 import { range } from "../../tv/stream";
@@ -72,13 +84,16 @@ async function preparePassage(
   media: PassageInput,
   current: () => boolean,
   selection?: string,
+  master?: () => Promise<Uint8Array>,
 ) {
   if (preparing >= 4)
     return new Response(null, { status: 429, headers: noStore });
   preparing++;
   try {
     const { renderPassage } = await import("../media/passage");
-    const bytes = await renderPassage(media, req.signal);
+    const bytes = master
+      ? await master()
+      : await renderPassage(media, req.signal);
     if (!current() || req.signal.aborted) throw Error();
     return new Response(new Uint8Array(bytes), {
       headers: {
@@ -117,6 +132,9 @@ export async function listenMoment(
     const still = params.get("still");
     const home = params.get("homeVoice");
     const years = params.get("yearReview");
+    const run = params.get("recording");
+    const wind = params.get("wind");
+    const mastered = run !== null || wind !== null;
     if (
       basename(projectId) !== projectId ||
       projectId === "." ||
@@ -144,7 +162,9 @@ export async function listenMoment(
         (years !== null &&
           (still ||
             reviewed ||
+            mastered ||
             home !== null ||
+            params.getAll("yearReview").length !== 1 ||
             !currentYearPassage(years, projectId, clipId, frame, outFrame))) ||
         (home !== null &&
           (still ||
@@ -155,10 +175,49 @@ export async function listenMoment(
         outFrame > clip.frames
       )
         throw Error();
-      return { clip, selection: hash([url.pathname + url.search, hash(clip)]) };
+      let edl, finish;
+      if (mastered) {
+        if (
+          still ||
+          reviewed ||
+          home !== null ||
+          (wind !== "0" && wind !== "1") ||
+          run !== p.run.id ||
+          !canAuditionRecording(p) ||
+          (p.run.status === "failed" && !matchesCurrentPublishedEdit(p)) ||
+          frame !== 0 ||
+          outFrame !== p.targetFrames ||
+          params.getAll("wind").length !== 1 ||
+          params.getAll("recording").length !== 1 ||
+          params.has("score") ||
+          params.has("listen") ||
+          params.has("continuous")
+        )
+          throw Error();
+        const story = p.stories?.find(
+          (s) =>
+            windOption(p, s) && s.soundExcerpt?.clipSnapshot === hash(clip),
+        );
+        const candidate = fieldMix(p);
+        edl = candidate?.edl ?? story?.edl;
+        finish = candidate ? candidate.finish : p.finish;
+        if (
+          !edl ||
+          edl.durationFrames !== outFrame ||
+          edl.catalogHash !== hash(p.catalog) ||
+          !canReduceWind(p, edl.acts, finish, !!edl.keptMoment)
+        )
+          throw Error();
+      }
+      return {
+        clip,
+        edl,
+        finish,
+        selection: hash([url.pathname + url.search, hash(clip)]),
+      };
     }
     const p = get(projectId);
-    const { clip, selection } = snapshot(p);
+    const { clip, selection, edl, finish } = snapshot(p);
     const range = still
       ? { inFrame: frame, outFrame }
       : previewRange(clip, frame, outFrame);
@@ -185,6 +244,17 @@ export async function listenMoment(
       },
       () => snapshot(get(projectId)).selection === selection,
       selection,
+      edl
+        ? async () => {
+            const { auditionRecording } = await import("../media/recording");
+            return auditionRecording(
+              { ...p, finish },
+              edl,
+              wind === "1",
+              req.signal,
+            );
+          }
+        : undefined,
     );
   } catch {
     return new Response(null, { status: 404, headers: noStore });

@@ -12,6 +12,8 @@
 6. Discovery and comparison involve no model, agent, render, media change, public share or automatic backup. The owner can deliberately download a private JSON copy, restore it against the same bytes or clear notes and preferences.
 7. Use a documented group of photos as a first film while choosing a story, or compare it with a verified export. Only explicit approval can queue an export. The previous film remains available for playback and its edit remains recoverable.
 
+While comparing a pair, [look for a third documented year](../validation/another-year.md). Confirm each album’s permission separately. You can correct a date, go back to two photos or dismiss the starting pair without deleting any notes.
+
 A [continuation from two albums](../validation/notebook-followup.md) needs an exported opening film, a later project in discovery and individual permissions in both. Choosing a photo film and adding it to the story are separate approvals. If a family member withdraws a supporting note before chapter approval, discard that preview and return to the later notebook.
 
 The existing [first film](../validation/first-film.md) uses audio, visual and sequence evidence to make editing suggestions. Its order cannot date an event. These connections use a separate, optional source of evidence so a correction cannot change an approved film.

@@ -11,6 +11,7 @@ import { mkdir, realpath, rename, stat, writeFile } from "node:fs/promises";
 import { join, sep } from "node:path";
 import {
   archivedFamilyFiles,
+  checkAuditions,
   payload,
   parseManifest,
   recovered,
@@ -45,6 +46,7 @@ async function inventory(directory: string, expectedIndex?: string) {
   const json = await document("project.json", 128 * 1024 * 1024);
   const m = parseManifest(json);
   const documents = ["RECUPERAR.txt"];
+  checkAuditions(m, sums);
   for (const r of m.revisions) {
     if (m.captionRevisions.includes(r.edl.revision))
       for (const ext of ["vtt", "srt"])

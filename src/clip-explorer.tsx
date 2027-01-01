@@ -1,3 +1,4 @@
+import { windQuery } from "./wind";
 import {
   useCallback,
   useEffect,
@@ -324,6 +325,11 @@ type Preview = {
   homeVoice?: string;
   yearReview?: string;
   onUnavailable?: () => void;
+  recording?: {
+    runId: string;
+    reduceWind: boolean;
+    ready: (ready: boolean) => void;
+  };
 };
 export function ClipPreview(props: Preview) {
   const reviewAudio =
@@ -339,6 +345,7 @@ export function ClipPreview(props: Preview) {
         props.clipSnapshot,
         props.homeVoice,
         props.yearReview,
+        props.recording?.runId,
       ].join("/")}
       {...props}
       reviewAudio={reviewAudio}
@@ -358,30 +365,48 @@ function Player({
   homeVoice,
   yearReview,
   onUnavailable,
+  recording,
 }: Preview) {
   const player = useRef<HTMLVideoElement | null>(null);
-  const settings = useRef<{ muted: boolean; volume: number; rate: number }>(
-    null,
-  );
-  const attachPlayer = useCallback((video: HTMLVideoElement | null) => {
-    player.current = video;
-    if (!video) return;
-    const saved = settings.current;
-    if (saved) {
-      video.muted = saved.muted;
-      video.volume = saved.volume;
-      video.defaultPlaybackRate = video.playbackRate = saved.rate;
-    }
-    return () => {
-      settings.current = {
-        muted: video.muted,
-        volume: video.volume,
-        rate: video.playbackRate,
+  const settings = useRef<{
+    muted: boolean;
+    volume: number;
+    rate: number;
+    offset?: number;
+    paused?: boolean;
+  }>(null);
+  const matched = !!recording;
+  const attachPlayer = useCallback(
+    (video: HTMLVideoElement | null) => {
+      player.current = video;
+      if (!video) return;
+      const saved = settings.current;
+      if (saved) {
+        video.muted = saved.muted;
+        video.volume = saved.volume;
+        video.defaultPlaybackRate = video.playbackRate = saved.rate;
+      }
+      return () => {
+        // The intermediate, source-less video must not overwrite the
+        // listener's position, pause, mute, volume or speed during a switch.
+        if (!matched || (video.hasAttribute("src") && video.readyState > 0))
+          settings.current = {
+            ...(matched && video.readyState
+              ? {
+                  offset: video.ended ? 0 : video.currentTime,
+                  paused: !video.ended && video.paused,
+                }
+              : {}),
+            muted: video.muted,
+            volume: video.volume,
+            rate: video.playbackRate,
+          };
+        video.pause();
+        player.current = null;
       };
-      video.pause();
-      player.current = null;
-    };
-  }, []);
+    },
+    [matched],
+  );
   const range = previewRange(clip, frame, outFrame);
   const timed = outFrame !== undefined;
   const [limited, setLimited] = useState(timed);
@@ -403,7 +428,8 @@ function Player({
     : limited && timed
       ? momentUrl(src, clip.clipId, frame, outFrame, reviewed) +
         (homeVoice ? "&homeVoice=" + homeVoice : "") +
-        (yearReview ? "&yearReview=" + yearReview : "")
+        (yearReview ? "&yearReview=" + yearReview : "") +
+        (recording ? windQuery(recording.runId, recording.reduceWind) : "")
       : undefined;
   const identity = useMemo(() => JSON.stringify(clip), [clip]);
   const passage = usePassageMedia(url, undefined, identity, clipSnapshot);
@@ -421,6 +447,12 @@ function Player({
     : src;
   const source = awaitingReview || limited ? passage.video : fullSource;
   const failed = broken || (!!url && passage.failed);
+  useLayoutEffect(() => {
+    if (recording) {
+      setBroken(false);
+      setEnded(false);
+    }
+  }, [recording?.reduceWind]);
   const start = limited ? range.inFrame : 0;
   const end = limited ? range.outFrame : clip.frames;
   const trackText = useMemo(() => {
@@ -520,17 +552,25 @@ function Player({
         playsInline
         src={source}
         onError={() => {
-          if (source) setBroken(true);
+          if (source) {
+            setBroken(true);
+            recording?.ready(false);
+          }
         }}
         onLoadedMetadata={(e) => {
           if (awaitingReview) return;
           const video = e.currentTarget;
+          const saved = recording && settings.current;
+          if (saved?.offset && saved.offset < video.duration)
+            video.currentTime = saved.offset;
           if (!limited && resumeAt.current > 0)
             video.currentTime = resumeAt.current;
           // If the browser requires another gesture, its native play control
           // still has only the recording the owner just chose.
-          if (!document.hidden) void video.play().catch(() => {});
+          if (!document.hidden && !saved?.paused)
+            void video.play().catch(() => {});
         }}
+        onCanPlay={() => recording?.ready(true)}
         onSeeking={() => setEnded(false)}
         onEnded={() => setEnded(true)}
         onPlay={() => setEnded(false)}
@@ -558,8 +598,9 @@ function Player({
       ) : failed ? (
         <div className="clipExcerpt">
           <p role="alert">
-            Este momento ya no está disponible. Comprueba que el archivo de
-            reproducción siga en el estudio y vuelve a buscarlo.
+            {recording?.reduceWind
+              ? "No pude comprobar el sonido con menos viento. Reintenta o desmarca «Reducir viento» para oír el original."
+              : "Este momento ya no está disponible. Comprueba que el archivo de reproducción siga en el estudio y vuelve a buscarlo."}
           </p>
           {url && (
             <button

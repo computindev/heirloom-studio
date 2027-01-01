@@ -1,4 +1,12 @@
 import { expect, test } from "vitest";
+import { captionProject } from "./caption-project";
+import { compile } from "../src/server/editorial/bounds";
+import { creditTiming, finalImageFrames, openingTiming } from "../src/credit";
+import { closingMix, photoRuns } from "../src/music-bridge";
+import type { Project } from "../src/schemas/commands";
+import { clean, lengthOf } from "../src/arrange";
+import { placeReply, insertReply } from "../src/keep-reply";
+import { momentAt } from "../src/kept-moment";
 import type { Catalog, Edl } from "../src/schemas/contracts";
 import { unheard } from "../src/server/editorial/unheard";
 
@@ -117,4 +125,224 @@ test("an unavailable recording can yield to a second eligible source", () => {
     unheard([snow, other], [opening], new Set(), (clip) => clip === other)
       ?.clipId,
   ).toBe("other");
+});
+
+test("try the omitted reply after shot 14 of a finished three-minute edit", () => {
+  const p = captionProject(null);
+  p.musicId = "walzer-tender";
+  // A short generated bed grows with the assembly, unlike an imported track.
+  p.musicFrames = 5400;
+  const clips = Array.from({ length: 39 }, (_, i) => ({
+    ...snow,
+    clipId: i === 13 ? snow.clipId : String(i),
+    sourceHash: String(i),
+  }));
+  const photo = {
+    ...snow,
+    photo: true,
+    hasAudio: false,
+    clipId: "album",
+    sourceHash: "album",
+  };
+  p.catalog = {
+    ...p.catalog!,
+    clips: [snow, ...clips.filter((c) => c.clipId !== snow.clipId), photo],
+  };
+  const cuts = clips.map((c, i) =>
+    i === 13
+      ? { ...opening, cutawayPhotoId: photo.clipId }
+      : cut(0, i === 38 ? 152 : 137, false, c.clipId),
+  );
+  const mark = { ...cuts[13], sourceHash: snow.sourceHash };
+  p.edl = {
+    ...p.edl!,
+    durationFrames: 5400,
+    keptMoment: mark,
+    acts: [
+      [cuts[0], ...cuts.slice(1, 13)],
+      [cuts[13], ...cuts.slice(14, 26)],
+      [cuts[26], ...cuts.slice(27)],
+    ],
+  };
+  const original = clean(p.edl);
+  expect(original.flat().reduce((total, c) => total + lengthOf(c), 0)).toBe(
+    5400,
+  );
+  const passage = find()!;
+  const plan = placeReply(p, passage);
+  expect(plan).toMatchObject({
+    after: 14,
+    frame: 13 * 137 + 179,
+    shot: {
+      clipId: "road",
+      inFrame: 331,
+      outFrame: 462,
+      keepOriginalAudio: true,
+      muteMusic: true,
+    },
+  });
+  if ("error" in plan) throw Error(plan.error);
+  const draft = insertReply(original, plan);
+  expect(draft.map((a) => a.length)).toEqual([13, 14, 13]);
+  expect(draft.flat().toSpliced(plan.after, 1)).toEqual(original.flat());
+  expect(draft[1][0]).toMatchObject({ cutawayPhotoId: "album" });
+  expect(momentAt(draft.flat(), mark)).toBe(13);
+  expect(clean(p.edl)).toEqual(original);
+  p.musicId = "fixed";
+  expect(placeReply(p, passage)).toMatchObject({
+    error: expect.stringContaining("pista"),
+  });
+  p.musicFrames = 5531;
+  expect(placeReply(p, passage)).toEqual(plan);
+});
+
+test("finish continuous and gapped dialogue before adding a reply, keeping the closing picture", () => {
+  const p = captionProject(null);
+  p.musicId = "walzer-tender";
+  p.catalog = { ...p.catalog!, clips: [snow, { ...snow, clipId: "other" }] };
+  const passage = find()!;
+  p.edl = {
+    ...p.edl!,
+    durationFrames: 175,
+    acts: [
+      [cut(0, 20, false, "other"), cut(600, 620)],
+      [cut(620, 640), cut(640, 660), cut(660, 680)],
+      [cut(680, 700), cut(30, 85, false, "other")],
+    ],
+  };
+  expect(placeReply(p, passage)).toMatchObject({ after: 6 });
+  p.edl = {
+    ...p.edl,
+    durationFrames: 150,
+    acts: [
+      [cut(0, 40, false, "other")],
+      [cut(90, 120), cut(50, 80)], // parts of the same earlier exchange
+      [cut(20, 70, false, "other")],
+    ],
+  };
+  expect(placeReply(p, passage)).toMatchObject({ after: 3 });
+  p.finish = {
+    color: "natural",
+    dissolve: false,
+    title: "",
+    credit: "Familia",
+  };
+  p.edl = {
+    ...p.edl,
+    durationFrames: 90,
+    acts: [[cut(0, 30)], [cut(30, 60)], [cut(60, 90)]],
+  };
+  expect(placeReply(p, passage)).toHaveProperty("error");
+});
+
+function finishedReply(
+  voice: NonNullable<Clip["voice"]>,
+  acts: ReturnType<typeof cut>[][],
+  look: Partial<NonNullable<Project["finish"]>>,
+) {
+  const p = captionProject(null);
+  p.musicId = "walzer-tender";
+  p.finish = {
+    color: "natural",
+    dissolve: false,
+    title: "",
+    credit: "",
+    ...look,
+  };
+  p.catalog = {
+    ...p.catalog!,
+    clips: [
+      { ...snow, voice },
+      { ...snow, clipId: "other", sourceHash: "other", voice: [] },
+      {
+        ...snow,
+        clipId: "photo",
+        sourceHash: "photo",
+        photo: true,
+        hasAudio: false,
+        voice: [],
+      },
+    ],
+  };
+  p.edl = compile({ acts }, p.catalog, p.revision);
+  const passage = unheard(p.catalog.clips, p.edl.acts.flat())!;
+  const plan = placeReply(p, passage);
+  if ("error" in plan) throw Error(plan.error);
+  const draft = insertReply(acts, plan).flat();
+  return { p, plan, draft, total: p.edl.durationFrames + lengthOf(plan.shot) };
+}
+
+test("an adjacent omitted reply must stay outside the title on the extended opening image", () => {
+  const { plan, draft, total } = finishedReply(
+    [
+      { inFrame: 10, outFrame: 35 },
+      { inFrame: 85, outFrame: 130 },
+    ],
+    [[cut(0, 55)], [cut(0, 45, true, "other")], [cut(60, 100, true, "other")]],
+    { title: "Casa", lowerTitle: true },
+  );
+  expect(plan.shot).toMatchObject({ inFrame: 55, outFrame: 157 });
+  expect(plan.frame).toBeGreaterThanOrEqual(
+    openingTiming(total, draft, () => undefined, true).length,
+  );
+  expect(plan.after).toBe(2);
+});
+
+test("the full reply ends before the credit even if it can join the final source take", () => {
+  const { plan, draft, total } = finishedReply(
+    [
+      { inFrame: 75, outFrame: 120 },
+      { inFrame: 170, outFrame: 195 },
+    ],
+    [
+      [cut(0, 45, true, "other")],
+      [cut(60, 100, true, "other")],
+      [cut(147, 187)],
+    ],
+    { credit: "Familia" },
+  );
+  expect(plan.shot).toMatchObject({ inFrame: 45, outFrame: 147 });
+  const credit = creditTiming(
+    total,
+    finalImageFrames(draft, () => undefined),
+  );
+  expect(plan.frame + lengthOf(plan.shot)).toBeLessThanOrEqual(credit.start);
+  expect(plan.after).toBe(1);
+});
+
+test("keep the ambient recording against the closing photographs", () => {
+  const { p, plan, draft } = finishedReply(
+    [{ inFrame: 200, outFrame: 260 }],
+    [[cut(0, 60, true, "other")], [cut(0, 100)], [cut(0, 100, false, "photo")]],
+    { quietEnding: true, photoEnding: true },
+  );
+  const closing = closingMix(p.finish, draft, p.catalog!.clips);
+  expect(closing).toBeDefined();
+  expect(draft[closing!.before]).toMatchObject({
+    clipId: "road",
+    inFrame: 0,
+    outFrame: 100,
+  });
+  expect(plan.after).toBe(1);
+  // With a shorter closing photo, adding these frames anywhere puts the
+  // ambient release past its threshold. Leave the existing mix available.
+  const acts = clean(p.edl!);
+  acts[2] = [cut(0, 60, false, "photo")];
+  p.edl = compile({ acts }, p.catalog!, p.revision);
+  expect(
+    closingMix(p.finish, p.edl.acts.flat(), p.catalog!.clips),
+  ).toBeDefined();
+  expect(placeReply(p, plan.shot)).toHaveProperty("error");
+});
+
+test("keep both recordings that anchor an enabled photo bridge", () => {
+  const { p, plan, draft } = finishedReply(
+    [{ inFrame: 200, outFrame: 260 }],
+    [[cut(0, 100)], [cut(0, 60, false, "photo")], [cut(0, 60, true, "other")]],
+    { musicBridge: true },
+  );
+  expect(photoRuns(draft, p.catalog!.clips)).toMatchObject([
+    { before: 0, first: 1, after: 2 },
+  ]);
+  expect(plan.after).toBe(3);
 });

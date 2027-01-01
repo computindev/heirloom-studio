@@ -137,22 +137,46 @@ export async function analyzeSpeech(
   return extendVoiceTiming(primary, filtered);
 }
 
+// A mono downmix can erase an out-of-phase voice. Before offering an
+// original-only soundtrack, check each side of just the proposed passage.
+// A positive result vetoes the offer and never auto-enables the microphone.
+export async function channelHasSpeech(
+  path: string,
+  window: Interval,
+  tmp: string,
+  signal: AbortSignal,
+) {
+  for (const channel of [0, 1]) {
+    const spans = await scan(path, duration(window), tmp, signal, false, {
+      channel,
+      from: window.inFrame,
+    });
+    if (spans.length) return true;
+  }
+  return false;
+}
+
 async function scan(
   path: string,
   frames: number,
   tmp: string,
   signal: AbortSignal,
   filtered: boolean,
+  side?: { channel: number; from: number },
 ) {
   signal.throwIfAborted();
   const { ort, session } = await (model ??= init());
   const pcm = join(tmp, "speech.pcm");
   await ff(
     [
+      ...(side
+        ? ["-ss", String(side.from / 30), "-t", String(frames / 30)]
+        : []),
       "-i",
       path,
       "-map",
       "0:a:0",
+      ...(side ? ["-af", "pan=mono|c0=c" + side.channel] : []),
       // Detector input only. Transcription and the mix always use the original WAV.
       ...(filtered ? ["-af", "highpass=f=180,lowpass=f=3800,volume=18dB"] : []),
       "-ac",

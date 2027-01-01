@@ -48,7 +48,10 @@ import {
   clipFollowups,
 } from "./notebook-followup.server";
 import { checkAlbumDismissal } from "./album-traditions.server";
-export { firstAlbumTradition } from "./album-traditions.server";
+export {
+  anotherAlbumYear,
+  firstAlbumTradition,
+} from "./album-traditions.server";
 
 function currentCatalog(id: string) {
   const catalog = get(id).catalog;
@@ -103,6 +106,7 @@ export function getYearNotes(input: unknown, withFollowups = false) {
       };
     },
   );
+  const marks = new Map(state.voiceMarks?.map((m) => [m.sourceHash, m]));
   return {
     revision,
     followups,
@@ -110,6 +114,14 @@ export function getYearNotes(input: unknown, withFollowups = false) {
     folderCredits,
     entries: state.entries,
     voiceMarks: state.voiceMarks ?? [],
+    // A change to the selected note resets its editor, even across a
+    // same-revision restore. Keep private words out of React's element keys.
+    voiceKeys: Object.fromEntries(
+      state.entries.map((entry) => [
+        entry.sourceHash,
+        hash([entry, marks.get(entry.sourceHash)]),
+      ]),
+    ),
     contributions:
       state.contributions?.filter((entry) =>
         catalog.clips.some((clip) => clip.sourceHash === entry.sourceHash),

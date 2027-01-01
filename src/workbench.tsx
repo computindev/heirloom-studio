@@ -1,3 +1,7 @@
+import { VoiceReplyReview } from "./voice-reply-review";
+import { insertReply } from "./keep-reply";
+import { canCompareWind, canReduceWind, windQuery, withWind } from "./wind";
+import { momentUrl } from "./clip-search";
 import { RecordingWindow } from "./recording-window";
 import { archivalSilence } from "./archival-silence";
 import {
@@ -24,9 +28,15 @@ import {
   type ListeningSuggestion,
 } from "./recording-suggestion";
 import { DialoguePanel } from "./dialogue-panel";
-import { recover, recoveryKey } from "./draft";
+import {
+  recover,
+  recoveryKey,
+  sameDraftDecisions,
+  type DraftEdit as Revision,
+  type EditStep,
+} from "./draft";
+import { PrivateDraftFile } from "./private-draft-file";
 import { keepShot, momentAt, momentConflict, sameMoment } from "./kept-moment";
-import type { KeptMoment } from "./schemas/contracts";
 import { useAudition } from "./music/audition";
 import { usePassageMedia, type LevelPassage } from "./passage-media";
 import { scoreFor } from "./scores";
@@ -80,13 +90,6 @@ import { changedRanges, indexTimeline } from "./comparison";
 import type { Project } from "./schemas/commands";
 
 type Finish = NonNullable<Project["finish"]>;
-type Revision = {
-  acts: Sequence;
-  keptMoment?: KeptMoment;
-  finish: Finish;
-  name: string;
-  missing: string[];
-};
 const media = (p: Project, id: string) => "/api/media/" + p.id + "/" + id;
 const initial: Finish = {
   color: "natural",
@@ -144,9 +147,11 @@ export function Preview({
   initialPassage,
   onPosition,
   memory,
+  onWindReady,
 }: {
   p: Project;
-  draft: Pick<Revision, "acts" | "finish">;
+  draft: Pick<Revision, "acts" | "finish" | "keptMoment">;
+  onWindReady?: (ready: boolean) => void;
   at: number;
   jump: (to: number) => void;
   auditionRef?: Ref<(shot: number, offset?: number) => void>;
@@ -205,8 +210,13 @@ export function Preview({
   const start = cuts.slice(0, at).reduce((n, c) => n + lengthOf(c), 0);
   const total = cuts.reduce((n, x) => n + lengthOf(x), 0);
   const archival = p.musicId === archivalSilence;
+  const checkedRecording =
+    !passage && canCompareWind(p, draft.acts, draft.finish, !!draft.keptMoment);
   const hasScore =
-    !archival && !!p.grid?.musicHash && !(passage && cut.muteMusic);
+    !archival &&
+    !checkedRecording &&
+    !!p.grid?.musicHash &&
+    !(passage && cut.muteMusic);
   const audition = useAudition(
     p.musicId,
     total,
@@ -229,13 +239,25 @@ export function Preview({
         from: String(passage.level.sourceInFrame),
         to: String(passage.level.sourceOutFrame),
       });
+  const fieldSound = checkedRecording
+    ? momentUrl(sourceUrl, clip.clipId, 0, p.targetFrames) +
+      windQuery(p.run.id, !!draft.finish.reduceWind)
+    : undefined;
   const levelMedia = usePassageMedia(
-    excerptUrl,
+    fieldSound ?? excerptUrl,
     excerptUrl && hasScore && !audition.recompose
       ? excerptUrl + "&score=" + passage!.side
       : undefined,
+    fieldSound ? JSON.stringify(clip) : undefined,
   );
-  const videoUrl = passage ? levelMedia.video : sourceUrl;
+  // An explicitly filtered edit must never play an unfiltered proxy under
+  // the same label, even if the underlying project became unavailable.
+  const wantsWind = !!draft.finish.reduceWind && !passage;
+  const videoUrl =
+    passage || fieldSound || wantsWind ? levelMedia.video : sourceUrl;
+  useEffect(() => {
+    onWindReady?.(!!fieldSound && !!videoUrl && !!draft.finish.reduceWind);
+  }, [onWindReady, fieldSound, videoUrl, draft.finish.reduceWind]);
   useEffect(() => {
     if (levelMedia.failed) play(false);
   }, [levelMedia.failed]);
@@ -423,7 +445,7 @@ export function Preview({
       play(false);
     };
     const pauseHidden = () => {
-      if (listenUntil.current !== undefined && document.hidden) stop();
+      if (document.hidden) stop();
     };
     const reachedEnd = () => {
       const end = listenUntil.current;
@@ -443,6 +465,7 @@ export function Preview({
         v.pause();
         a?.pause();
         if (loop) {
+          if (fieldSound) target.current = { key, frame: 0 };
           v.currentTime = proxyTime(0);
           seek(0);
           if (a) a.currentTime = scoreTime(start);
@@ -462,6 +485,7 @@ export function Preview({
         }
         return;
       }
+      if (fieldSound) target.current = { key, frame: delta };
       seek(delta);
       if (a && v.readyState >= 3) {
         a.volume = volume(delta);
@@ -471,9 +495,11 @@ export function Preview({
       } else a?.pause();
       tick = requestAnimationFrame(next);
     };
-    if (playing && listenUntil.current !== undefined) {
+    if (playing) {
       document.addEventListener("visibilitychange", pauseHidden);
-      v.addEventListener("ended", reachedEnd);
+      window.addEventListener("pagehide", stop);
+      if (listenUntil.current !== undefined)
+        v.addEventListener("ended", reachedEnd);
       pauseHidden();
     }
     if (
@@ -499,6 +525,7 @@ export function Preview({
       stale = true;
       cancelAnimationFrame(tick);
       document.removeEventListener("visibilitychange", pauseHidden);
+      window.removeEventListener("pagehide", stop);
       v.removeEventListener("ended", reachedEnd);
       v.pause();
       a?.pause();
@@ -506,6 +533,7 @@ export function Preview({
   }, [
     at,
     draft,
+    fieldSound,
     videoUrl,
     hasScore,
     playing,
@@ -601,7 +629,14 @@ export function Preview({
           </div>
         )}
         <span>
-          {loop ? "En bucle" : "Prueba local"} · {at + 1}/{cuts.length}
+          {loop
+            ? "En bucle"
+            : fieldSound
+              ? draft.finish.reduceWind
+                ? "Viento reducido"
+                : "Sin filtro"
+              : "Prueba local"}{" "}
+          · {at + 1}/{cuts.length}
         </span>
       </div>
       {p.grid?.musicHash && hasScore && (
@@ -619,11 +654,23 @@ export function Preview({
         />
       )}
       {levelMedia.pending && (
-        <small role="status">Preparando el fragmento compartido…</small>
+        <small role="status">
+          {fieldSound
+            ? "Preparando el sonido de la película…"
+            : "Preparando el fragmento compartido…"}
+        </small>
+      )}
+      {wantsWind && !fieldSound && (
+        <div role="alert">
+          No pude verificar esta grabación. Recupera los archivos o desmarca
+          «Reducir viento».
+        </div>
       )}
       {levelMedia.failed && (
         <div role="alert">
-          No se pudo preparar el fragmento compartido.{" "}
+          {fieldSound
+            ? "No pude verificar la imagen y el sonido de la toma. Comprueba los archivos e inténtalo de nuevo."
+            : "No se pudo preparar el fragmento compartido."}{" "}
           <button
             type="button"
             onClick={() => {
@@ -755,6 +802,7 @@ export function Workbench({
   const active = stack[cursor].edit,
     cuts = active.acts.flat(),
     finish = active.finish;
+  const [windReady, setWindReady] = useState(false);
   const fine = useRef<HTMLDetailsElement>(null);
   const level = useRef<HTMLSelectElement>(null);
   const entrance = firstReturnShot(cuts);
@@ -825,6 +873,7 @@ export function Workbench({
     .reduce((n, c) => n + lengthOf(c), 0);
   const [saved, offer] = useState<Revision>();
   const [older, setOlder] = useState<string>();
+  const [reviewingFile, setReviewingFile] = useState(false);
   const [storageError, setStorageError] = useState(false);
   const key = recoveryKey(p);
   const edited = useRef(false);
@@ -878,7 +927,7 @@ export function Workbench({
     }
   }, [key, active, changed]);
   useEffect(() => {
-    dirty(changed || !!saved || !!older);
+    dirty(changed || !!saved || !!older || reviewingFile);
     if (!changed) return;
     const warn = (e: BeforeUnloadEvent) => {
       e.preventDefault();
@@ -886,19 +935,27 @@ export function Workbench({
     };
     window.addEventListener("beforeunload", warn);
     return () => window.removeEventListener("beforeunload", warn);
-  }, [changed, saved, older, dirty]);
-  function commit(next: Revision, target = 0) {
-    // Remember the shot that was visible before each operation, including a
-    // manual jump since the last edit. Undo and redo restore that view too.
+  }, [changed, saved, older, reviewingFile, dirty]);
+  function append(steps: EditStep[], openSelection = at) {
+    // The first entry is always the project's saved edit. Keep the open
+    // selection and its undo history when a file supplies a previous step.
     const updates = [
       ...stack.slice(0, cursor),
-      { edit: active, selection: at },
-      { edit: next, selection: target },
+      { edit: active, selection: openSelection },
+      ...steps,
     ];
-    if (updates.length > 80) updates.splice(1, 1);
+    if (updates.length > 80) updates.splice(1, updates.length - 80);
     history(updates);
     setCursor(updates.length - 1);
-    jump(target);
+    jump(updates[updates.length - 1].selection);
+  }
+  function commit(next: Revision, target = 0) {
+    if (
+      next.finish.reduceWind &&
+      !canReduceWind(p, next.acts, next.finish, !!next.keptMoment)
+    )
+      next = { ...next, finish: withWind(next.finish, false) };
+    append([{ edit: next, selection: target }]);
   }
   const finishWith = (patch: Partial<Finish>) =>
     commit({ ...active, finish: { ...finish, ...patch } }, at);
@@ -916,6 +973,29 @@ export function Workbench({
     index = 0;
   return (
     <section className="bench">
+      <VoiceReplyReview
+        p={p}
+        blocked={
+          disabled ||
+          !!p.proposal ||
+          !!p.proposalId ||
+          !!p.stories?.length ||
+          stack.length > 1 ||
+          !!saved ||
+          !!older ||
+          storageError
+        }
+        apply={(placement) =>
+          commit(
+            {
+              ...active,
+              name: "Voz añadida",
+              acts: insertReply(active.acts, placement),
+            },
+            placement.after,
+          )
+        }
+      />
       {(saved || older) && (
         <div className="recovery" role="status">
           <div>
@@ -956,6 +1036,7 @@ export function Workbench({
         <Preview
           p={p}
           draft={active}
+          onWindReady={setWindReady}
           at={at}
           jump={jump}
           auditionRef={audition}
@@ -1129,7 +1210,12 @@ export function Workbench({
               </button>
               <button
                 className="primary"
-                disabled={disabled || silent || conflict}
+                disabled={
+                  disabled ||
+                  silent ||
+                  conflict ||
+                  (!!finish.reduceWind && !p.finish?.reduceWind && !windReady)
+                }
                 onClick={() => save(active)}
               >
                 Guardar y exportar
@@ -1141,10 +1227,28 @@ export function Workbench({
       {changed && (
         <small className="draftStatus" role="status">
           {storageError
-            ? "El navegador no pudo conservar el borrador. Guarda antes de salir."
-            : "Borrador en esta pestaña · Si recargas, puedes recuperarlo. Guarda antes de cerrarla."}
+            ? "El navegador no pudo conservar el borrador. Descarga una copia antes de salir."
+            : "Borrador en esta pestaña · Si recargas, puedes recuperarlo. Para cerrar y seguir otro día, descarga una copia."}
         </small>
       )}
+      <PrivateDraftFile
+        p={p}
+        current={{ edit: active, selection: at }}
+        previous={stack[cursor - 1]}
+        changed={changed}
+        disabled={disabled}
+        pendingRecovery={!!saved || !!older}
+        onReview={setReviewingFile}
+        restore={({ current, previous }) => {
+          if (
+            !cursor &&
+            previous &&
+            sameDraftDecisions(original, previous.edit)
+          )
+            append([current], previous.selection);
+          else append(previous ? [previous, current] : [current]);
+        }}
+      />
       {total > p.edl!.durationFrames && (
         <small className="draftStatus">
           Versión ampliada · {seconds(total)}
@@ -1420,6 +1524,31 @@ export function Workbench({
                 <option value={18}>Lejano · −18 dB</option>
               </select>
             </label>
+            {(finish.reduceWind ||
+              canCompareWind(p, active.acts, finish, !!active.keptMoment)) && (
+              <>
+                <label className="ambienceCheck">
+                  <input
+                    type="checkbox"
+                    checked={!!finish.reduceWind}
+                    onChange={(e) =>
+                      commit(
+                        {
+                          ...active,
+                          finish: withWind(finish, e.currentTarget.checked),
+                        },
+                        at,
+                      )
+                    }
+                  />
+                  Reducir viento
+                </label>
+                <small>
+                  Escucha la toma con y sin este filtro de graves. Se desactiva
+                  al cambiar el tramo, proteger una toma o modificar su mezcla.
+                </small>
+              </>
+            )}
             <label className="ambienceCheck">
               <input
                 type="checkbox"
