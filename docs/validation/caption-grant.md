@@ -26,3 +26,9 @@ TV_TEST_OWNER_PORT=4371 TV_TEST_PORT=4372 pnpm exec playwright test --config tes
 ```
 
 The Chromium tests use separate browser contexts on one Linux host. Physical TV hardware and cross-device LAN playback remain unverified here.
+
+## Second household rehearsal with a restored film
+
+An owner on a 390 px browser opened the saved Spanish translation of the [42-second follow-up](owner-captions.md) and reviewed the exact words before granting it to one receiver. A second grant of the same movie excluded the text. QR and six-digit pairing ran in separate Chromium contexts. The first received 14 cues, the second received none, and neither could fetch the other's film or captions. The phone used for pairing received HTTP 404 for both files. Responses for the authorized track specified `no-store`.
+
+The MP4 SHA-256 was `93697871ecfacac7e3fc0fd41a0b95ffd91df4f540b739e3417ba99e0e738f53`. The restored translation and delivered WebVTT matched `fd9752f998c4b34d1114996ba472866016b508d87595bbc8c15465241bc415ec`. Watching at 1× with sound on showed all 14 cues. Chromium reported 10 dropped frames of 1,260. After withdrawal, the first receiver lost access to both resources in 2.429 s and the second retained its own permission. No external requests or page errors were observed. The clean reproduction used separate browser sessions on a single Linux host. No QR codes, session data or host paths are included here.

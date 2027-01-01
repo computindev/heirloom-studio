@@ -1173,11 +1173,9 @@ test("review a recovered film's saved local translation and authorize it for one
   });
   await share.click();
   await expect(
-    owner
-      .getByRole("alert")
-      .filter({
-        hasText: "La pista local cambió antes de completar la entrega",
-      }),
+    owner.getByRole("alert").filter({
+      hasText: "La pista local cambió antes de completar la entrega",
+    }),
   ).toBeVisible();
   await owner.unroute("**/manage");
   expect((await screen()).grants).toHaveLength(0);

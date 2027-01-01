@@ -2,6 +2,7 @@ import type { Project } from "../../schemas/commands";
 import type { Draft } from "../../schemas/contracts";
 import { completeAudioAt, exchanges, sensitiveAudio } from "../../dialogue";
 import type { Piece } from "../../arrange";
+import { EditRequestError } from "../../edit-request-error";
 import { scoreFor } from "../../scores";
 import { compile, withMoment } from "../editorial/bounds";
 
@@ -15,7 +16,11 @@ export function proposedEdit(p: Project, draft: typeof Draft.Type) {
     p.edl.keptMoment,
   );
   if (edl.durationFrames > (scoreFor(p.musicId) ? 18000 : (p.musicFrames ?? 0)))
-    throw Error("La propuesta supera la duración de la pista.");
+    throw new EditRequestError(
+      "La propuesta supera la duración de la pista.",
+      "revise_request",
+      "Acorta el montaje para que quepa en la pista y vuelve a proponerlo.",
+    );
   const before = p.edl.acts.flat(),
     after = edl.acts.flat();
   // A continuous exchange may cross several cuts, including act boundaries.
@@ -52,8 +57,10 @@ export function proposedEdit(p: Project, draft: typeof Draft.Type) {
           JSON.stringify(spans(before)) === JSON.stringify(next))
       )
         continue;
-      throw Error(
+      throw new EditRequestError(
         "Hay una conversación delicada o incompleta. Revisa el sonido en Montaje.",
+        "review_in_studio",
+        "Pide a la persona que revise el audio original en Montaje antes de proponer otro corte.",
       );
     }
   }
