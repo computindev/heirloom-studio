@@ -2037,13 +2037,14 @@ test("the owner offers one screen a bounded voice replay and withdraws it during
   const lastClock = await tv.locator("video").evaluate(
     (v: HTMLVideoElement) =>
       new Promise<number>((resolve) => {
-        let clock = v.currentTime;
-        function sample() {
-          if (!v.isConnected) return resolve(clock);
-          clock = v.currentTime;
-          requestAnimationFrame(sample);
-        }
-        sample();
+        // Sample the media clock at the player's actual stop/cleanup. Frame
+        // callbacks in a background TV tab can be spaced half a second apart.
+        const pause = v.pause.bind(v);
+        v.pause = () => {
+          const clock = v.currentTime;
+          pause();
+          resolve(clock);
+        };
       }),
   );
   // The authorized 15-second film continues past the half-open replay end.
