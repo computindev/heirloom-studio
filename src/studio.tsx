@@ -10,6 +10,7 @@ import { moods, type measureAlbum } from "./album";
 import { scoreFor } from "./scores";
 import { ProjectYears, ReturnIdea } from "./years";
 import { StoryPicker } from "./story-picker";
+import { StoryChapters } from "./story-chapters";
 import { Portable, RecoverCopy } from "./portable";
 import { Screening, TVManager } from "./screening";
 import { Workbench } from "./workbench";
@@ -18,6 +19,9 @@ import { CompareEdits } from "./compare";
 import { clean } from "./arrange";
 import { laughterEvents } from "./dialogue";
 import { ImportPanel } from "./import-panel";
+import { clipForCue } from "./library-finder-contract";
+import { LibraryFinder } from "./library-finder";
+import { takeMemoryCue } from "./library-finder-handoff";
 import { formats, type Format } from "./schemas/formats";
 import { useState, useRef, useEffect, type ReactNode } from "react";
 import { ListeningNotice, useClipExplorer, ClipPreview } from "./clip-explorer";
@@ -819,6 +823,7 @@ export function Home() {
           </button>
         </div>
       </div>
+      {p && <LibraryFinder projects={data.projects} />}
       {p ? (
         <section className="hero">
           {poster(p) && <img src={poster(p)} alt="" />}
@@ -1572,11 +1577,19 @@ export function ProjectView({
               download={p.name + ".mp4"}
               href={media(p, p.output.id)}
             >
-              <Download /> Descargar MP4
+              <Download /> Descargar MP4 del proyecto · Versión{" "}
+              {p.output.revision}
             </a>
             <Portable key={p.id + "-" + p.output.id + "-" + p.revision} p={p} />
           </div>
         </section>
+      )}
+      {view === "preview" && p.output && (
+        <StoryChapters
+          key={p.id + p.output.id}
+          projectId={p.id}
+          title={p.name}
+        />
       )}
       {view === "preview" && !choosing && !p.output && (
         <p>El vídeo aparecerá aquí después de la verificación.</p>
@@ -1608,6 +1621,7 @@ function ClipTable({ p, listen }: { p: Project; listen: boolean }) {
     clip: Clip;
     frame: number;
     outFrame?: number;
+    reviewAudio?: boolean;
   }>();
   const { submit, busy, error } = useCommand();
   const open = (clip: Clip, frame = 0, outFrame?: number) =>
@@ -1708,9 +1722,31 @@ function ClipTable({ p, listen }: { p: Project; listen: boolean }) {
     columns,
     getCoreRowModel: getCoreRowModel(),
   });
+  const [unavailableCue, setUnavailableCue] = useState(false);
+  useEffect(() => {
+    const cue = takeMemoryCue(p.id);
+    if (!cue) return;
+    const clip = clipForCue(p, cue);
+    if (!clip) {
+      setUnavailableCue(true);
+      return;
+    }
+    set({
+      clip,
+      frame: cue.inFrame,
+      outFrame: cue.outFrame,
+      reviewAudio: cue.reviewAudio,
+    });
+  }, [p]);
   return (
     <>
       <ProjectYears key={p.id} p={p} />
+      {unavailableCue && (
+        <p className="notice" role="status">
+          Este momento ya no está disponible. Vuelve a buscarlo en Mis
+          proyectos.
+        </p>
+      )}
       {controls}
       <div className="scroll">
         {error && <p role="alert">{error}</p>}

@@ -13,6 +13,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { execFileSync, spawnSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -147,6 +148,7 @@ beforeAll(async () => {
     ),
   });
   first.edl = { ...first.edl!, catalogHash: hash(first.catalog) };
+  first.speechLanguage = "en";
   first.fromGooglePhotos = true;
   first.consent = true;
   first.limitedUse = true;
@@ -218,6 +220,10 @@ test("only selected project media and opted-in transcripts, captions and origina
     expect(json).not.toContain(hidden);
   expect(json).toContain(privateLine);
   const last = manifest.revisions[1];
+  expect(manifest.revisions.map((r) => r.speechLanguage)).toEqual([
+    undefined,
+    "en",
+  ]);
   const film = join(bundle, filmPath(last.output));
   for (const ext of ["srt", "vtt"])
     expect(readFileSync(film.replace(/\.mp4$/, "." + ext), "utf8")).toContain(
@@ -240,6 +246,7 @@ test("only selected project media and opted-in transcripts, captions and origina
     readdirSync(join(compact, "films")).every((n) => n.endsWith(".mp4")),
   ).toBe(true);
   const latest = read(compact).revisions.at(-1)!;
+  expect(latest).not.toHaveProperty("speechLanguage");
   const mic = latest.catalog.clips.find((c) => c.hasAudio)!;
   const cut = latest.edl.acts.flat().find((c) => c.clipId === mic.clipId)!;
   expect(mic.transcript).toBeNull();
@@ -261,6 +268,26 @@ test("only selected project media and opted-in transcripts, captions and origina
       ? ["shasum", "-a", "256", "-c", "SHA256SUMS"]
       : ["sha256sum", "-c", "SHA256SUMS"];
   execFileSync(checksum[0], checksum.slice(1), { cwd: bundle, stdio: "pipe" });
+});
+
+test("archive language accepts only supported tags attached to captioned revisions", () => {
+  const manifest = read(bundle);
+  const [silent, captioned] = manifest.revisions;
+  expect(() =>
+    readManifest({
+      ...manifest,
+      revisions: [silent, { ...captioned, speechLanguage: "fr" }],
+    }),
+  ).toThrow("El índice de la copia contiene datos no válidos.");
+  expect(() =>
+    readManifest({
+      ...manifest,
+      revisions: [{ ...silent, speechLanguage: "es" }, captioned],
+    }),
+  ).toThrow("La referencia de los subtítulos no es válida.");
+  expect(() =>
+    readManifest({ ...manifest, includeTranscripts: false }),
+  ).toThrow();
 });
 
 test("redaction preserves protection without carrying the words or accepting a different source", () => {
@@ -417,6 +444,7 @@ test("recover without source library, decode both revisions, use history, edit a
       limitedUse: false,
       fromGooglePhotos: true,
       revision: 2,
+      speechLanguage: "en",
     });
     expect(local.edl!.acts).toEqual(approved.edl!.acts);
     expect(db.editVersions(id, 2).map((s) => s.revision)).toEqual([1]);
@@ -607,6 +635,8 @@ test("a seven revision copy keeps every film and its own captions offline", asyn
   for (let i = 3; i <= 7; i++) {
     const r = structuredClone(source);
     r.edl.revision = r.output.revision = i;
+    if (i === 3) delete r.speechLanguage; // Legacy caption metadata.
+    if (i === 4) r.speechLanguage = "es";
     manifest.revisions.push(r);
     manifest.captionRevisions.push(i);
     const target = filmPath(r.output);
@@ -632,6 +662,7 @@ test("a seven revision copy keeps every film and its own captions offline", asyn
     ),
   );
   writeFileSync(join(many, "SHA256SUMS"), sums.join(""));
+  expect(await verifyProject(many)).toMatchObject({ revisions: 7 });
   const result = cli("restore", many, clean);
   expect(result.status, result.stderr).toBe(0);
   renameSync(many, many + "-disconnected");
@@ -641,6 +672,56 @@ test("a seven revision copy keeps every film and its own captions offline", asyn
   try {
     const db = await import("../src/server/jobs/db");
     const current = db.get(id);
+    const { candidates, prepare } = await import("../src/tv/library");
+    const { household } = await import("../src/tv/contract");
+    const screen = randomUUID();
+    const staging = join(tmp, "screen-staging");
+    mkdirSync(staging);
+    const list = candidates();
+    for (const [revision, subtitles, language] of [
+      [2, true, "en"],
+      [3, true, undefined],
+      [4, true, "es"],
+      [7, false, undefined],
+    ] as const) {
+      const candidate = list.find(
+        (c) => c.revision === revision && c.captionSha256,
+      )!;
+      const { captionSha256, ...selection } = candidate;
+      const expires = Date.now() + 60_000;
+      const publication = await prepare(
+        staging,
+        {
+          ...selection,
+          action: "publish",
+          screen,
+          chapters: [],
+          cover: 0,
+          subtitles,
+          ...(subtitles ? { captionSha256 } : {}),
+          days: 1,
+        },
+        expires,
+        new AbortController().signal,
+      );
+      const decoded = Schema.decodeUnknownSync(household)({
+        version: 1,
+        screens: [
+          {
+            id: screen,
+            digest: "0".repeat(64),
+            name: "Local test screen",
+            guest: false,
+            expires,
+            grants: [publication],
+          },
+        ],
+      });
+      const { film } = decoded.screens[0].grants[0];
+      expect(film.subtitles).toBe(subtitles);
+      if (language) expect(film.captionLanguage).toBe(language);
+      else expect(film).not.toHaveProperty("captionLanguage");
+    }
     expect(current.archive?.films.map((o) => o.revision)).toEqual([
       7, 6, 5, 4, 3, 2, 2, 1,
     ]);
@@ -676,6 +757,15 @@ test("a seven revision copy keeps every film and its own captions offline", asyn
         ),
       ].sort();
     expect(inventory(read(savedAgain))).toEqual(inventory(manifest));
+    expect(read(savedAgain).revisions.map((r) => r.speechLanguage)).toEqual([
+      undefined,
+      "en",
+      undefined,
+      "es",
+      "en",
+      "en",
+      "en",
+    ]);
     expect(await sha256(join(savedAgain, filmPath(alternative)))).toBe(
       alternative.receipt.final.sha256,
     );
@@ -1059,6 +1149,7 @@ test("private notes require separate consent, matching project and bytes, and re
   });
   if (!("folder" in explicit)) throw Error(explicit.error);
   const summary = await api.backupSummary(explicit.folder);
+  if (summary.kind !== "project") throw Error("Unexpected backup scope");
   expect(summary.notes).toBe(2);
   expect(JSON.stringify(summary)).not.toContain("PRIVATE-NOTE");
   // Fail *after* the notebook insert, then check both rollback and a clean retry.

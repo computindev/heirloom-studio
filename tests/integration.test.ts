@@ -339,6 +339,139 @@ test("el máster AAC conserva los 388 fotogramas de una versión ampliada", asyn
   }
 }, 30000);
 
+test("continuidad de una grabación partida con niveles distintos, en ambos canales", async () => {
+  const { recordingLevel } = await import("../src/server/render/ffmpeg");
+  const frames = 21;
+  const samples = frames * 1600;
+  const cuts = ([6, 9, undefined] as const).map((originalReduction, i) => ({
+    clipId: "one",
+    cutId: "cut" + i,
+    locked: false,
+    inFrame: frames * i,
+    outFrame: frames * (i + 1),
+    keepOriginalAudio: true,
+    ...(originalReduction && { originalReduction }),
+  }));
+  const level = recordingLevel(cuts, 1);
+  expect(recordingLevel(cuts, 0)).toMatch(/^,volume=/);
+  expect(recordingLevel(cuts, 2)).toBe("");
+  const output = execFileSync("ffmpeg", [
+    "-v",
+    "error",
+    "-f",
+    "lavfi",
+    "-i",
+    "aevalsrc=0.75|-0.2:s=48000:d=0.7",
+    "-af",
+    "anull" + level,
+    "-f",
+    "f32le",
+    "-",
+  ]);
+  expect(output.length).toBe(samples * 8);
+  // At the seam each side has its neighbour's gain. Inside the cut,
+  // the first and last 5 ms bridge to the selected level exactly once.
+  const gain = (db: number) => 10 ** (-db / 20);
+  for (const [frame, factor] of [
+    [0, gain(6)],
+    [120, (gain(6) + gain(9)) / 2],
+    [240, gain(9)],
+    [samples / 2, gain(9)],
+    [samples - 241, gain(9)],
+    [samples - 121, (gain(9) + 1) / 2],
+    [samples - 1, 1],
+  ]) {
+    expect(output.readFloatLE(frame * 8)).toBeCloseTo(0.75 * factor, 5);
+    expect(output.readFloatLE(frame * 8 + 4)).toBeCloseTo(-0.2 * factor, 5);
+  }
+  const detached = [
+    { ...cuts[0], keepOriginalAudio: false },
+    cuts[1],
+    { ...cuts[2], inFrame: frames * 2 + 1 },
+  ];
+  expect(recordingLevel(detached, 1)).toMatch(/^,volume=/);
+});
+
+test("el nivel de una sola toma sobrevive al AAC y no amplifica el resto para compensarlo", async () => {
+  const { encodeMix } = await import("../src/server/render/ffmpeg");
+  const temp = mkdtempSync(join(tmpdir(), "heirloom-relative-level-"));
+  const ff = (...args: string[]) =>
+    execFileSync(
+      "ffmpeg",
+      ["-y", "-loglevel", "error", "-filter_threads", "1", ...args],
+      { maxBuffer: 4 * 1024 * 1024 },
+    );
+  const reference = join(temp, "reference.wav"),
+    baseline = join(temp, "first.m4a"),
+    mix = join(temp, "mix.wav"),
+    out = join(temp, "final.m4a");
+  const signal = new AbortController().signal;
+  // Distinct left/right frequencies catch swapped channels or reference leakage.
+  // The middle recording is deliberately quieter than both neighbours.
+  function input(file: string, reduction: number, dominant = false) {
+    const middle = (dominant ? 0.42 : 0.06) * 10 ** (-reduction / 20);
+    const outside = dominant ? 0.012 : 0.2;
+    const tone = (hz: number) =>
+      "if(between(t,3,5.99999)," +
+      middle +
+      "," +
+      outside +
+      ")*sin(2*PI*t*" +
+      hz +
+      ")";
+    ff(
+      "-f",
+      "lavfi",
+      "-i",
+      "aevalsrc='" + tone(540) + "|" + tone(900) + "':s=48000:d=9",
+      "-c:a",
+      "pcm_f32le",
+      file,
+    );
+  }
+  function levels(path: string) {
+    const audio = ff("-i", path, "-f", "f32le", "-");
+    const at = (sec: number, hz: number, channel: number) => {
+      let energy = 0;
+      for (let n = 0; n < 48000; n++)
+        energy +=
+          audio.readFloatLE((sec * 48000 + n) * 8 + channel * 4) *
+          Math.sin((2 * Math.PI * n * hz) / 48000);
+      return 20 * Math.log10(Math.abs(energy) / 24000);
+    };
+    return [
+      at(1, 540, 0),
+      at(4, 540, 0),
+      at(4, 900, 1),
+      at(7, 900, 1),
+      at(4, 900, 0),
+    ];
+  }
+  try {
+    input(reference, 0);
+    await encodeMix(reference, baseline, 270, signal);
+    const before = levels(baseline);
+    for (const db of [6, 9]) {
+      input(mix, db);
+      await encodeMix(mix, out, 270, signal, reference);
+      const current = levels(out);
+      expect(Math.abs(current[0] - before[0])).toBeLessThan(0.65);
+      expect(Math.abs(current[3] - before[3])).toBeLessThan(0.65);
+      for (const i of [1, 2])
+        expect(Math.abs(current[i] - before[i] + db)).toBeLessThan(0.65);
+      expect(current[4]).toBeLessThan(current[1] - 30);
+    }
+    // A dominant crowd cannot be attenuated without falling outside the
+    // loudness contract. A fresh independent normalization would cancel it.
+    input(reference, 0, true);
+    input(mix, 9, true);
+    await expect(encodeMix(mix, out, 270, signal, reference)).rejects.toThrow(
+      /0 dB/,
+    );
+  } finally {
+    rmSync(temp, { recursive: true, force: true });
+  }
+});
 test("a short piano phrase survives AAC delivery at the original sample position", async () => {
   const { encodeMix } = await import("../src/server/render/ffmpeg");
   const { writeScore } = await import("../src/server/media/score");

@@ -182,23 +182,32 @@ export async function remotePlan(p: Project, turn: Turn, signal: AbortSignal) {
       turn.shot,
       (turn.previous?.acts ?? p.edl!.acts).flat().length,
     );
-    const voicePhoto = (a: (typeof plan.actions)[number]) =>
-      a.op === "cutaway" && a.text === "voz";
+    // Scoped mic adjustments must never silently become a film-wide gain,
+    // enable another recording, or apply to a different cut. A provider can
+    // ask for clarification, but only an unambiguous edit can reach preview.
+    const audioEdit = (actions: typeof plan.actions) =>
+      actions.some(
+        (a) =>
+          a.op === "shotGain" ||
+          a.op === "gain" ||
+          (a.op === "cutaway" && a.text === "voz"),
+      );
     if (
       plan.actions.length &&
-      (expected.actions.some(voicePhoto) || plan.actions.some(voicePhoto)) &&
-      (plan.actions.length !== expected.actions.length ||
-        plan.actions.some((a, i) => {
-          const e = expected.actions[i];
-          return (
-            a.op !== e.op ||
-            a.shot !== e.shot ||
-            a.amount !== e.amount ||
-            a.text !== e.text
-          );
-        }))
-    )
-      throw Error("unknown photo");
+      (audioEdit(expected.actions) || audioEdit(plan.actions))
+    ) {
+      const intent = (actions: typeof plan.actions) =>
+        actions.map((a) =>
+          a.op === "gain" || a.op === "duck"
+            ? [a.op, a.amount]
+            : [a.op, a.shot, a.amount, a.text],
+        );
+      if (
+        JSON.stringify(intent(plan.actions)) !==
+        JSON.stringify(intent(expected.actions))
+      )
+        throw Error("unconfirmed audio edit");
+    }
     // A number can appear in a title, a negation or a different request.
     // Only use numbered assignments we can verify locally, in order.
     if (

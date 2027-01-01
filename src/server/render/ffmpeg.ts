@@ -123,6 +123,41 @@ export function edgeFades(
         ":curve=qsin")
   );
 }
+// Contiguous pieces of the same recording have no silence at their seam.
+// Bridge a gain step over 5 ms on the quieter side, never in its neighbour.
+export function recordingLevel(
+  cuts: ReadonlyArray<Edl["acts"][number][number]>,
+  i: number,
+) {
+  const cut = cuts[i];
+  if (!cut.keepOriginalAudio || !cut.originalReduction) return "";
+  const gain = attenuation(cut.originalReduction);
+  const adjacent = (n: number) => {
+    const other = cuts[n];
+    if (
+      !other?.keepOriginalAudio ||
+      other.clipId !== cut.clipId ||
+      (n < i ? other.outFrame !== cut.inFrame : other.inFrame !== cut.outFrame)
+    )
+      return 0;
+    return Math.max(0, attenuation(other.originalReduction ?? 0) - gain);
+  };
+  const left = adjacent(i - 1),
+    right = adjacent(i + 1);
+  if (!left && !right) return ",volume=" + gain;
+  const last = (cut.outFrame - cut.inFrame) * 1600 - 1;
+  return (
+    ",aeval=exprs='val(ch)*(" +
+    gain +
+    "+" +
+    left +
+    "*max(0,1-n/240)+" +
+    right +
+    "*max(0,1-(" +
+    last +
+    "-n)/240))':c=same"
+  );
+}
 export function ducking(e: Edl, audible: boolean[], softened: boolean[] = []) {
   let t = 0;
   const windows: { start: number; end: number; down?: number; up?: number }[] =
@@ -204,16 +239,79 @@ export function mixTrim(integrated: number, peak: number) {
   if (Math.abs(gain) > 3 || Math.abs(integrated + gain + 14) > 0.8) return;
   return Number(gain.toFixed(2));
 }
+async function meter(file: string, filter: string, signal: AbortSignal) {
+  return metrics(
+    (await ff(["-i", file, "-af", filter, "-f", "null", "-"], signal)).err,
+  );
+}
+
+const aac = ["-ar", "48000", "-ac", "2", "-c:a", "aac", "-b:a", "192k"];
+
 export async function encodeMix(
   mix: string,
   dest: string,
   frames: number,
   signal: AbortSignal,
+  reference?: string,
 ) {
-  const read = async (file: string, filter: string) =>
-    metrics(
-      (await ff(["-i", file, "-af", filter, "-f", "null", "-"], signal)).err,
+  // A fresh loudnorm on the changed mix can undo the requested gain and
+  // raise an unrelated voice instead. Master a 0 dB reference first.
+  const filter = await master(reference ?? mix, dest, frames, signal);
+  if (!reference) return;
+  // Feed loudnorm the reference on the front channels and the edit on
+  // the rear pair at negligible power. Both share one dynamic gain and
+  // limiter. Extract only the edit and undo the scaling in floating point.
+  const bus =
+    "[0:a]aformat=sample_fmts=fltp:channel_layouts=stereo[ref];" +
+    "[1:a]aformat=sample_fmts=fltp:channel_layouts=stereo,volume=-80dB[edit];" +
+    "[ref][edit]join=inputs=2:channel_layout=quad:map=0.0-FL|0.1-FR|1.0-BL|1.1-BR," +
+    filter +
+    ",pan=stereo|c0=c2|c1=c3,volume=80dB";
+  let trim = 0;
+  for (let pass = 0; pass < 2; pass++) {
+    const filters = bus + (trim ? ",volume=" + trim + "dB" : "") + "[out]";
+    await ff(
+      [
+        "-i",
+        reference,
+        "-i",
+        mix,
+        "-filter_complex",
+        filters,
+        "-map",
+        "[out]",
+        ...aac,
+        dest,
+      ],
+      signal,
     );
+    const m = await meter(dest, loud, signal);
+    const level = Number(m.input_i),
+      peak = Number(m.input_tp);
+    if (mixPasses(level, peak)) return;
+    if (!Number.isFinite(peak) || !Number.isFinite(level)) break;
+    // Leave the rest of the film within half a dB. Never relax either
+    // delivery check or switch to a new dynamic gain curve on retry.
+    // Gating can also raise the measured loudness when a quiet interval
+    // disappears below the relative threshold.
+    const correction =
+      level < -15 ? -14.8 - level : level > -13 ? -13.2 - level : 0;
+    trim = Number(
+      Math.max(-0.5, Math.min(0.5, correction, -1.25 - peak)).toFixed(2),
+    );
+    if (trim === 0 || Math.abs(level + trim + 14) > 1 || peak + trim > -1)
+      break;
+  }
+  throw Error(
+    "No puedo bajar esa toma sin cambiar demasiado el resto de la película. En Montaje prueba una reducción menor o vuelve a 0 dB. Se conserva la exportación anterior.",
+  );
+}
+async function master(
+  mix: string,
+  dest: string,
+  frames: number,
+  signal: AbortSignal,
+) {
   let target = -14,
     ceiling = -2.1;
   let reuse: { envelope: string; gain: number } | undefined;
@@ -236,7 +334,7 @@ export async function encodeMix(
         ":TP=" +
         ceiling.toFixed(2) +
         ":LRA=11:print_format=json";
-      const m = await read(mix, profile);
+      const m = await meter(mix, profile, signal);
       if (!Number.isFinite(Number(m.input_i)))
         throw Error("La mezcla está en silencio.");
       inputLevel = Number(m.input_i);
@@ -262,28 +360,11 @@ export async function encodeMix(
       ",apad,atrim=end_sample=" +
       frames * 1600 +
       ",asetpts=N/SR/TB";
-    await ff(
-      [
-        "-i",
-        mix,
-        "-af",
-        filter,
-        "-ar",
-        "48000",
-        "-ac",
-        "2",
-        "-c:a",
-        "aac",
-        "-b:a",
-        "192k",
-        dest,
-      ],
-      signal,
-    );
-    const report = await read(dest, loud);
+    await ff(["-i", mix, "-af", filter, ...aac, dest], signal);
+    const report = await meter(dest, loud, signal);
     const integrated = Number(report.input_i),
       peak = Number(report.input_tp);
-    if (mixPasses(integrated, peak)) return;
+    if (mixPasses(integrated, peak)) return filter;
     if (!Number.isFinite(integrated) || !Number.isFinite(peak)) break;
     const gain = mixTrim(integrated, peak);
     if (!reuse && gain != null && gain !== 0) {
@@ -348,6 +429,11 @@ export function FfmpegEngineLive(p: Project, tmp: string, picture?: string) {
       ag: string[] = [],
       audible: boolean[] = [],
       softened: boolean[] = [];
+    const reference = cuts.some(
+      (c) => c.keepOriginalAudio && c.originalReduction,
+    )
+      ? join(tmp, "reference.wav")
+      : undefined;
     const pictures = pictureCuts(cuts, plan.sources);
     for (const [i, c] of pictures.entries()) {
       const length = c.outFrame - c.inFrame;
@@ -402,6 +488,12 @@ export function FfmpegEngineLive(p: Project, tmp: string, picture?: string) {
           signal,
         );
         audible[i] = Number(err.match(/max_volume: ([-.\d]+)/)?.[1]) > -50;
+        if (c.originalReduction && !audible[i])
+          throw Error(
+            "No detecté sonido suficiente en la toma " +
+              (i + 1) +
+              ". Vuelve a 0 dB en Montaje o elige otra grabación.",
+          );
         if (ambient)
           treatment = ambienceFilter(err, length * 1600, i === cuts.length - 1);
         audio.push(...args);
@@ -427,8 +519,15 @@ export function FfmpegEngineLive(p: Project, tmp: string, picture?: string) {
               i,
               ambient || (p.finish?.duckDb === 7 && !c.muteMusic),
             )) +
-          (c.originalReduction
-            ? ",volume=" + attenuation(c.originalReduction)
+          (reference
+            ? ",asplit=2[r" +
+              i +
+              "][level" +
+              i +
+              "];[level" +
+              i +
+              "]anull" +
+              recordingLevel(cuts, i)
             : "") +
           "[a" +
           i +
@@ -458,7 +557,7 @@ export function FfmpegEngineLive(p: Project, tmp: string, picture?: string) {
         phase +
         ")))";
     }
-    const concat = (k: "v" | "a") => {
+    const concat = (k: "v" | "a" | "r") => {
       const segments = k === "v" ? pictures : cuts;
       return (
         segments.map((_, i) => "[" + k + i + "]").join("") +
@@ -466,12 +565,10 @@ export function FfmpegEngineLive(p: Project, tmp: string, picture?: string) {
         segments.length
       );
     };
-    ag.push(
-      concat("a") +
-        ":v=0:a=1,volume=" +
-        attenuation(p.finish?.sourceReduction ?? 0) +
-        "[orig]",
-    );
+    const original =
+      ":v=0:a=1,volume=" + attenuation(p.finish?.sourceReduction ?? 0);
+    ag.push(concat("a") + original + "[orig]");
+    if (reference) ag.push(concat("r") + original + "[baseline]");
     audio.push("-i", file(plan.musicId));
     ag.push(
       "[" +
@@ -488,28 +585,36 @@ export function FfmpegEngineLive(p: Project, tmp: string, picture?: string) {
       p.finish?.dissolve || p.finish?.crossfade ? 21600 : 9600;
     const tail =
       ",afade=t=out:ss=" + (total * 1600 - tailSamples) + ":ns=" + tailSamples;
+    const combine = "amix=inputs=2:normalize=0:duration=first";
     ag.push(
-      "[bed]afade=t=in:ss=0:ns=960" + tail + "[music]",
-      "[music][orig]amix=inputs=2:normalize=0:duration=first[mix]",
+      "[bed]afade=t=in:ss=0:ns=960" +
+        tail +
+        (reference ? ",asplit=2[music][score]" : "[music]"),
+      "[music][orig]" + combine + "[mix]",
     );
+    if (reference) ag.push("[score][baseline]" + combine + "[reference]");
     const mix = join(tmp, "mix.wav");
+    const pcm = (label: string, path: string) => [
+      "-map",
+      label,
+      "-c:a",
+      "pcm_f32le",
+      "-ac",
+      "2",
+      path,
+    ];
     await ff(
       [
         ...audio,
         "-filter_complex",
         ag.join(";"),
-        "-map",
-        "[mix]",
-        "-c:a",
-        "pcm_f32le",
-        "-ac",
-        "2",
-        mix,
+        ...pcm("[mix]", mix),
+        ...(reference ? pcm("[reference]", reference) : []),
       ],
       signal,
     );
     const track = join(tmp, "encoded.m4a");
-    await encodeMix(mix, track, total, signal);
+    await encodeMix(mix, track, total, signal, reference);
     const prior = picture ? undefined : await previousPicture(p, plan, signal);
     const master = picture ?? prior;
     p.run.pictureReuse = !!prior;

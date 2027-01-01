@@ -191,15 +191,19 @@ function actionFor(
   const selected =
     /(?:\b(?:de |en )?(?:esta|la) toma seleccionada|\bde esta toma|\b(?:of |in )?(?:the selected shot|this shot))\b/;
   const levelText = text.replace(selected, "").replace(/\s+/g, " ").trim();
-  const level = levelText.match(
-    /^(?:baja|reduce|atenua|lower|soften) (?:el |la |the )?(?:sonido original|audio original|reaccion|multitud|crowd|reaction|original audio|original sound) (?:en |by )?(\d+)\s*db$/,
-  );
+  const level =
+    levelText.match(
+      /^(?:baja(?:le)?|reduce|atenua|lower|soften) (?:el |la |the )?(?:sonido original|audio original|reaccion|multitud|ruido del publico|crowd|reaction|original audio|original sound) (?:en |by )?[-−]?(\d+)\s*db$/,
+    ) ??
+    levelText.match(
+      /^(?:baja(?:le)?|reduce|atenua) [-−]?(\d+)\s*db (?:el |al |a la |la )?(?:sonido original|audio original|ruido del publico|reaccion|multitud)$/,
+    );
   // Keep unscoped microphone commands compatible with the film-wide control.
   if (
     level &&
     (target ||
       selected.test(text) ||
-      /crowd|reaction|reaccion|multitud/.test(text))
+      /crowd|reaction|reaccion|multitud|ruido del publico/.test(text))
   )
     return a("shotGain", "", Number(level[1]));
   if (

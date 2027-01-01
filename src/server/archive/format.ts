@@ -47,6 +47,7 @@ const Revision = S.Struct({
   finish: S.optionalKey(Finish),
   photos: S.Boolean,
   protectVoices: S.Boolean,
+  speechLanguage: S.optionalKey(S.Literals(["en", "es"])),
   format: S.Literals(["wide", "portrait", "uhd"]),
   style: S.Literals(["classic", "intimate", "lively"]),
 });
@@ -69,8 +70,9 @@ type Output = typeof Output.Type;
 export const digestPattern = /^[a-f0-9]{64}$/;
 const musicPattern = /^[a-f0-9]{64}\.(wav|mp3)$/;
 export const sourceExtension = /\.(mp4|m4v|mov|webm|mkv|jpe?g|png|webp)$/i;
+export class ArchiveError extends Error {}
 export function requireArchive(value: unknown, message: string): asserts value {
-  if (!value) throw Error(message);
+  if (!value) throw new ArchiveError(message);
 }
 export function projectId(id: string) {
   requireArchive(
@@ -165,11 +167,15 @@ export function readManifest(value: unknown) {
     );
     movies.set(output.id, output.receipt.final.sha256);
   }
+  const captions = new Set(m.captionRevisions);
   requireArchive(
-    new Set(m.captionRevisions).size === m.captionRevisions.length &&
+    captions.size === m.captionRevisions.length &&
       m.captionRevisions.every(
         (n) =>
           m.includeTranscripts && m.revisions.some((r) => r.edl.revision === n),
+      ) &&
+      m.revisions.every(
+        (r) => r.speechLanguage === undefined || captions.has(r.edl.revision),
       ),
     "La referencia de los subtítulos no es válida.",
   );
@@ -213,6 +219,7 @@ export function portableOutput(output: Project["output"]) {
 export function captureRevision(
   p: Project,
   selectedTranscripts: Set<string>,
+  captioned = false,
 ): Revision {
   requireArchive(
     p.catalog &&
@@ -282,11 +289,15 @@ export function captureRevision(
     ...(p.finish ? { finish: p.finish } : {}),
     photos: !!p.photos,
     protectVoices: !!p.protectVoices,
+    ...(captioned && p.speechLanguage !== undefined
+      ? { speechLanguage: p.speechLanguage }
+      : {}),
     format: p.format ?? "wide",
     style: p.style ?? "classic",
   });
 }
-export const filmPath = (o: Output) => "films/r" + o.revision + "-" + o.id;
+export const filmPath = (o: Pick<Output, "revision" | "id">) =>
+  "films/r" + o.revision + "-" + o.id;
 export const sourceFolder = "Fuentes recuperadas";
 export function recovered(m: Manifest, r: Revision): Project {
   return {
@@ -309,6 +320,9 @@ export function recovered(m: Manifest, r: Revision): Project {
     photos: r.photos,
     protectVoices: r.protectVoices,
     finish: r.finish,
+    ...(r.speechLanguage !== undefined
+      ? { speechLanguage: r.speechLanguage }
+      : {}),
     catalog: r.catalog,
     grid: r.grid,
     edl: r.edl,

@@ -1,0 +1,166 @@
+.chapters {
+  margin-block: 2rem;
+  border-block: 1px solid var(--line);
+  padding-block: 1.5rem;
+  scroll-margin-block-start: 1rem;
+  overflow-wrap: anywhere;
+}
+.chapterHeading {
+  flex-wrap: wrap;
+  gap: 1rem;
+}
+.chapterHeading > div {
+  max-width: 42rem;
+}
+.chapterHeading h2 {
+  font-size: 24px;
+}
+.chapterHeading p {
+  margin-top: 0.35rem;
+  color: #55574c;
+  font-size: 0.95rem;
+}
+.chapterBody,
+.chapterApproved,
+.chapterReview,
+.chapterHelp,
+.chapterForm,
+.chapterForm fieldset,
+.chapterPlayer {
+  display: grid;
+  gap: 1rem;
+  min-width: 0;
+}
+.chapterApproved h3 {
+  scroll-margin-block-start: 1.5rem;
+}
+.chapterBody:not(:empty) {
+  margin-top: 1.25rem;
+}
+.chapterBody {
+  gap: 1.5rem;
+}
+.chapterBody :is(label, fieldset, input, select, li, ol, .row, section, div) {
+  min-width: 0;
+}
+.chapterBody .chapterForm,
+.chapterApproved,
+.chapterReview {
+  padding: clamp(0.85rem, 3vw, 1.6rem);
+  background: white;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+}
+.chapterBody fieldset {
+  align-content: start;
+}
+.chapterBody legend {
+  font-weight: 650;
+  font-size: 1.07rem;
+  letter-spacing: -0.025em;
+  margin-bottom: 1rem;
+}
+.chapterSubmit {
+  display: grid;
+  gap: 0.75rem;
+  grid-column: 1/-1;
+  justify-items: start;
+}
+.chapterHelp {
+  justify-items: start;
+}
+.chapterBody :is(button, .btn) {
+  white-space: normal;
+  max-width: 100%;
+  padding-block: 0.55rem;
+}
+.chapterBody small {
+  display: block;
+  color: #55574c;
+  font-size: 0.875rem;
+  line-height: 1.4;
+}
+.chapterPlayer video {
+  display: block;
+  width: 100%;
+  aspect-ratio: 16/9;
+  object-fit: contain;
+  margin-bottom: 0.75rem;
+  border-radius: 12px;
+  background: #121212;
+}
+.chapterPlayer ol {
+  display: grid;
+  gap: 1rem;
+  align-content: start;
+}
+.chapterPlayer li button {
+  width: 100%;
+  border: 1px solid transparent;
+  text-align: left;
+  justify-content: flex-start;
+  gap: 0.8rem;
+  padding-inline: 0.75rem;
+  font-size: 1rem;
+}
+.chapterPlayer li button[aria-current] {
+  background: #f6f3e9;
+  border-color: #ded7c0;
+}
+.chapterPlayer li button span:first-child {
+  display: grid;
+  place-content: center;
+  border-radius: 50%;
+  min-width: 2rem;
+  height: 2rem;
+  background: #f0f0ea;
+  color: #534f48;
+  font-size: 0.875rem;
+}
+.chapterPlayer li button[aria-current] span:first-child {
+  color: white;
+  background: #36362e;
+}
+.chapterPlayer li button span:last-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.chapterPlayer li small {
+  font-size: 0.84rem;
+  font-weight: 400;
+  margin-top: 3px;
+}
+.chapterPlayer li a,
+.chapterHelp a {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.625rem 0.75rem;
+  color: #a53516;
+  font-size: 0.88rem;
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.chapterPlayer svg {
+  width: 17px;
+  height: 17px;
+}
+@media (min-width: 800px) {
+  .chapterForm:has(fieldset + fieldset) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 1.5rem;
+  }
+  .chapterPlayer {
+    grid-template-columns: minmax(0, 1.55fr) minmax(15rem, 1fr);
+    gap: 1.7rem;
+  }
+  .chapterPlayer ol {
+    max-height: 34rem;
+    overflow: auto;
+    padding: 0.25rem;
+  }
+  .chapterBody .portable section {
+    max-width: 42rem;
+  }
+}

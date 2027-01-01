@@ -47,7 +47,9 @@ function localRoot(dir: string) {
 }
 export const root = localRoot(process.env.WORKSPACE_ROOT || "workspace");
 export const imports = localRoot(process.env.IMPORT_ROOT || "imports");
-const db = new DatabaseSync(join(root, "jobs.sqlite"));
+const databasePath = join(root, "jobs.sqlite");
+const db = new DatabaseSync(databasePath);
+export const openedDatabaseFile = statSync(databasePath, { bigint: true });
 db.exec(`PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL;
 CREATE TABLE IF NOT EXISTS projects(id TEXT PRIMARY KEY,data TEXT);
 CREATE TABLE IF NOT EXISTS commands(id TEXT PRIMARY KEY,signature TEXT,receipt TEXT);
@@ -56,6 +58,7 @@ CREATE TABLE IF NOT EXISTS published_films(
   project TEXT,rev INTEGER,movie TEXT,data TEXT,
   PRIMARY KEY(project,rev,movie)
 );
+CREATE TABLE IF NOT EXISTS recovery_stages(project TEXT PRIMARY KEY,pid INTEGER,data TEXT);
 CREATE TABLE IF NOT EXISTS runs(id TEXT PRIMARY KEY,data TEXT);`);
 export function inside(base: string, path: string) {
   const real = realpathSync(path);
@@ -156,8 +159,7 @@ export function atomic(path: string, obj: unknown) {
   writeFileSync(tmp, JSON.stringify(obj, null, 2));
   renameSync(tmp, path);
 }
-function views(p: Project) {
-  const dir = folder(p);
+export function writeProjectViews(p: Project, dir = folder(p)) {
   mkdirSync(join(dir, "output"), { recursive: true });
   for (const [name, obj] of Object.entries({
     manifest: p,
@@ -179,7 +181,7 @@ function views(p: Project) {
   if (p.output) {
     // A partially restored project must not block worker startup or prevent
     // the user from queuing a new export. Keep any surviving final.mp4.
-    const source = artifact(p, p.output.id);
+    const source = join(dir, "artifacts", p.output.id);
     if (!existsSync(source)) return;
     const dest = join(dir, "output/final.mp4"),
       tmp = dest + "." + randomUUID();
@@ -202,6 +204,21 @@ export function projects() {
     .all()
     .map((row) => readProject(row.data))
     .sort((a, b) => b.updated - a.updated);
+}
+export function cataloguedProjects(limit: number) {
+  return db
+    .prepare(
+      `
+      SELECT data FROM projects
+      WHERE CASE WHEN json_valid(data) THEN
+        json_type(data, '$.catalog.clips') = 'array' AND
+        json_extract(data, '$.mode') IS NOT 'fixture'
+      END
+      ORDER BY json_extract(data, '$.updated') DESC, id ASC LIMIT ?
+    `,
+    )
+    .all(limit)
+    .map((row) => readProject(row.data));
 }
 export function get(id: string): Project {
   const row = db.prepare("SELECT data FROM projects WHERE id=?").get(id);
@@ -357,14 +374,11 @@ function tx<T>(fn: () => T) {
 }
 // The live comparison menu is deliberately short. A later render through a
 // different engine must not evict this revision's first verified publication.
-function rememberFilm(id: string, o: Project["output"]) {
+function rememberFilm(sql: DatabaseSync, id: string, o: Project["output"]) {
   if (!o?.receipt?.final?.passed) return;
-  db.prepare("INSERT OR IGNORE INTO published_films VALUES(?,?,?,?)").run(
-    id,
-    o.revision,
-    o.id,
-    JSON.stringify(o),
-  );
+  sql
+    .prepare("INSERT OR IGNORE INTO published_films VALUES(?,?,?,?)")
+    .run(id, o.revision, o.id, JSON.stringify(o));
 }
 function save(p: Project, checkpoint = false) {
   if (!p.proposal) {
@@ -386,22 +400,28 @@ function save(p: Project, checkpoint = false) {
     JSON.stringify(p.run),
   );
   if (checkpoint) {
-    rememberFilm(p.id, p.output);
-    for (const o of p.history ?? []) rememberFilm(p.id, o);
-    db.prepare("INSERT OR REPLACE INTO revisions VALUES(?,?,?)").run(
-      p.id,
-      p.revision,
-      JSON.stringify(p),
-    );
-    views(p);
+    rememberFilm(db, p.id, p.output);
+    for (const o of p.history ?? []) rememberFilm(db, p.id, o);
+    // The live job can re-render a saved edit without a revision bump.
+    // Keep its last complete edit until another export succeeds. A queued,
+    // failed or cancelled attempt still belongs in projects and runs.
+    const published =
+      p.run.status === "succeeded" &&
+      p.edl?.revision === p.revision &&
+      p.output?.revision === p.revision;
+    db.prepare(
+      `INSERT INTO revisions VALUES(?,?,?)
+       ON CONFLICT(project,rev) DO UPDATE SET data=excluded.data
+       WHERE ? OR json_extract(revisions.data, '$.run.status') IS NOT 'succeeded'
+         OR json_extract(revisions.data, '$.edl.revision') IS NOT revisions.rev
+         OR json_extract(revisions.data, '$.output.revision') IS NOT revisions.rev`,
+    ).run(p.id, p.revision, JSON.stringify(p), Number(published));
+    writeProjectViews(p);
   }
 }
 // This is an insert-only import boundary. Existing projects, cached access
 // grants, command IDs and active work remain untouched.
-export function registerRecovery(
-  versions: Project[],
-  notes?: readonly YearNote[],
-) {
+export function insertRecovery(sql: DatabaseSync, versions: Project[]) {
   const last = versions.at(-1);
   if (
     !last ||
@@ -410,24 +430,32 @@ export function registerRecovery(
     )
   )
     throw Error("La copia no contiene ediciones completas.");
-  withRecoveryNotes(root, db, last.id, notes, (insertNotes) =>
+  const revis = sql.prepare(
+    "INSERT INTO revisions(project,rev,data) VALUES(?,?,?)",
+  );
+  const runs = sql.prepare("INSERT INTO runs(id,data) VALUES(?,?)");
+  for (const p of versions) {
+    rememberFilm(sql, p.id, p.output);
+    revis.run(p.id, p.revision, JSON.stringify(p));
+    runs.run(p.run.id, JSON.stringify(p.run));
+  }
+  for (const o of last.archive?.films ?? []) rememberFilm(sql, last.id, o);
+  sql
+    .prepare("INSERT INTO projects(id,data) VALUES(?,?)")
+    .run(last.id, JSON.stringify(last));
+  // The filesystem journal retires its pending marker after this transaction commits.
+}
+
+export function registerRecovery(
+  versions: Project[],
+  notes?: readonly YearNote[],
+  beforeCommit?: (db: DatabaseSync) => void,
+) {
+  withRecoveryNotes(root, db, versions.at(-1)!.id, notes, (insertNotes) =>
     tx(() => {
       insertNotes();
-      const revis = db.prepare(
-        "INSERT INTO revisions(project,rev,data) VALUES(?,?,?)",
-      );
-      const runs = db.prepare("INSERT INTO runs(id,data) VALUES(?,?)");
-      for (const p of versions) {
-        rememberFilm(p.id, p.output);
-        revis.run(p.id, p.revision, JSON.stringify(p));
-        runs.run(p.run.id, JSON.stringify(p.run));
-      }
-      for (const o of last.archive?.films ?? []) rememberFilm(last.id, o);
-      db.prepare("INSERT INTO projects(id,data) VALUES(?,?)").run(
-        last.id,
-        JSON.stringify(last),
-      );
-      views(last);
+      insertRecovery(db, versions);
+      beforeCommit?.(db);
     }),
   );
 }
@@ -436,7 +464,7 @@ export function flushNewWorkspace() {
 }
 export function restore() {
   tx(() => {
-    for (const p of projects()) views(p);
+    for (const p of projects()) writeProjectViews(p);
   });
 }
 const transitions: Record<Status, Status[]> = {
@@ -830,7 +858,7 @@ function executeCommand(
       (a.action === "discard" &&
         (p.proposalSource === "history" || p.proposalSource === "agent"));
     save(p, !review);
-    if (review) views(p);
+    if (review) writeProjectViews(p);
     const receipt = { projectId: p.id, revision: p.revision, runId: p.run.id };
     db.prepare("INSERT INTO commands VALUES(?,?,?)").run(
       a.commandId,

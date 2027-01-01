@@ -62,8 +62,24 @@ Retain other ratings and unknowns, including untested emotional relevance and lo
 | Creative control | 8 | 8 | M+A · medium. [Single-take audition](hidden-voice.md) worked twice and both sentences survived. Check a real interruption with several speakers. |
 | Visual quality | 7 | 7 | M+A · medium. [Readable end card](credits.md) over a pale table at phone width. Verify from the sofa. |
 | Ease of use | 6 | 6 | M+A · medium. [Seven saved intervals](listen-without-words.md) played directly, including voices with no transcript. Detection still missed portions of speech. Test navigation by a new listener. |
+| Discovery relevance | 5 | 6 | M+A · medium. [Search across three catalogs](finder.md) found the full remembered sentence across a breath. The same search failed before the repair. It requires saved evidence and cannot resolve arbitrary paraphrases. |
 
 No human preference or long-term use was measured.
+
+## Two restored films · 1 January
+
+| Outcome | Before | Now | Evidence and limit |
+| --- | ---: | ---: | --- |
+| Data ownership | 8 | 9 | M · high locally. [Two projects](chapters.md) preserved their approved order and credits, with a readable playlist and two independently checked MP4s. Legacy format migrations and long-term retention remain open. |
+| Recovery | 8 | 8 | M · high for process failure. Restored a fresh library in Studio and another by CLI. A stale database copy cannot reclaim a film published by its original process. Loss of power and media failure remain untested. |
+| Television usability | 6 | 6 | M · medium. A [restored screening](caption-language.md) kept its English captions and the legacy fallback stayed explicit. A browser on the same host provides no assurance about a physical remote or another home. |
+
+## One recording · 1 January
+
+| Outcome | Before | Now | Evidence and limit |
+| --- | ---: | ---: | --- |
+| Audio preservation | 8 | 8 | M+A · high for the measured passages. The [crowd](recording-level.md) entered 8.56 dB lower and preserved the opening syllables. The return to piano is still conspicuous. Check on a TV before recommending a starting level. |
+| Creative control | 8 | 8 | M+A · high for this one adjustment. Select a shot, compare, change the level, undo, request the same edit by name and recover a rejected render. No separation of background from voice. |
 
 ## What to ask a family
 
