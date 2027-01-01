@@ -781,3 +781,62 @@ test("una toma breve permite oír lo que se grabó sin cambiar la imagen ni acti
   ])
     expect(result.some((s) => s.kind === "ambience")).toBe(false);
 });
+
+test("una negativa sin etiqueta se respeta incluso si cabe la grabación entera", () => {
+  const turn = { inFrame: 30, outFrame: 110 };
+  const safe = { ...source("tarde", false, 180), voice: [turn] };
+  for (const n of [150, 180]) {
+    for (const transcript of [
+      [{ ...turn, text: "Por favor, no me grabes." }],
+      [{ ...turn, text: "Please don't share this." }],
+      [
+        { ...turn, outFrame: 60, text: "No me" },
+        { ...turn, inFrame: 60, text: "grabes." },
+      ],
+      [{ ...turn, text: "La casa", omissionAfter: true as const }],
+    ]) {
+      const option = discoverStories(
+        singleRecording({ ...safe, transcript }, n),
+        grid,
+        1,
+        true,
+      );
+      expect(option).toHaveLength(1);
+      expect
+        .soft(
+          option[0].edl.acts.flat().some((c) => c.keepOriginalAudio),
+          JSON.stringify({ n, transcript }),
+        )
+        .toBe(false);
+    }
+    const ordinary = discoverStories(
+      singleRecording(
+        { ...safe, transcript: [{ ...turn, text: "¡Hasta mañana!" }] },
+        n,
+      ),
+      grid,
+      1,
+      true,
+    );
+    expect(ordinary[0].edl.acts.flat().every((c) => c.keepOriginalAudio)).toBe(
+      true,
+    );
+  }
+});
+
+test("una serie de clics o un solo golpe no son ambiente para toda una película", () => {
+  const clip = { ...locationClip, frames: 180 };
+  for (const levels of [
+    "00010".repeat(12),
+    "0".repeat(11) + "999899" + "0".repeat(43),
+    "010".repeat(20),
+    "f".repeat(60),
+  ]) {
+    expect
+      .soft(
+        soundChoices(clip, { levels }, 180).map((s) => s.kind),
+        levels,
+      )
+      .toEqual(["sequence"]);
+  }
+});

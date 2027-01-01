@@ -96,7 +96,14 @@ export function ambientPassage(cat: Catalog, evidence: Project["evidence"]) {
   if (clip.frames <= 30 * fps && 3 * n >= 2 * clip.frames) {
     const body = scan.levels.slice(0, Math.floor(n / 3));
     const audible = body.replaceAll("0", "").length;
-    if (audible < Math.max(5, body.length / 10)) return;
+    // A few spikes can pass an energy floor yet fail the final mix's
+    // peak and loudness checks. Require a sustained, non-saturated bed.
+    if (
+      audible * 2 <= body.length ||
+      !/[^0]{5}/.test(body) ||
+      /^f+$/.test(body)
+    )
+      return;
     start = 0;
   } else if (clip.frames >= Math.max(30 * fps, n * 2)) {
     start = steadyStart(scan.levels, clip.frames, n);

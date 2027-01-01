@@ -165,6 +165,10 @@ function singleRecordingVoices(cat: Catalog, cues: Span[]) {
   const clip = cat.clips[0];
   const eligible = eligibleExchanges(clip, cues, cues.length > 1);
   if (!eligible) return null;
+  // A whole recording has no alternate window. It still needs the same
+  // privacy decision as a cut one frame shorter.
+  if (clip.frames === cat.targetFrames)
+    return eligible.size === cues.length ? [] : null;
   const windows: NonNullable<ReturnType<typeof voiceWindow>>[] = [];
   for (const [i, cue] of cues.entries()) {
     if (!eligible.has(cue)) continue;
@@ -317,11 +321,11 @@ export function discoverStories(
     listen &&
     cat.clips.length === 1 &&
     !clip.photo &&
-    clip.frames > cat.targetFrames
+    clip.frames >= cat.targetFrames
       ? exchanges(clip)
       : [];
   const voices = cues.length ? singleRecordingVoices(cat, cues) : [];
-  const compareVoices = cues.length > 1;
+  const compareVoices = clip.frames > cat.targetFrames && cues.length > 1;
   const sound = listen && ambientPassage(cat, evidence);
   // null vetoes automatic audio. An empty list can simply mean that
   // a safe line fits the first cut but has too little room for a preview.
