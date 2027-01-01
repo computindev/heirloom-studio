@@ -1,3 +1,4 @@
+import type { ArchiveProgress } from "../../backup-progress";
 import { voiceSilence } from "../../voice-note";
 import { familyMarker } from "../family/source";
 import { randomUUID } from "node:crypto";
@@ -77,13 +78,13 @@ async function inventory(directory: string, expectedIndex?: string) {
 }
 export async function verifyProject(
   directory: string,
-  progress?: (stage: string, completed: number, total: number) => void,
+  progress?: ArchiveProgress,
 ) {
   return verifyPayload(await inventory(directory), progress);
 }
 async function verifyPayload(
   { m, files, sums, dir }: Inventory,
-  progress?: (stage: string, completed: number, total: number) => void,
+  progress?: ArchiveProgress,
 ) {
   let completed = sums.size - files.size - (m.originals?.length ?? 0);
   for (const path of [
@@ -330,7 +331,7 @@ export async function nestedProject(directory: string, expectedIndex: string) {
   const record = await inventory(directory, expectedIndex);
   return {
     manifest: record.m,
-    verify: () => verifyPayload(record),
+    verify: (progress?: ArchiveProgress) => verifyPayload(record, progress),
     stage: (db: Library) => stageCopy(db, record),
     recheck: record.recheck,
   };
