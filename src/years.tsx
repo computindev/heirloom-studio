@@ -27,6 +27,7 @@ import {
 } from "./server/functions/years";
 import type { ReviewSide } from "./comparison";
 import { CompareEdits } from "./compare";
+import { mixedAlbumLimit } from "./album";
 import { recoveryKey } from "./draft";
 import { scoreFor } from "./scores";
 import { choosingFirstFilm, photoFilm, savedPhotoPreview } from "./year-film";
@@ -580,6 +581,8 @@ function PhotoDates({
 }) {
   const [review, show] = useState<DateReview | null>(null);
   const [loading, search] = useState(false);
+  const request = useRef<AbortController | null>(null);
+  useEffect(() => () => request.current?.abort(), []);
   const [selected, select] = useState<Set<string>>(new Set());
   const [name, label] = useState("");
   const saved = new Set(entries.map((n) => n.sourceHash));
@@ -587,14 +590,44 @@ function PhotoDates({
     .catalog!.clips.map((clip, index) => ({ clip, number: index + 1 }))
     .filter(({ clip }) => clip.photo && !saved.has(clip.sourceHash));
   if (!photos.length) return null;
-  async function scan() {
+  async function scan(after?: string) {
+    if (request.current) return;
+    const controller = new AbortController();
+    request.current = controller;
     search(true);
     try {
-      show(await reviewYearDates({ data: p.id }));
+      const page = await reviewYearDates({
+        data: after ? { projectId: p.id, after } : { projectId: p.id },
+        signal: controller.signal,
+      });
+      if (controller.signal.aborted) return;
+      if (page.status === "scanned" && after && review?.status === "scanned") {
+        const found = new Map(
+          [...review.candidates, ...page.candidates].map((c) => [
+            c.sourceHash,
+            c,
+          ]),
+        );
+        show({
+          ...page,
+          candidates: [...found.values()],
+          limited: review.limited || page.limited,
+        });
+      } else {
+        select(new Set());
+        label("");
+        show(page);
+      }
     } catch {
-      editing.warn("No se pudieron consultar las fotos. Vuelve a intentarlo.");
+      if (!controller.signal.aborted)
+        editing.warn(
+          "No se pudieron consultar las fotos. Vuelve a intentarlo.",
+        );
     } finally {
-      search(false);
+      if (request.current === controller) {
+        request.current = null;
+        search(false);
+      }
     }
   }
   if (p.archive?.originals === false || review?.status === "not-included")
@@ -610,10 +643,16 @@ function PhotoDates({
       </div>
     );
 
-  if (!review || review.status === "unavailable")
+  if (!review || review.status === "unavailable" || review.status === "changed")
     return (
       <div className="yearScan">
-        {review && (
+        {review?.status === "changed" && (
+          <p role="status">
+            Las fotos cambiaron durante la búsqueda. Vuelve a empezar para
+            revisar la carpeta actual.
+          </p>
+        )}
+        {review?.status === "unavailable" && (
           <p role="status">
             No se pudo abrir la carpeta de originales. Vuelve a conectar el
             disco o devuelve la carpeta a su ubicación y reintenta la búsqueda.
@@ -659,6 +698,9 @@ function PhotoDates({
         a.number - b.number,
     );
   const chosen = rows.filter(({ clip }) => selected.has(clip.sourceHash));
+  const tooMany = chosen.length + entries.length > mixedAlbumLimit;
+  const canSave =
+    chosen.length > 0 && !!name.trim() && !tooMany && !loading && !editing.busy;
   const groups = new Map<number, typeof rows>();
   for (const row of rows) {
     const key = row.candidate.month * 100 + row.candidate.day;
@@ -674,6 +716,9 @@ function PhotoDates({
     }))
     .sort((a, b) => b.years - a.years || a.key - b.key);
   function close() {
+    request.current?.abort();
+    request.current = null;
+    search(false);
     show(null);
     select(new Set());
     label("");
@@ -689,23 +734,31 @@ function PhotoDates({
           Cerrar revisión
         </button>
       </div>
+      <p role="status">
+        {review.checked}{" "}
+        {review.checked === 1
+          ? "archivo JPEG revisado"
+          : "archivos JPEG revisados"}{" "}
+        en esta carpeta.
+        {review.next && " Quedan fotos por revisar."}
+      </p>
       {review.limited && (
         <small>
-          La búsqueda alcanzó el límite de lectura. Puede haber más fotos con
-          fecha.
+          Algunos archivos superan el límite de lectura. Puedes anotar sus
+          fechas a mano.
         </small>
       )}
       {!rows.length ? (
         <p>
-          No encontramos fechas de cámara en los JPEG que pudimos leer. Puedes
-          añadir una nota si conoces la fecha.
+          No quedan fechas de cámara por confirmar entre las fotos revisadas.
+          Puedes añadir una nota si conoces la fecha.
         </p>
       ) : (
         <form
           onSubmit={async (e) => {
             e.preventDefault();
-            if (!chosen.length || !name.trim()) return;
-            const entries = chosen.map(({ candidate }) => ({
+            if (!canSave) return;
+            const confirmed = chosen.map(({ candidate }) => ({
               ...candidate,
               [placesOnly ? "place" : "event"]: name.trim(),
               evidence:
@@ -718,9 +771,9 @@ function PhotoDates({
               await editing.edit(
                 {
                   kind: "import",
-                  json: JSON.stringify({ version: 1, entries }),
+                  json: JSON.stringify({ version: 1, entries: confirmed }),
                 },
-                entries.length === 1 ? "Nota guardada." : "Notas guardadas.",
+                confirmed.length === 1 ? "Nota guardada." : "Notas guardadas.",
               )
             ) {
               select(new Set());
@@ -786,15 +839,27 @@ function PhotoDates({
               }
             />
           </label>
-          <button
-            className="primary"
-            disabled={editing.busy || !chosen.length || !name.trim()}
-          >
+          {tooMany && (
+            <small>
+              En este proyecto caben {mixedAlbumLimit} notas. Marca menos fotos
+              o elimina una nota guardada.
+            </small>
+          )}
+          <button className="primary" disabled={!canSave}>
             {chosen.length === 1
               ? "Guardar 1 nota"
               : "Guardar " + chosen.length + " notas"}
           </button>
         </form>
+      )}
+      {review.next && (
+        <button
+          type="button"
+          disabled={loading || editing.busy}
+          onClick={() => void scan(review.next)}
+        >
+          {loading ? "Buscando fechas…" : "Buscar en más fotos"}
+        </button>
       )}
     </section>
   );
@@ -1197,7 +1262,14 @@ function YearNotebook({
         </label>
       </div>
       <PhotoDates
-        key={placesOnly ? "place" : "event"}
+        key={[
+          p.id,
+          p.run.id,
+          placesOnly,
+          ...p
+            .catalog!.clips.filter((clip) => clip.photo)
+            .map((clip) => clip.sourceHash),
+        ].join("/")}
         placesOnly={placesOnly}
         p={p}
         entries={entries}

@@ -23,7 +23,7 @@ export const homeYears = createServerFn({ method: "POST" }).handler(
 );
 
 export const reviewYearDates = createServerFn({ method: "POST" })
-  .validator((input: string) => input)
+  .validator((input: { projectId: string; after?: string }) => input)
   .handler(async ({ data }) => {
     const api = await import("./years.server");
     return api.privateYearDates(data);

@@ -1,8 +1,15 @@
 import { expect, test } from "@playwright/test";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { readFileSync, readdirSync, renameSync } from "node:fs";
-import { join } from "node:path";
+import {
+  copyFileSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  renameSync,
+  writeFileSync,
+} from "node:fs";
+import { basename, join } from "node:path";
 import { cameraJpeg } from "./year-capture-fixture";
 
 test("revisar fechas de cámara y guardar solo las fotos elegidas", async ({
@@ -181,4 +188,118 @@ test("revisar fechas de cámara y guardar solo las fotos elegidas", async ({
       (note: { place?: string }) => note.place === "Patio de la fuente",
     ),
   ).toHaveLength(2);
+});
+
+test("encuentra dos años tras un lote sin fechas en una carpeta mixta", async ({
+  page,
+}) => {
+  const { IMPORT_ROOT } = JSON.parse(process.env.HS_TEST_ENV!);
+  const album = mkdtempSync(join(IMPORT_ROOT, "Fechas-"));
+  const bars = execFileSync("ffmpeg", [
+    "-v",
+    "error",
+    "-f",
+    "lavfi",
+    "-i",
+    "smptebars=s=160x90",
+    "-frames:v",
+    "1",
+    "-threads",
+    "1",
+    "-f",
+    "mjpeg",
+    "-",
+  ]);
+  const undated = cameraJpeg("1975:04:18 11:00:00", 0x9004, bars);
+  const first = cameraJpeg("1981:04:18 11:00:00", 0x9003, bars);
+  const last = cameraJpeg("1997:04:18 11:00:00", 0x9003, bars);
+  for (let i = 0; i <= 460; i++) {
+    const bytes = i === 230 ? first : i === 460 ? last : undated;
+    writeFileSync(join(album, i.toString().padStart(3, "0") + ".jpg"), bytes);
+  }
+  copyFileSync(join(IMPORT_ROOT, "Prueba", "A.mp4"), join(album, "video.mp4"));
+  await page.goto("/");
+  await page.getByText("Nuevo proyecto").click();
+  await page.getByLabel("Nombre del proyecto").fill("Una visita en abril");
+  await page
+    .getByLabel("Carpeta de vídeos")
+    .selectOption({ label: basename(album) });
+  await page.getByLabel("Duración en segundos").fill("6");
+  await page.getByLabel(/Incluir fotos JPG/).check();
+  await page.getByLabel("Pista musical").selectOption("walzer-tender");
+  await page.getByLabel(/Quiero elegir la historia/).check();
+  await page.getByRole("button", { name: "Descubrir historias" }).click();
+  await expect(
+    page.getByRole("region", { name: "Historias del álbum" }),
+  ).toBeVisible({ timeout: 90000 });
+  await page.getByRole("link", { name: "Clips" }).click();
+  await page.getByText("Recuerdos entre años").click();
+  const scan = page.getByRole("button", { name: "Buscar fechas en mis fotos" });
+  const review = page.getByRole("region", {
+    name: "Revisión de fechas de cámara",
+  });
+  const more = review.getByRole("button", { name: "Buscar en más fotos" });
+  const story = page.getByRole("region", { name: "Historia sugerida" });
+  await scan.click();
+  await expect(more).toBeVisible();
+  await expect(review.getByRole("checkbox")).toHaveCount(0);
+  await expect(review.getByRole("status")).toContainText("230");
+  await more.click();
+  const older = review.getByRole("checkbox", { name: /1981/ });
+  await older.check();
+  // The folder changed while the owner had an unchecked batch ahead.
+  renameSync(join(album, "100.jpg"), join(album, "100b.jpg"));
+  await more.click();
+  await expect(
+    page.getByText(/Las fotos cambiaron durante la búsqueda/),
+  ).toBeVisible();
+  await expect(page.getByText(/0 notas privadas/)).toBeVisible();
+  await page.getByRole("button", { name: "Reintentar búsqueda" }).click();
+  await more.click();
+  await expect(older).not.toBeChecked();
+  await older.check();
+  await review
+    .getByLabel("Evento de las fotos marcadas")
+    .fill("La visita de abril");
+  await more.click();
+  await expect(more).toHaveCount(0);
+  await expect(review.getByRole("status")).toContainText("461");
+  await expect(older).toBeChecked();
+  const newer = review.getByRole("checkbox", { name: /1997/ });
+  await expect(newer).not.toBeChecked();
+  await expect(page.getByText(/0 notas privadas/)).toBeVisible();
+  await expect(story).toHaveCount(0);
+  await expect(
+    review.getByText("Mismo día y mes en distintos años"),
+  ).toBeVisible();
+  await newer.check();
+  await review.getByRole("button", { name: "Guardar 2 notas" }).click();
+  const evidence = story.getByRole("listitem");
+  await expect(evidence).toHaveCount(2);
+  await expect(evidence.first()).toContainText("1981");
+  await expect(evidence.last()).toContainText("1997");
+  await expect(evidence.last()).toContainText("EXIF DateTimeOriginal");
+  await expect(page.getByLabel(/Sugerir en Inicio/)).not.toBeChecked();
+  await evidence
+    .last()
+    .getByRole("button", { name: /Corregir/ })
+    .click();
+  await page.getByLabel("Año", { exact: true }).fill("1996");
+  await page.getByLabel(/Fuente de la fecha/).fill("Fecha escrita al dorso");
+  await page.getByRole("button", { name: "Guardar cambios" }).click();
+  await expect(evidence.last()).toContainText("1996");
+  await expect(evidence.last()).toContainText("Fecha escrita al dorso");
+  page.once("dialog", (dialog) => dialog.accept());
+  await page
+    .getByRole("button", { name: "Eliminar nota", exact: true })
+    .click();
+  await expect(page.getByText(/1 nota privada/)).toBeVisible();
+  await expect(story).toHaveCount(0);
+  await page.reload();
+  await page.getByText("Recuerdos entre años").click();
+  await scan.click();
+  await more.click();
+  await more.click();
+  await expect(review.getByRole("checkbox")).toHaveCount(1);
+  await expect(newer).not.toBeChecked();
 });

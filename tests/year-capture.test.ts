@@ -124,6 +124,8 @@ test("la consulta usa el contenido exacto del proyecto y nunca publica ni guarda
     status: "scanned",
     candidates: [{ sourceHash: hash(bytes), year: 1972, month: 3, day: 9 }],
     limited: false,
+    next: undefined,
+    checked: 3,
   };
   const scan = () => years.captureDatesForProject(projectId);
   expect(await scan()).toEqual(result);
@@ -141,7 +143,7 @@ test("la consulta usa el contenido exacto del proyecto y nunca publica ni guarda
     expectedRevision: 0,
     action: { kind: "save", entry },
   });
-  const noDates = { status: "scanned", candidates: [], limited: false };
+  const noDates = { ...result, candidates: [] };
   expect(await scan()).toEqual(noDates);
   expect(years.getYearNotes(projectId).entries).toEqual([entry]);
   years.editYears({
@@ -153,7 +155,7 @@ test("la consulta usa el contenido exacto del proyecto y nunca publica ni guarda
   expect(await scan()).toEqual(noDates);
   writeFileSync(join(originals, "large.jpg"), "");
   truncateSync(join(originals, "large.jpg"), 65 * 1024 * 1024);
-  expect(await scan()).toEqual({ ...noDates, limited: true });
+  expect(await scan()).toEqual({ ...noDates, limited: true, checked: 4 });
   renameSync(originals, originals + "-moved");
   expect(await scan()).toEqual({ status: "unavailable" });
   renameSync(originals + "-moved", originals);
@@ -203,4 +205,100 @@ test("la consulta usa el contenido exacto del proyecto y nunca publica ni guarda
   expect(await years.captureDatesForProject(withoutOriginals)).toEqual({
     status: "not-included",
   });
+  renameSync(originals + "-moved", originals);
+  for (let i = 0; i < 230; i++)
+    writeFileSync(join(originals, "000-" + i + ".jpg"), Buffer.alloc(0));
+  const page = await scan();
+  expect(page.status).toBe("scanned");
+  if (page.status !== "scanned" || !page.next) throw Error("Falta otro lote");
+  expect(
+    await years.captureDatesForProject({
+      projectId: withOriginals,
+      after: page.next,
+    }),
+  ).toEqual({ status: "changed" });
+});
+
+test("continúa después de un lote sin fechas sin repetir los JPEG anteriores", async () => {
+  const { reviewJpegDates } =
+    await import("../src/server/functions/year-capture.server");
+  const album = mkdtempSync(join(dir, "lotes-"));
+  const undated = cameraJpeg("1980:03:19 10:00:00", 0x9004);
+  const foreign = cameraJpeg("1995:03:19 10:00:00");
+  const earlier = cameraJpeg("1981:03:19 10:00:00");
+  const later = cameraJpeg("1999:03:19 10:00:00");
+  const hash = (bytes: Buffer) =>
+    createHash("sha256").update(bytes).digest("hex");
+  const wanted = new Set([hash(earlier), hash(later)]);
+  for (let i = 0; i < 230; i++) {
+    // Distinct indexed JPEGs with no capture tag. Replace one original
+    // with an unrelated dated JPEG and leave another original empty.
+    const bytes = Buffer.concat([undated, Buffer.from(String(i))]);
+    wanted.add(hash(bytes));
+    writeFileSync(
+      join(album, String(i).padStart(3, "0") + ".jpg"),
+      i === 1 ? foreign : i === 2 ? Buffer.alloc(0) : bytes,
+    );
+  }
+  writeFileSync(join(album, "230.jpg"), earlier);
+  writeFileSync(join(album, "231.jpg"), later);
+  const first = await reviewJpegDates(album, wanted, "test");
+  expect(first.next).toBeDefined();
+  expect(first.checked).toBe(230);
+  expect(first.candidates).toEqual([]);
+  await expect(
+    reviewJpegDates(album, wanted, "another project", first.next),
+  ).rejects.toThrow();
+  // Replacing the bytes under an unchanged name cannot lend its date to
+  // the indexed original. Keep advancing even when that candidate is empty.
+  writeFileSync(join(album, "230.jpg"), Buffer.alloc(0));
+  const changed = await reviewJpegDates(album, wanted, "test", first.next);
+  expect(changed.candidates.map((date) => date.year)).toEqual([1999]);
+  expect(changed.checked).toBe(232);
+  writeFileSync(join(album, "230.jpg"), earlier);
+  if (process.getuid?.()) {
+    chmodSync(join(album, "230.jpg"), 0);
+    try {
+      const unreadable = await reviewJpegDates(
+        album,
+        wanted,
+        "test",
+        first.next,
+      );
+      expect(unreadable.candidates.map((date) => date.year)).toEqual([1999]);
+      expect(unreadable.checked).toBe(232);
+    } finally {
+      chmodSync(join(album, "230.jpg"), 0o600);
+    }
+  }
+  writeFileSync(join(album, "003b.jpg"), later);
+  await expect(
+    reviewJpegDates(album, wanted, "test", first.next),
+  ).rejects.toThrow();
+  rmSync(join(album, "003b.jpg"));
+  const second = await reviewJpegDates(album, wanted, "test", first.next);
+  expect(second.candidates.map((date) => date.year)).toEqual([1981, 1999]);
+  expect(second.next).toBeUndefined();
+});
+
+test("retoma el primer archivo que no cupo en el presupuesto de bytes", async () => {
+  const { reviewJpegDates } =
+    await import("../src/server/functions/year-capture.server");
+  const album = mkdtempSync(join(dir, "presupuesto-"));
+  for (let i = 0; i < 8; i++) {
+    const file = join(album, i + ".jpg");
+    writeFileSync(file, "");
+    truncateSync(file, 64 * 1024 * 1024);
+  }
+  const bytes = cameraJpeg("2001:04:18 11:35:00");
+  writeFileSync(join(album, "8.jpg"), bytes);
+  const wanted = new Set([createHash("sha256").update(bytes).digest("hex")]);
+  const first = await reviewJpegDates(album, wanted, "test");
+  expect(first.checked).toBe(8);
+  expect(first.candidates).toEqual([]);
+  expect(first.next).toBeDefined();
+  const second = await reviewJpegDates(album, wanted, "test", first.next);
+  expect(second.checked).toBe(9);
+  expect(second.next).toBeUndefined();
+  expect(second.candidates.map((candidate) => candidate.year)).toEqual([2001]);
 });

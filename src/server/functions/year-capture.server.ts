@@ -75,81 +75,101 @@ export function jpegOriginalDate(header: Buffer): CaptureDate | null {
   return null;
 }
 
+export class DateReviewChanged extends Error {}
+
 export async function reviewJpegDates(
   dir: string,
   wanted: Set<string>,
+  scope: string,
+  after?: string,
   signal?: AbortSignal,
 ) {
+  // Directory iteration order is filesystem-specific. Keep a stable order and
+  // reject stale positions if names change, without sending paths to the tab.
+  const names: string[] = [];
+  let visited = 0;
+  let limited = false;
+  for await (const entry of await opendir(dir)) {
+    signal?.throwIfAborted();
+    if (++visited > 4096) {
+      limited = true;
+      break;
+    }
+    if (entry.isFile() && /\.jpe?g$/i.test(entry.name)) names.push(entry.name);
+  }
+  names.sort();
+  const inventory = createHash("sha256")
+    .update(JSON.stringify([scope, dir, names]))
+    .digest("hex");
+  const start = after ? Number(after.split(".")[0]) : 0;
+  if (
+    after &&
+    (start < 1 || start >= names.length || after !== start + "." + inventory)
+  )
+    throw new DateReviewChanged();
+
   const candidates: ({ sourceHash: string } & CaptureDate)[] = [];
   const remaining = new Set(wanted);
+  const chunk = Buffer.allocUnsafe(64 * 1024);
+  const header = Buffer.allocUnsafe(maxHeader);
   let budget = 512 * MiB;
-  let visited = 0;
-  let jpegCount = 0;
-  let limited = false;
-  if (remaining.size) {
-    const chunk = Buffer.allocUnsafe(64 * 1024);
-    const header = Buffer.allocUnsafe(maxHeader);
-    for await (const entry of await opendir(dir)) {
-      signal?.throwIfAborted();
-      if (++visited > 4096) {
-        limited = true;
-        break;
-      }
-      if (!entry.isFile() || !/\.jpe?g$/i.test(entry.name)) continue;
-      if (++jpegCount > mixedAlbumLimit) {
-        limited = true;
-        break;
-      }
+  let index = start;
+  for (
+    ;
+    index < names.length && index - start < mixedAlbumLimit && remaining.size;
+    index++
+  ) {
+    signal?.throwIfAborted();
+    try {
+      const file = await open(
+        inside(dir, join(dir, names[index])),
+        constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+      );
       try {
-        const file = await open(
-          inside(dir, join(dir, entry.name)),
-          constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
-        );
-        try {
-          const stat = await file.stat();
-          if (!stat.isFile() || !stat.size) continue;
-          if (stat.size > 64 * MiB || stat.size > budget) {
-            limited = true;
-            continue;
-          }
-          budget -= stat.size;
-          const digest = createHash("sha256");
-          let read = 0;
-          while (read < stat.size) {
-            signal?.throwIfAborted();
-            const { bytesRead } = await file.read(
-              chunk,
-              0,
-              Math.min(chunk.length, stat.size - read),
-              read,
-            );
-            if (!bytesRead) break;
-            digest.update(chunk.subarray(0, bytesRead));
-            if (read < maxHeader)
-              chunk.copy(
-                header,
-                read,
-                0,
-                Math.min(bytesRead, maxHeader - read),
-              );
-            read += bytesRead;
-          }
-          if (read !== stat.size || (await file.stat()).size !== read) continue;
-          const sourceHash = digest.digest("hex");
-          if (!remaining.delete(sourceHash)) continue;
-          const date = jpegOriginalDate(
-            header.subarray(0, Math.min(read, maxHeader)),
-          );
-          if (date) candidates.push({ sourceHash, ...date });
-        } finally {
-          await file.close();
+        const stat = await file.stat();
+        if (!stat.isFile() || !stat.size) continue;
+        if (stat.size > 64 * MiB) {
+          limited = true;
+          continue;
         }
-      } catch {
-        signal?.throwIfAborted();
-        // An unreadable or replaced original cannot supply a date.
+        // Leave the *next* file for a fresh byte budget, even if it has
+        // no usable date or does not turn out to belong to this project.
+        if (stat.size > budget) break;
+        budget -= stat.size;
+        const digest = createHash("sha256");
+        let read = 0;
+        while (read < stat.size) {
+          signal?.throwIfAborted();
+          const { bytesRead } = await file.read(
+            chunk,
+            0,
+            Math.min(chunk.length, stat.size - read),
+            read,
+          );
+          if (!bytesRead) break;
+          digest.update(chunk.subarray(0, bytesRead));
+          if (read < maxHeader)
+            chunk.copy(header, read, 0, Math.min(bytesRead, maxHeader - read));
+          read += bytesRead;
+        }
+        if (read !== stat.size || (await file.stat()).size !== read) continue;
+        const sourceHash = digest.digest("hex");
+        if (!remaining.delete(sourceHash)) continue;
+        const date = jpegOriginalDate(
+          header.subarray(0, Math.min(read, maxHeader)),
+        );
+        if (date) candidates.push({ sourceHash, ...date });
+      } finally {
+        await file.close();
       }
-      if (!remaining.size) break;
+    } catch {
+      signal?.throwIfAborted();
+      // An unreadable or replaced original cannot supply a date.
     }
   }
-  return { candidates, limited };
+  const next =
+    remaining.size && index < names.length
+      ? index + "." + inventory
+      : undefined;
+  return { candidates, limited, next, checked: index };
 }
