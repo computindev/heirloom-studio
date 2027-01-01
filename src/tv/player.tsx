@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type RefObject } from "react";
 import {
   ArrowLeft,
   Captions,
@@ -17,6 +17,8 @@ const stallMs = 8000;
 
 export function Player({
   film,
+  video,
+  programPosition,
   start,
   playing,
   interrupted,
@@ -24,8 +26,11 @@ export function Player({
   end,
   cc,
   toggle,
+  captionsReady,
 }: {
   film: Film;
+  video: RefObject<HTMLVideoElement | null>;
+  programPosition?: string;
   start: number;
   playing: boolean;
   interrupted: (frame: number, playing: boolean) => void;
@@ -33,8 +38,8 @@ export function Player({
   end: () => void;
   cc: boolean;
   toggle: () => void;
+  captionsReady: () => void;
 }) {
-  const video = useRef<HTMLVideoElement>(null);
   const overlay = useRef<HTMLDivElement>(null);
   const [paused, pause] = useState(!playing);
   const [shown, show] = useState(false);
@@ -65,6 +70,17 @@ export function Player({
     else v.pause();
     // A focused remote control stays available after selecting Play.
     if (!overlay.current?.contains(document.activeElement)) show(false);
+  }
+  // The first picture and the authorized track can finish loading in either order.
+  function confirmCaptionPlayback() {
+    const v = video.current;
+    if (
+      v &&
+      !v.error &&
+      v.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA &&
+      v.querySelector("track")?.readyState === HTMLTrackElement.LOADED
+    )
+      captionsReady();
   }
   function captions() {
     if (captionError) setCaptionError(false);
@@ -156,6 +172,7 @@ export function Player({
       if (Math.abs(v.currentTime * 30 - last) >= 20) record();
     }
     function done() {
+      if (finished) return;
       checkpoint();
       finished = true;
       end();
@@ -241,6 +258,7 @@ export function Player({
         disablePictureInPicture
         preload="auto"
         src={"/watch/" + film.id + "/film.mp4"}
+        onLoadedData={confirmCaptionPlayback}
         onWaiting={() => buffer(true)}
         onSeeking={() => buffer(true)}
         onSeeked={() => buffer(false)}
@@ -258,6 +276,7 @@ export function Player({
         {film.subtitles && cc && !captionError && (
           <track
             src={"/watch/" + film.id + "/captions.vtt"}
+            onLoadCapture={confirmCaptionPlayback}
             kind="captions"
             srcLang={film.captionLanguage}
             label={captionLabel(film.captionLanguage)}
@@ -267,7 +286,7 @@ export function Player({
       {controls && (
         <div className="overlay" ref={overlay} onBlur={reveal}>
           <button className="back" onClick={leave}>
-            <ArrowLeft /> Volver
+            <ArrowLeft /> {programPosition ? "Pausar el programa" : "Volver"}
           </button>
           {captionError ? (
             <p role="alert">
@@ -277,6 +296,7 @@ export function Player({
             buffering && <p role="status">Cargando película…</p>
           )}
           <div className="transport">
+            {programPosition && <small>{programPosition}</small>}
             <strong>{film.title}</strong>
             <div>
               <span>{clock(position)}</span>

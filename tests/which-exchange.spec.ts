@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { readFileSync, renameSync } from "node:fs";
 import { join } from "node:path";
 import type { Project } from "../src/schemas/commands";
 
@@ -222,5 +222,125 @@ test("comparar las voces de una grabación y exportar la conversación elegida",
       0.9,
     );
   }
+  expect(originalHash()).toBe(before);
+
+  // A choice made for the third exchange should not bury the other two.
+  const passages: string[] = [];
+  const headers: Record<string, string>[] = [];
+  page.on("request", (r) => {
+    if (r.url().includes("moment=")) {
+      passages.push(r.url());
+      headers.push(r.headers());
+    }
+  });
+  const home = page.getByRole("region", { name: "Una voz fuera del montaje" });
+  await page.goto("/");
+  const settings = page.getByRole("button", {
+    name: "Voces fuera del montaje",
+  });
+  await settings.click();
+  const from = page.getByLabel("Película para buscar voces");
+  await expect(from).toHaveValue("", { timeout: 7000 });
+  await expect(home).toHaveCount(0);
+  const movie = join(dir, "artifacts", result.output!.id);
+  renameSync(movie, movie + ".hold");
+  try {
+    await from.selectOption(id);
+    await expect(
+      page
+        .getByRole("alert")
+        .filter({ hasText: "Falta la edición verificada" }),
+    ).toBeVisible();
+    await expect(from).toHaveValue("");
+    await expect(home).toHaveCount(0);
+  } finally {
+    renameSync(movie + ".hold", movie);
+  }
+  await from.selectOption(id);
+  await expect(home).toContainText("La barca");
+  await settings.click();
+  await page.reload();
+  await expect(home).toContainText("La barca");
+  expect(passages).toEqual([]);
+  await home.getByRole("button", { name: "Escuchar el fragmento" }).click();
+  const missed = home.locator("video");
+  await expect(missed).toHaveAttribute("src", /^blob:/);
+  await expect
+    .poll(() => missed.evaluate((v: HTMLVideoElement) => v.currentTime))
+    .toBeGreaterThan(0.12);
+  await expect(missed).toHaveJSProperty("muted", false);
+  await expect(home).toContainText("Fin del momento");
+  await expect(
+    home.getByRole("button", { name: /Seguir con el clip|Ver clip completo/ }),
+  ).toHaveCount(0);
+  const replay = () =>
+    page.request.get(passages[0], {
+      headers: { "X-Heirloom-Selection": headers[0]["x-heirloom-selection"] },
+    });
+  expect((await replay()).status()).toBe(200);
+  const params = new URL(passages[0]).searchParams;
+  expect(params.get("homeVoice")).toMatch(/^[a-f0-9]{64}$/);
+  expect(Number(params.get("to"))).toBeLessThan(choice.edl.acts[0][0].inFrame);
+  expect(Number(params.get("to")) - Number(params.get("from"))).toBeGreaterThan(
+    90,
+  );
+  await home.getByRole("button", { name: "Repetir" }).click();
+  await expect(missed).toHaveJSProperty("paused", false);
+  const was = await missed.elementHandle();
+  await home.getByRole("button", { name: "Descartar esta sugerencia" }).click();
+  await expect(home).toHaveCount(0);
+  expect(await was!.evaluate((v) => (v as HTMLVideoElement).paused)).toBe(true);
+  expect((await replay()).status()).toBe(404);
+  await page.reload();
+  await settings.click();
+  await expect(from).toHaveValue(id);
+  await expect(home).toHaveCount(0);
+  await page.getByRole("button", { name: "Recuperar sugerencia" }).click();
+  await expect(home).toBeVisible();
+  await page.setViewportSize({ width: 320, height: 730 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(
+    320,
+  );
+  const secondTab = await page.context().newPage();
+  await secondTab.goto("/");
+  await expect(
+    secondTab.getByRole("region", { name: "Una voz fuera del montaje" }),
+  ).toBeVisible();
+  await secondTab
+    .getByRole("button", { name: "Voces fuera del montaje" })
+    .click();
+  await secondTab.getByLabel("Película para buscar voces").selectOption("");
+  await expect(home).toHaveCount(0);
+  await expect(from).toHaveValue("");
+  expect((await replay()).status()).toBe(404);
+  await secondTab.close();
+  expect(project().edl).toEqual(result.edl);
+  expect(project().output).toEqual(result.output);
+
+  // Colour changes the publication, not the exchange the family declined.
+  await from.selectOption(id);
+  await home.getByRole("button", { name: "Descartar esta sugerencia" }).click();
+  await expect(
+    page.getByRole("button", { name: "Recuperar sugerencia" }),
+  ).toBeVisible();
+  await page.goto("/projects/" + id);
+  await page.getByRole("link", { name: "Montaje", exact: true }).click();
+  await page.getByText("Color, fundidos y títulos").click();
+  await page.getByRole("combobox", { name: /^Color/ }).selectOption("silver");
+  await page.getByRole("button", { name: "Guardar y exportar" }).click();
+  await expect(
+    page
+      .getByRole("status", { name: "Película exportada" })
+      .getByRole("link", { name: "Ver versión 2" }),
+  ).toBeVisible({ timeout: 90000 });
+  expect(project().output?.id).not.toBe(result.output!.id);
+  await page.goto("/");
+  await settings.click();
+  await expect(
+    page.getByRole("button", { name: "Recuperar sugerencia" }),
+  ).toBeVisible();
+  await expect(home).toHaveCount(0);
+  await from.selectOption("");
+  await expect(from).toHaveValue("");
   expect(originalHash()).toBe(before);
 });

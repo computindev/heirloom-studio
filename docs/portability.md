@@ -29,6 +29,8 @@ La ubicación habitual es `~/Heirloom/Copias`. Para usar otra, define `HEIRLOOM_
 
 Las copias contienen material privado sin cifrar. Pueden incluir voces que no se oyen en la película, tomas descartadas, títulos, créditos y metadatos. Quien reciba la carpeta podrá consultarlos. Para compartir solo el resultado, usa **Descargar MP4**. Las imágenes que Fotos convierte de HEIC a JPEG se guardan tal como llegaron al estudio. Conserva también los archivos de cámara.
 
+**Antes de compartir.** Los MP4 descargados con versiones anteriores y las copias privadas de edición pueden conservar la ubicación de la cámara, incluso si excluiste los originales. Para compartir una película antigua, vuelve a descargarla en **Vista previa** o usa **Crear una copia para ver en familia**. El estudio comprueba los datos de cámara y los capítulos internos del contenedor y prepara una copia sin esas etiquetas si hace falta. Mantiene intacta la edición guardada. El lugar puede seguir siendo reconocible en las imágenes, las voces, los nombres de archivo y los textos. Revisa el resultado y acompáñalo con los créditos necesarios.
+
 ### Biblioteca independiente desde la Terminal
 
 Si prefieres una biblioteca independiente, abre Terminal en la carpeta del código de Heirloom. Copia el identificador que aparece después de `/projects/` en la dirección de la vista previa. Sustituye las rutas en los ejemplos.
