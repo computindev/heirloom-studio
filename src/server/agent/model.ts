@@ -175,6 +175,32 @@ export async function remotePlan(p: Project, turn: Turn, signal: AbortSignal) {
     }
     until.throwIfAborted();
     const plan = readPlan(raw);
+    const expected = localPlan(
+      turn.message,
+      turn.shot,
+      (turn.previous?.acts ?? p.edl!.acts).flat().length,
+    );
+    // Scoped mic adjustments must never silently become a film-wide gain,
+    // enable another recording, or apply to a different cut. A provider can
+    // ask for clarification, but only an unambiguous edit can reach preview.
+    const levels = (actions: typeof plan.actions) =>
+      actions.some((a) => a.op === "shotGain" || a.op === "gain");
+    if (
+      plan.actions.length &&
+      (levels(expected.actions) || levels(plan.actions))
+    ) {
+      const intent = (actions: typeof plan.actions) =>
+        actions.map((a) =>
+          a.op === "gain" || a.op === "duck"
+            ? [a.op, a.amount]
+            : [a.op, a.shot, a.amount, a.text],
+        );
+      if (
+        JSON.stringify(intent(plan.actions)) !==
+        JSON.stringify(intent(expected.actions))
+      )
+        throw Error("unconfirmed level");
+    }
     // A number can appear in a title, a negation or a different request.
     // Only use numbered assignments we can verify locally, in order.
     if (
@@ -184,11 +210,6 @@ export async function remotePlan(p: Project, turn: Turn, signal: AbortSignal) {
           turn.message,
         ))
     ) {
-      const expected = localPlan(
-        turn.message,
-        turn.shot,
-        (turn.previous?.acts ?? p.edl!.acts).flat().length,
-      );
       const assignments = (actions: typeof expected.actions) =>
         actions
           .filter((a) => a.op === "cutaway" && a.text === "foto")

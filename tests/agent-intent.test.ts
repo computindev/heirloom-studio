@@ -987,6 +987,22 @@ test("selected recording reduction preserves the full shot and restores its exac
     originalReduction: 9,
   });
   expect(es.changes.join(" ")).toContain("9 dB");
+  for (const request of [
+    "Baja el sonido original de la toma 1 en −9 dB",
+    "Bájale 9 dB al ruido del público en la toma 1",
+    "Baja 9 dB el sonido original de la toma 1",
+    "Lower the crowd in shot 1 by -9 dB",
+  ])
+    expect(propose(p, request)).toEqual(es);
+  expect(localPlan("Baja el sonido original en 6 dB", 1, 3).actions[0].op).toBe(
+    "gain",
+  );
+  expect(
+    localPlan("Sube el sonido original de la toma 1 en 6 dB", 1, 3).actions,
+  ).toEqual([]);
+  expect(
+    localPlan("Baja el sonido original de la toma 1 en 6,9 dB", 1, 3).actions,
+  ).toEqual([]);
   expect(propose(p, "Lower original sound of this shot by 9 dB")).toEqual(es);
   const edited = proposedEdit(p, es.candidate!);
   expect(edited.durationFrames).toBe(180);

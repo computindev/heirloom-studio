@@ -17,6 +17,11 @@ export function sampleHit(p: Project, cached: boolean) {
 function renderKey(p: Project, plan: RenderPlan, version: string) {
   return hash([
     "export-9",
+    ...(plan.edl.acts
+      .flat()
+      .some((c) => c.originalReduction && c.keepOriginalAudio)
+      ? ["relative-mic-1"]
+      : []),
     ...(p.finish ? ["finish-4", p.finish] : []),
     ...(p.finish?.quietEnding &&
     plan.edl.acts.flat().at(-1)?.muteMusic &&
