@@ -216,8 +216,27 @@ export function alternateOrder(acts: Sequence, savedOpening: Piece) {
       best = distance;
     }
   }
-  if (!split) return;
-  const order = [...groups.slice(split), ...groups.slice(0, split)];
+  let order = [...groups.slice(split), ...groups.slice(0, split)];
+  if (!split) {
+    // A source may appear on both sides of every viable split. Move two
+    // self-contained passages to the edges and keep all other ranges ordered.
+    const counts = new Map<string, number>();
+    for (const [cut] of groups)
+      counts.set(cut.clipId, (counts.get(cut.clipId) ?? 0) + 1);
+    const independent = groups.filter(([cut]) => counts.get(cut.clipId) === 1);
+    const closers = independent.filter(
+      ([cut]) => cut.clipId !== cuts.at(-1)!.clipId,
+    );
+    const first = independent.find(
+      (group) =>
+        group[0].clipId !== cuts[0].clipId &&
+        group[0].clipId !== savedOpening.clipId &&
+        (closers.length > 1 || (closers.length === 1 && closers[0] !== group)),
+    );
+    const last = closers.findLast((group) => group !== first);
+    if (!first || !last) return;
+    order = [first, ...groups.filter((g) => g !== first && g !== last), last];
+  }
   // Place the two act transitions near their previous positions, only
   // between complete passages and with at least one passage in each act.
   const target = [duration(acts[0]), duration(acts[0]) + duration(acts[1])];

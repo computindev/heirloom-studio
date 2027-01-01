@@ -177,6 +177,28 @@ export async function remotePlan(p: Project, turn: Turn, signal: AbortSignal) {
     }
     until.throwIfAborted();
     const plan = readPlan(raw);
+    const expected = localPlan(
+      turn.message,
+      turn.shot,
+      (turn.previous?.acts ?? p.edl!.acts).flat().length,
+    );
+    const voicePhoto = (a: (typeof plan.actions)[number]) =>
+      a.op === "cutaway" && a.text === "voz";
+    if (
+      plan.actions.length &&
+      (expected.actions.some(voicePhoto) || plan.actions.some(voicePhoto)) &&
+      (plan.actions.length !== expected.actions.length ||
+        plan.actions.some((a, i) => {
+          const e = expected.actions[i];
+          return (
+            a.op !== e.op ||
+            a.shot !== e.shot ||
+            a.amount !== e.amount ||
+            a.text !== e.text
+          );
+        }))
+    )
+      throw Error("unknown photo");
     // A number can appear in a title, a negation or a different request.
     // Only use numbered assignments we can verify locally, in order.
     if (
@@ -186,11 +208,6 @@ export async function remotePlan(p: Project, turn: Turn, signal: AbortSignal) {
           turn.message,
         ))
     ) {
-      const expected = localPlan(
-        turn.message,
-        turn.shot,
-        (turn.previous?.acts ?? p.edl!.acts).flat().length,
-      );
       const assignments = (actions: typeof expected.actions) =>
         actions
           .filter((a) => a.op === "cutaway" && a.text === "foto")

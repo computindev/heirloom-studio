@@ -1181,3 +1181,105 @@ test("selected recording reduction preserves the full shot and restores its exac
     expect.objectContaining({ reason: momentConflict }),
   );
 });
+
+test("a new ordering requires choosing a shot again before gain or voice illustration", () => {
+  const p = project({}, { hasAudio: true, moments: [] }, [
+    clip("photo", { photo: true }),
+  ]);
+  for (const instruction of [
+    "baja el sonido original de la toma 2 en 9 dB",
+    "conserva la voz original en la toma 2 mientras muestras las fotos",
+  ]) {
+    expect(() =>
+      propose(
+        p,
+        "Dame una interpretación completamente diferente y " + instruction,
+        3,
+      ),
+    ).toThrow(/Después elige la toma/);
+  }
+  expect(p.edl!.acts[1][0].originalReduction).toBeUndefined();
+  expect(p.edl!.acts[1][0].cutawayPhotoId).toBeUndefined();
+});
+
+test("general photographs skip a protected preferred shot and try other eligible shots", () => {
+  const p = project({}, { hasAudio: true, moments: [] }, [
+    clip("photo", { photo: true }),
+  ]);
+  p.edl = compile(
+    { acts: [[shot("talk", true)], [shot("middle", true)], [shot("end")]] },
+    p.catalog!,
+    p.revision,
+  );
+  const protectedShot = keepShot(p.edl.acts[0][0], p.catalog!);
+  p.edl = { ...p.edl, keptMoment: protectedShot };
+  const result = propose(
+    p,
+    "Make it more intimate and include more photographs.",
+  );
+  expect(result.candidate!.acts[0][0].cutawayPhotoId).toBeUndefined();
+  expect(result.candidate!.acts[1][0].cutawayPhotoId).toBe("photo");
+  expect(proposedEdit(p, result.candidate!).keptMoment).toEqual(protectedShot);
+});
+
+test("speech overlays skip pauses and reject timing changes that move the photo off the voice", () => {
+  const photo = clip("photo", { photo: true });
+  const phrase = "Keep the original voice while showing the photographs.";
+  const make = (voice: NonNullable<Clip["voice"]>, outFrame: number) => {
+    const p = project({ frames: 330, voice }, {}, [photo]);
+    p.edl = compile(
+      {
+        acts: [
+          [shot("talk", true, 0, outFrame)],
+          [shot("middle")],
+          [shot("end")],
+        ],
+      },
+      p.catalog!,
+      p.revision,
+    );
+    return p;
+  };
+  const pause = make(
+    [
+      { inFrame: 3, outFrame: 20 },
+      { inFrame: 68, outFrame: 88 },
+    ],
+    90,
+  );
+  expect(propose(pause, phrase)).toMatchObject({
+    changes: [],
+    hasUnconfirmedRequests: true,
+  });
+  expect(propose(pause, phrase).candidate).toBeUndefined();
+  const left = make([{ inFrame: 42, outFrame: 72 }], 240);
+  const beforeHold = propose(left, phrase).candidate!;
+  expect(beforeHold.acts[0][0].cutawayPhotoId).toBe("photo");
+  expect(() => propose(left, "Let this scene breathe.", 1, beforeHold)).toThrow(
+    /foto fuera de la voz/,
+  );
+  const right = make([{ inFrame: 177, outFrame: 179 }], 240);
+  const beforeTrim = propose(right, phrase).candidate!;
+  expect(beforeTrim.acts[0][0].cutawayPhotoId).toBe("photo");
+  expect(() =>
+    propose(right, "Shorten shot 1 by 8 frames.", 1, beforeTrim),
+  ).toThrow(/foto fuera de la voz/);
+});
+
+test("an alternate can move two intact passages when rotation would reverse an audible source", () => {
+  const p = project({ frames: 330 }, { hasAudio: true });
+  const first = shot("talk", true, 0, 90);
+  const last = shot("talk", true, 160, 250);
+  p.edl = compile(
+    { acts: [[first], [shot("middle", true), shot("end")], [last]] },
+    p.catalog!,
+    p.revision,
+  );
+  const result = propose(p, "Give me a completely different interpretation.");
+  expect(result.candidate!.acts.flat()).toEqual([
+    shot("middle", true),
+    first,
+    last,
+    shot("end"),
+  ]);
+});

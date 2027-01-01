@@ -39,6 +39,30 @@ import { addPhotographs, selectedImage } from "./photographs";
 import { proposedEdit } from "./proposal";
 import { Schema as S } from "effect";
 
+function voiceOverPhoto(
+  source: NonNullable<Project["catalog"]>["clips"][number],
+  piece: Piece,
+  image: { frames: number },
+) {
+  const window = cutawayWindow(piece, image.frames);
+  if (
+    !window ||
+    !piece.keepOriginalAudio ||
+    !canUseOriginalAudio(source, piece)
+  )
+    return false;
+  // Voice-activity windows distinguish silence from nearby replies.
+  const evidence = source.voice ?? source.transcript ?? [];
+  return evidence.some(
+    (cue) =>
+      piece.inFrame <= cue.inFrame &&
+      cue.outFrame <= piece.outFrame &&
+      cue.inFrame < cue.outFrame &&
+      cue.inFrame < piece.inFrame + window.end &&
+      piece.inFrame + window.start < cue.outFrame,
+  );
+}
+
 function fail(message: string): never {
   throw Error(message);
 }
@@ -276,6 +300,27 @@ export function applyPlan(
 ): AssistantReply {
   if (!p.edl || !p.catalog) return { answer: report(p), changes: [] };
   const catalog = p.catalog;
+  const shotOps = [
+    "shotGain",
+    "scene",
+    "move",
+    "shorten",
+    "slip",
+    "roll",
+    "hold",
+    "photos",
+    "cutaway",
+  ];
+  const reorder = plan.actions.findIndex(({ op }) =>
+    ["alternate", "arrange", "fix"].includes(op),
+  );
+  if (
+    reorder >= 0 &&
+    plan.actions.slice(reorder + 1).some(({ op }) => shotOps.includes(op))
+  )
+    fail(
+      "Pide primero el nuevo orden. Después elige la toma que quieres editar en esa versión.",
+    );
   let edl = previous ? proposedEdit(p, previous) : p.edl;
   let acts = clean(edl),
     finish = { ...(previous?.finish ?? p.finish ?? plainLook) };
@@ -319,20 +364,7 @@ export function applyPlan(
     const i = shot - 1;
     const cuts = acts.flat(),
       cut = cuts[i];
-    if (
-      [
-        "shotGain",
-        "scene",
-        "move",
-        "shorten",
-        "slip",
-        "roll",
-        "hold",
-        "photos",
-        "cutaway",
-      ].includes(op) &&
-      !cut
-    )
+    if (shotOps.includes(op) && !cut)
       fail(
         "No encuentro la toma " +
           shot +
@@ -624,30 +656,10 @@ export function applyPlan(
           if (amount)
             fail("Elige una toma para colocar una foto sobre la voz.");
           const source = catalog.clips.find((c) => c.clipId === cut.clipId)!;
-          const voice =
+          const hasVoiceOverPhoto = (piece: Piece, image: { frames: number }) =>
             p.mode !== "fixture" &&
             p.evidence?.[source.clipId]?.provider !== "fixture" &&
-            cut.keepOriginalAudio &&
-            canUseOriginalAudio(source, cut)
-              ? exchanges(source).filter(
-                  (cue) =>
-                    cut.inFrame <= cue.inFrame && cue.outFrame <= cut.outFrame,
-                )
-              : [];
-          const hasVoiceOverPhoto = (
-            piece: Piece,
-            image: { frames: number },
-          ) => {
-            const window = cutawayWindow(piece, image.frames);
-            return (
-              window !== null &&
-              voice.some(
-                (cue) =>
-                  cue.inFrame < piece.inFrame + window.end &&
-                  piece.inFrame + window.start < cue.outFrame,
-              )
-            );
-          };
+            voiceOverPhoto(source, piece, image);
           const displayed = catalog.clips.find(
             (c) => c.clipId === cut.cutawayPhotoId,
           );
@@ -662,7 +674,7 @@ export function applyPlan(
             mark?.clipId === cut.clipId &&
             cut.inFrame < mark.outFrame &&
             mark.inFrame < cut.outFrame;
-          if (voice.length && !cut.cutawayPhotoId && !protectedCut) {
+          if (!cut.cutawayPhotoId && !protectedCut) {
             const result = addPhotographs(
               acts,
               catalog,
@@ -734,6 +746,8 @@ export function applyPlan(
           op === "cutaway",
           seriesOnly,
           uncovered,
+          undefined,
+          edl.keptMoment,
         );
         if (result.inserted)
           changes.push(
@@ -942,6 +956,27 @@ export function applyPlan(
       finish = previousFinish;
       changes.length = changeIndex;
       continue;
+    }
+    if (["hold", "shorten", "slip", "roll"].includes(op)) {
+      const next = acts.flat();
+      for (const [index, old] of cuts.entries()) {
+        const updated = next[index];
+        if (!old.cutawayPhotoId || !updated || sameWindow(old, updated))
+          continue;
+        const source = catalog.clips.find(
+          (clip) => clip.clipId === old.clipId,
+        )!;
+        const image = catalog.clips.find(
+          (clip) => clip.clipId === old.cutawayPhotoId,
+        )!;
+        if (
+          voiceOverPhoto(source, old, image) &&
+          !voiceOverPhoto(source, updated, image)
+        )
+          fail(
+            "Ese ajuste dejaría la foto fuera de la voz original. Prueba menos fotogramas o quita la foto en Montaje.",
+          );
+      }
     }
     edl = proposedEdit(p, { acts });
   }

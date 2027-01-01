@@ -377,6 +377,30 @@ for (const provider of ["gemini", "openai"] as const) {
       expect(result.answer).toContain("propuesta válida");
     },
   );
+  test(
+    provider + " no cambia el micrófono para ilustrar la voz existente",
+    async () => {
+      transport.mockResolvedValueOnce(
+        stream(
+          provider,
+          JSON.stringify({
+            reply: "",
+            actions: [
+              { op: "scene", amount: 0, text: "con audio", shot: 2 },
+              { op: "photos", amount: 0, text: "", shot: 2 },
+            ],
+          }),
+        ),
+      );
+      const result = await ask({
+        provider,
+        message: "Conserva la voz original mientras muestras las fotos.",
+        shot: 2,
+      });
+      expect(result).toMatchObject({ error: true, changes: [], tokens });
+      expect(result.candidate).toBeUndefined();
+    },
+  );
   test.each([
     [
       "Pon la foto 6 en la toma 2; pon la foto 17 en la toma 3",
