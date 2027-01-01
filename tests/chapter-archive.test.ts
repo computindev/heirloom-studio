@@ -741,6 +741,163 @@ async function activeLibrary(name: string) {
   return { db, api };
 }
 
+test.each(["failed", "cancelled"] as const)(
+  "a %s attempt can only rescue the displayed film and its complete editing history",
+  async (status) => {
+    const { db } = await activeLibrary("last-verified-" + status);
+    const { exportProject } = await import("../src/server/archive/export");
+    const { saveBackup, backupSummary, recoverBackup } =
+      await import("../src/server/functions/backup.server");
+    const drive = join(temp, "rescue-" + status);
+    mkdirSync(drive);
+    vi.stubEnv("HEIRLOOM_BACKUP_ROOT", drive);
+    const p = db.get(current.id);
+    const output = p.output!;
+    const queued = db.command({
+      projectId: p.id,
+      expectedRevision: p.revision,
+      commandId: "interrupted",
+      action: status === "failed" ? "ingest" : "index",
+    });
+    const pin = {
+      liveRevision: queued.revision,
+      runId: queued.runId,
+      outputRevision: output.revision,
+      outputId: output.id,
+      sha256: output.receipt!.final.sha256,
+    };
+    const opts = {
+      work: db.root,
+      inputs: db.imports,
+      transcripts: false,
+      originals: false,
+    };
+    const target = join(temp, "incomplete-" + status);
+    const rescue = (lastVerified = pin) =>
+      exportProject(p.id, target, { ...opts, lastVerified });
+    await expect(rescue()).rejects.toThrow(/edición cambió/);
+    const job = db.claim(p.id)!;
+    await expect(rescue()).rejects.toThrow(/edición cambió/);
+    if (status === "failed") {
+      job.run.error = "PRIVATE-failure";
+      job.name = "PRIVATE-failed-name";
+      job.usage = [
+        {
+          stage: "vision",
+          model: "PRIVATE-provider",
+          input: 1,
+          output: 2,
+          cost: null,
+        },
+      ];
+      expect(db.update(job, "failed")).toBe(true);
+    } else {
+      db.command({
+        projectId: p.id,
+        action: "cancel",
+        expectedRevision: queued.revision,
+        runId: queued.runId,
+        commandId: "stop",
+      });
+    }
+    const stopped = db.get(p.id);
+    const library = db.projects();
+    expect(stopped.run.status).toBe(status);
+    expect(stopped.revision).toBe(p.revision + (status === "failed" ? 1 : 0));
+    await expect(exportProject(p.id, target, opts)).rejects.toThrow(
+      /terminada/,
+    );
+    for (const change of [
+      { runId: p.run.id },
+      { liveRevision: pin.liveRevision + 1 },
+      { outputRevision: 1 },
+      { outputId: "a".repeat(64) + ".mp4" },
+      { sha256: "b".repeat(64) },
+    ])
+      await expect(rescue({ ...pin, ...change })).rejects.toThrow(
+        /edición cambió/,
+      );
+    expect(existsSync(target)).toBe(false);
+
+    await expect(
+      exportProject(p.id, target, { ...opts, lastVerified: pin, notes: true }),
+    ).rejects.toThrow(/solo el material de edición/);
+    const created = await saveBackup({ projectId: p.id, lastVerified: pin });
+    if (!("folder" in created)) throw Error(created.error);
+    expect(created.folder).toContain("-v" + p.revision + "-");
+    expect(db.projects()).toEqual(library);
+    const path = join(drive, created.folder);
+    const json = text(path, "project.json");
+    expect(json).not.toContain("PRIVATE");
+    const manifest = parseManifest(json);
+    expect(manifest.name).toBe(p.name);
+    expect(manifest.originals).toBeNull();
+    expect(manifest.includeTranscripts).toBe(false);
+    expect(manifest.captionRevisions).toEqual([]);
+    expect(manifest.notes).toBeUndefined();
+    expect(manifest.contributions).toBeUndefined();
+    expect(manifest.revisions.map((r) => r.edl.revision)).toEqual([1, 2]);
+    expect(manifest.revisions.at(-1)!.edl.acts).toEqual(p.edl!.acts);
+    const older = chapters.find((c) => c.projectId === p.id)!;
+    expect(manifest.playbackHistory.some((o) => o.id === older.movieId)).toBe(
+      true,
+    );
+    const film = join(path, "films/r" + output.revision + "-" + output.id);
+    expect(await sha256(film)).toBe(pin.sha256);
+    ff("-i", film, "-map", "0:v:0", "-map", "0:a:0", "-f", "null", "-");
+    const result = await recoverBackup(
+      created.folder,
+      (await backupSummary(created.folder)).digest,
+    );
+    if (!("projectId" in result) || !result.projectId)
+      throw Error("Recovery failed");
+    expect(result.projectId).not.toBe(p.id);
+    expect(db.get(result.projectId)).toMatchObject({
+      name: p.name + " · Recuperada",
+      revision: p.revision,
+      run: { status: "succeeded" },
+      output: { id: output.id },
+      consent: false,
+      limitedUse: false,
+    });
+    expect(db.get(p.id)).toEqual(stopped);
+
+    // The current film, a historical publication and the editing masters
+    // all belong to this archive. A partial archive cannot earn a receipt.
+    for (const artifact of [
+      output.id,
+      older.movieId,
+      masterId(manifest.revisions[0].catalog.clips[0]),
+    ]) {
+      const file = db.artifact(p, artifact);
+      renameSync(file, file + ".good");
+      await expect(rescue()).rejects.toThrow();
+      expect(existsSync(target)).toBe(false);
+      writeFileSync(file, "damaged");
+      await expect(rescue()).rejects.toThrow();
+      expect(existsSync(target)).toBe(false);
+      renameSync(file + ".good", file);
+    }
+    const sql = new DatabaseSync(join(db.root, "jobs.sqlite"));
+    try {
+      // The displayed receipt alone cannot vouch for a different saved edit.
+      sql
+        .prepare(
+          "UPDATE revisions SET data=json_set(data, '$.output.receipt.final.sha256', ?) WHERE project=? AND rev=?",
+        )
+        .run("c".repeat(64), p.id, output.revision);
+      await expect(rescue()).rejects.toThrow(/edición cambió/);
+      sql
+        .prepare("DELETE FROM revisions WHERE project=? AND rev=?")
+        .run(p.id, output.revision);
+      await expect(rescue()).rejects.toThrow(/Falta una edición terminada/);
+      expect(existsSync(target)).toBe(false);
+    } finally {
+      sql.close();
+    }
+  },
+);
+
 test("an older continuation retained only in a legacy receipt survives an isolated restore", async () => {
   const { db, api } = await activeLibrary("earlier-continuation");
   const [next, first] = chapters;

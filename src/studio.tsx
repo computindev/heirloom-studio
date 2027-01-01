@@ -1753,7 +1753,12 @@ export function ProjectView({
               <Download /> Descargar MP4 del proyecto · Versión{" "}
               {p.output.revision}
             </a>
-            <Portable key={p.id + "-" + p.output.id + "-" + p.revision} p={p} />
+            <Portable
+              key={[p.id, p.output.id, p.revision, p.run.id, p.run.status].join(
+                "-",
+              )}
+              p={p}
+            />
           </div>
         </section>
       )}

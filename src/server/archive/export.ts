@@ -1,3 +1,4 @@
+import type { LastVerified } from "../functions/backup";
 import type { ArchiveProgress } from "../../backup-progress";
 import { DatabaseSync } from "node:sqlite";
 import { readdir, realpath, lstat } from "node:fs/promises";
@@ -36,6 +37,7 @@ function snapshots(
   path: string,
   id: string,
   chapterOutput?: Project["output"],
+  lastVerified?: LastVerified,
 ) {
   const db = new DatabaseSync(path, { readOnly: true });
   try {
@@ -43,14 +45,27 @@ function snapshots(
     const row = db.prepare("SELECT data FROM projects WHERE id=?").get(id);
     requireArchive(row, "No se encontró el proyecto.");
     let current = JSON.parse(String(row.data)) as Project;
-    // Only the story command can request an earlier finished project. A
-    // failed edit often carries the previous MP4 alongside unapproved cuts.
-    // Recover the whole saved snapshot, never the failed edit's metadata.
-    if (
-      chapterOutput !== undefined &&
-      current.id === id &&
-      (current.run?.status === "failed" || current.run?.status === "cancelled")
-    ) {
+    const stopped =
+      current.run?.status === "failed" || current.run?.status === "cancelled";
+    const changed =
+      "La edición cambió. Revisa la película y vuelve a intentarlo.";
+    const matchesDisplay = (p: Project, pin: LastVerified) =>
+      p.output?.revision === pin.outputRevision &&
+      p.output.id === pin.outputId &&
+      p.output.receipt?.final.passed === true &&
+      p.output.receipt.final.sha256 === pin.sha256;
+    if (lastVerified)
+      requireArchive(
+        stopped &&
+          current.id === id &&
+          current.revision === lastVerified.liveRevision &&
+          current.run.id === lastVerified.runId &&
+          matchesDisplay(current, lastVerified),
+        changed,
+      );
+    // A stopped edit can carry the last MP4 alongside incomplete settings.
+    // Both explicit recovery paths use the entire successful checkpoint.
+    if ((chapterOutput || lastVerified) && current.id === id && stopped) {
       const prior = db
         .prepare(
           `SELECT rev,data FROM revisions
@@ -60,12 +75,18 @@ function snapshots(
         AND json_extract(data,'$.output.revision')=rev
         ORDER BY rev DESC LIMIT 1`,
         )
-        .get(id, chapterOutput.revision, current.revision);
+        .get(
+          id,
+          lastVerified?.outputRevision ?? chapterOutput!.revision,
+          current.revision,
+        );
       requireArchive(
         prior,
-        "Falta una edición terminada para recuperar el capítulo. Conserva el MP4 aprobado y recupera el proyecto desde otra copia.",
+        "Falta una edición terminada para la copia. Conserva el MP4 y recupera el proyecto desde otra copia.",
       );
       current = JSON.parse(String(prior.data)) as Project;
+      if (lastVerified)
+        requireArchive(matchesDisplay(current, lastVerified), changed);
       requireArchive(
         current.revision === prior.rev,
         "La edición guardada no corresponde a la revisión.",
@@ -108,7 +129,7 @@ function snapshots(
         saved.id === id && saved.revision === row.rev,
         "Una revisión guardada no corresponde al proyecto.",
       );
-      if (chapterOutput !== undefined && saved.run?.status !== "succeeded")
+      if ((chapterOutput || lastVerified) && saved.run?.status !== "succeeded")
         continue;
       for (const o of saved.history ?? []) collect(o);
       collect(saved.output);
@@ -196,6 +217,7 @@ export async function exportProject(
     notes?: boolean;
     contributions?: boolean;
     chapterOutput?: Project["output"];
+    lastVerified?: LastVerified;
     expected?: {
       revision: number;
       outputId: string;
@@ -206,11 +228,22 @@ export async function exportProject(
   },
 ) {
   projectId(id);
+  if (options.lastVerified)
+    requireArchive(
+      !options.chapterOutput &&
+        !options.expected &&
+        !options.notes &&
+        !options.contributions &&
+        !options.originals &&
+        !options.transcripts,
+      "La copia de la última película verificada incluye solo el material de edición.",
+    );
   const work = await realpath(options.work);
   const { data, history } = snapshots(
     await regular(work, "jobs.sqlite"),
     id,
     options.chapterOutput,
+    options.lastVerified,
   );
   const current = data.at(-1)!;
   if (options.expected)
