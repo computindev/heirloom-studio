@@ -1,3 +1,4 @@
+import type { PhotoDetail } from "../voice-note";
 import { familyLimit } from "../family-contribution";
 import { Schema as S } from "effect";
 import {
@@ -15,6 +16,7 @@ export const Finish = S.Struct({
   crossfade: S.optional(S.Boolean),
   softenAmbience: S.optional(S.Boolean),
   largeCards: S.optional(S.Boolean),
+  lowerTitle: S.optional(S.Boolean),
   quietEnding: S.optional(S.Boolean),
   musicBridge: S.optional(S.Boolean),
   quietReturn: S.optional(S.Boolean),
@@ -36,7 +38,7 @@ const propose = S.Struct({
   expectedCatalogHash: Id,
 });
 export const ProposalCommand = S.Union([propose, restoreVersion]);
-export const Command = S.Union([
+export const AgentCommand = S.Union([
   S.Struct({
     action: S.Literal("create"),
     protectVoices: S.optional(S.Boolean),
@@ -139,6 +141,12 @@ export const Command = S.Union([
     ]),
   }),
 ]);
+export type AgentCommand = typeof AgentCommand.Type;
+// The permanent project privacy choice belongs to the owner in Studio.
+export const Command = S.Union([
+  ...AgentCommand.members,
+  S.Struct({ ...base, action: S.Literal("finishHere"), runId: Id }),
+]);
 export type Command = typeof Command.Type;
 export type Source = {
   id: string;
@@ -149,8 +157,10 @@ export type Source = {
 export type Status =
   "queued" | "running" | "failed" | "cancelled" | "succeeded";
 export type Run = {
+  otherCutNotice?: "continuous" | "exhausted" | "repeated";
   operation?: string;
   retryClipId?: string;
+  availableFrames?: number;
   completedClips?: number;
   totalClips?: number;
   fallback?: string;
@@ -179,9 +189,20 @@ export type StoryOption = {
   title: string;
   detail: string;
   edl: Edl;
+  voiceExcerpt?: {
+    clipId: string;
+    inFrame: number;
+    outFrame: number;
+    clipSnapshot: string;
+  };
 };
 export type Project = {
-  voiceNote?: { photos: number; original?: string; cuts?: readonly number[] };
+  voiceNote?: {
+    detail?: PhotoDetail & { sourceHash: string };
+    photos: number;
+    original?: string;
+    cuts?: readonly number[];
+  };
   familyLocal?: boolean;
   familyFiles?: readonly string[];
   discover?: boolean;
@@ -190,6 +211,7 @@ export type Project = {
   chosenStory?: StoryOption["kind"];
   fromGooglePhotos?: boolean;
   localAssembly?: boolean;
+  localOnly?: true;
   protectVoices?: boolean;
   interpretDialogue?: boolean;
   adaptScore?: boolean;
@@ -225,6 +247,7 @@ export type Project = {
       localTranscriptionIssue?: "unavailable" | "failed";
     }
   >;
+  otherCuts?: { revision: number; seen: string[] };
   proposalChanges?: Project["changes"];
   proposal?: Edl;
   proposalId?: string;
@@ -264,6 +287,21 @@ export type Project = {
   edl?: Edl;
   qa?: QaReport;
   excluded: string[];
+  // Source-hash keyed stream pins also carry withheld audio timings for local-only projects.
+  refreshAudio?: Record<
+    string,
+    {
+      clipId: string;
+      audioStream?: number;
+      reservedVoice?: NonNullable<Catalog["clips"][number]["reservedVoice"]>;
+    }
+  >;
+  selectionSummary?: {
+    files: number;
+    distinct: number;
+    duplicates: number;
+    excluded: number;
+  };
   output?: {
     revision: number;
     id: string;

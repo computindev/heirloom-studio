@@ -1,4 +1,10 @@
-import { creditLayout, creditTiming, finalImageFrames } from "../../credit";
+import {
+  creditLayout,
+  creditTiming,
+  finalImageFrames,
+  openingTiming,
+  openingLayout,
+} from "../../credit";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Project } from "../../schemas/commands";
@@ -44,15 +50,15 @@ export function finishFilters(
     }
   }
   for (const [i, raw] of [look.title, look.credit].entries()) {
-    const credit =
-      i || look.largeCards
-        ? creditLayout(
-            raw,
-            plan.width,
-            plan.height,
-            i ? look.largeCards : "title",
-          )
-        : undefined;
+    const credit = i
+      ? creditLayout(raw, plan.width, plan.height, look.largeCards)
+      : openingLayout(
+          raw,
+          plan.width,
+          plan.height,
+          look.largeCards,
+          look.lowerTitle,
+        );
     const text = credit?.text ?? raw.replace(/\s+/gu, " ").trim();
     if (!text) continue;
     const path = join(tmp, "caption-" + i + ".txt");
@@ -61,12 +67,16 @@ export function finishFilters(
       .replaceAll("\\", "/")
       .replaceAll("'", "'\\\\\\''")
       .replaceAll(":", "\\:");
-    const shot = plan.edl.acts.flat().at(i ? -1 : 0)!;
-    const frames = shot.outFrame - shot.inFrame;
     const draw =
       "drawtext=expansion=none:textfile='" +
       safe +
       "':font=Serif:fontcolor=white";
+    const lowerCard = (card: NonNullable<typeof credit>, alpha: string) =>
+      draw +
+      (text.includes("\n") ? ":text_align=C" : "") +
+      `:fontsize=${card.size}:box=1:boxcolor=black@0.66:boxborderw=${card.padding}` +
+      `:x=(w-text_w)/2:y=h-${card.bottom + card.padding}-text_h` +
+      `:alpha='${alpha}'`;
     if (i && credit) {
       const last = finalImageFrames(
         plan.edl.acts.flat(),
@@ -75,19 +85,25 @@ export function finishFilters(
       const { start, fade } = creditTiming(total, last);
       // drawtext fades the backing and type together, even on a white frame.
       filters.push(
-        draw +
-          (text.includes("\n") ? ":text_align=C" : "") +
-          `:fontsize=${credit.size}:box=1:boxcolor=black@0.66:boxborderw=${credit.padding}` +
-          `:x=(w-text_w)/2:y=h-${credit.bottom + credit.padding}-text_h` +
-          `:alpha='clip(min((n-${start})/${fade},(${total}-n)/${fade}),0,1)'`,
+        lowerCard(
+          credit,
+          `clip(min((n-${start})/${fade},(${total}-n)/${fade}),0,1)`,
+        ),
       );
       continue;
     }
-    const length = Math.min(
-      86,
-      Math.floor(total * 0.42),
-      Math.max(50, frames - 5),
+    const { length, fade } = openingTiming(
+      total,
+      plan.edl.acts.flat(),
+      (id) => plan.sources.find((s) => s.clipId === id)?.photoFrames,
+      look.lowerTitle,
     );
+    if (look.lowerTitle && credit) {
+      filters.push(
+        lowerCard(credit, `clip(min(n/${fade},(${length}-n)/${fade}),0,1)`),
+      );
+      continue;
+    }
     const size =
       credit?.size ??
       Math.floor(

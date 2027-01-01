@@ -1,3 +1,4 @@
+import { colorGrid } from "./still-grid";
 import { afterAll, expect, test, vi } from "vitest";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -66,7 +67,10 @@ test("the owner can carry a locally credited, uninterrupted photo story into a s
       "-f",
       "lavfi",
       "-i",
-      "color=" + color + ":s=160x90",
+      "color=" +
+        color +
+        ":s=162x90" +
+        (color === "lime" ? ",drawbox=108:60:54:30:red:t=fill" : ""),
       "-frames:v",
       "1",
       "-threads",
@@ -145,6 +149,106 @@ test("the owner can carry a locally credited, uninterrupted photo story into a s
     expect(valid.status, codec).toBe(200);
     expect(db.get((await valid.json()).projectId).targetFrames).toBe(182);
   }
+  // Prepared movie and raw album thumbnails must agree with the reviewed
+  // corner. Protect against disclosing a hidden transparent area.
+  const oldPhotos = body.getAll("photo");
+  for (const notes of [8192, 511]) {
+    body.delete("photo");
+    for (const [tag, alpha] of [
+      [6, 255],
+      [1, 0],
+      [2, 128],
+    ]) {
+      body.append(
+        "photo",
+        new File([colorGrid(tag, alpha, tag === 6 ? notes : 0)], "test.png"),
+      );
+    }
+    body.set("commandId", crypto.randomUUID());
+    body.set("detail", JSON.stringify({ photo: 1, cell: 0 }));
+    body.set("reviewFrames", "182");
+    const visible = await post();
+    if (notes === 8192) {
+      expect(visible.status).toBe(400);
+      expect(await visible.text()).toMatch(/orientación/);
+      continue;
+    }
+    expect(visible.status, await visible.clone().text()).toBe(200);
+    const story = db.get((await visible.json()).projectId);
+    const corner = ff(
+      "-i",
+      join(
+        db.sourceDirectory(story),
+        story.voiceNote!.detail!.sourceHash + ".png",
+      ),
+      "-frames:v",
+      "1",
+      "-vf",
+      "format=rgb24,crop=1:1:960:540",
+      "-f",
+      "rawvideo",
+      "pipe:1",
+    );
+    expect([...corner]).toEqual([255, 165, 0]);
+    body.delete("detail");
+    body.delete("reviewFrames");
+    // Sample the same corner in the decoded distribution file. The
+    // center is the enlarged orange tile, then the hidden red is black.
+    await processJob(db.claim(story.id)!);
+    const prepared = db.get(story.id);
+    expect(prepared.run.status, prepared.run.error).toBe("succeeded");
+    const exportFile = db.artifact(prepared, prepared.output!.id);
+    for (const [at, x, y, color] of [
+      [1, 960, 540, [255, 165, 0]],
+      [3, 420, 180, [0, 0, 0]],
+      [5, 1500, 180, [128, 0, 0]],
+    ] as const) {
+      const rgb = ff(
+        "-ss",
+        String(at),
+        "-i",
+        exportFile,
+        "-frames:v",
+        "1",
+        "-vf",
+        `format=rgb24,crop=1:1:${x}:${y}`,
+        "-f",
+        "rawvideo",
+        "pipe:1",
+      );
+      for (const [i, v] of color.entries())
+        expect(Math.abs(rgb[i] - v), "delivery at " + at + "s").toBeLessThan(
+          18,
+        );
+    }
+    const upright = join(
+      db.sourceDirectory(story),
+      story.familyFiles!.find((f) => f.endsWith(".mov"))!,
+    );
+    for (const [at, x, y, expected] of [
+      [1, 790, 180, [255, 165, 0]],
+      [3, 420, 180, [0, 0, 0]],
+      [5, 1500, 180, [128, 0, 0]],
+    ] as const) {
+      const sample = ff(
+        "-ss",
+        String(at),
+        "-i",
+        upright,
+        "-frames:v",
+        "1",
+        "-vf",
+        `format=rgb24,crop=1:1:${x}:${y}`,
+        "-f",
+        "rawvideo",
+        "pipe:1",
+      );
+      for (const [i, component] of expected.entries())
+        expect(Math.abs(sample[i] - component)).toBeLessThan(14);
+    }
+  }
+  body.delete("photo");
+  for (const f of oldPhotos) body.append("photo", f);
   const audio = join(base, "relato.wav");
   ff(
     "-f",
@@ -188,10 +292,36 @@ test("the owner can carry a locally credited, uninterrupted photo story into a s
   expect(readdirSync(inputs).sort()).toEqual(beforeInvalid);
   body.set("reviewFrames", "275");
   body.set("cuts", JSON.stringify(cutsAt));
-  const result = await post();
+  // The cue at 201 is valid in both lengths. The center of the last
+  // photograph moved. It still needs a fresh listen.
+  body.set("detail", JSON.stringify({ photo: 3, cell: 7 }));
+  expect((await post()).status).toBe(409);
+  for (const bad of [
+    "null",
+    "broken",
+    '{"photo":4,"cell":8}',
+    '{"photo":2,"cell":9}',
+    '{"photo":1,"cell":4,"sourceHash":"unexpected"}',
+  ]) {
+    body.set("detail", bad);
+    expect((await post()).status, bad).toBe(400);
+  }
+  body.set("detail", JSON.stringify({ photo: 2, cell: 8 }));
+  body.delete("reviewFrames");
+  expect((await post()).status).toBe(400);
+  expect(readdirSync(inputs).sort()).toEqual(beforeInvalid);
+  body.set("reviewFrames", "275");
+  const [result, concurrent] = await Promise.all([post(), post()]);
   expect(result.status, await result.clone().text()).toBe(200);
   const { projectId: id } = await result.json();
+  expect(concurrent.status, await concurrent.clone().text()).toBe(200);
+  expect((await concurrent.json()).projectId).toBe(id);
   expect((await (await post()).json()).projectId).toBe(id);
+  const published = readdirSync(inputs).sort();
+  body.set("detail", JSON.stringify({ photo: 2, cell: 0 }));
+  expect((await post()).status).toBe(400);
+  expect(readdirSync(inputs).sort()).toEqual(published);
+  body.set("detail", JSON.stringify({ photo: 2, cell: 8 }));
   expect(db.sources().music.every((m) => !m.label.includes("voz"))).toBe(true);
   const raw = readFileSync(audio),
     digest = createHash("sha256").update(raw).digest("hex");
@@ -204,6 +334,17 @@ test("the owner can carry a locally credited, uninterrupted photo story into a s
   expect(p.familyLocal).toBe(true);
   expect(db.canSendAi(p)).toBe(false);
   expect(p.voiceNote?.cuts).toEqual(cutsAt);
+  const detail = p.voiceNote!.detail!;
+  expect(detail).toMatchObject({ photo: 2, cell: 8 });
+  const derived = p.catalog!.clips.find(
+    (c) => c.sourceHash === detail.sourceHash,
+  )!;
+  expect(derived.description).toBe("Detalle de la foto 2");
+  expect(p.edl!.acts.flat().map((c) => c.cutawayPhotoId)).toEqual([
+    undefined,
+    derived.clipId,
+    undefined,
+  ]);
   const cuts = p.edl!.acts.flat();
   expect(cuts.map(({ inFrame, outFrame }) => ({ inFrame, outFrame }))).toEqual([
     { inFrame: 0, outFrame: 70 },
@@ -297,7 +438,9 @@ test("the owner can carry a locally credited, uninterrupted photo story into a s
   for (const [i, cut] of cuts.entries())
     for (let n = cut.inFrame; n < cut.outFrame; n++) {
       const rgb = [...pixels.subarray(n * 3, n * 3 + 3)];
-      expect(rgb.indexOf(Math.max(...rgb)), "frame " + n).toBe(i);
+      expect(rgb.indexOf(Math.max(...rgb)), "frame " + n).toBe(
+        n >= 103 && n < 168 ? 0 : i,
+      );
     }
   const bundle = join(base, "bundle"),
     restored = join(base, "restored");
@@ -327,6 +470,22 @@ test("the owner can carry a locally credited, uninterrupted photo story into a s
     readFileSync(join(compact, "project.json"), "utf8"),
   );
   expect(compactManifest.voiceNote.cuts).toEqual(cutsAt);
+  for (const source of [compactManifest, manifest]) {
+    expect(source.voiceNote.detail).toEqual(detail);
+    for (const bad of [
+      { ...detail, photo: 4 },
+      { ...detail, cell: -1 },
+      { ...detail, sourceHash: "e".repeat(64) },
+    ])
+      expect(() =>
+        parseManifest(
+          JSON.stringify({
+            ...source,
+            voiceNote: { ...source.voiceNote, detail: bad },
+          }),
+        ),
+      ).toThrow();
+  }
   expect(manifest.voiceNote.cuts).toEqual(cutsAt);
   for (const cuts of [[70], [70, 213], [70.5, 201]]) {
     expect(() =>
@@ -397,6 +556,9 @@ test("the owner can carry a locally credited, uninterrupted photo story into a s
         "-e",
         `const db = await import("./src/server/jobs/db.ts");
        const p = db.get(process.argv[1]);
+       const still=p.catalog.clips.find(c=>c.clipId===p.edl.acts.flat()[1].cutawayPhotoId);
+       if (!still || still.sourceHash!==p.voiceNote.detail.sourceHash || still.description!=="Detalle de la foto 2")
+         throw Error("Missing photograph detail on restore");
        if (JSON.stringify(p.voiceNote.cuts) !== "[70,201]" || p.edl.acts.flat()[1].inFrame !== 70)
          throw Error("Lost reviewed changes on restore");`,
         id,

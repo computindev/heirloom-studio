@@ -3,7 +3,7 @@ import type { Draft } from "../../schemas/contracts";
 import { completeAudioAt, exchanges, sensitiveAudio } from "../../dialogue";
 import type { Piece } from "../../arrange";
 import { EditRequestError } from "../../edit-request-error";
-import { scoreFor } from "../../scores";
+import { editFrameLimit } from "../../scores";
 import { compile, withMoment } from "../editorial/bounds";
 
 // The local planner, BYOK providers, CLI and MCP all have the same boundaries.
@@ -15,7 +15,7 @@ export function proposedEdit(p: Project, draft: typeof Draft.Type) {
     p.catalog,
     p.edl.keptMoment,
   );
-  if (edl.durationFrames > (scoreFor(p.musicId) ? 18000 : (p.musicFrames ?? 0)))
+  if (edl.durationFrames > editFrameLimit(p))
     throw new EditRequestError(
       "La propuesta supera la duración de la pista.",
       "revise_request",

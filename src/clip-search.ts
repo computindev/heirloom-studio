@@ -190,6 +190,25 @@ export function searchClips(
   };
 }
 
+export function momentUrl(
+  src: string,
+  clipId: string,
+  from: number,
+  to: number,
+  reviewed?: boolean,
+) {
+  return (
+    src +
+    "?" +
+    new URLSearchParams({
+      moment: clipId,
+      from: String(from),
+      to: String(to),
+      ...(reviewed && { reviewed: "1" }),
+    })
+  );
+}
+
 // A sampled gesture is only evidence for one frame. Give viewers context
 // without changing the timestamps or the evidence stored in the catalog.
 export function previewRange(
@@ -222,4 +241,20 @@ export function previewNeedsReview(
   outFrame?: number,
 ) {
   return sensitiveAudio(clip, previewRange(clip, frame, outFrame));
+}
+
+// Use the same source clock in the library and beside a long recording.
+// For short clips keep both endpoints in seconds, including the unit.
+export function cueTime(frame: number) {
+  const seconds = frame / 30;
+  return `${Math.floor(seconds / 60)}:${(seconds % 60).toFixed(2).padStart(5, "0").replace(".", ",")}`;
+}
+export function clipTime(frame: number) {
+  return frame >= 1800
+    ? cueTime(frame)
+    : (frame / 30).toFixed(2).replace(".", ",") + " s";
+}
+export function previewClock(start: number, end: number) {
+  const format = end >= 1800 ? cueTime : clipTime;
+  return format(start) + " – " + format(end);
 }

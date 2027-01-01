@@ -68,6 +68,8 @@ The manager stays on IPv4 loopback. The LAN listener rejects non-private source 
 | Collection | Up and Down move through authorized versions. OK opens one. Back returns without playback.                           |
 | Ending     | Replay, choose another film if available, or finish. Sound never starts automatically.                               |
 
+The player starts with a clear picture. Pause, move the pointer or use Tab to see the controls. Up changes the caption setting without hiding the opening. An entire cue that touches the possible opening or credit goes above the picture’s lower title area. On a film with no titles the same rule still applies, since a viewing copy has no edit list.
+
 During playback, Tab or Shift+Tab reveals the controls and focuses the first or last button. Controls stay visible while focused. Select, Enter and Space activate the focused button. Escape, Backspace, browser Back and common TV Back key codes are supported.
 
 On **Sin conexión**, **Reintentar** has focus. Press OK or Enter to reconnect immediately, or wait for the automatic retry. The TV rechecks access and returns to the cover if a film is still available. Press OK at the cover to start or resume playback.

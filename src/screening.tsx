@@ -23,13 +23,28 @@ export function Screening({
   p,
   src,
   native,
+  video: viewing,
+  visible = true,
+  inspect = false,
+  children,
 }: {
   p: Project;
   src: string;
   native: boolean;
+  video?: React.RefObject<HTMLVideoElement | null>;
+  visible?: boolean;
+  inspect?: boolean;
+  children?: React.ReactNode;
 }) {
+  const standalone = useRef<HTMLVideoElement>(null);
+  const video = viewing ?? standalone;
   const output = p.output!;
   const current = editableCaptionEdition(p);
+  const publication = [
+    output.revision,
+    output.id,
+    output.receipt?.final.sha256,
+  ].join("/");
   // Keep the editor (including an unfinished input) mounted during a job.
   // The movie and TV controls always follow the live publication.
   const [pin, setPin] = useState<{
@@ -54,17 +69,18 @@ export function Screening({
       return [];
     return captionsFor(p);
   }, [p, output]);
-  const video = useRef<HTMLVideoElement>(null);
   return (
-    <>
+    <div className="stack currentScreening" hidden={!visible}>
       <video
-        key={output.id}
+        aria-label={"Exportación actual · Versión " + output.revision}
+        key={publication}
         ref={video}
-        controls
+        controls={!inspect}
         playsInline
         preload="metadata"
         src={src}
       />
+      {visible && children}
       {edition ? (
         <OwnerCaptions
           key={publicationKey(edition)}
@@ -81,7 +97,7 @@ export function Screening({
       ) : (
         captions.length > 0 && (
           <CaptionControls
-            key={"cc-" + output.id}
+            key={"cc-" + publication}
             cues={captions}
             language={p.speechLanguage}
             video={video}
@@ -90,12 +106,12 @@ export function Screening({
         )
       )}
       <ScreeningOptions
-        key={output.id + "-" + p.revision}
+        key={publication + "-" + p.revision}
         p={p}
         native={native}
         video={video}
       />
-    </>
+    </div>
   );
 }
 

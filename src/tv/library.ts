@@ -1,3 +1,4 @@
+import { matchesAudioDelivery, mixIdentity } from "../server/render/identity";
 import { DatabaseSync } from "node:sqlite";
 import { randomUUID } from "node:crypto";
 import {
@@ -28,7 +29,6 @@ import {
   root,
   mediaFile,
 } from "../server/jobs/db";
-import { hash } from "../server/editorial/bounds";
 import { published } from "../server/chapters/films";
 import { readOwnerCaptionTrack } from "../server/owner-captions";
 import { fingerprint } from "../server/media/ingest";
@@ -41,7 +41,7 @@ import type {
   Publish,
   ReviewedCaptions,
 } from "./contract";
-import { lightCopy } from "./rendition";
+import { audioEditClock, lightCopy } from "./rendition";
 import {
   index,
   localDirectory,
@@ -123,7 +123,8 @@ function checkpoint(live: Project, output: Output) {
     !edl ||
     !grid ||
     !output.receipt ||
-    output.receipt.mixId !== hash([grid.musicHash, edl.acts]) ||
+    !matchesAudioDelivery(p.musicId, output.receipt.final) ||
+    output.receipt.mixId !== mixIdentity(p.musicId, grid.musicHash, edl.acts) ||
     edl.revision !== output.revision ||
     edl.fps !== 30 ||
     Math.abs(edl.durationFrames - output.frames) > 1
@@ -567,6 +568,7 @@ export async function writeViewingCopy(
           "-1",
           "-c",
           "copy",
+          ...audioEditClock(original.audio),
           "-movflags",
           "+faststart",
           dest,

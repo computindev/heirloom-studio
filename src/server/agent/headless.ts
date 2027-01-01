@@ -1,3 +1,4 @@
+import { archivalSilence } from "../../archival-silence";
 import { EditRequestError } from "../../edit-request-error";
 import { reviewRecordingLevels } from "../../proposal-review";
 import { indexTimeline } from "../../comparison";
@@ -16,10 +17,20 @@ import {
 } from "../../agent/place-history";
 import { audioRequest, laughterRequest } from "../../arrange";
 import { recordingCheck } from "../../recording-check";
-import { readyForAssembly } from "../../assembly";
+import {
+  canFinishHere,
+  localOtherCut,
+  otherCutNotices,
+  readyForAssembly,
+  shorterTarget,
+} from "../../assembly";
 import { captionFile, captionsFor, searchCaptions } from "../../captions";
 import { searchClips } from "../../clip-search";
-import { Command, ProposalCommand, type Project } from "../../schemas/commands";
+import {
+  AgentCommand as Command,
+  ProposalCommand,
+  type Project,
+} from "../../schemas/commands";
 import type { Catalog, Edl } from "../../schemas/contracts";
 import { scoreFor } from "../../scores";
 import { hash } from "../editorial/bounds";
@@ -299,10 +310,20 @@ function summary(p: Project, permissions: Permissions) {
     projectId: p.id,
     revision: p.revision,
     mode: p.mode ?? "manual",
+    localOnly: !!p.localOnly,
+    ...(p.musicId === archivalSilence ? { archivalSilence: true } : {}),
+    canFinishHereInStudio: canFinishHere(p),
     localAssembly: !!p.localAssembly,
     canAssembleLocally:
       ["failed", "cancelled"].includes(run.status) && readyForAssembly(p),
     targetFrames: p.targetFrames,
+    shorterTargetFrames: shorterTarget(p),
+    selectionSummary: p.selectionSummary && {
+      files: p.selectionSummary.files,
+      distinct: p.selectionSummary.distinct,
+      duplicates: p.selectionSummary.duplicates,
+      excluded: p.selectionSummary.excluded,
+    },
     durationFrames: p.edl?.durationFrames,
     clipCount: p.catalog?.clips.length ?? 0,
     pendingAnalysis: Object.keys(p.indexErrors ?? {}).length,
@@ -318,6 +339,7 @@ function summary(p: Project, permissions: Permissions) {
     chosenStory: p.chosenStory,
     proposalId: p.proposalId,
     proposalSource: p.proposalSource,
+    otherCutNotice: run.otherCutNotice && otherCutNotices[run.otherCutNotice],
     proposalFromRevision: p.proposalFromRevision,
     output: p.output && {
       artifactId: p.output.id,
@@ -327,6 +349,9 @@ function summary(p: Project, permissions: Permissions) {
       verified: p.output.receipt?.final.passed ?? false,
       engine: p.output.receipt?.effective,
       pictureReuse: p.output.receipt?.pictureReuse,
+      ...(p.output.receipt?.final.archivalSilence
+        ? { archivalSilence: p.output.receipt.final.archivalSilence }
+        : {}),
     },
     requests: p.usage?.length ?? 0,
   };
@@ -361,6 +386,9 @@ function mix(f: Project["finish"], { labels }: Permissions) {
     crossfade: f?.crossfade ?? false,
     sourceReduction: f?.sourceReduction ?? 0,
     ...(f?.largeCards ? { largeCards: true } : {}),
+    ...(labels && f?.lowerTitle !== undefined
+      ? { lowerTitle: f.lowerTitle }
+      : {}),
     ...(f?.quietEnding ? { quietEnding: true } : {}),
     ...(f?.musicBridge ? { musicBridge: true } : {}),
     ...(f?.quietReturn ? { quietReturn: true } : {}),
@@ -692,7 +720,12 @@ function director(
     if (["arrange", "fix", "deduplicate", "shorterFilm"].includes(action.op))
       requireGestures(permissions);
   }
-  const { candidate, hasUnconfirmedRequests } = applyPlan(p, plan);
+  const { candidate, hasUnconfirmedRequests } = applyPlan(
+    p,
+    plan,
+    undefined,
+    permissions.labels && permissions.transcripts,
+  );
   if (!candidate)
     throw new Problem(
       "no_change",
@@ -753,7 +786,7 @@ function director(
 // Automatic projects can implicitly enter indexing or direction when they
 // lack a catalog or edit, even for an order normally handled by FFmpeg.
 function needsProvider(p: Project, action: string) {
-  if (p.mode !== "automatic") return false;
+  if (p.localOnly || p.mode !== "automatic") return false;
   if (
     [
       "scene",
@@ -769,6 +802,7 @@ function needsProvider(p: Project, action: string) {
     if (p.run.operation === "localAssembly") return false;
     action = p.run.operation ?? "create";
   }
+  if (action === "direct" && localOtherCut(p)) return false;
   return !(
     p.catalog &&
     p.edl &&

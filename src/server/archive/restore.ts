@@ -1,3 +1,4 @@
+import { archivalSilence } from "../../archival-silence";
 import type { ArchiveProgress } from "../../backup-progress";
 import { voiceSilence } from "../../voice-note";
 import { familyMarker } from "../family/source";
@@ -221,7 +222,9 @@ async function copyPayload(
   }
   const music = new Set(
     m.revisions
-      .filter((r) => r.scoreId !== voiceSilence)
+      .filter(
+        (r) => r.scoreId !== voiceSilence && r.scoreId !== archivalSilence,
+      )
       .map((r) => r.grid.musicHash),
   );
   for (const id of music)
