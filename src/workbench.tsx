@@ -72,6 +72,7 @@ import {
   similar,
   type Sequence,
 } from "./arrange";
+import { changedRanges, indexTimeline } from "./comparison";
 import type { Project } from "./schemas/commands";
 
 type Finish = NonNullable<Project["finish"]>;
@@ -744,10 +745,9 @@ export function Workbench({
     null,
   );
   const mark = active.keptMoment;
-  const protectedDraft = mark ? active : null;
   const options = useMemo(
-    () => ideas(p, request, protectedDraft),
-    [p, request, protectedDraft],
+    () => ideas(p, request, active),
+    [p, request, active],
   );
   const protectedAt = mark ? momentAt(cuts, mark) : -1;
   const conflict =
@@ -774,6 +774,14 @@ export function Workbench({
     continuous = false;
     if (similar(byId.get(previous.clipId)!, clip)) repeated = true;
   }
+  const unchangedPassage =
+    continuous &&
+    options.length === 1 &&
+    changedRanges(indexTimeline(cuts), indexTimeline(options[0].acts.flat()))
+      .length === 0;
+  const missing =
+    unchangedPassage && request ? options[0].missing : active.missing;
+  const visibleOptions = unchangedPassage ? [] : options;
   const note = continuous
     ? "Los tres actos siguen el orden de la grabación original."
     : repeated
@@ -999,10 +1007,15 @@ export function Workbench({
             <small>
               Buscando «{request}» en{" "}
               {mark ? "las tomas elegidas" : "nombres, descripciones y eventos"}
-              . Elige una versión para ver el resultado.
+              .
+              {visibleOptions.length > 0 &&
+                " Elige una versión para ver el resultado."}
             </small>
           )}
-          {options.map((option) => (
+          {unchangedPassage && (
+            <small>No hay otro orden que mantenga la grabación continua.</small>
+          )}
+          {visibleOptions.map((option) => (
             <button
               key={option.name}
               aria-pressed={active.name === option.name}
@@ -1023,9 +1036,8 @@ export function Workbench({
             </button>
           ))}
           <small role="status">
-            {active.missing.length
-              ? "Sin confirmar en el tramo solicitado · " +
-                active.missing.join(", ")
+            {missing.length
+              ? "Sin confirmar en el tramo solicitado · " + missing.join(", ")
               : note}
           </small>
         </div>
