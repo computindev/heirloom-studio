@@ -1,3 +1,5 @@
+import { editingFiles } from "../media/editing-files";
+export { masterId } from "../media/editing-files";
 import { archivalSilence } from "../../archival-silence";
 import {
   detailLabel,
@@ -500,11 +502,6 @@ export function texts(m: Manifest) {
   }
   return files;
 }
-export function masterId(c: Catalog["clips"][number]) {
-  return (
-    c.clipId + (c.photo && c.proxyId.endsWith("-6.mp4") ? "-still.mkv" : ".mov")
-  );
-}
 // The manifest determines every permitted payload name. A checksum list can
 // never select extra filesystem paths or remove an editing dependency.
 export function payload(m: Manifest) {
@@ -518,12 +515,7 @@ export function payload(m: Manifest) {
   }
   for (const r of m.revisions) {
     for (const c of r.catalog.clips) {
-      for (const id of [
-        masterId(c),
-        c.proxyId,
-        ...c.keyframeIds,
-        ...(c.hasAudio ? [c.clipId + ".wav"] : []),
-      ])
+      for (const id of editingFiles(c))
         files.set("media/" + id, { artifact: id });
     }
     const id = r.grid.musicHash;

@@ -1,3 +1,4 @@
+import { copiedDigests } from "../media/editing-files";
 import { archivalSilence } from "../../archival-silence";
 import type { ArchiveProgress } from "../../backup-progress";
 import { voiceSilence } from "../../voice-note";
@@ -21,9 +22,11 @@ import {
 import {
   copy,
   enoughSpace,
+  hashArchiveFile,
   newDirectory,
   outside,
   regular,
+  recheckDirectory,
   readIndex,
   sha256,
 } from "./files";
@@ -70,41 +73,54 @@ async function inventory(directory: string, expectedIndex?: string) {
     );
   // Generated copy and captions are historical records. Their original hashes
   // remain valid across application wording and caption-algorithm changes.
-  for (const name of documents)
+  const documentChecks = [];
+  for (const name of documents) {
+    const file = await hashArchiveFile(dir, name);
     requireArchive(
-      (await sha256(await regular(dir, name))) === sums.get(name),
+      file.digest === sums.get(name),
       "Cambió un archivo de texto de la copia.",
     );
-  return { m, files, sums, dir, recheck };
+    documentChecks.push(file.recheck);
+  }
+  return { m, files, sums, dir, recheck, documentChecks };
 }
 export async function verifyProject(
   directory: string,
   progress?: ArchiveProgress,
 ) {
-  return verifyPayload(await inventory(directory), progress);
+  const record = await inventory(directory);
+  const recheck = await verifyPayload(record, progress);
+  await recheck();
+  await recheckDirectory(directory, record.dir);
+  return {
+    revisions: record.m.revisions.length,
+    files: record.sums.size,
+    notes: record.m.notes?.length ?? 0,
+    contributions: record.m.contributions?.length ?? 0,
+  };
 }
+// The story verifier runs this final check after reading all its chapters.
 async function verifyPayload(
-  { m, files, sums, dir }: Inventory,
+  { m, files, sums, dir, recheck, documentChecks }: Inventory,
   progress?: ArchiveProgress,
 ) {
+  const checks = [...documentChecks];
   let completed = sums.size - files.size - (m.originals?.length ?? 0);
   for (const path of [
     ...files.keys(),
     ...(m.originals ?? []).map((n) => "originals/" + n),
   ]) {
     progress?.("Verificando la copia", completed++, sums.size);
-    const source = await regular(dir, path);
+    const file = await hashArchiveFile(dir, path);
     requireArchive(
-      (await stat(source)).size > 0 &&
-        sums.get(path) === (await sha256(source)),
+      file.size > 0n && file.digest === sums.get(path),
       "Un archivo está vacío o su huella cambió.",
     );
+    checks.push(file.recheck);
   }
-  return {
-    revisions: m.revisions.length,
-    files: sums.size,
-    notes: m.notes?.length ?? 0,
-    contributions: m.contributions?.length ?? 0,
+  return async () => {
+    for (const check of checks) await check();
+    recheck(); // Manifest, checksum list and incomplete/conflicting markers.
   };
 }
 // The restore CLIs run in a fresh process. Set both paths before loading
@@ -128,6 +144,7 @@ function assemble(
 ) {
   const versions = m.revisions.map((r) => {
     const original = recovered(m, r);
+    original.editingDigests = copiedDigests(r.catalog.clips, sums);
     if (!fork) return original;
     const catalog = { ...r.catalog, projectId: fork.id };
     const copy: Project = {
@@ -334,7 +351,8 @@ export async function nestedProject(directory: string, expectedIndex: string) {
   const record = await inventory(directory, expectedIndex);
   return {
     manifest: record.m,
-    verify: (progress?: ArchiveProgress) => verifyPayload(record, progress),
+    verifyPayload: (progress?: ArchiveProgress) =>
+      verifyPayload(record, progress),
     stage: (db: Library) => stageCopy(db, record),
     recheck: record.recheck,
   };
