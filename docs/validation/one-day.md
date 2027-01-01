@@ -41,3 +41,7 @@ pnpm typecheck
 ```
 
 The browser test writes its MP4, two screenshots and measurement report in its Playwright output directory.
+
+### Checking the approval while Home refreshes
+
+The main run after PR 82 timed out after a successful refusal of the changed original. The browser harness intercepted the very next server request, including unrelated library refreshes. I replayed a read between installing the handler and pressing approve. Both approval POSTs reached the server and the hold failed. Repeating the identical interference with the handler bound to the observed approval URL succeeded. The scan check also selects a request for this project. The permanent test still requires a real refusal, disabled controls while pending, preserved checkboxes and a verified export. The normal Chromium run passed the day, private years and notebook continuation together. This is a correction to the test, with no change to the approval service.
