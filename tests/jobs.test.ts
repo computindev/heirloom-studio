@@ -1,4 +1,5 @@
 import { test, expect, vi, onTestFinished } from "vitest";
+import { clean } from "../src/arrange";
 import {
   existsSync,
   mkdtempSync,
@@ -368,4 +369,215 @@ test("a single continuous voice across acts gets an explanation and keeps its en
   expect(result.edl).toEqual(p.edl);
   expect(result.proposalId).toBeUndefined();
   expect(result.proposal).toBeUndefined();
+});
+
+test("another opening leaves the early exchange, music, overlays and last image in place", async () => {
+  const { p } = await openProject();
+  seedAssembly(p);
+  const { nextLocalCut } = await import("../src/server/editorial/other-cut");
+  const { selectionChange, reviewVersion } =
+    await import("../src/proposal-review");
+  const first = p.catalog!.clips[0];
+  const photo = (clipId: string) => ({
+    ...first,
+    clipId,
+    photo: true,
+    sourceHash: clipId,
+    hasAudio: false,
+    frames: 120,
+  });
+  const talk = {
+    ...first,
+    voice: [{ inFrame: 18, outFrame: 106 }],
+    frames: 240,
+  };
+  const group = (clipId: string, outFrame = 90) => ({
+    clipId,
+    inFrame: 0,
+    outFrame,
+    keepOriginalAudio: false,
+  });
+  const line = {
+    ...group("clip", 60),
+    keepOriginalAudio: true,
+    originalReduction: 6 as const,
+    muteMusic: true,
+  };
+  const catalog: NonNullable<Project["catalog"]> = {
+    ...p.catalog!,
+    clips: [
+      photo("door"),
+      talk,
+      photo("near"),
+      photo("field"),
+      photo("late"),
+      photo("stars"),
+      photo("child"),
+    ],
+  };
+  p.catalog = catalog;
+  // A reply continues into the next act. A cutaway and a late resolution
+  // are intentional, even on a disconnected automatic project.
+  p.edl = compile(
+    {
+      acts: [
+        [group("door", 102), line],
+        [
+          { ...line, inFrame: 60, outFrame: 125 },
+          { ...group("near"), muteMusic: true },
+          group("field", 74),
+        ],
+        [
+          { ...line, inFrame: 125, outFrame: 240, cutawayPhotoId: "child" },
+          group("late", 80),
+          group("stars"),
+        ],
+      ],
+    },
+    catalog,
+    1,
+  );
+  const saved = p.edl.acts.flat();
+  const next = nextLocalCut(p)!;
+  const revised = next.acts.flat();
+  expect(revised.map((c) => c.clipId)).toEqual([
+    "field",
+    "clip",
+    "clip",
+    "near",
+    "door",
+    "clip",
+    "late",
+    "stars",
+  ]);
+  expect(revised.map((c, i) => ({ ...c, clipId: saved[i].clipId }))).toEqual(
+    saved,
+  );
+  expect(
+    selectionChange(
+      reviewVersion(clean(p.edl), catalog),
+      reviewVersion(clean(next), catalog),
+    ),
+  ).toMatch(/primera foto.*5.*grabaciones.*final/i);
+  const second = nextLocalCut(p)!;
+  expect(second.acts.flat()[0].clipId).toBe("late");
+  expect(second.acts.flat().at(-1)).toEqual(saved.at(-1));
+
+  // Ambient sound leads into the first sentence, across a technical split.
+  const later: typeof catalog = {
+    ...catalog,
+    clips: [
+      catalog.clips[0],
+      { ...talk, voice: [{ inFrame: 78, outFrame: 118 }] },
+      ...catalog.clips.slice(2),
+    ],
+  };
+  const replay = (cat = later, acts = clean(p.edl!)) => ({
+    ...p,
+    catalog: cat,
+    edl: compile({ acts }, cat, 1),
+    otherCuts: undefined,
+  });
+  const lead = replay();
+  expect(
+    nextLocalCut(lead)!
+      .acts.flat()
+      .map((c) => c.clipId),
+  ).toEqual(revised.map((c) => c.clipId));
+  const { applyPlan } = await import("../src/server/agent/apply");
+  const { localPlan } = await import("../src/server/agent/local");
+  const plan = localPlan(
+    "Dame una interpretación completamente diferente.",
+    1,
+    saved.length,
+  );
+  const chat = applyPlan(replay(), plan);
+  expect(chat.candidate?.acts).toEqual(clean(next));
+  expect(chat.changes.join(" ")).toMatch(/primera foto/);
+  const { keepShot } = await import("../src/kept-moment");
+  const marked = replay();
+  marked.edl = { ...marked.edl, keptMoment: keepShot(saved[4], later) };
+  expect(nextLocalCut(marked)!.acts.flat()[0].clipId).toBe("late");
+  const shorter: typeof catalog = {
+    ...later,
+    clips: [
+      later.clips[0],
+      ...later.clips
+        .slice(1)
+        .map((c) => (c.clipId === "field" ? { ...c, frames: 83 } : c)),
+    ],
+  };
+  expect(nextLocalCut(replay(shorter))!.acts.flat()[0].clipId).toBe("late");
+  const layered = clean(p.edl);
+  layered[2][0] = { ...layered[2][0], cutawayPhotoId: "field" };
+  expect(nextLocalCut(replay(later, layered))!.acts.flat()[0].clipId).toBe(
+    "late",
+  );
+  const without: typeof catalog = {
+    ...later,
+    clips: [
+      later.clips[0],
+      ...later.clips.slice(1).map((c) => ({ ...c, voice: null })),
+    ],
+  };
+  expect(nextLocalCut(replay(without))!.acts.flat().at(-1)?.clipId).not.toBe(
+    "stars",
+  );
+});
+
+test("the director finds another opening without joining a deliberately interrupted exchange", async () => {
+  const { p } = await openProject();
+  seedAssembly(p);
+  const first = {
+    ...p.catalog!.clips[0],
+    frames: 240,
+    reservedVoice: [{ inFrame: 45, outFrame: 75 }],
+  };
+  const still = (clipId: string) => ({
+    ...first,
+    clipId,
+    sourceHash: clipId,
+    photo: true,
+    hasAudio: false,
+    reservedVoice: undefined,
+  });
+  p.catalog = {
+    ...p.catalog!,
+    clips: [first, still("bridge"), still("hill"), still("beach")],
+  };
+  const speech = (inFrame: number) => ({
+    inFrame,
+    outFrame: inFrame + 60,
+    clipId: "clip",
+    keepOriginalAudio: true,
+  });
+  const photo = (clipId: string) => ({
+    clipId,
+    inFrame: 0,
+    outFrame: 60,
+    keepOriginalAudio: false,
+  });
+  p.edl = compile(
+    {
+      acts: [
+        [speech(0), photo("bridge")],
+        [speech(60), photo("hill")],
+        [photo("beach"), speech(180)],
+      ],
+    },
+    p.catalog,
+    1,
+  );
+  const { nextLocalCut } = await import("../src/server/editorial/other-cut");
+  const original = clean(p.edl);
+  const result = nextLocalCut(p);
+  expect(result?.acts.flat().map((c) => c.clipId)).toEqual([
+    "hill",
+    "clip",
+    "bridge",
+    "clip",
+    "clip",
+    "beach",
+  ]);
+  expect(clean(p.edl)).toEqual(original);
 });

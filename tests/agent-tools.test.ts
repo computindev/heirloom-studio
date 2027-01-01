@@ -810,6 +810,64 @@ test("el director local prepara sin escribir, preserva títulos privados y exige
   });
 });
 
+test("discarding an agent proposal advances the next local choice across chat and MCP", async () => {
+  const { db, p, projectId, env } = await workspace();
+  p.catalog = {
+    ...p.catalog!,
+    clips: [clip("alpha"), clip("beta"), clip("gamma")],
+  };
+  p.edl = compile(
+    {
+      acts: p.catalog.clips.map(({ clipId }) => [
+        { clipId, inFrame: 0, outFrame: 60, keepOriginalAudio: false },
+      ]),
+    },
+    p.catalog,
+    p.revision,
+  );
+  db.update(p, "succeeded");
+  const { call, send } = await connect(env, "--write");
+  const message = "Give me a completely different interpretation.";
+  const base = { projectId, expectedRevision: p.revision };
+  const request = { ...base, expectedCatalogHash: p.edl.catalogHash, message };
+  const propose = async (id: string) => {
+    const r = await call("director", request);
+    expect(r.ok).toBe(true);
+    const cmd = r.command as Record<string, unknown>;
+    expect(await send({ ...cmd, commandId: id })).toMatchObject({ ok: true });
+    return db.get(projectId);
+  };
+  const first = await propose("first");
+  const saved = first.proposal!;
+  expect(
+    await send({
+      ...base,
+      action: "discard",
+      commandId: "discard",
+      proposalId: first.proposalId,
+    }),
+  ).toMatchObject({ ok: true });
+  const { applyPlan } = await import("../src/server/agent/apply");
+  const { localPlan } = await import("../src/server/agent/local");
+  const chat = applyPlan(db.get(projectId), localPlan(message, 1, 3));
+  const second = await propose("second");
+  const order = (draft: { acts: readonly (readonly { clipId: string }[])[] }) =>
+    draft.acts.flat().map((c) => c.clipId);
+  expect(order(chat.candidate!)).not.toEqual(order(saved));
+  expect(order(second.proposal!)).toEqual(order(chat.candidate!));
+  expect(second.edl).toEqual(p.edl);
+  expect(
+    await send({
+      ...base,
+      action: "accept",
+      commandId: "accept",
+      proposalId: second.proposalId,
+    }),
+  ).toMatchObject({ ok: true });
+  expect(db.get(projectId).otherCuts).toMatchObject({ revision: 2 });
+  expect(db.get(projectId).otherCuts?.seen).toHaveLength(3);
+});
+
 test("director MCP alternates without semantic permissions, and checks voice access before illustrating", async () => {
   const { p, env, projectId, db } = await workspace();
   p.catalog = {

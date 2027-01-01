@@ -6,7 +6,6 @@ import type { Project } from "../../schemas/commands";
 import { Finish } from "../../schemas/commands";
 import {
   clean,
-  alternateOrders,
   ideas,
   lengthOf,
   move,
@@ -42,6 +41,8 @@ import {
 import { addPhotographs, selectedImage } from "./photographs";
 import { tighterCut } from "./tighter-cut";
 import { proposedEdit } from "./proposal";
+import { findOtherCut } from "../editorial/other-cut";
+import { reviewVersion, selectionChange } from "../../proposal-review";
 import { Schema as S } from "effect";
 
 function voicesOverPhoto(
@@ -316,6 +317,7 @@ export function applyPlan(
   p: Project,
   plan: Plan,
   previous?: Candidate,
+  editorial = true,
 ): AssistantReply {
   if (!p.edl || !p.catalog) return { answer: report(p), changes: [] };
   const catalog = p.catalog;
@@ -592,20 +594,20 @@ export function applyPlan(
           );
           continue;
         }
-        const next = alternateOrders(acts, saved[0]).next().value;
-        if (
-          !next ||
-          (edl.keptMoment && momentAt(next.flat(), edl.keptMoment) < 0)
-        ) {
+        const next = findOtherCut(p, acts, editorial);
+        if (!next) {
           unconfirmed = true;
           notices.push(
-            "No encontré un inicio y un cierre distintos sin partir un pasaje continuo o alterar una toma protegida.",
+            p.otherCuts?.revision === p.revision && p.otherCuts.seen.length
+              ? "Ya probaste los otros órdenes que encontré para estas tomas. Prueba con otros fragmentos."
+              : "No encontré otro orden sin partir un pasaje continuo o alterar una toma protegida.",
           );
           continue;
         }
-        acts = next;
+        const beforeOrder = reviewVersion(acts, catalog);
+        acts = clean(next);
         changes.push(
-          "Otro inicio y otro cierre con las tomas actuales. Conservé las grabaciones completas, sus fotos y ajustes de sonido, y la duración.",
+          selectionChange(beforeOrder, reviewVersion(acts, catalog)),
         );
         break;
       }

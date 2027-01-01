@@ -28,6 +28,7 @@ import "dotenv/config";
 import { geminiSetting } from "../google/credentials";
 import { suggestScene } from "../editorial/story";
 import { proposedEdit } from "../agent/proposal";
+import { rememberOtherCut, reorderedShots } from "../editorial/other-cut";
 import { DatabaseSync } from "node:sqlite";
 import { initializeJobs } from "./initialize";
 import {
@@ -948,6 +949,8 @@ function runCommand(
           if (p.edl?.catalogHash !== a.expectedCatalogHash)
             throw Error("El catálogo cambió. Vuelve a revisar el montaje.");
           p.proposal = proposedEdit(p, a.draft);
+          if (p.edl && reorderedShots(p, p.proposal))
+            rememberOtherCut(p, p.proposal);
           p.proposalFinish = a.finish ?? p.finish;
           p.proposalId = randomUUID();
           p.proposalSource = "agent";
@@ -1044,14 +1047,14 @@ function runCommand(
             p.finish = p.proposalFinish;
           }
           if (!p.edl || !p.catalog) throw Error("Falta el montaje.");
+          const comparing =
+            p.proposalSource === "director" ||
+            (p.proposalSource === "agent" && reorderedShots(p, p.proposal));
           p.edl = withMoment(p.proposal, p.catalog, p.edl.keptMoment);
           p.changes = p.proposalChanges;
           // A request after accepting an alternate continues this comparison.
           // A separate manual edit starts a new revision with new choices.
-          if (
-            p.proposalSource === "director" &&
-            p.otherCuts?.revision === p.revision
-          )
+          if (comparing && p.otherCuts?.revision === p.revision)
             p.otherCuts.revision++;
           p.revision++;
           p.proposal = undefined;

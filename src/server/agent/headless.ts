@@ -697,7 +697,12 @@ function director(
     if (["arrange", "fix", "deduplicate", "shorterFilm"].includes(action.op))
       requireGestures(permissions);
   }
-  const { candidate, hasUnconfirmedRequests } = applyPlan(p, plan);
+  const { candidate, hasUnconfirmedRequests } = applyPlan(
+    p,
+    plan,
+    undefined,
+    permissions.labels && permissions.transcripts,
+  );
   if (!candidate)
     throw new Problem(
       "no_change",

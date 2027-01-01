@@ -255,19 +255,25 @@ export function* alternateOrders(
     const closers = independent.filter(
       ([cut]) => cut.clipId !== cuts.at(-1)!.clipId,
     );
-    const first = independent.find(
-      (group) =>
-        group[0].clipId !== cuts[0].clipId &&
-        group[0].clipId !== savedOpening.clipId &&
-        (closers.length > 1 || (closers.length === 1 && closers[0] !== group)),
-    );
-    const last = closers.findLast((group) => group !== first);
-    if (!first || !last) return;
-    yield inActs([
-      first,
-      ...groups.filter((g) => g !== first && g !== last),
-      last,
-    ]);
+    // An edge change can expose a deliberately interrupted recording.
+    // Keep the first choice stable, then try another bridge and closing
+    // before giving up. Bound the fallback work for large albums.
+    const endings = closers.slice(-3).reverse();
+    for (const first of independent
+      .filter(
+        ([cut]) =>
+          cut.clipId !== cuts[0].clipId && cut.clipId !== savedOpening.clipId,
+      )
+      .slice(0, 3)) {
+      for (const last of endings) {
+        if (first === last) continue;
+        yield inActs([
+          first,
+          ...groups.filter((g) => g !== first && g !== last),
+          last,
+        ]);
+      }
+    }
   }
 }
 // The RGB signature contains three 36-bin samples. Reject near copies without
