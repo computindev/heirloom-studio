@@ -282,8 +282,11 @@ test("crear, revisar, acortar, cerrar y recuperar la revisión exportada", async
           .evaluate((v) => (v as HTMLVideoElement).duration),
       )
       .toBeCloseTo(6, 1);
+    await other
+      .getByRole("button", { name: "B · Versión 1", exact: true })
+      .click();
     const previous = await other
-      .getByRole("link", { name: "Descargar versión 1" })
+      .getByRole("link", { name: "Descargar B · Versión 1" })
       .getAttribute("href");
     const [project, film] = previous!.split("/").slice(-2);
     await expect(

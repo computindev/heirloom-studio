@@ -4,7 +4,7 @@ import { GoogleConnections } from "./google-connections";
 import { DirectorChat } from "./agent/director-chat";
 import { projectSignal } from "./agent/project-signal";
 import { editSignal } from "./server/functions/assistant";
-import { exportStatus } from "./export-state";
+import { frameClock as time, exportStatus } from "./export-state";
 import {
   localOtherCut,
   otherCutNotices,
@@ -28,8 +28,7 @@ import { FamilyCredits, ProjectYears, ReturnIdea } from "./years";
 import { StoryPicker } from "./story-picker";
 import { StoryChapters } from "./story-chapters";
 import { Portable, RecoverCopy } from "./portable";
-import { HistoricalCaptionPlayer } from "./owner-captions";
-import { Screening, TVManager } from "./screening";
+import { ExportComparison } from "./export-comparison";
 import { recordingCheck } from "./recording-check";
 import type { ListeningSuggestion } from "./recording-suggestion";
 import { Workbench } from "./workbench";
@@ -76,7 +75,6 @@ import {
   X,
   Volume2,
   VolumeX,
-  Download,
   Scissors,
   RefreshCw,
   ArrowUp,
@@ -96,10 +94,6 @@ const media = (p: Project, id: string) => "/api/media/" + p.id + "/" + id;
 const url = (p: Project, path = "") =>
   "/projects/" + p.id + (path ? "/" + path : "");
 const pending = (p: Project) => ["queued", "running"].includes(p.run.status);
-const time = (frames: number) =>
-  [Math.floor(frames / 1800), Math.floor(frames / 30) % 60]
-    .map((x) => String(x).padStart(2, "0"))
-    .join(":");
 const poster = (p: Project) =>
   p.catalog && media(p, p.catalog.clips[0].keyframeIds[1]);
 const status = (p: Project) =>
@@ -1925,17 +1919,17 @@ export function ProjectView({
       )}
       {view === "preview" && p.output && (
         <section className="summary" data-format={p.format}>
+          <ExportComparison
+            key={p.id}
+            p={p}
+            native={!!data?.macScreen}
+            media={media}
+          />
           <div className="stack">
-            <Screening
-              key={"screen-" + p.id}
-              p={p}
-              src={media(p, p.output.id)}
-              native={!!data?.macScreen}
-            />
-            <History key={p.output.id + "-" + p.revision} p={p} />
-          </div>
-          <div className="stack">
-            <h2>Versión {p.output.revision}</h2>
+            <div>
+              <small>Exportación del proyecto</small>
+              <h2>Versión {p.output.revision}</h2>
+            </div>
             {(!sameRevision ||
               (pending(p) && p.run.operation === "render")) && (
               <strong>
@@ -2002,14 +1996,6 @@ export function ProjectView({
               ))}
               <Usage p={p} />
             </details>
-            <a
-              className="btn primary"
-              download={p.name + ".mp4"}
-              href={media(p, p.output.id)}
-            >
-              <Download /> Descargar MP4 del proyecto · Versión{" "}
-              {p.output.revision}
-            </a>
             <Portable key={p.id + "-" + p.output.id + "-" + p.revision} p={p} />
           </div>
         </section>
@@ -2253,74 +2239,6 @@ function ClipTable({ p, listen }: { p: Project; listen: boolean }) {
   );
 }
 type Cut = Edl["acts"][number][number];
-function History({ p }: { p: Project }) {
-  const [id, select] = useState("");
-  const label = (o: NonNullable<Project["output"]>) =>
-    "r" + o.revision + "-" + o.id;
-  const key = p.output && label(p.output);
-  const films = new Map(
-    [...(p.history ?? []), ...(p.archive?.films ?? [])]
-      .filter((o) => label(o) !== key)
-      .map((o) => [label(o), o] as const),
-  );
-  const old = films.get(id);
-  const captions = old && p.archive?.captionFilms?.includes(id);
-  const caption = (ext: string) => media(p, id.replace(/\.mp4$/, "." + ext));
-  if (!films.size) return null;
-  return (
-    <div className="stack">
-      <label>
-        Comparar con otra exportación
-        <select value={id} onChange={(e) => select(e.target.value)}>
-          <option value="">Solo versión actual</option>
-          {[...films.values()]
-            .sort((a, b) => b.revision - a.revision)
-            .map((x) => (
-              <option key={label(x)} value={label(x)}>
-                Versión {x.revision} · {x.receipt?.effective ?? "anterior"} ·{" "}
-                {(x.frames / 30).toFixed(2)} s · {x.id.slice(0, 8)}
-              </option>
-            ))}
-        </select>
-      </label>
-      {old && (
-        <>
-          <HistoricalCaptionPlayer
-            key={[p.id, id, old.receipt?.final.sha256].join("/")}
-            projectId={p.id}
-            output={old}
-            src={media(p, old.id)}
-            archivedTrack={captions ? caption("vtt") : undefined}
-          />
-          {captions && (
-            <div className="actions">
-              {["srt", "vtt"].map((ext) => (
-                <a
-                  key={ext}
-                  className="btn"
-                  download={p.name + "-v" + old.revision + "." + ext}
-                  href={caption(ext)}
-                >
-                  Subtítulos {ext.toUpperCase()}
-                </a>
-              ))}
-            </div>
-          )}
-          <a
-            className="btn"
-            download={p.name + "-v" + old.revision + ".mp4"}
-            href={media(p, old.id)}
-          >
-            Descargar versión {old.revision}
-          </a>
-          {old.receipt?.final.passed && (
-            <TVManager projectId={p.id} output={old} />
-          )}
-        </>
-      )}
-    </div>
-  );
-}
 function Director({
   p,
   drafting,
