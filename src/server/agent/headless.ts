@@ -15,6 +15,7 @@ import {
   placeHistoryStep,
 } from "../../agent/place-history";
 import { audioRequest, laughterRequest } from "../../arrange";
+import { recordingCheck } from "../../recording-check";
 import { readyForAssembly } from "../../assembly";
 import { captionFile, captionsFor, searchCaptions } from "../../captions";
 import { searchClips } from "../../clip-search";
@@ -126,7 +127,7 @@ export const descriptions: Record<Method, string> = {
   sources:
     "Lista los identificadores de carpetas y pistas disponibles para crear un proyecto.",
   project:
-    "Lee estado, mezcla, cortes, propuesta y versiones compatibles. Los tiempos son fotogramas a 30 fps con final exclusivo.",
+    "Lee estado, mezcla, cortes, propuesta y versiones compatibles. Los tiempos son fotogramas a 30 fps con final exclusivo. recordingCheck señala una escucha opcional de la exportación.",
   catalog:
     "Lee hasta 50 clips por página o busca uno por alias c1, c2… o clipId. Usa los clipId al editar.",
   search:
@@ -423,6 +424,7 @@ function project(p: Project, permissions: Permissions) {
         locked: c.locked,
       })),
     );
+  const listen = recordingCheck(p);
   return {
     ...summary(p, permissions),
     fps: 30,
@@ -438,6 +440,10 @@ function project(p: Project, permissions: Permissions) {
     ),
     finish: mix(p.finish, permissions),
     acts: p.edl && cuts(p.edl),
+    recordingCheck:
+      listen && p.output && exportFilePresent(p, p.output.id)
+        ? listen
+        : undefined,
     keptMoment: p.edl && protection(p.edl),
     stories: p.stories?.map((s) => ({
       id: s.id,
