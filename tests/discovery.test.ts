@@ -470,3 +470,83 @@ test("el recorrido inicial tampoco abre un intercambio ambiguo al principio del 
     "Escuchar en 3:20",
   ]);
 });
+
+test.each([
+  [30, 64],
+  [5, 125],
+])(
+  "el recorrido conserva la voz completa en %i–%i aunque no haya margen para una opción adicional",
+  (inFrame, outFrame) => {
+    const c = singleRecording({
+      ...hiddenClip,
+      frames: 1200,
+      voice: [{ inFrame, outFrame }],
+    });
+    const options = discoverStories(c, grid, 1, true);
+    expect(options.map((o) => o.kind)).toEqual(["sequence"]);
+    const cuts = options[0].edl.acts.flat();
+    expect(cuts[0].inFrame).toBe(0);
+    expect(cuts.at(-1)?.outFrame).toBe(240);
+    expect(cuts.every((shot) => shot.keepOriginalAudio)).toBe(true);
+  },
+);
+
+test("un único intercambio sensible o ambiguo al comienzo queda fuera del recorrido", () => {
+  const cue = { inFrame: 5, outFrame: 125 };
+  for (const patch of [
+    { transcript: [{ ...cue, text: "No me grabes" }] },
+    { transcript: [{ ...cue, text: "Mi casa", intent: "delicate" as const }] },
+    {
+      transcript: [
+        { ...cue, text: "Te quiero mucho", intent: "routine" as const },
+      ],
+    },
+    { transcript: [{ ...cue, text: "Mi casa", omissionAfter: true as const }] },
+    { reservedVoice: [cue] },
+  ]) {
+    const c = singleRecording({
+      ...hiddenClip,
+      frames: 1200,
+      voice: [cue],
+      ...patch,
+    });
+    const options = discoverStories(c, grid, 1, true);
+    expect(options.map((o) => o.kind)).toEqual(["sequence"]);
+    expect(
+      options[0].edl.acts.flat().every((shot) => !shot.keepOriginalAudio),
+      JSON.stringify(patch),
+    ).toBe(true);
+  }
+});
+
+test("no une una negativa y una frase independiente de otra escena para inventar una reserva", () => {
+  const lines = [
+    { inFrame: 150, outFrame: 230, text: "¿Sí o no?" },
+    { inFrame: 900, outFrame: 990, text: "Me grabes o no, lo hago." },
+  ];
+  const c = singleRecording({
+    ...hiddenClip,
+    frames: 1200,
+    voice: lines.map(({ inFrame, outFrame }) => ({ inFrame, outFrame })),
+    transcript: lines,
+  });
+  expect(discoverStories(c, grid, 1, true).map((o) => o.title)).toEqual([
+    "Tal como llegó",
+    "Escuchar en 0:05",
+    "Escuchar en 0:30",
+  ]);
+});
+
+test("una petición de privacidad dentro de un solo intercambio bloquea hasta las opciones anteriores", () => {
+  const c = recordingWithExchanges([150, 900], {
+    transcript: [
+      { inFrame: 900, outFrame: 910, text: "Por favor, no" },
+      { inFrame: 934, outFrame: 949, text: "me grabes" },
+    ],
+  });
+  const suggestions = discoverStories(c, grid, 1, true);
+  expect(suggestions.map((s) => s.kind)).toEqual(["sequence"]);
+  expect(
+    suggestions[0].edl.acts.flat().every((c) => !c.keepOriginalAudio),
+  ).toBe(true);
+});

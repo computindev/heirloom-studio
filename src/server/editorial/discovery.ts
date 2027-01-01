@@ -106,7 +106,7 @@ function tracksAgree(voice: Clip["voice"], lines: Lines) {
   });
 }
 
-function consistentReading(lines: Lines) {
+function exchangeReading(lines: Lines) {
   const tones = new Set([
     interpretLines(lines),
     ...lines.flatMap((line) => [
@@ -115,7 +115,8 @@ function consistentReading(lines: Lines) {
     ]),
   ]);
   tones.delete("unknown");
-  return !tones.has("delicate") && tones.size <= 1;
+  if (tones.has("delicate")) return "private";
+  return tones.size > 1 ? "ambiguous" : "consistent";
 }
 
 // A timestamp is evidence for an audition, not for a speaker's identity.
@@ -134,17 +135,11 @@ function singleRecordingVoices(cat: Catalog, cues: Span[]) {
         e.outFrame > clip.frames,
     )
   )
-    return [];
-  // Preserve the established single-cue reading. For multiple cues, order
-  // lines by source time before checking requests that can span two lines.
-  const ordered =
-    cues.length > 1 ? [...lines].sort((a, b) => a.inFrame - b.inFrame) : lines;
-  if (
-    interpretLines(ordered) === "delicate" ||
-    ordered.some((l) => interpretSpanish(l.text) === "delicate") ||
-    (cues.length > 1 && !tracksAgree(clip.voice, ordered))
-  )
-    return [];
+    return null;
+  // Only join words inside one exchange. A line ending in "no" must not
+  // change the meaning of a different conversation minutes later.
+  const ordered = [...lines].sort((a, b) => a.inFrame - b.inFrame);
+  if (cues.length > 1 && !tracksAgree(clip.voice, ordered)) return null;
 
   const windows: NonNullable<ReturnType<typeof voiceWindow>>[] = [];
   let lineAt = 0;
@@ -152,7 +147,12 @@ function singleRecordingVoices(cat: Catalog, cues: Span[]) {
     const firstLine = lineAt;
     while (lineAt < ordered.length && ordered[lineAt].inFrame < cue.outFrame)
       lineAt++;
-    if (!consistentReading(ordered.slice(firstLine, lineAt))) continue;
+    const reading = exchangeReading(ordered.slice(firstLine, lineAt));
+    if (reading === "private") return null;
+    if (reading === "ambiguous") {
+      if (cues.length === 1) return null;
+      continue;
+    }
     const window = voiceWindow(cat, cue, cues.length > 1);
     if (
       !window ||
@@ -303,7 +303,9 @@ export function discoverStories(
       : [];
   const voices = cues.length ? singleRecordingVoices(cat, cues) : [];
   const compareVoices = cues.length > 1;
-  if (compareVoices || (cues.length && !voices.length)) {
+  // null vetoes automatic audio. An empty list can simply mean that
+  // a safe line fits the first cut but has too little room for a preview.
+  if (compareVoices || voices === null) {
     // Leave the microphone choice to the listener. Generic phrasing could
     // otherwise promote a different exchange on the arrival-order card.
     offer(
@@ -320,7 +322,7 @@ export function discoverStories(
       storyDraft(cat, "classic", listen),
     );
   }
-  if (voices.length) {
+  if (voices?.length) {
     const snapshot = compareVoices ? hash(clip) : undefined;
     for (const voice of voices) {
       // The cuts form a continuous take. Generic phrasing would change its mix.

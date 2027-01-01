@@ -114,10 +114,29 @@ test("comparar las voces de una grabación y exportar la conversación elegida",
   expect(
     Math.abs(length - (excerpt.outFrame - excerpt.inFrame) / 30),
   ).toBeLessThan(0.06);
+  // Keep the exact bounded media returned to the listener. Equal length
+  // alone cannot distinguish two replies that use different words.
+  const audition = Buffer.from(
+    await video.evaluate(async (v: HTMLVideoElement) => {
+      const bytes = new Uint8Array(
+        await (await fetch(v.currentSrc)).arrayBuffer(),
+      );
+      let encoded = "";
+      for (let i = 0; i < bytes.length; i += 24576)
+        encoded += String.fromCharCode(...bytes.subarray(i, i + 24576));
+      return btoa(encoded);
+    }),
+    "base64",
+  );
   await player.getByRole("button", { name: "Repetir" }).click();
   await expect
-    .poll(() => video.evaluate((v: HTMLVideoElement) => v.currentTime))
-    .toBeLessThan(length / 2);
+    .poll(() =>
+      video.evaluate(
+        (v: HTMLVideoElement) =>
+          !v.paused && v.currentTime > 0.1 && v.currentTime < v.duration / 2,
+      ),
+    )
+    .toBe(true);
   expect(project().edl).toBeUndefined();
   expect(project().output).toBeUndefined();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(
@@ -159,25 +178,28 @@ test("comparar las voces de una grabación y exportar la conversación elegida",
   expect(pixel[1]).toBeGreaterThan(150);
   expect(pixel[2]).toBeLessThan(60);
   // Compare the actual words in the MP4 at the same source sample positions.
-  const pcm = (path: string, from: number) => {
-    const bytes = execFileSync("ffmpeg", [
-      "-v",
-      "error",
-      "-ss",
-      String(from / 30),
-      "-i",
-      path,
-      "-t",
-      String((excerpt.outFrame - excerpt.inFrame) / 30),
-      "-vn",
-      "-ac",
-      "1",
-      "-ar",
-      "12000",
-      "-f",
-      "f32le",
-      "-",
-    ]);
+  const pcm = (path: string | Buffer, from: number) => {
+    const bytes = execFileSync(
+      "ffmpeg",
+      [
+        "-v",
+        "error",
+        ...(typeof path === "string"
+          ? ["-ss", String(from / 30), "-i", path]
+          : ["-i", "pipe:0"]),
+        "-t",
+        String((excerpt.outFrame - excerpt.inFrame) / 30),
+        "-vn",
+        "-ac",
+        "1",
+        "-ar",
+        "12000",
+        "-f",
+        "f32le",
+        "-",
+      ],
+      typeof path === "string" ? {} : { input: path },
+    );
     return new Float32Array(
       bytes.buffer,
       bytes.byteOffset,
@@ -186,14 +208,19 @@ test("comparar las voces de una grabación y exportar la conversación elegida",
   };
   const original = pcm(file, excerpt.inFrame);
   const exported = pcm(film, excerpt.inFrame - choice.edl.acts[0][0].inFrame);
-  let product = 0,
-    sourceEnergy = 0,
-    exportEnergy = 0;
-  for (let i = 0; i < Math.min(original.length, exported.length); i++) {
-    product += original[i] * exported[i];
-    sourceEnergy += original[i] ** 2;
-    exportEnergy += exported[i] ** 2;
+  for (const actual of [pcm(audition, 0), exported]) {
+    expect(Math.abs(actual.length - original.length)).toBeLessThan(600);
+    let product = 0,
+      sourceEnergy = 0,
+      exportEnergy = 0;
+    for (let i = 0; i < Math.min(original.length, actual.length); i++) {
+      product += original[i] * actual[i];
+      sourceEnergy += original[i] ** 2;
+      exportEnergy += actual[i] ** 2;
+    }
+    expect(product / Math.sqrt(sourceEnergy * exportEnergy)).toBeGreaterThan(
+      0.9,
+    );
   }
-  expect(product / Math.sqrt(sourceEnergy * exportEnergy)).toBeGreaterThan(0.9);
   expect(originalHash()).toBe(before);
 });
