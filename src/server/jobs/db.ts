@@ -31,6 +31,7 @@ import { suggestScene } from "../editorial/story";
 import { proposedEdit } from "../agent/proposal";
 import { DatabaseSync } from "node:sqlite";
 import { initializeJobs } from "./initialize";
+import { createScratch, reclaimScratch } from "./scratch";
 import {
   statSync,
   existsSync,
@@ -567,7 +568,12 @@ export function registerRecovery(
 export function flushNewWorkspace() {
   db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
 }
+export function jobScratch(p: Project) {
+  reclaimScratch(db, root);
+  return createScratch(db, root, p.id);
+}
 export function restore() {
+  reclaimScratch(db, root);
   tx(() => {
     for (const p of projects()) writeProjectViews(p);
   });

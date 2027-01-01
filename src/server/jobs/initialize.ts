@@ -34,6 +34,9 @@ CREATE TABLE IF NOT EXISTS published_films(
   project TEXT,rev INTEGER,movie TEXT,data TEXT,
   PRIMARY KEY(project,rev,movie)
 );
+CREATE TABLE IF NOT EXISTS job_scratch(
+  id TEXT PRIMARY KEY,project TEXT,directory TEXT,container TEXT,work TEXT,guard TEXT
+);
 CREATE TABLE IF NOT EXISTS recovery_stages(project TEXT PRIMARY KEY,pid INTEGER,data TEXT);
 CREATE TABLE IF NOT EXISTS runs(id TEXT PRIMARY KEY,data TEXT);`);
 }
