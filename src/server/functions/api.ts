@@ -18,14 +18,18 @@ export const send = createServerFn({ method: "POST" })
   });
 
 export const tvManager = createServerFn({ method: "GET" }).handler(async () => {
-  const { getRequest } = await import("@tanstack/react-start/server");
+  const { getRequest, setResponseHeader } =
+    await import("@tanstack/react-start/server");
+  setResponseHeader("Cache-Control", "private, no-store");
   const { checkManager } = await import("./tv.server");
   return checkManager(getRequest());
 });
 
 export const activateTV = createServerFn({ method: "POST" }).handler(
   async () => {
-    const { getRequest } = await import("@tanstack/react-start/server");
+    const { getRequest, setResponseHeader } =
+      await import("@tanstack/react-start/server");
+    setResponseHeader("Cache-Control", "private, no-store");
     const { activateManager } = await import("./tv.server");
     return activateManager(getRequest());
   },
