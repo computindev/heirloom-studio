@@ -14,13 +14,22 @@ const dayLabel = (day: string) =>
     timeZone: "UTC",
   }).format(new Date(day + "T12:00:00Z"));
 
-function DaySearch({ p, close }: { p: Project; close: () => void }) {
+function DaySearch({
+  p,
+  close,
+  approving,
+  setApproving,
+}: {
+  p: Project;
+  close: () => void;
+  approving: boolean;
+  setApproving: (busy: boolean) => void;
+}) {
   const [page, setPage] = useState<Result>();
   const [choice, choose] = useState("");
   const [omitted, omit] = useState(new Set<string>());
   const [progress, setProgress] = useState<number>();
   const loading = progress !== undefined;
-  const [approving, setApproving] = useState(false);
   const [error, warn] = useState("");
   const request = useRef<AbortController | null>(null);
   useEffect(() => () => request.current?.abort(), []);
@@ -238,6 +247,7 @@ function DaySearch({ p, close }: { p: Project; close: () => void }) {
 
 export function OneDayReview({ p }: { p: Project }) {
   const [open, setOpen] = useState(false);
+  const [approving, setApproving] = useState(false);
   const panel = useRef<HTMLDetailsElement>(null);
   useEffect(() => {
     function follow() {
@@ -260,10 +270,19 @@ export function OneDayReview({ p }: { p: Project }) {
         if (e.target === e.currentTarget) setOpen(e.currentTarget.open);
       }}
     >
-      <summary>Fotos de un mismo día</summary>
+      <summary
+        aria-disabled={approving}
+        onClick={(e) => {
+          if (approving) e.preventDefault();
+        }}
+      >
+        Fotos de un mismo día
+      </summary>
       {open && (
         <DaySearch
           p={p}
+          approving={approving}
+          setApproving={setApproving}
           key={p.catalog!.clips.map((c) => c.sourceHash).join("/")}
           close={() => {
             setOpen(false);

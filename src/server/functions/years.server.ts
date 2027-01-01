@@ -237,6 +237,9 @@ async function scanProjectDates(
   );
   if (project.archive?.originals === false)
     return { status: "not-included" as const };
+  // A nonempty first batch can be disqualified while it is on screen.
+  // An empty next batch must never validate candidates with new notes.
+  if (after && oneDay && !wanted.size) return { status: "changed" as const };
   if (!wanted.size)
     return {
       status: "scanned" as const,

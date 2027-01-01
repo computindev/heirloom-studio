@@ -235,6 +235,24 @@ test("la consulta usa el contenido exacto del proyecto y nunca publica ni guarda
       after: page.next,
     }),
   ).toEqual({ status: "changed" });
+  const firstDay = await years.captureForDay(projectId);
+  if (firstDay.status !== "scanned" || !firstDay.next)
+    throw Error("Falta el segundo lote del día");
+  for (const { sourceHash } of p.catalog.clips) {
+    years.editYears({
+      projectId,
+      expectedRevision: years.getYearNotes(projectId).revision,
+      action: { kind: "save", entry: { ...range, sourceHash } },
+    });
+  }
+  expect(
+    await years.captureForDay({ projectId, after: firstDay.next }),
+  ).toEqual({ status: "changed" });
+  expect(await years.captureForDay(projectId)).toMatchObject({
+    status: "scanned",
+    candidates: [],
+    checked: 0,
+  });
 });
 
 test("continúa después de un lote sin fechas sin repetir los JPEG anteriores", async () => {

@@ -249,7 +249,39 @@ test("descubrir un día, quitar una foto y ver solo los originales aprobados", a
   } finally {
     writeFileSync(path, selected[0].buffer);
   }
-  await approve.click();
+  // Keep the owner on the choice being verified even when the server
+  // hasn't yet received the approval.
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let started = false;
+  await page.route(
+    /_serverFn/,
+    async (route) => {
+      if (route.request().method() === "POST") {
+        started = true;
+        await held;
+      }
+      await route.fallback();
+    },
+    { times: 1 },
+  );
+  try {
+    await approve.click();
+    await expect.poll(() => started).toBe(true);
+    await expect(choose).toBeDisabled();
+    const summary = page.locator("#un-dia > summary");
+    await summary.press("Enter");
+    await expect(panel).toBeVisible();
+    await expect(choose).toBeDisabled();
+    await expect(choose).toHaveValue("2003-10-08");
+    await expect(
+      originals.getByRole("checkbox", { name: /15:48:00/ }),
+    ).not.toBeChecked();
+  } finally {
+    release();
+  }
   await page.getByRole("link", { name: "Ver la exportación" }).click();
   const player = page.locator("video[controls]").first();
   await expect(player).toBeVisible({ timeout: 90000 });
