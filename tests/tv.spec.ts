@@ -646,6 +646,9 @@ test("Tab reveals controls, focus stays visible and Select activates the focused
     "aria-pressed",
     "true",
   );
+  // This second play starts at zero after the ten-second rewind.
+  // A mounted player and captions alone don't establish a resume position.
+  await expect.poll(async () => (await state(tv)).time).toBeGreaterThan(0.2);
   await tv.keyboard.press("ArrowDown");
   await expect(button(tv, "Continuar")).toBeFocused();
   await tv.keyboard.press("Escape");
@@ -669,6 +672,42 @@ test("Tab reveals controls, focus stays visible and Select activates the focused
   await expect(resume).toBeFocused();
   await select(tv);
   await expect(button(tv, "Continuar")).toBeFocused();
+});
+
+test("Back focuses the new position before the next session response, including zero", async ({
+  page: tv,
+}) => {
+  await screening(tv, "Vuelta rápida");
+  const delay = gate();
+  await tv.route("**/watch/remote", async (route) => {
+    if (route.request().postDataJSON()?.action === "session") await delay.wait;
+    await route.continue();
+  });
+  try {
+    await tv.keyboard.press("Enter");
+    const player = tv.locator("video");
+    await expect.poll(async () => (await state(tv)).time).toBeGreaterThan(0.05);
+    await player.evaluate((v: HTMLVideoElement) => {
+      v.pause();
+      // Exit in the same event turn, before 'seeked', 'pause' and 'timeupdate'.
+      v.currentTime = 4;
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown" }));
+    });
+    await expect(button(tv, "Continuar")).toBeFocused({ timeout: 1800 });
+    await select(tv);
+    await expect
+      .poll(async () => (await state(tv)).time)
+      .toBeGreaterThanOrEqual(4);
+    await player.evaluate((v: HTMLVideoElement) => {
+      v.pause();
+      v.currentTime = 0;
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    });
+    await expect(button(tv, "Ver juntos")).toBeFocused({ timeout: 1800 });
+    await expect(button(tv, "Continuar")).toHaveCount(0);
+  } finally {
+    delay.release();
+  }
 });
 
 test("exiting a guest blanks immediately and recovers from a lost unlink acknowledgement", async ({
