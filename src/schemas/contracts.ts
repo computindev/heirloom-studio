@@ -83,6 +83,7 @@ const Pick = S.Struct({
   cutawayPhotoId: S.optionalKey(Id),
   originalReduction: S.optionalKey(S.Literals([6, 9])),
   muteMusic: S.optionalKey(S.Boolean),
+  musicPause: S.optionalKey(S.Struct({ inFrame: Frame, outFrame: Length })),
   clipId: Id,
   inFrame: Frame,
   outFrame: Length,

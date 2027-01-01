@@ -97,6 +97,8 @@ export function tighterCut(
         !cut.muteMusic &&
         !cut.cutawayPhotoId &&
         !cut.originalReduction &&
+        !cut.musicPause &&
+        !original?.musicPause &&
         (!source.photo || duration <= 120) &&
         (!edl.keptMoment || !overlaps(cut, edl.keptMoment)) &&
         !uncovered.some((c) => overlaps(c, cut)) &&

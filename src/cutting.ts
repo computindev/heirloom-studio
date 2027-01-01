@@ -274,7 +274,7 @@ export function review(
         Math.round(center - length / 2),
       ),
     );
-    const { originalReduction, ...previous } = c;
+    const { originalReduction, musicPause, ...previous } = c;
     add(
       "Variar dos planos parecidos",
       "Prueba otra toma del álbum de la misma duración.",

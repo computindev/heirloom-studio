@@ -472,6 +472,7 @@ function project(p: Project, permissions: Permissions) {
         : {}),
       keepOriginalAudio: mark.keepOriginalAudio,
       muteMusic: !!mark.muteMusic,
+      ...(mark.musicPause && { musicPause: mark.musicPause }),
       ...(mark.cutawayPhotoId ? { cutawayPhotoId: mark.cutawayPhotoId } : {}),
     };
   };
@@ -488,6 +489,7 @@ function project(p: Project, permissions: Permissions) {
           : {}),
         keepOriginalAudio: c.keepOriginalAudio,
         muteMusic: !!c.muteMusic,
+        ...(c.musicPause && { musicPause: c.musicPause }),
         ...(c.cutawayPhotoId
           ? {
               cutawayPhotoId: c.cutawayPhotoId,

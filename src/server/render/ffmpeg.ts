@@ -13,7 +13,6 @@ import {
   answerAudioCuts,
   overlapsAnswer,
   endingRamp,
-  firstReturnShot,
   quietReturn,
   musicPauses,
   downFrames,
@@ -612,7 +611,7 @@ export function trackEncoder(p: Project, tmp: string) {
           "]",
       );
     }
-    const pauses = musicPauses(cuts);
+    const pauses = musicPauses(shots);
     const windows = ducking(cuts, audible, softened);
     const ramps = windows.map(
       ({ start, end, down = 0.05, up = 0.15 }) =>
@@ -679,7 +678,7 @@ export function trackEncoder(p: Project, tmp: string) {
       !reducedMic &&
       (tail ||
         curves.length > 0 ||
-        (p.finish?.quietReturn && firstReturnShot(cuts) >= 0));
+        (p.finish?.quietReturn && pauses.some((w) => w.end < total)));
     const reference =
       reducedMic || anchorBed ? join(tmp, "reference.wav") : undefined;
     const original =

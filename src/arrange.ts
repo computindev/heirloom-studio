@@ -22,6 +22,7 @@ export type Piece = Pick<
   | "keepOriginalAudio"
   | "originalReduction"
   | "muteMusic"
+  | "musicPause"
   | "cutawayPhotoId"
 >;
 export type Sequence = Piece[][];
@@ -142,11 +143,13 @@ export const clean = (e: Edl): Sequence =>
         keepOriginalAudio,
         originalReduction,
         muteMusic,
+        musicPause,
         cutawayPhotoId,
       }) => ({
         ...(cutawayPhotoId !== undefined ? { cutawayPhotoId } : {}),
         ...(originalReduction ? { originalReduction } : {}),
         ...(muteMusic !== undefined ? { muteMusic } : {}),
+        ...(musicPause && { musicPause }),
         clipId,
         inFrame,
         outFrame,

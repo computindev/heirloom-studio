@@ -1,3 +1,4 @@
+import { validMusicPause } from "./mix";
 import { canReduceWind, fieldMix } from "./wind";
 import { editableFrames } from "./photo-time";
 import { cutawayWindow } from "./cutaway";
@@ -84,6 +85,7 @@ export function checkedDraft(
     }
     if (
       !source ||
+      !validMusicPause(c, source) ||
       lengthOf(c) < 15 ||
       c.outFrame > editableFrames(source) ||
       (c.keepOriginalAudio && !source.hasAudio)

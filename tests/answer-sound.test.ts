@@ -1,3 +1,4 @@
+import { setMusicPassage } from "../src/mix";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
@@ -174,6 +175,41 @@ test("a scored answer retains its edge samples, silent pause and authored mix ac
       expect(micLevel(trimmed.pcm, frame)).toBeCloseTo(0, 4);
       expect(micLevel(ordinary.pcm, frame)).toBeLessThan(-12);
     }
+
+    // A laugh and the breath after it live inside the camera take. Only the
+    // bed changes, including when a picture edit crosses the pause.
+    const interval = { inFrame: 56, outFrame: 94 };
+    const pauseMix = async (name: string, acts: Piece[][]) => {
+      const paused = setMusicPassage(acts, 1, interval);
+      const [mark] = answerChoices(paused.flat(), 1, clip);
+      return render(name, paused, mark);
+    };
+    const within = await pauseMix("inside-one-shot", edition(tight));
+    const crossing = await pauseMix(
+      "inside-three-acts",
+      edition([voice(30, 65), voice(65, 90), voice(90, 150)], true),
+    );
+    expect(within.key).not.toBe(trimmed.key);
+    // Floating-point PCM can encode either sign of digital zero.
+    const heard = window(within.pcm, 116, 154);
+    const dryPassage = window(mic, 56, 94);
+    let peakError = 0;
+    for (let i = 0; i < heard.length; i += 4)
+      peakError = Math.max(
+        peakError,
+        Math.abs(heard.readFloatLE(i) - dryPassage.readFloatLE(i)),
+      );
+    expect(peakError).toBe(0);
+    expect(window(within.pcm, 0, 105).equals(window(trimmed.pcm, 0, 105))).toBe(
+      true,
+    );
+    expect(
+      window(within.pcm, 173, total).equals(window(trimmed.pcm, 173, total)),
+    ).toBe(true);
+    expect(crossing.pcm.equals(within.pcm)).toBe(true);
+    expect(
+      window(trimmed.pcm, 116, 154).equals(window(within.pcm, 116, 154)),
+    ).toBe(false);
 
     const plainSplit = await render(
       "split-score",

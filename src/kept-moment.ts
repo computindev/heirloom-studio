@@ -1,3 +1,4 @@
+import { pausedSource, validMusicPause } from "./mix";
 import type { Piece } from "./arrange";
 import { Schema as S } from "effect";
 import {
@@ -29,6 +30,42 @@ const sameSpan = (a: Span, b: Span) =>
 
 // Store only transitions inside the interval. Splitting a shot with the same
 // mix then has no effect, even across an act boundary or a new photograph.
+function passageMix(cuts: readonly Piece[], first: number, range: Span) {
+  const states: {
+    at: number;
+    muteMusic: boolean;
+    originalReduction?: 6 | 9;
+  }[] = [];
+  function add(at: number, cut: Piece, muteMusic: boolean) {
+    const state = {
+      at,
+      muteMusic,
+      ...(cut.originalReduction && {
+        originalReduction: cut.originalReduction,
+      }),
+    };
+    const previous = states.at(-1);
+    if (!previous || !sameMix(previous, state)) states.push(state);
+  }
+  for (let i = first; i < cuts.length; i++) {
+    const cut = cuts[i];
+    const start = Math.max(range.inFrame, cut.inFrame);
+    const end = Math.min(range.outFrame, cut.outFrame);
+    const pause = pausedSource(cut);
+    add(
+      start,
+      cut,
+      !!pause && pause.inFrame <= start && start < pause.outFrame,
+    );
+    if (pause && start < pause.inFrame && pause.inFrame < end)
+      add(pause.inFrame, cut, true);
+    if (pause && start < pause.outFrame && pause.outFrame < end)
+      add(pause.outFrame, cut, false);
+    if (cut.outFrame >= range.outFrame) break;
+  }
+  return states;
+}
+
 function captureAnswer(
   cuts: readonly Piece[],
   first: number,
@@ -36,23 +73,7 @@ function captureAnswer(
   cue: Span,
   range: Span,
 ): KeptMoment {
-  const start = cuts[first];
-  const mixChanges: Array<
-    NonNullable<KeptMoment["answer"]>["mixChanges"][number]
-  > = [];
-  let previous = start;
-  for (let i = first + 1; previous.outFrame < range.outFrame; i++) {
-    const cut = cuts[i];
-    if (!sameMix(previous, cut))
-      mixChanges.push({
-        at: cut.inFrame,
-        muteMusic: !!cut.muteMusic,
-        ...(cut.originalReduction && {
-          originalReduction: cut.originalReduction,
-        }),
-      });
-    previous = cut;
-  }
+  const [start, ...mixChanges] = passageMix(cuts, first, range);
   return {
     clipId: clip.clipId,
     sourceHash: clip.sourceHash,
@@ -136,6 +157,7 @@ export function validMoment(mark: KeptMoment, catalog: Catalog) {
   if (mark.answer) {
     const { answer } = mark;
     if (
+      mark.musicPause !== undefined ||
       !source?.hasAudio ||
       source.photo ||
       !mark.keepOriginalAudio ||
@@ -156,6 +178,7 @@ export function validMoment(mark: KeptMoment, catalog: Catalog) {
   }
   return (
     source?.sourceHash === mark.sourceHash &&
+    validMusicPause(mark, source) &&
     mark.outFrame - mark.inFrame >= (mark.answer ? 1 : 15) &&
     mark.outFrame <= editableFrames(source) &&
     (!mark.keepOriginalAudio || source.hasAudio)
@@ -168,21 +191,19 @@ export function validMoment(mark: KeptMoment, catalog: Catalog) {
 export function momentAt(cuts: readonly Piece[], mark: KeptMoment) {
   if (mark.answer) {
     const first = completeAudioAt(cuts, mark.clipId, mark);
-    if (first < 0 || !sameMix(cuts[first], mark)) return -1;
-    let changed = 0;
-    for (let i = first + 1; cuts[i - 1].outFrame < mark.outFrame; i++) {
-      if (sameMix(cuts[i - 1], cuts[i])) continue;
-      const expected = mark.answer.mixChanges[changed++];
-      if (
-        !expected ||
-        expected.at !== cuts[i].inFrame ||
-        !sameMix(expected, cuts[i])
+    if (first < 0) return -1;
+    const [start, ...changes] = passageMix(cuts, first, mark);
+    return sameMix(start, mark) &&
+      changes.length === mark.answer.mixChanges.length &&
+      changes.every(
+        (change, i) =>
+          change.at === mark.answer!.mixChanges[i].at &&
+          sameMix(change, mark.answer!.mixChanges[i]),
       )
-        return -1;
-    }
-    return changed === mark.answer.mixChanges.length ? first : -1;
+      ? first
+      : -1;
   }
-  return completeSourceAt(
+  const first = completeSourceAt(
     cuts,
     mark.clipId,
     mark,
@@ -196,6 +217,15 @@ export function momentAt(cuts: readonly Piece[], mark: KeptMoment) {
       (!mark.cutawayPhotoId ||
         (c.inFrame === mark.inFrame && c.outFrame === mark.outFrame)),
   );
+  if (first < 0) return -1;
+  const expected = passageMix([mark], 0, mark);
+  const actual = passageMix(cuts, first, mark);
+  return expected.length === actual.length &&
+    expected.every(
+      (state, i) => state.at === actual[i].at && sameMix(state, actual[i]),
+    )
+    ? first
+    : -1;
 }
 
 const equalMark = S.toEquivalence(KeptMoment);

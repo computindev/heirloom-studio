@@ -1,3 +1,4 @@
+import { pausedSource } from "./mix";
 import { archivalSilence } from "./archival-silence";
 import { useMemo, useRef, useState } from "react";
 import { ArrowRight, Headphones } from "lucide-react";
@@ -153,7 +154,9 @@ function ActDetails({
                             ·{" "}
                             {archival || cut.muteMusic
                               ? "Sin música"
-                              : "Con música"}
+                              : pausedSource(cut)
+                                ? "Música con pausa"
+                                : "Con música"}
                             {shot.overlay &&
                               " · Foto superpuesta: " +
                                 nameOf(display, cut.cutawayPhotoId!)}

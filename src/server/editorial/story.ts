@@ -285,6 +285,7 @@ export function suggestScene(
         "Revisa el ajuste fino antes de activar el sonido.",
       );
     const next = { ...cut!, ...patch, locked: true };
+    if (patch.clipId !== undefined) delete next.musicPause;
     if (next.clipId !== cut!.clipId) delete next.originalReduction;
     const acts = edl.acts.map((a) =>
       a.map((x) => (x === cut ? next : x)),
