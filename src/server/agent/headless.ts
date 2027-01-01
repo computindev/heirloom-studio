@@ -1,3 +1,4 @@
+import { archivalSilence } from "../../archival-silence";
 import { EditRequestError } from "../../edit-request-error";
 import { reviewRecordingLevels } from "../../proposal-review";
 import { indexTimeline } from "../../comparison";
@@ -324,6 +325,7 @@ function summary(p: Project, permissions: Permissions) {
     revision: p.revision,
     mode: p.mode ?? "manual",
     localOnly: !!p.localOnly,
+    ...(p.musicId === archivalSilence ? { archivalSilence: true } : {}),
     canFinishHereInStudio: canFinishHere(p),
     canReopenStories: canReopenStories(p),
     localAssembly: !!p.localAssembly,
@@ -362,6 +364,9 @@ function summary(p: Project, permissions: Permissions) {
       verified: p.output.receipt?.final.passed ?? false,
       engine: p.output.receipt?.effective,
       pictureReuse: p.output.receipt?.pictureReuse,
+      ...(p.output.receipt?.final.archivalSilence
+        ? { archivalSilence: p.output.receipt.final.archivalSilence }
+        : {}),
     },
     requests: p.usage?.length ?? 0,
   };

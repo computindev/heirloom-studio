@@ -1,3 +1,4 @@
+import { archivalSilence } from "./archival-silence";
 import { voiceSilence } from "./voice-note";
 import { VoiceNoteForm } from "./voice-note-form";
 import { GoogleConnections } from "./google-connections";
@@ -345,11 +346,13 @@ function Create({
                 crossfade: transition === "cross",
               }
             : undefined,
-        protectVoices: protectVoices && mode !== "fixture",
+        protectVoices: !archival && protectVoices && mode !== "fixture",
         discover,
         speechLanguage:
-          interpretDialogue && mode === "manual" ? language : undefined,
-        interpretDialogue,
+          !archival && interpretDialogue && mode === "manual"
+            ? language
+            : undefined,
+        interpretDialogue: !archival && interpretDialogue,
         adaptScore:
           !discover &&
           (mode === "automatic" || language === "es") &&
@@ -359,7 +362,7 @@ function Create({
         consent: mode === "automatic" && consent,
         limitedUse: mode === "automatic" && limitedUse,
         tempo:
-          !scoreFor(v.musicId) && bpm
+          !archival && !scoreFor(v.musicId) && bpm
             ? { bpm: Number(bpm), first: Number(first) }
             : undefined,
         name: v.name,
@@ -376,6 +379,7 @@ function Create({
     },
   });
   const { folderId, musicId, seconds } = useStore(form.store, (s) => s.values);
+  const archival = musicId === archivalSilence;
   const selectedFolder = data.folders.find((f) => f.id === folderId);
   const familyLocal = !!selectedFolder?.familyLocal;
   const albumQuery = useQuery({
@@ -463,8 +467,8 @@ function Create({
   const unavailable =
     (familyLocal ? !familyItems.length : !selection || !!selection.issue) ||
     !data.folders.some((x) => x.id === folderId) ||
-    !data.music.some((x) => x.id === musicId);
-  const ownTrack = !!musicId && !scoreFor(musicId);
+    (!archival && !data.music.some((x) => x.id === musicId));
+  const ownTrack = !archival && !!musicId && !scoreFor(musicId);
   const { data: track, isFetching: measuring } = useQuery({
     queryKey: ["trackDuration", musicId],
     enabled: ownTrack,
@@ -517,6 +521,7 @@ function Create({
         }}
       >
         <ImportPanel
+          archival={archival}
           onVoice={() => selectVoiceNote(true)}
           voiceDisabled={busy || importing}
           ready={configured(data.google.photos)}
@@ -530,10 +535,10 @@ function Create({
                 version ? { version, include: withPhotos } : undefined,
               );
               setAlbum(measured && { ...measured, version });
-              if (!music && !form.getFieldMeta("musicId")?.isDirty)
+              if (!archival && !music && !form.getFieldMeta("musicId")?.isDirty)
                 form.setFieldValue("musicId", "walzer-tender");
             }
-            if (music) form.setFieldValue("musicId", music);
+            if (!archival && music) form.setFieldValue("musicId", music);
             resetConsent();
           }}
         />
@@ -774,12 +779,12 @@ function Create({
                     aria-pressed={
                       style === m.style &&
                       transition === m.transition &&
-                      (!scoreFor(id) || id === m.music)
+                      (archival || !scoreFor(id) || id === m.music)
                     }
                     onClick={() => {
                       setStyle(m.style);
                       setTransition(m.transition);
-                      if (scoreFor(id) || !id)
+                      if (!archival && (scoreFor(id) || !id))
                         form.setFieldValue("musicId", m.music);
                     }}
                   >
@@ -792,12 +797,14 @@ function Create({
                   (m) =>
                     style === m.style &&
                     transition === m.transition &&
-                    (!scoreFor(id) || id === m.music),
+                    (archival || !scoreFor(id) || id === m.music),
                 )?.description ??
                   "Elige un punto de partida y ajusta cada detalle."}{" "}
-                {scoreFor(id)
-                  ? "La música de Walzer cambia con el estilo."
-                  : "Se conserva tu pista."}
+                {archival
+                  ? "Todos los estilos conservan el silencio."
+                  : scoreFor(id)
+                    ? "La música de Walzer cambia con el estilo."
+                    : "Se conserva tu pista."}
               </small>
             </div>
           )}
@@ -816,9 +823,15 @@ function Create({
                   resetConsent();
                 }}
               >
-                {!data.music.some((x) => x.id === f.state.value) && (
-                  <option value={f.state.value} disabled>
-                    Elige una pista
+                {!archival &&
+                  !data.music.some((x) => x.id === f.state.value) && (
+                    <option value={f.state.value} disabled>
+                      Elige una pista
+                    </option>
+                  )}
+                {mode === "manual" && (
+                  <option value={archivalSilence}>
+                    Conservar el silencio original
                   </option>
                 )}
                 {data.music.map((x) => (
@@ -833,6 +846,14 @@ function Create({
 
         <form.Subscribe selector={(s) => s.values.musicId}>
           {(id) => {
+            if (archival)
+              return (
+                <small>
+                  Para fotos y vídeos sin pista de audio. Studio comprueba toda
+                  la selección en este equipo. La película y sus versiones se
+                  reproducirán en silencio.
+                </small>
+              );
             const mood = scoreFor(id);
             return mood ? (
               <div className="audition">
@@ -937,10 +958,10 @@ function Create({
             }}
           >
             <option value="manual">Manual · sin conexión</option>
-            <option value="automatic" disabled={familyLocal}>
+            <option value="automatic" disabled={familyLocal || archival}>
               Automático · Gemini
             </option>
-            <option value="fixture" disabled={familyLocal}>
+            <option value="fixture" disabled={familyLocal || archival}>
               Demostración · IA simulada
             </option>
           </select>
@@ -960,7 +981,7 @@ function Create({
           />
           Abrir con un título basado en el nombre · hasta 44 caracteres
         </label>
-        {mode !== "fixture" && (
+        {!archival && mode !== "fixture" && (
           <label className="consent care">
             <input
               type="checkbox"
@@ -980,7 +1001,7 @@ function Create({
             </span>
           </label>
         )}
-        {mode !== "fixture" && protectVoices && available && (
+        {!archival && mode !== "fixture" && protectVoices && available && (
           <div className="listenOptions">
             <label className="consent">
               <input
@@ -1050,7 +1071,7 @@ function Create({
               )}
           </div>
         )}
-        {mode === "manual" && protectVoices && !data.whisper && (
+        {!archival && mode === "manual" && protectVoices && !data.whisper && (
           <details className="installWhisper">
             <summary>Interpretar conversaciones en español</summary>
             <small>
@@ -1124,7 +1145,7 @@ function Create({
         )}
         <form.Subscribe selector={(s) => s.values.musicId}>
           {(id) =>
-            scoreFor(id) ? null : (
+            archival || scoreFor(id) ? null : (
               <details>
                 <summary>
                   Ritmo · {bpm ? bpm + " BPM" : "Detectar automáticamente"}
@@ -1166,8 +1187,10 @@ function Create({
             <span>
               Quiero elegir la historia antes de exportar
               <small>
-                Verás ideas basadas en las fotos y los vídeos del álbum. Podrás
-                probarlas con la pista elegida antes de crear la película.
+                Verás ideas basadas en las fotos y los vídeos del álbum.{" "}
+                {archival
+                  ? "Podrás probarlas en silencio antes de crear la película."
+                  : "Podrás probarlas con la pista elegida antes de crear la película."}
               </small>
             </span>
           </label>
@@ -1820,9 +1843,11 @@ export function ProjectView({
                 "ffmpeg"}
             </p>
             <small>
-              {p.musicId === voiceSilence
-                ? "Sin música"
-                : data?.music.find((x) => x.id === p.musicId)?.label}
+              {p.musicId === archivalSilence
+                ? "Silencio original · Sin banda sonora"
+                : p.musicId === voiceSilence
+                  ? "Sin música"
+                  : data?.music.find((x) => x.id === p.musicId)?.label}
             </small>
             {p.evidence && (
               <small>
@@ -1836,7 +1861,7 @@ export function ProjectView({
                 clips con VideoToolbox
               </small>
             )}
-            {p.grid && (
+            {p.grid && p.musicId !== archivalSilence && (
               <small>
                 Ritmo ·{" "}
                 {p.grid.method === "none"
@@ -1924,45 +1949,48 @@ export function ProjectView({
               Revisar fotogramas
             </button>
           </div>
-          <label>
-            Cambiar pista y volver a exportar
-            <select
-              disabled={busy || drafting}
-              value={p.musicId}
-              onChange={(e) =>
-                submit({
-                  action: "music",
-                  musicId: e.target.value,
-                  projectId: id,
-                  commandId: crypto.randomUUID(),
-                  expectedRevision: p.revision,
-                })
-              }
-            >
-              {p.voiceNote && p.musicId !== voiceSilence && (
-                <option value={voiceSilence}>Sin música</option>
-              )}
-              {!data.music.some((m) => m.id === p.musicId) && (
-                <option value={p.musicId}>
-                  {p.musicId === voiceSilence
-                    ? "Sin música"
-                    : "Pista del proyecto"}
-                </option>
-              )}
-              {data?.music.map((m) => (
-                <option key={m.id} value={m.id}>
-                  {m.label}
-                </option>
-              ))}
-            </select>
-          </label>
+          {p.musicId !== archivalSilence && (
+            <label>
+              Cambiar pista y volver a exportar
+              <select
+                disabled={busy || drafting}
+                value={p.musicId}
+                onChange={(e) =>
+                  submit({
+                    action: "music",
+                    musicId: e.target.value,
+                    projectId: id,
+                    commandId: crypto.randomUUID(),
+                    expectedRevision: p.revision,
+                  })
+                }
+              >
+                {p.voiceNote && p.musicId !== voiceSilence && (
+                  <option value={voiceSilence}>Sin música</option>
+                )}
+                {!data.music.some((m) => m.id === p.musicId) && (
+                  <option value={p.musicId}>
+                    {p.musicId === voiceSilence
+                      ? "Sin música"
+                      : "Pista del proyecto"}
+                  </option>
+                )}
+                {data?.music.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
           {!p.proposal && p.run.otherCutNotice && (
             <p role="status">{otherCutNotices[p.run.otherCutNotice]}</p>
           )}
           {localOtherCut(p) ? (
             <small>
-              Proponer otro montaje reorganiza las tomas en este equipo y
-              conserva sus imágenes, su sonido y la duración.
+              {p.musicId === archivalSilence
+                ? "Proponer otro montaje reorganiza las tomas en este equipo y conserva el silencio y la duración."
+                : "Proponer otro montaje reorganiza las tomas en este equipo y conserva sus imágenes, su sonido y la duración."}
               {p.proposal &&
                 " Acepta o descarta la propuesta antes de pedir otra."}
             </small>
@@ -1993,8 +2021,10 @@ export function ProjectView({
             )}
             {p.proposalFromRevision && (
               <small>
-                Recuperación de la versión {p.proposalFromRevision} con la pista
-                actual
+                Recuperación de la versión {p.proposalFromRevision}{" "}
+                {p.musicId === archivalSilence
+                  ? "con el silencio original"
+                  : "con la pista actual"}
               </small>
             )}
           </div>
@@ -2101,7 +2131,11 @@ export function ProjectView({
             </p>
             {final && (
               <small>
-                {final.lufs} LUFS · {final.peakDbtp} dBTP
+                {final.archivalSilence?.digitalZero
+                  ? "Silencio original verificado · AAC estéreo a 48 kHz"
+                  : final.lufs != null && final.peakDbtp != null
+                    ? `${final.lufs} LUFS · ${final.peakDbtp} dBTP`
+                    : "Nivel de audio sin registrar"}
                 {receipt &&
                   " · " + (receipt.elapsed / 1000).toFixed(1) + " s de proceso"}
               </small>
@@ -2545,7 +2579,9 @@ function Director({
                       </small>
                     )}
                     {warning && <small>Revisar · {warning.reason}</small>}
-                    {adjustment?.reason && <small>{adjustment.reason}</small>}
+                    {p.musicId !== archivalSilence && adjustment?.reason && (
+                      <small>{adjustment.reason}</small>
+                    )}
                     <small>
                       {(x.inFrame / 30).toFixed(2)} –{" "}
                       {(x.outFrame / 30).toFixed(2)} s
@@ -2628,8 +2664,9 @@ function Director({
               />
             </label>
             <small>
-              Local · Prueba «más calma», «otra toma» o «sin audio». Si hay
-              eventos analizados, prueba «busca una risa» o «un abrazo».
+              {p.musicId === archivalSilence
+                ? "Local · Prueba «más calma», «otra toma» o «más movimiento»."
+                : "Local · Prueba «más calma», «otra toma» o «sin audio». Si hay eventos analizados, prueba «busca una risa» o «un abrazo»."}
             </small>
             <button disabled={busy || pending(p)}>Proponer cambio</button>
           </form>

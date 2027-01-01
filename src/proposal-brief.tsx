@@ -1,3 +1,4 @@
+import { archivalSilence } from "./archival-silence";
 import { useMemo, useRef, useState } from "react";
 import { ArrowRight, Headphones } from "lucide-react";
 import { clean } from "./arrange";
@@ -25,10 +26,12 @@ const nameOf = (version: Version, id: string) =>
   version.clips.get(id)?.description || "Clip";
 
 function VersionTable({
+  archival,
   saved,
   proposal,
   revision,
 }: {
+  archival: boolean;
   saved: Version;
   proposal: Version;
   revision: number;
@@ -48,16 +51,20 @@ function VersionTable({
           count(v.shots - v.photos, "vídeo", "vídeos"),
         ].join(" · "),
     ],
-    [
-      "Sonido original",
-      (v) => shots(v.audioShots) + " · " + seconds(v.audioFrames),
-    ],
-    [
-      "Música en pausa",
-      (v) =>
-        count(v.pauses, "pausa", "pausas") + " · " + seconds(v.pausedFrames),
-    ],
   ];
+  if (archival) rows.push(["Sonido", () => "Silencio original"]);
+  else
+    rows.push(
+      [
+        "Sonido original",
+        (v) => shots(v.audioShots) + " · " + seconds(v.audioFrames),
+      ],
+      [
+        "Música en pausa",
+        (v) =>
+          count(v.pauses, "pausa", "pausas") + " · " + seconds(v.pausedFrames),
+      ],
+    );
   if (saved.overlays || proposal.overlays)
     rows.push(["Fotos sobre vídeo", (v) => String(v.overlays)]);
   return (
@@ -85,10 +92,12 @@ function VersionTable({
 }
 
 function ActDetails({
+  archival,
   display,
   side,
   inspect,
 }: {
+  archival: boolean;
   display: Version;
   side: "saved" | "proposal";
   inspect: InspectMoment;
@@ -140,7 +149,10 @@ function ActDetails({
                             {cut.keepOriginalAudio &&
                               cut.originalReduction &&
                               " −" + cut.originalReduction + " dB"}{" "}
-                            · {cut.muteMusic ? "Sin música" : "Con música"}
+                            ·{" "}
+                            {archival || cut.muteMusic
+                              ? "Sin música"
+                              : "Con música"}
                             {shot.overlay &&
                               " · Foto superpuesta: " +
                                 nameOf(display, cut.cutawayPhotoId!)}
@@ -207,6 +219,7 @@ export function ProposalBrief({
       <div className="reviewColumns">
         <div>
           <VersionTable
+            archival={p.musicId === archivalSilence}
             saved={saved}
             proposal={proposal}
             revision={p.revision}
@@ -355,6 +368,7 @@ export function ProposalBrief({
         inspectRef={inspect}
       />
       <ActDetails
+        archival={p.musicId === archivalSilence}
         display={showSaved ? saved : proposal}
         side={showSaved ? "saved" : "proposal"}
         inspect={(side, frame) => inspect.current?.(side, frame)}

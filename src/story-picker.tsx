@@ -1,3 +1,4 @@
+import { archivalSilence } from "./archival-silence";
 import { useMemo, useRef, useState } from "react";
 import { Clapperboard, Volume2, Check } from "lucide-react";
 import { clean } from "./arrange";
@@ -240,8 +241,10 @@ export function StoryPicker({
             <Clapperboard size={18} /> Crear esta película
           </button>
           <small>
-            Podrás editarla después. La mezcla final y las transiciones se
-            aplican al exportar.
+            Podrás editarla después.{" "}
+            {p.musicId === archivalSilence
+              ? "Las transiciones se aplican al exportar."
+              : "La mezcla final y las transiciones se aplican al exportar."}
           </small>
         </div>
       </div>

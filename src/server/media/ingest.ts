@@ -1,3 +1,5 @@
+import { archivalSilence } from "../../archival-silence";
+import { checkStill } from "./motion-photo";
 import { envelope } from "./envelope";
 import { visiblePhoto } from "./visible-photo";
 import { indexPhoto } from "./photo";
@@ -178,6 +180,11 @@ export function MediaProbeLive(p: Project, dir: string, tmp: string) {
       hasAudioStream,
       streams,
     } = await probe(path, signal, photo);
+    // Check the pinned original before reading any cached proxy. Unsupported
+    // and all-zero audio tracks are still recordings the owner selected.
+    if (p.musicId === archivalSilence && hasAudioStream)
+      throw Error("Contiene una pista de audio.");
+    if (p.musicId === archivalSilence && photo) await checkStill(path, signal);
     const picture =
       photo && video ? await visiblePhoto(path, video, signal) : undefined;
     // Fresh imports must not revive an unfinished job's older, incorrectly

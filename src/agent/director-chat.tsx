@@ -1,3 +1,4 @@
+import { archivalSilence } from "../archival-silence";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
@@ -398,21 +399,25 @@ export function DirectorChat({
                 <div className="actions">
                   {[
                     "Revisa el montaje",
-                    "Quita la música",
-                    ...(p.finish?.quietEnding
-                      ? ["Recupera la música del final"]
-                      : ["Un final más tranquilo"]),
-                    ...(p.finish?.quietReturn
-                      ? ["Recupera la entrada habitual de la música"]
-                      : firstReturnShot(cuts) >= 0
-                        ? ["Suaviza la vuelta de la música"]
-                        : []),
-                    ...((candidate?.finish ?? p.finish)?.musicBridge
-                      ? ["Recupera la música habitual entre las tomas"]
-                      : (candidate?.finish ?? p.finish)?.duckDb !== 0 &&
-                          photoRuns(cuts, p.catalog!.clips).length
-                        ? ["Suaviza la música entre las tomas"]
-                        : []),
+                    ...(p.musicId === archivalSilence
+                      ? []
+                      : [
+                          "Quita la música",
+                          ...(p.finish?.quietEnding
+                            ? ["Recupera la música del final"]
+                            : ["Un final más tranquilo"]),
+                          ...(p.finish?.quietReturn
+                            ? ["Recupera la entrada habitual de la música"]
+                            : firstReturnShot(cuts) >= 0
+                              ? ["Suaviza la vuelta de la música"]
+                              : []),
+                          ...((candidate?.finish ?? p.finish)?.musicBridge
+                            ? ["Recupera la música habitual entre las tomas"]
+                            : (candidate?.finish ?? p.finish)?.duckDb !== 0 &&
+                                photoRuns(cuts, p.catalog!.clips).length
+                              ? ["Suaviza la música entre las tomas"]
+                              : []),
+                        ]),
                     ...(photos.some(
                       ({ c }) =>
                         !cuts.some(
@@ -694,7 +699,9 @@ export function DirectorChat({
                 placeholder={
                   problem
                     ? "P. ej. Muéstrame cómo ha cambiado este lugar con los años."
-                    : "P. ej. Conserva su voz y quita la música"
+                    : p.musicId === archivalSilence
+                      ? "P. ej. Deja más tiempo para la última foto."
+                      : "P. ej. Conserva su voz y quita la música"
                 }
                 ref={input}
                 value={waiting ? "" : message}

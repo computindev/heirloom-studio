@@ -1,3 +1,5 @@
+import { archivalSilence, archivalSoundNotice } from "../../archival-silence";
+import { audioRequest } from "../../arrange";
 import { voiceSilence } from "../../voice-note";
 import {
   familyLocalNotice,
@@ -20,11 +22,15 @@ import {
   applyFolderCredits,
 } from "../editorial/year-store";
 import type { YearNote } from "../editorial/years";
-import { matchesMovie } from "../render/identity";
+import {
+  matchesMovie,
+  matchesAudioDelivery,
+  mixIdentity,
+} from "../render/identity";
 import { albumInventory } from "./album-preview";
 import { fromGoogle, selectionFiles } from "./selection";
 export { fromGoogle, pickerMarker } from "./selection";
-import { scores, scoreFor } from "../../scores";
+import { editFrameLimit, scores, scoreFor } from "../../scores";
 import { canReopenStories, readyForAssembly } from "../../assembly";
 import { finishHere, rememberLocalAudio } from "./finish-here";
 import "dotenv/config";
@@ -264,7 +270,12 @@ export function sourceDirectory(p: Project) {
   return inside(imports, join(imports, dir));
 }
 export function sourceTrack(musicId: string) {
-  if (scoreFor(musicId) || musicId === voiceSilence) return null;
+  if (
+    scoreFor(musicId) ||
+    musicId === voiceSilence ||
+    musicId === archivalSilence
+  )
+    return null;
   const file = sources().music.find((x) => x.id === musicId)?.label;
   if (!file) throw Error("No se encontró la pista musical.");
   return inside(imports, join(imports, file));
@@ -401,14 +412,15 @@ function previousEdit(
       hash(saved.catalog) !== edl.catalogHash ||
       edl.catalogHash !== p.edl.catalogHash ||
       (!scoreFor(p.musicId) && !p.grid) ||
-      edl.durationFrames >
-        (scoreFor(p.musicId) ? 18000 : (p.musicFrames ?? 0)) ||
+      edl.durationFrames > editFrameLimit(p) ||
       output?.revision !== revision ||
       output.frames !== edl.durationFrames ||
       output.receipt?.final.passed !== true ||
       output.receipt.final.frames !== edl.durationFrames ||
       !saved.grid ||
-      output.receipt.mixId !== hash([saved.grid.musicHash, edl.acts]) ||
+      !matchesAudioDelivery(saved.musicId, output.receipt.final) ||
+      output.receipt.mixId !==
+        mixIdentity(saved.musicId, saved.grid.musicHash, edl.acts) ||
       (output.receipt.renderKey &&
         !matchesMovie(
           output.id,
@@ -489,6 +501,7 @@ export function lastPublishedEdit(p: Project) {
     finish: saved.finish,
     edl: saved.edl,
     musicId: saved.grid.musicHash,
+    score: saved.musicId,
   };
 }
 function versionForProposal(p: Project, revision: number) {
@@ -764,6 +777,21 @@ function executeCommand(raw: unknown, context?: CommandContext) {
       albumPreview(a.folderId).version !== context.albumVersion
     )
       throw Error("La carpeta cambió. Revisa de nuevo las fotos y los vídeos.");
+    if (
+      a.musicId === archivalSilence &&
+      (context?.agent ||
+        (a.mode ?? "manual") !== "manual" ||
+        a.consent ||
+        a.limitedUse ||
+        a.protectVoices ||
+        a.interpretDialogue ||
+        a.adaptScore ||
+        a.tempo ||
+        a.speechLanguage)
+    )
+      throw Error(
+        "El silencio de archivo se elige en Nuevo proyecto, en modo manual y sin análisis de voz.",
+      );
     if ((a.musicId === voiceSilence) !== !!voiceNote)
       throw Error("Crea esta película desde Una historia en voz propia.");
     const source = sources().folders.find((f) => f.id === a.folderId);
@@ -864,6 +892,7 @@ function runCommand(
       if (a.discover && a.mode && a.mode !== "manual")
         throw Error("Las sugerencias previas requieren el modo local.");
       p = {
+        ...(a.musicId === archivalSilence ? { localOnly: true } : {}),
         ...(context?.voiceNote ? { voiceNote: context.voiceNote } : {}),
         discover: a.discover || undefined,
         speechLanguage:
@@ -1010,10 +1039,7 @@ function runCommand(
               mark,
             );
           }
-          if (
-            p.edl.durationFrames >
-            (scoreFor(p.musicId) ? 18000 : (p.musicFrames ?? 0))
-          )
+          if (p.edl.durationFrames > editFrameLimit(p))
             throw Error("La selección supera la duración de la pista.");
           p.edl = { ...p.edl, beatsHash: hash(p.grid ?? []) };
           p.revision = revision;
@@ -1052,6 +1078,11 @@ function runCommand(
         }
         if (a.action === "scene") {
           if (!p.edl || !p.catalog) throw Error("Falta el montaje.");
+          if (p.musicId === archivalSilence) {
+            const mix = audioRequest(a.instruction);
+            if (mix.mute || mix.sound || mix.muteMusic !== undefined)
+              throw Error(archivalSoundNotice);
+          }
           p.proposalFinish = undefined;
           p.proposal = suggestScene(p.edl, p.catalog, a.cutId, a.instruction);
           p.proposalId = randomUUID();
@@ -1107,6 +1138,12 @@ function runCommand(
           throw Error("El clip no tiene un análisis pendiente.");
         if (a.action === "render" && a.engine) p.engine = a.engine;
         if (a.action === "music") {
+          if (a.musicId === archivalSilence || p.musicId === archivalSilence)
+            throw Error(
+              p.musicId === archivalSilence
+                ? archivalSoundNotice
+                : "El silencio de archivo se elige al crear un proyecto manual.",
+            );
           if (a.musicId === voiceSilence && !p.voiceNote)
             throw Error("Pista no disponible.");
           p.musicId = a.musicId;
@@ -1174,7 +1211,11 @@ function runCommand(
             p.evidence = undefined;
           }
         }
-        if (a.action === "ingest" && !p.archive) {
+        if (
+          a.action === "ingest" &&
+          !p.archive &&
+          !(p.musicId === archivalSilence && p.edl && p.catalog)
+        ) {
           p.revision++;
           p.grid = undefined;
           if (!p.localOnly) p.refreshAudio = undefined;
@@ -1322,6 +1363,7 @@ function currentAttempt(p: Project, saved: Project) {
         p.mode === "manual" &&
         !p.consent &&
         !p.limitedUse)) &&
+    (saved.musicId === archivalSilence) === (p.musicId === archivalSilence) &&
     saved.run.id === p.run.id &&
     saved.run.attempt === p.run.attempt &&
     saved.run.status === "running" &&
@@ -1330,15 +1372,15 @@ function currentAttempt(p: Project, saved: Project) {
   );
 }
 
-// A full recovery keeps its verified timeline until the last required
-// original has passed verification. Advance the revision in one transaction
+// Full recoveries and archival films keep their verified timeline until every
+// selected original passes intake. Advance the revision in one transaction
 // with the same lease, so a restarted or cancelled worker cannot advance it.
-export function startRecoveredEdit(p: Project) {
+export function startReimportedEdit(p: Project) {
   return tx(() => {
     const saved = get(p.id);
     if (
       !currentAttempt(p, saved) ||
-      !saved.archive?.originals ||
+      (!saved.archive?.originals && saved.musicId !== archivalSilence) ||
       saved.run.operation !== "ingest"
     )
       return false;
