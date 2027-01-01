@@ -17,12 +17,14 @@ Run the focused checks from the repository root with the project’s Node and FF
 
 ```sh
 pnpm exec vitest run tests/integration.test.ts tests/source.test.ts -t 'archival silence' --maxWorkers=1
-pnpm exec vitest run tests/engines.test.ts -t 'archival audio policy' --maxWorkers=1
+pnpm exec vitest run tests/engines.test.ts tests/unit.test.ts -t 'archival audio policy|continuous archival recording' --maxWorkers=1
 pnpm exec playwright test tests/duration.spec.ts -g 'conservar el silencio original' --workers=1
 ```
 
 The media fixture combines a trackless test pattern and a photograph. Its 59-frame first cut ends at sample 94,400 on each channel. The strict decoder checks both channels and all returned AAC padding. It detects a quiet signal isolated to the second channel, a damaged packet, missing or extra streams, and incomplete playback. An uploaded copy of the private WAV exercises the ordinary audible-mix rejection. Intake tests keep the previous edition when an original is unreadable or contains recorded sound, a digital-zero audio track or an unsupported audio track.
 
 The same fixture covers a longer edited version, a cache hit, original and lightweight TV viewing copies, and rebuilding the picture and audio after removing each restored playback file. Full and compact project copies retain the verified film, private WAV and editing media. The full copy also retains the selected originals. Restoring into a fresh library keeps the private WAV out of the soundtrack picker.
+
+An editing-room check follows a single 600-frame recording across its three consecutive acts. The project retains the original order and the protected-shot controls describe its frames. Repeated photographs and disjoint excerpts keep their existing guidance.
 
 The browser check creates a local film from a photograph and checks the owner’s choices, editing controls and receipt. Its temporary library and the media tests use synthetic inputs. Independent viewing can use public-domain trackless footage. Physical television playback requires a separate viewing.

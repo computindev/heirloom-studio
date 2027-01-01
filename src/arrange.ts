@@ -277,6 +277,15 @@ export function* alternateOrders(
     }
   }
 }
+// The same moving image can span two technical acts without repeating a frame.
+export function continuousVideo(before: Piece, after: Piece, source: Clip) {
+  return (
+    !source.photo &&
+    before.clipId === after.clipId &&
+    before.outFrame === after.inFrame
+  );
+}
+
 // The RGB signature contains three 36-bin samples. Reject near copies without
 // equating different files just because their names or dates are similar.
 export function similar(a: Clip, b: Clip) {

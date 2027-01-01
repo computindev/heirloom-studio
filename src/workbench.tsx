@@ -65,6 +65,7 @@ import {
 } from "lucide-react";
 import {
   clean,
+  continuousVideo,
   ideas,
   lengthOf,
   move,
@@ -754,23 +755,34 @@ export function Workbench({
     (protectedAt < 0 ||
       (!sameMoment(mark, original.keptMoment) &&
         cuts[protectedAt].outFrame !== mark.outFrame));
+  const conflictNotice = archival
+    ? "Este cambio altera los fotogramas de la toma protegida. Conserva sus límites o cambia la protección en Montaje."
+    : momentConflict;
   const clips = p.catalog!.clips;
   const byId = new Map(clips.map((c) => [c.clipId, c]));
   const selected = byId.get(cuts[at].clipId)!;
   const missed = clips.filter(
     (c) => c.moments?.length && !cuts.some((x) => x.clipId === c.clipId),
   ).length;
-  const repeated = cuts.filter(
-    (c, i) =>
-      i > 0 && similar(byId.get(c.clipId)!, byId.get(cuts[i - 1].clipId)!),
-  ).length;
-  const note = repeated
-    ? "Hay tomas consecutivas parecidas. Prueba otro orden."
-    : missed && !mark
-      ? missed + " tomas con gestos fuera de esta versión. Prueba Cerca."
-      : p.grid?.beats.length
-        ? "Pulsos de la pista marcados en la línea de tiempo."
-        : "Arrastra las tomas para probar otro orden.";
+  let continuous = cuts.length > 1;
+  let repeated = false;
+  for (let i = 1; i < cuts.length; i++) {
+    const previous = cuts[i - 1],
+      next = cuts[i],
+      clip = byId.get(next.clipId)!;
+    if (continuousVideo(previous, next, clip)) continue;
+    continuous = false;
+    if (similar(byId.get(previous.clipId)!, clip)) repeated = true;
+  }
+  const note = continuous
+    ? "Los tres actos siguen el orden de la grabación original."
+    : repeated
+      ? "Hay tomas consecutivas parecidas. Prueba otro orden."
+      : missed && !mark
+        ? missed + " tomas con gestos fuera de esta versión. Prueba Cerca."
+        : p.grid?.beats.length
+          ? "Pulsos de la pista marcados en la línea de tiempo."
+          : "Arrastra las tomas para probar otro orden.";
   const total = cuts.reduce((n, x) => n + lengthOf(x), 0);
   const changed = cursor !== 0;
   const gaps = useMemo(
@@ -926,7 +938,7 @@ export function Workbench({
           {mark && (
             <div className="keptPosition" role="status">
               {conflict ? (
-                <strong>{momentConflict}</strong>
+                <strong>{conflictNotice}</strong>
               ) : (
                 <>
                   <button
@@ -944,11 +956,18 @@ export function Workbench({
                   <small>
                     Original {timecode(mark.inFrame)} –{" "}
                     {timecode(mark.outFrame)} ·{" "}
-                    {mark.keepOriginalAudio
-                      ? "con sonido original"
-                      : "sin sonido original"}{" "}
-                    {mark.originalReduction && `−${mark.originalReduction} dB `}
-                    · {archival || mark.muteMusic ? "sin música" : "con música"}
+                    {archival ? (
+                      "silencio original"
+                    ) : (
+                      <>
+                        {mark.keepOriginalAudio
+                          ? "con sonido original"
+                          : "sin sonido original"}{" "}
+                        {mark.originalReduction &&
+                          `−${mark.originalReduction} dB `}
+                        · {mark.muteMusic ? "sin música" : "con música"}
+                      </>
+                    )}
                   </small>
                   {!options.length && (
                     <small>
@@ -1292,12 +1311,16 @@ export function Workbench({
         )}
         <small role={conflict ? "alert" : undefined}>
           {conflict
-            ? momentConflict
-            : mark
-              ? "La toma " +
-                (protectedAt + 1) +
-                " y su sonido se conservan en otros montajes."
-              : "Conserva este fragmento y su sonido al probar otros montajes."}
+            ? conflictNotice
+            : archival
+              ? mark
+                ? `La toma ${protectedAt + 1} conserva sus fotogramas en otros montajes.`
+                : "Conserva los fotogramas de esta toma al probar otros montajes."
+              : mark
+                ? "La toma " +
+                  (protectedAt + 1) +
+                  " y su sonido se conservan en otros montajes."
+                : "Conserva este fragmento y su sonido al probar otros montajes."}
         </small>
       </div>
       <details ref={fine}>
@@ -1528,8 +1551,10 @@ export function Workbench({
           </label>
         </div>
         <small>
-          La prueba usa copias ligeras. Los fundidos, la mezcla y el color
-          definitivos se calculan al exportar.
+          La prueba usa copias ligeras.{" "}
+          {archival
+            ? "Los fundidos y el color definitivos se calculan al exportar."
+            : "Los fundidos, la mezcla y el color definitivos se calculan al exportar."}
         </small>
       </details>
     </section>

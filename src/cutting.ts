@@ -1,7 +1,13 @@
 import { canUseOriginalAudio, reading } from "./dialogue";
 import { editFrameLimit } from "./scores";
 import { clippedSpeech, phrase } from "./phrasing";
-import { lengthOf, similar, type Piece, type Sequence } from "./arrange";
+import {
+  continuousVideo,
+  lengthOf,
+  similar,
+  type Piece,
+  type Sequence,
+} from "./arrange";
 import { editableFrames } from "./photo-time";
 import { momentAt } from "./kept-moment";
 import type { KeptMoment } from "./schemas/contracts";
@@ -242,7 +248,12 @@ export function review(
     )
       continue;
     const before = byId.get(cuts[i - 1].clipId)!;
-    if (!similar(before, clip)) continue;
+    if (
+      !similar(before, clip) ||
+      continuousVideo(cuts[i - 1], c, clip) ||
+      (cuts[i + 1] && continuousVideo(c, cuts[i + 1], clip))
+    )
+      continue;
     const candidate = unused.find(
       (x) =>
         editableFrames(x) >= length &&

@@ -485,6 +485,69 @@ test("la revisión propone completar una risa truncada y no mueve frases enteras
   );
   expect(tips.map((x) => x.title)).toEqual(["Recuperar el sonido original"]);
 });
+test("the editing room keeps a continuous archival recording in order and still flags repeated photographs", async () => {
+  const { createElement } = await import("react");
+  const { renderToStaticMarkup } = await import("react-dom/server");
+  const { Workbench } = await import("../src/workbench");
+  const { archivalSilence } = await import("../src/archival-silence");
+  const { keepShot } = await import("../src/kept-moment");
+  function room({ photo = false, protectedShot = false, gap = 0 } = {}) {
+    const length = photo ? 30 : 200;
+    const catalog = S.decodeUnknownSync(Catalog)({
+      ...cat,
+      targetFrames: 3 * length,
+      clips: [
+        { ...clips[0], frames: 3 * length + gap, signature: "abc", photo },
+        { ...clips[1], frames: 3 * length, hasAudio: false, signature: "def" },
+      ],
+    });
+    const acts = [0, 1, 2].map((i) => [
+      {
+        clipId: clips[0].clipId,
+        inFrame: i * length + (i ? gap : 0),
+        outFrame: (i + 1) * length + (i ? gap : 0),
+        keepOriginalAudio: false,
+      },
+    ]);
+    const edl = compile({ acts }, catalog, 1);
+    const p: Project = {
+      id: "silent",
+      name: "Archivo",
+      folderId: "f",
+      musicId: archivalSilence,
+      revision: 1,
+      updated: 0,
+      targetFrames: 3 * length,
+      excluded: [],
+      run: { id: "job", stage: "Listo", status: "succeeded", progress: 100 },
+      mode: "manual",
+      localOnly: true,
+      catalog,
+      edl: {
+        ...edl,
+        ...(protectedShot ? { keptMoment: keepShot(acts[0][0], catalog) } : {}),
+      },
+    };
+    return renderToStaticMarkup(
+      createElement(Workbench, { p, save() {}, dirty() {}, disabled: false }),
+    );
+  }
+  const video = room();
+  expect(video).toContain(
+    "Los tres actos siguen el orden de la grabación original.",
+  );
+  expect(video).not.toContain("Hay tomas consecutivas parecidas.");
+  expect(video).not.toContain("Variar dos planos parecidos");
+  expect(video).toContain(
+    "Conserva los fotogramas de esta toma al probar otros montajes.",
+  );
+  expect(room({ protectedShot: true })).toContain(
+    "La toma 1 conserva sus fotogramas en otros montajes.",
+  );
+  expect(room({ photo: true })).toContain("Hay tomas consecutivas parecidas.");
+  expect(room({ gap: 30 })).toContain("Hay tomas consecutivas parecidas.");
+});
+
 test("evita una repetición con una fuente sin usar sin borrar el sonido ni cambiar el resto", () => {
   const catalog = S.decodeUnknownSync(Catalog)({
     ...cat,

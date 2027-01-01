@@ -1895,8 +1895,9 @@ export function ProjectView({
           )}
           {localOtherCut(p) ? (
             <small>
-              Proponer otro montaje reorganiza las tomas en este equipo y
-              conserva sus imágenes, su sonido y la duración.
+              {p.musicId === archivalSilence
+                ? "Proponer otro montaje reorganiza las tomas en este equipo y conserva el silencio y la duración."
+                : "Proponer otro montaje reorganiza las tomas en este equipo y conserva sus imágenes, su sonido y la duración."}
               {p.proposal &&
                 " Acepta o descarta la propuesta antes de pedir otra."}
             </small>
