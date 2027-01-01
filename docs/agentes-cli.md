@@ -19,7 +19,7 @@ Sin opciones el agente solo consulta los proyectos. Una herramienta no puede amp
 | Opción | Acceso que concedes |
 | --- | --- |
 | `--propose-only` | Guardar exclusivamente una propuesta nueva mediante `propose` o `restoreVersion`. No puede reemplazar una pendiente, aceptar, descartar, arrancar trabajos ni exportar. |
-| `--write` | Crear, cambiar, aceptar o descartar propuestas, cancelar trabajos y exportar. Las órdenes se aplican a la biblioteca local. |
+| `--write` | Crear, cambiar, aceptar o descartar propuestas, cancelar trabajos y exportar. La aprobación de una propuesta con `reviewAnswerFor` queda en Studio. Las órdenes se aplican a la biblioteca local. |
 | `--write --allow-external` | Permitir también trabajos que puedan enviar material a Gemini y consumir cuota. El proyecto debe tener consentimiento. Al crearlo en modo automático hay que incluir `consent: true` y, para Google Fotos, confirmar además `limitedUse: true`. |
 | `--labels` | Incluir nombres de proyectos, carpetas y pistas, descripciones, títulos y créditos. |
 | `--transcripts` | Incluir conversaciones y habilitar la búsqueda de momentos y la extracción de subtítulos. Para gestos y descripciones en la búsqueda, añade `--labels`. |
@@ -83,6 +83,13 @@ Consulta `project.keptMoment` y `project.proposal.keptMoment` si existen. El cam
 Una selección de 60 a 150 con `keepOriginalAudio: true` y `muteMusic: true` exige los 90 fotogramas seguidos con micrófono y sin música. Si propones empezar en 61, recibirás `kept_moment`. Conserva el pasaje y recorta una toma vecina. Una revisión con `versions[].protectedConflict: true` se puede ver, pero recuperarla como propuesta alteraría la selección.
 
 Solo se puede cambiar la protección al [guardar en Studio](director.md#proteger-una-toma) o mediante `save` con `--write` y permiso del propietario. Incluye `"keepShot": 2` para proteger la segunda toma de `draft.acts`, contando desde el primer acto. Usa `"keepShot": null` para liberarla. En ambos casos pasa también `expectedCatalogHash`, la revisión y el identificador de la orden. Si omites `keepShot`, se conserva la elección actual. Estos campos van fuera de `draft`. El servidor calcula la huella del original y la mezcla. Una propuesta por sí sola conserva la protección y deja la exportación pendiente.
+
+### Pedir a la persona que elija la voz
+
+1. Lee `project` sin solicitar textos. Pide a `director` un solo cambio de foto sobre una toma con sonido original. Usa la misma revisión y huella del catálogo. Comprueba que la prueba cambia únicamente el campo `cutawayPhotoId` de la toma elegida y que no haya una protección anterior.
+2. Añade a la orden `propose` el campo `reviewAnswerFor` con el `cutId` de esa toma guardada, por ejemplo `"reviewAnswerFor": "0-14"`. Va fuera de `draft`. Omite `finish`. Envía la propuesta mediante `command --propose-only` o `heirloom_command` con el mismo permiso.
+3. Vuelve a leer `project`. Muestra a la persona la ruta relativa `proposal.ownerReview.href` para abrirla en su Studio. La presencia de la solicitud no confirma que haya una conversación. Un agente con `--write` que intenta aprobarla recibe `pending_proposal` y `recovery.ownerReview`. La persona debe [elegir la respuesta en Studio](director.md#elegir-la-respuesta-al-revisar-una-foto) o descartar la propuesta. Un descarte invalida el enlace aunque la revisión del proyecto siga igual.
+4. Tras la aprobación, lee `project.keptMoment` y la salida verificada. El momento guardado identifica el intervalo y su mezcla. No transmite una transcripción. Si el cliente solo debe proponer, concédele únicamente `--propose-only`. Un cliente con escritura conserva sus demás permisos.
 
 ## Buscar y subtitular
 
