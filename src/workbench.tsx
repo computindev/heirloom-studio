@@ -9,7 +9,14 @@ import { scoreFor } from "./scores";
 import { cutawayWindow } from "./cutaway";
 import { clippedSpeech } from "./phrasing";
 import { replaceAt } from "./cutting";
-import { attenuation, endingGain, bedVolume, musicPauses } from "./mix";
+import {
+  attenuation,
+  endingGain,
+  firstReturnShot,
+  bedVolume,
+  musicPauses,
+  quietReturnGain,
+} from "./mix";
 import { Suggestions, Trim, timecode } from "./trim";
 import {
   useState,
@@ -143,6 +150,7 @@ export function Preview({
     Math.min(
       cut.keepOriginalAudio ? attenuation(finish.duckDb) : 1,
       finish.quietEnding ? endingGain(total, start + delta, pauses) : 1,
+      finish.quietReturn ? quietReturnGain(pauses, start + delta) : 1,
     ) *
     bedVolume(pauses, start + delta);
   const activeTitle =
@@ -437,6 +445,8 @@ export function Workbench({
   const active = stack[cursor].edit,
     cuts = active.acts.flat(),
     finish = active.finish;
+  const entrance = firstReturnShot(cuts);
+  const audition = useRef<((shot: number) => void) | null>(null);
   const mark = active.keptMoment;
   const protectedDraft = mark ? active : null;
   const options = useMemo(
@@ -606,7 +616,13 @@ export function Workbench({
         </div>
       )}
       <div className="desk">
-        <Preview p={p} draft={active} at={at} jump={jump} />
+        <Preview
+          p={p}
+          draft={active}
+          at={at}
+          jump={jump}
+          auditionRef={audition}
+        />
         <div className="recipes">
           <div className="eyebrow">
             <Clapperboard size={16} /> Director local
@@ -1028,7 +1044,6 @@ export function Workbench({
               En las tomas analizadas sin voces ni risas detectadas, esta opción
               suaviza las entradas y salidas y reduce los sonidos fuertes. La
               mezcla se aplica donde coinciden música y sonido original audible.
-              La pista vuelve suavemente después de cada pausa.
             </small>
             <label className="ambienceCheck">
               <input
@@ -1046,6 +1061,30 @@ export function Workbench({
             </small>
           </div>
         )}
+        <div className="mixControl">
+          <label className="ambienceCheck">
+            <input
+              type="checkbox"
+              checked={!!finish.quietReturn}
+              disabled={entrance < 0 && !finish.quietReturn}
+              onChange={(e) =>
+                finishWith({ quietReturn: e.currentTarget.checked })
+              }
+              aria-describedby="quietReturnHelp"
+            />
+            Suavizar la vuelta de la música
+          </label>
+          <small id="quietReturnHelp">
+            {entrance < 0
+              ? "Para oír este ajuste, deja una toma sin música seguida de otra con música."
+              : "Después de cada pausa, la pista vuelve como máximo al 40 % durante 1,5 segundos y recupera su nivel en los seis siguientes. Se conserva el sonido de la grabación."}
+          </small>
+          {entrance >= 0 && (
+            <button type="button" onClick={() => audition.current?.(entrance)}>
+              Escuchar la primera vuelta
+            </button>
+          )}
+        </div>
       </details>
       <details>
         <summary>Color, fundidos y títulos</summary>

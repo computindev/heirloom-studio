@@ -24,7 +24,7 @@ import {
   hasCompleteLaughter,
   reading,
 } from "../../dialogue";
-import { musicPauses, hasScoredEnding } from "../../mix";
+import { musicPauses, hasScoredEnding, firstReturnShot } from "../../mix";
 import { momentAt } from "../../kept-moment";
 import { cutawayWindow } from "../../cutaway";
 import { scoreFor } from "../../scores";
@@ -111,6 +111,7 @@ function snapshot(acts: Sequence, finish: Look) {
     finish.sourceReduction ?? 0,
     !!finish.softenAmbience,
     !!finish.quietEnding,
+    !!finish.quietReturn,
     !!finish.largeCards,
   ]);
 }
@@ -339,6 +340,7 @@ export function applyPlan(
             "gain",
             "intimate",
             "ending",
+            "quietReturn",
             "status",
           ].includes(op),
       ))
@@ -661,6 +663,23 @@ export function applyPlan(
           unconfirmed = true;
           notices.push("Sin confirmar · " + idea.missing.join(", "));
         }
+        break;
+      }
+      case "quietReturn": {
+        if (text || (amount !== 1 && amount !== 0))
+          fail(
+            "Indica si quieres suavizar la vuelta de la música o recuperar su entrada habitual.",
+          );
+        if (amount === 1 && firstReturnShot(cuts) < 0) {
+          notices.push("No hay una pausa seguida de música en este montaje.");
+          break;
+        }
+        finish = { ...finish, quietReturn: amount === 1 };
+        changes.push(
+          amount === 1
+            ? "La música vuelve poco a poco después de cada pausa. Se conservan las grabaciones y los cortes."
+            : "Recupero la entrada habitual de la música después de cada pausa.",
+        );
         break;
       }
       case "ending": {

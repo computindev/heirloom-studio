@@ -1,0 +1,29 @@
+# Let the piano return after the laugh
+
+In **Montaje → Ajuste fino y sonido de la toma**, select **Escuchar la primera vuelta** to hear the first scored shot after a music pause. Select **Suavizar la vuelta de la música** and replay the entrance at the same listening volume. **Deshacer** restores the previous choice. The editor can listen with either setting before saving.
+
+The Director accepts “Suaviza la vuelta de la música” or “Ease the music back in”. Its comparison opens one second before the first return, or at the beginning of a shorter pause, for a finish-only proposal. Switch between **Versión guardada** and **Propuesta** at the same movie frame. “Recupera la entrada habitual de la música” restores the usual entrance. The local agent and MCP use the same proposal and approval flow. Their optional finish field is `quietReturn`.
+
+## Listening decision
+
+The fixed-volume listening trial compared the approved mix with several slower entrances over photographs. Variant F retained the existing 18-frame rise after a pause and put a ceiling over the returning piano. In the first second of the photograph after shot 23, the three simulated cuts went from −17.7 to −25.7, −10.4 to −18.3 and −14.6 to −22.7 dBFS RMS. These are excerpts from the original listening experiment. Family preference and the final balance of a particular mastered film require listening.
+
+At 30 fps, the ceiling starts at 40% of the selected music level, holds for 45 frames, then rises to full level over 180 frames on a half cosine. The most recently completed continuous run of **Sin música** starts the clock. Adjacent pauses across act boundaries count as one. An open microphone over a continuing score keeps its established duck. Only an explicit music pause triggers the slower entrance. Picture holds and score playback continue on the original movie clock.
+
+The gain on the bed is the ordinary pause envelope (10 frames down, 18 up) times the lowest of the duck, closing ceiling and return ceiling. The recording keeps its source interval and gain, including through a protected shot. Each rehearsal uses the current edit. The browser applies the return at its movie-frame playhead. FFmpeg evaluates it on the existing 240-sample blocks at 48 kHz. Export measures the actual recording for ducking, applies its existing edge treatments and masters the combined soundtrack. Programme loudness normalization and AAC can change absolute playback levels.
+
+## Regression evidence
+
+The feature starts off. Existing render receipts keep their identities. With the same cuts and other finish settings, explicitly turning the option off, or enabling it on an edit with no returning music, reuses the same audio render key. An effective return changes the mix key and preserves picture reuse eligibility. History restores the stored choice through the normal revision proposal.
+
+The initial CPU render retained a gain ratio of 1 at frame 69, where the expected ratio was 0.4. The missing control, gain function, Director/MCP proposal, history decode and cache behavior also failed their contracts. The corrected CPU test renders a 15-second original **Ternura · Walzer** score with synthetic microphone tones through the production mixer. It compares eight five-millisecond stereo PCM blocks to the analytic curve at the filter timestamp, to five decimal places. Four unaffected ranges match sample-for-sample, including the paused recording, an already ducked recording, a silent pause and the quieter ending. Both decoded AAC deliveries pass the existing loudness, peak and timing checks.
+
+Run the focused checks locally with one worker.
+
+```sh
+pnpm exec vitest run tests/unit.test.ts tests/agent-intent.test.ts tests/versions.test.ts tests/credits.test.ts tests/agent-tools.test.ts tests/integration.test.ts --maxWorkers=1 -t 'quiet return|volver crea'
+pnpm exec playwright test tests/quiet-return.spec.ts --workers=1
+pnpm typecheck
+```
+
+The browser contract uses the bundled piano and a synthetic proxy. It checks the editor switch, undo, first-entrance audition, preserved microphone, and saved/proposed playhead and playback gain. The experiment and regression fixtures do not establish preference across unrelated scores or speaker systems.

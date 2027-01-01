@@ -1,6 +1,7 @@
 import {
   attenuation,
   endingRamp,
+  quietReturn,
   musicPauses,
   downFrames,
   upFrames,
@@ -195,8 +196,8 @@ function maximum(values: string[]): string {
     ")"
   );
 }
-export function bedFilter(e: Edl) {
-  const ramps = musicPauses(e.acts.flat()).map(
+export function bedFilter(e: Edl, pauses = musicPauses(e.acts.flat())) {
+  const ramps = pauses.map(
     ({ start, end }) =>
       // One 240-sample block of extra lead guarantees zero music at a
       // cut that falls between two blocks. Only the bed is affected.
@@ -588,6 +589,7 @@ export function FfmpegEngineLive(p: Project, tmp: string, picture?: string) {
           "]",
       );
     }
+    const pauses = musicPauses(cuts);
     const windows = ducking(plan.edl, audible, softened);
     const ramps = windows.map(
       ({ start, end, down = 0.05, up = 0.15 }) =>
@@ -597,7 +599,7 @@ export function FfmpegEngineLive(p: Project, tmp: string, picture?: string) {
     let score =
       "(1-" + (1 - attenuation(p.finish?.duckDb)) + "*(" + alpha + "))";
     if (p.finish?.quietEnding) {
-      const { start, end, level } = endingRamp(total, musicPauses(cuts));
+      const { start, end, level } = endingRamp(total, pauses);
       const phase =
         "clip((t-" + start / 30 + ")/" + (end - start) / 30 + ",0,1)";
       score =
@@ -610,6 +612,20 @@ export function FfmpegEngineLive(p: Project, tmp: string, picture?: string) {
         "*(1+cos(PI*" +
         phase +
         ")))";
+    }
+    if (p.finish?.quietReturn) {
+      const ends = pauses
+        .filter(({ end }) => end < total)
+        .map(({ end }) => end / 30);
+      if (ends.length) {
+        // Each completed pause contributes its end in seconds. Future pauses
+        // contribute zero. The latest end starts a fresh ceiling on the bed.
+        const last = maximum(ends.map((end) => `gte(t,${end})*${end}`));
+        const { level, hold, rise } = quietReturn;
+        const phase = `clip((t-(${last})-${hold / 30})/${rise / 30},0,1)`;
+        const cap = `if(lt(t,${ends[0]}),1,${level}+${(1 - level) / 2}*(1-cos(PI*${phase})))`;
+        score = `min(${score},${cap})`;
+      }
     }
     const concat = (k: "v" | "a" | "r") => {
       const segments = k === "v" ? pictures : cuts;
@@ -631,7 +647,7 @@ export function FfmpegEngineLive(p: Project, tmp: string, picture?: string) {
         total * 1600 +
         ",asetpts=PTS-STARTPTS,asetnsamples=n=240:p=0,volume='" +
         score +
-        bedFilter(plan.edl) +
+        bedFilter(plan.edl, pauses) +
         "':eval=frame[bed]",
     );
     // Fade the bed, not the last words of a family member.

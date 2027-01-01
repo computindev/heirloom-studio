@@ -1,4 +1,4 @@
-import { hasScoredEnding, musicPauses } from "../../mix";
+import { firstReturnShot, hasScoredEnding, musicPauses } from "../../mix";
 import { movieId, matchesMovie } from "./identity";
 import { existsSync, readFileSync, linkSync } from "node:fs";
 import type { Project } from "../../schemas/commands";
@@ -15,17 +15,21 @@ export function sampleHit(p: Project, cached: boolean) {
 }
 
 function renderKey(p: Project, plan: RenderPlan, version: string) {
+  // Keep approved render receipts reusable, including after turning the
+  // option back off or when the final pause runs through the credits.
+  const { quietReturn, ...look } = p.finish ?? {};
+  const cuts = plan.edl.acts.flat();
+  const returnChangesMix = quietReturn && firstReturnShot(cuts) >= 0;
   return hash([
     "export-9",
-    ...(plan.edl.acts
-      .flat()
-      .some((c) => c.originalReduction && c.keepOriginalAudio)
+    ...(cuts.some((c) => c.originalReduction && c.keepOriginalAudio)
       ? ["relative-mic-1"]
       : []),
-    ...(p.finish ? ["finish-4", p.finish] : []),
+    ...(p.finish ? ["finish-4", look] : []),
+    ...(returnChangesMix ? ["quiet-return-1"] : []),
     ...(p.finish?.quietEnding &&
-    plan.edl.acts.flat().at(-1)?.muteMusic &&
-    hasScoredEnding(plan.edl.durationFrames, musicPauses(plan.edl.acts.flat()))
+    cuts.at(-1)?.muteMusic &&
+    hasScoredEnding(plan.edl.durationFrames, musicPauses(cuts))
       ? ["score-ending-2"]
       : []),
     ...(p.finish?.credit.trim() ? ["credit-3"] : []),

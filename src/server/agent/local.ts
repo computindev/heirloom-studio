@@ -177,6 +177,21 @@ function actionFor(
   )
     return a("ending", "", 0);
   if (
+    /^(?:suavizar? la vuelta de la musica|(?:deja )?que (?:el piano|la musica) vuelva poco a poco(?: despues de (?:la risa|la voz|cada pausa))?)$/.test(
+      s,
+    ) ||
+    /^(?:ease the (?:music|piano) back in|let the (?:music|piano) come back gently)(?: after (?:the laugh|speech|each pause))?$/.test(
+      s,
+    )
+  )
+    return a("quietReturn", "", 1);
+  if (
+    /^(?:recupera la entrada habitual de la musica|restore the usual music return)$/.test(
+      s,
+    )
+  )
+    return a("quietReturn", "", 0);
+  if (
     /^(?:remove (?:the )?(?:repetitive|repeated|duplicate) shots|(?:quita|elimina|retira) (?:las (?:tomas|escenas)|los planos) (?:repetitiv[ao]s|repetid[ao]s|duplicad[ao]s|que se repiten))$/.test(
       s,
     )

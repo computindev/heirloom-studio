@@ -13,6 +13,7 @@ import type { ReviewSide } from "../comparison";
 import { CompareEdits } from "../compare";
 import { albumPhotos, canIllustrate } from "../cutaway";
 import { clean } from "../arrange";
+import { firstReturnShot } from "../mix";
 import { review } from "../cutting";
 import type { Project } from "../schemas/commands";
 import { configured } from "../schemas/google";
@@ -357,6 +358,11 @@ export function DirectorChat({
                     ...(p.finish?.quietEnding
                       ? ["Recupera la música del final"]
                       : ["Un final más tranquilo"]),
+                    ...(p.finish?.quietReturn
+                      ? ["Recupera la entrada habitual de la música"]
+                      : firstReturnShot(cuts) >= 0
+                        ? ["Suaviza la vuelta de la música"]
+                        : []),
                     ...(photos.some(
                       ({ c }) =>
                         !cuts.some(
