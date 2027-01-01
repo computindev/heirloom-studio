@@ -310,6 +310,29 @@ test("un álbum anterior conserva el orden y los lotes de Google conservan sus l
   expect(() => selectionFiles(dir, true)).toThrow("230");
 });
 
+// Stand in for the decoder only. The worker still checks and publishes the
+// master, proxy and posters before making any provider request.
+const prepareTestPhoto: typeof import("../src/server/media/photo").indexPhoto =
+  async (_input, _filter, clipId, temp) => {
+    const proxyId = clipId + "-6.mp4";
+    const keyframeIds = [1, 2, 3].map((i) => clipId + "-6-" + i + ".jpg");
+    for (const id of [clipId + "-still.mkv", proxyId, ...keyframeIds])
+      writeFileSync(temp(id), id);
+    return {
+      frames: 120,
+      proxyId,
+      keyframeIds,
+      sampleFrames: [1, 2, 3],
+      encoder: "ffv1",
+      motion: 0,
+      signature: "0",
+      photoRgb: "",
+      focusFrame: 60,
+      wavId: null,
+      audioOffsetSamples: 0,
+    };
+  };
+
 test("un duplicado se prepara una vez y una duración imposible se rechaza antes de analizar", async () => {
   const db = await import("../src/server/jobs/db");
   const process = await import("../src/server/media/process");
@@ -368,19 +391,9 @@ test("un duplicado se prepara una vez y una duración imposible se rechaza antes
     onsets: [],
     confidence: null,
   }));
-  const prepare = vi.spyOn(photo, "indexPhoto").mockResolvedValue({
-    frames: 120,
-    proxyId: "mock.mp4",
-    keyframeIds: ["a", "b", "c"],
-    sampleFrames: [1, 2, 3],
-    encoder: "ffv1",
-    motion: 0,
-    signature: "0",
-    photoRgb: "",
-    focusFrame: 60,
-    wavId: null,
-    audioOffsetSamples: 0,
-  });
+  const prepare = vi
+    .spyOn(photo, "indexPhoto")
+    .mockImplementation(prepareTestPhoto);
   const paid = vi.spyOn(index, "indexClips").mockImplementation(() => {
     throw Error("analysis started");
   });
@@ -637,19 +650,7 @@ test("acortar o reintentar una actualización fallida usa el álbum actual", asy
     onsets: [],
     confidence: null,
   }));
-  vi.spyOn(photo, "indexPhoto").mockResolvedValue({
-    frames: 120,
-    proxyId: "mock.mp4",
-    keyframeIds: ["a", "b", "c"],
-    sampleFrames: [1, 2, 3],
-    encoder: "ffv1",
-    motion: 0,
-    signature: "0",
-    photoRgb: "",
-    focusFrame: 60,
-    wavId: null,
-    audioOffsetSamples: 0,
-  });
+  vi.spyOn(photo, "indexPhoto").mockImplementation(prepareTestPhoto);
   const indexed = vi.spyOn(index, "indexClips").mockImplementation((p, clips) =>
     Effect.succeed({
       clips: [...clips],
