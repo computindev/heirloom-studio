@@ -1,6 +1,7 @@
 import {
   familyExtension,
   familyFileBytes,
+  familyFormat,
   familyLimit,
   familyManifestBytes,
   familyMedia,
@@ -16,6 +17,7 @@ export async function reviewFamilyFiles(files: File[], signal: AbortSignal) {
   if (!documents.length || documents.length > familyLimit)
     throw Error("Elige la ficha JSON junto con los originales recibidos.");
   const rows = new Map<string, ReviewRow>();
+  const conflictingPermissions = new Set<string>();
   let unreadable = 0;
   for (const document of documents) {
     signal.throwIfAborted();
@@ -24,9 +26,29 @@ export async function reviewFamilyFiles(files: File[], signal: AbortSignal) {
       continue;
     }
     let entries: readonly Claim[];
+    let text = "";
     try {
-      entries = readFamilyManifest(await document.text()).entries;
+      text = await document.text();
+      entries = readFamilyManifest(text).entries;
     } catch {
+      // An identified source without the accepted permission must not be
+      // admitted by a neighboring slip. Unrelated unreadable files stay out.
+      try {
+        const invalid = JSON.parse(text);
+        if (
+          invalid?.format === familyFormat.format &&
+          Array.isArray(invalid.entries)
+        ) {
+          for (const entry of invalid.entries)
+            if (
+              typeof entry?.sourceHash === "string" &&
+              /^[0-9a-f]{64}$/.test(entry.sourceHash)
+            )
+              conflictingPermissions.add(entry.sourceHash);
+        }
+      } catch {
+        /* This document identifies no source. */
+      }
       unreadable++;
       continue;
     }
@@ -43,6 +65,12 @@ export async function reviewFamilyFiles(files: File[], signal: AbortSignal) {
           "Hay dos fichas distintas para este original. Confirma con la familia cuál usar y vuelve a elegir los archivos.";
       }
     }
+  }
+  for (const sum of conflictingPermissions) {
+    const row = rows.get(sum);
+    if (row)
+      row.problem =
+        "Otra ficha de este original impide comprobar el permiso de uso. Consúltalo con la familia.";
   }
   if (!rows.size)
     throw Error(

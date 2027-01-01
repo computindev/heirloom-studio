@@ -6,6 +6,7 @@ import {
   openSync,
   realpathSync,
 } from "node:fs";
+import type { PhotoAccountRecord } from "../../photo-accounts";
 import { familyCredit, type FamilyEntry } from "../../family-contribution";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -176,12 +177,16 @@ export function withRecoveryNotes<A>(
   id: string,
   entries: readonly YearNote[] | undefined,
   register: (insertNotes: () => void) => A,
-  contributions?: readonly FamilyEntry[],
+  family: {
+    contributions?: readonly FamilyEntry[];
+    photoAccounts?: readonly PhotoAccountRecord[];
+  } = {},
   resolveCredits?: (
     attached?: DatabaseSync,
   ) => readonly FamilyEntry[] | undefined,
 ) {
-  if (!entries?.length && !contributions?.length)
+  const { contributions, photoAccounts } = family;
+  if (!entries?.length && !contributions?.length && !photoAccounts?.length)
     return register(() => {
       resolveCredits?.();
     });
@@ -198,6 +203,7 @@ export function withRecoveryNotes<A>(
           ...emptyNotes,
           entries: entries ?? [],
           ...(credits?.length ? { contributions: credits } : {}),
+          ...(photoAccounts?.length && { photoAccounts }),
         }),
       );
     });

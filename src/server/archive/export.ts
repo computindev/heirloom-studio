@@ -1,3 +1,4 @@
+import { accountCounts } from "../../photo-accounts";
 import type { ArchiveProgress } from "../../backup-progress";
 import { DatabaseSync } from "node:sqlite";
 import { readdir, realpath, lstat } from "node:fs/promises";
@@ -159,7 +160,11 @@ function notebook(work: string, id: string) {
 export async function backupNoteCount(work: string, id: string) {
   projectId(id);
   const { revision, state } = notebook(work, id);
-  if (!state.entries.length && !state.contributions?.length)
+  if (
+    !state.entries.length &&
+    !state.contributions?.length &&
+    !state.photoAccounts?.length
+  )
     return { revision, count: 0 };
   const { data } = snapshots(await regular(work, "jobs.sqlite"), id);
   const sources = new Set(
@@ -168,6 +173,11 @@ export async function backupNoteCount(work: string, id: string) {
   return {
     revision,
     count: state.entries.filter((n) => sources.has(n.sourceHash)).length,
+    ...(state.photoAccounts?.some((r) => sources.has(r.sourceHash)) && {
+      photoAccounts: accountCounts(
+        state.photoAccounts.filter((r) => sources.has(r.sourceHash)),
+      ),
+    }),
     ...(state.contributions?.length
       ? {
           contributions: state.contributions.filter((n) =>
@@ -188,12 +198,14 @@ export async function exportProject(
     originals: boolean;
     notes?: boolean;
     contributions?: boolean;
+    photoAccounts?: boolean;
     chapterRevision?: number;
     expected?: {
       revision: number;
       outputId: string;
       notesRevision?: number;
       familyRevision?: number;
+      accountsRevision?: number;
     };
     progress?: ArchiveProgress;
   },
@@ -252,15 +264,29 @@ export async function exportProject(
   const sources = sourceHashes(base);
   let notes: typeof base.notes;
   let contributions: typeof base.contributions;
-  if (options.notes === true || options.contributions === true) {
+  let photoAccounts: typeof base.photoAccounts;
+  let accountsRevision: number | undefined;
+  if (
+    options.notes === true ||
+    options.contributions === true ||
+    options.photoAccounts === true
+  ) {
     const { revision, state } = notebook(work, id);
     requireArchive(
       !options.expected ||
         ((!options.notes || options.expected.notesRevision === revision) &&
           (!options.contributions ||
-            options.expected.familyRevision === revision)),
+            options.expected.familyRevision === revision) &&
+          (!options.photoAccounts ||
+            options.expected.accountsRevision === revision)),
       "Las notas cambiaron. Vuelve a abrir la copia y revisa tu selección.",
     );
+    if (options.photoAccounts) {
+      accountsRevision = revision;
+      photoAccounts = state.photoAccounts?.filter((r) =>
+        sources.has(r.sourceHash),
+      );
+    }
     if (options.contributions)
       contributions = state.contributions?.filter((n) =>
         sources.has(n.sourceHash),
@@ -278,6 +304,7 @@ export async function exportProject(
       : {}),
     ...(notes?.length ? { notes } : {}),
     ...(contributions?.length ? { contributions } : {}),
+    ...(photoAccounts?.length ? { photoAccounts } : {}),
     originals: options.originals ? [...originals.keys()].sort() : null,
   });
   const directory = join(work, id, "artifacts");
@@ -303,7 +330,7 @@ export async function exportProject(
   for (const [name, source] of originals)
     files.set("originals/" + name, { source, pinned: name.split(".")[0] });
   const destination = await outside(dest, work, options.inputs);
-  return newDirectory(destination, async (dir) => {
+  const populate = async (dir: string) => {
     let bytes = 0;
     for (const { source } of files.values())
       bytes += (await lstat(source)).size;
@@ -394,6 +421,21 @@ export async function exportProject(
       files: sums.size,
       notes: m.notes?.length ?? 0,
       contributions: m.contributions?.length ?? 0,
+      ...(m.photoAccounts && { photoAccounts: accountCounts(m.photoAccounts) }),
     };
-  });
+  };
+  if (!m.photoAccounts) return newDirectory(destination, populate);
+  return newDirectory(destination, populate, (publish) =>
+    readStore(work, (sql) => {
+      // The private notebook uses SQLite's rollback journal. This short read
+      // transaction prevents a withdrawal from committing between the final
+      // consent check and the rename, including from a separate Studio process.
+      sql?.exec("BEGIN");
+      requireArchive(
+        sql && readRow(id, sql).revision === accountsRevision,
+        "Las notas cambiaron mientras se preparaba la copia. Revisa los relatos antes de volver a guardarla.",
+      );
+      publish();
+    }),
+  );
 }

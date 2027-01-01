@@ -31,6 +31,7 @@ import { recoveryKey } from "./draft";
 import { scoreFor } from "./scores";
 import { choosingFirstFilm, photoFilm, savedPhotoPreview } from "./year-film";
 import { Preview } from "./workbench";
+import { PhotoAccountsPanel } from "./photo-accounts-panel";
 import "./years.css";
 
 type Clip = Catalog["clips"][number];
@@ -83,14 +84,18 @@ function useNotes(
   useEffect(() => {
     if (error) alert.current?.scrollIntoView({ block: "nearest" });
   }, [error]);
-  async function edit(action: YearUpdate["action"], success = "") {
+  async function edit(
+    action: YearUpdate["action"],
+    success = "",
+    expectedRevision = revision,
+  ) {
     if (busy) return false;
     saving(true);
     warn("");
     report("");
     try {
       const result = await changeYears({
-        data: { projectId, expectedRevision: revision, action },
+        data: { projectId, expectedRevision, action },
       });
       if (!result.ok) {
         await refresh();
@@ -1425,27 +1430,35 @@ export function FamilyCredits({ p }: { p: Project }) {
             </p>
           ) : !data ? (
             <small role="status">Consultando los aportes…</small>
-          ) : data.contributions.length === 0 ? (
+          ) : data.contributions.length === 0 &&
+            !(p.familyLocal && p.catalog!.clips.some((c) => c.photo)) ? (
             <p>
               Este proyecto no tiene créditos familiares guardados para los
               clips disponibles.
             </p>
           ) : (
             <>
-              <p>
-                Si la familia corrige un nombre o un detalle, actualiza el
-                crédito o añade una aclaración. Podrás consultar lo que se
-                recibió originalmente. Puedes incluirlos en «Guardar una copia
-                privada».
-              </p>
-              {data.contributions.map((entry) => {
-                const index = p.catalog!.clips.findIndex(
-                  (c) => c.sourceHash === entry.sourceHash,
+              {data.contributions.length > 0 && (
+                <p>
+                  Puedes corregir un crédito o añadir una aclaración a la ficha
+                  del original.
+                </p>
+              )}
+              {p.catalog!.clips.some((c) => c.photo) &&
+                p.archive?.originals !== false && (
+                  <p>
+                    Para reunir otros recuerdos, envía la invitación de la foto
+                    a quien tenga una copia del original. Cada persona podrá
+                    devolverte su relato.
+                  </p>
+                )}
+              {p.catalog!.clips.map((clip, index) => {
+                const entry = data.contributions.find(
+                  (r) => r.sourceHash === clip.sourceHash,
                 );
-                const clip = p.catalog!.clips[index];
-                if (!clip) return null;
+                if (!entry && !(p.familyLocal && clip.photo)) return null;
                 return (
-                  <div key={entry.sourceHash} className="familyRow">
+                  <div key={clip.sourceHash} className="familyRow">
                     {clip.keyframeIds[0] && (
                       <img
                         width="96"
@@ -1455,138 +1468,161 @@ export function FamilyCredits({ p }: { p: Project }) {
                       />
                     )}
                     <strong>
-                      Clip {index + 1} · {entry.credit}
+                      Clip {index + 1}
+                      {entry && " · " + entry.credit}
                     </strong>
-                    {entry.submittedCredit && (
-                      <small>
-                        Crédito recibido originalmente · {entry.submittedCredit}
-                      </small>
-                    )}
-                    <p>{entry.context || "Sin relato adjunto."}</p>
-                    {entry.clarification && (
-                      <p>Aclaración familiar · {entry.clarification}</p>
-                    )}
-                    {draft?.hash === entry.sourceHash ? (
+                    {entry && (
                       <>
-                        <label>
-                          Crédito del aporte
-                          <input
-                            type="text"
-                            maxLength={80}
-                            disabled={editing.busy}
-                            value={draft.credit}
-                            onChange={(e) =>
-                              setDraft({ ...draft, credit: e.target.value })
-                            }
-                          />
-                        </label>
-                        <label>
-                          Aclaración familiar
-                          <input
-                            type="text"
-                            maxLength={400}
-                            disabled={editing.busy}
-                            value={draft.text}
-                            onChange={(e) =>
-                              setDraft({ ...draft, text: e.target.value })
-                            }
-                          />
-                        </label>
-                        {data.canReuseCredit && (
+                        {entry.submittedCredit && (
+                          <small>
+                            Crédito recibido originalmente ·{" "}
+                            {entry.submittedCredit}
+                          </small>
+                        )}
+                        {entry.context && <p>{entry.context}</p>}
+                        {entry.clarification && (
+                          <p>Aclaración familiar · {entry.clarification}</p>
+                        )}
+                        {draft?.hash === entry.sourceHash ? (
                           <>
-                            <label className="familyChoice">
+                            <label>
+                              Crédito del aporte
                               <input
-                                type="checkbox"
+                                type="text"
+                                maxLength={80}
                                 disabled={editing.busy}
-                                checked={draft.reuseCredit}
+                                value={draft.credit}
                                 onChange={(e) =>
-                                  setDraft({
-                                    ...draft,
-                                    reuseCredit: e.target.checked,
-                                  })
+                                  setDraft({ ...draft, credit: e.target.value })
                                 }
                               />
-                              Usar también este crédito en proyectos nuevos de
-                              esta carpeta
                             </label>
-                            <small>
-                              En proyectos nuevos figura «
-                              {data.folderCredits[entry.sourceHash]}». Las
-                              aclaraciones quedan en este proyecto. Las
-                              películas ya creadas conservan sus créditos. Para
-                              restablecer el crédito recibido en proyectos
-                              nuevos, escríbelo y marca esta opción.
-                            </small>
+                            <label>
+                              Aclaración familiar
+                              <input
+                                type="text"
+                                maxLength={400}
+                                disabled={editing.busy}
+                                value={draft.text}
+                                onChange={(e) =>
+                                  setDraft({ ...draft, text: e.target.value })
+                                }
+                              />
+                            </label>
+                            {data.canReuseCredit && (
+                              <>
+                                <label className="familyChoice">
+                                  <input
+                                    type="checkbox"
+                                    disabled={editing.busy}
+                                    checked={draft.reuseCredit}
+                                    onChange={(e) =>
+                                      setDraft({
+                                        ...draft,
+                                        reuseCredit: e.target.checked,
+                                      })
+                                    }
+                                  />
+                                  Usar también este crédito en proyectos nuevos
+                                  de esta carpeta
+                                </label>
+                                <small>
+                                  En proyectos nuevos figura «
+                                  {data.folderCredits[entry.sourceHash]}». Las
+                                  aclaraciones quedan en este proyecto. Las
+                                  películas ya creadas conservan sus créditos.
+                                  Para restablecer el crédito recibido en
+                                  proyectos nuevos, escríbelo y marca esta
+                                  opción.
+                                </small>
+                              </>
+                            )}
+                            {(draft.revision !== data.revision ||
+                              (draft.reuseCredit &&
+                                draft.folderCredit !==
+                                  data.folderCredits[entry.sourceHash])) && (
+                              <p role="status">
+                                Las notas o el crédito cambiaron. Cancela y
+                                vuelve a editar con la versión actual.
+                              </p>
+                            )}
+                            <button
+                              type="button"
+                              disabled={
+                                editing.busy ||
+                                !draft.credit.trim() ||
+                                (draft.reuseCredit &&
+                                  draft.folderCredit !==
+                                    data.folderCredits[entry.sourceHash]) ||
+                                draft.revision !== data.revision
+                              }
+                              onClick={async () => {
+                                if (
+                                  await editing.edit(
+                                    {
+                                      kind: "clarify",
+                                      sourceHash: entry.sourceHash,
+                                      text: draft.text,
+                                      credit: draft.credit,
+                                      reuseCredit: draft.reuseCredit,
+                                      ...(draft.reuseCredit &&
+                                      draft.folderCredit
+                                        ? {
+                                            expectedFolderCredit:
+                                              draft.folderCredit,
+                                          }
+                                        : {}),
+                                    },
+                                    "Corrección guardada.",
+                                  )
+                                )
+                                  setDraft(undefined);
+                              }}
+                            >
+                              Guardar corrección
+                            </button>
+                            <button
+                              type="button"
+                              disabled={editing.busy}
+                              onClick={() => setDraft(undefined)}
+                            >
+                              Cancelar corrección
+                            </button>
                           </>
+                        ) : (
+                          <button
+                            type="button"
+                            disabled={!!draft}
+                            onClick={() =>
+                              setDraft({
+                                hash: entry.sourceHash,
+                                revision: data.revision,
+                                text: entry.clarification ?? "",
+                                credit: entry.credit,
+                                reuseCredit: false,
+                                folderCredit:
+                                  data.folderCredits[entry.sourceHash],
+                              })
+                            }
+                          >
+                            Corregir el aporte del clip {index + 1}
+                          </button>
                         )}
-                        {(draft.revision !== data.revision ||
-                          (draft.reuseCredit &&
-                            draft.folderCredit !==
-                              data.folderCredits[entry.sourceHash])) && (
-                          <p role="status">
-                            Las notas o el crédito cambiaron. Cancela y vuelve a
-                            editar con la versión actual.
-                          </p>
-                        )}
-                        <button
-                          type="button"
-                          disabled={
-                            editing.busy ||
-                            !draft.credit.trim() ||
-                            (draft.reuseCredit &&
-                              draft.folderCredit !==
-                                data.folderCredits[entry.sourceHash]) ||
-                            draft.revision !== data.revision
-                          }
-                          onClick={async () => {
-                            if (
-                              await editing.edit(
-                                {
-                                  kind: "clarify",
-                                  sourceHash: entry.sourceHash,
-                                  text: draft.text,
-                                  credit: draft.credit,
-                                  reuseCredit: draft.reuseCredit,
-                                  ...(draft.reuseCredit && draft.folderCredit
-                                    ? {
-                                        expectedFolderCredit:
-                                          draft.folderCredit,
-                                      }
-                                    : {}),
-                                },
-                                "Corrección guardada.",
-                              )
-                            )
-                              setDraft(undefined);
-                          }}
-                        >
-                          Guardar corrección
-                        </button>
-                        <button
-                          type="button"
-                          disabled={editing.busy}
-                          onClick={() => setDraft(undefined)}
-                        >
-                          Cancelar corrección
-                        </button>
                       </>
-                    ) : (
-                      <button
-                        type="button"
-                        disabled={!!draft}
-                        onClick={() =>
-                          setDraft({
-                            hash: entry.sourceHash,
-                            revision: data.revision,
-                            text: entry.clarification ?? "",
-                            credit: entry.credit,
-                            reuseCredit: false,
-                            folderCredit: data.folderCredits[entry.sourceHash],
-                          })
-                        }
-                      >
-                        Corregir el aporte del clip {index + 1}
-                      </button>
+                    )}
+                    {p.familyLocal && clip.photo && (
+                      <PhotoAccountsPanel
+                        projectId={p.id}
+                        sourceHash={clip.sourceHash}
+                        number={index + 1}
+                        records={data.photoAccounts.filter(
+                          (r) => r.sourceHash === clip.sourceHash,
+                        )}
+                        revision={data.revision}
+                        hasOriginals={p.archive?.originals !== false}
+                        busy={editing.busy}
+                        edit={editing.edit}
+                      />
                     )}
                   </div>
                 );

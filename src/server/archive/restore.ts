@@ -1,3 +1,4 @@
+import { accountCounts } from "../../photo-accounts";
 import type { ArchiveProgress } from "../../backup-progress";
 import { voiceSilence } from "../../voice-note";
 import { familyMarker } from "../family/source";
@@ -104,6 +105,7 @@ async function verifyPayload(
     files: sums.size,
     notes: m.notes?.length ?? 0,
     contributions: m.contributions?.length ?? 0,
+    ...(m.photoAccounts && { photoAccounts: accountCounts(m.photoAccounts) }),
   };
 }
 // The restore CLIs run in a fresh process. Set both paths before loading
@@ -285,13 +287,20 @@ export async function restoreProject(directory: string, destination: string) {
     const versions = assemble(m, sums);
     writeViews(db, versions, join(work, m.id));
     record.recheck();
-    db.registerRecovery(versions, m.notes, undefined, m.contributions);
+    db.registerRecovery(
+      versions,
+      m.notes,
+      undefined,
+      m.contributions,
+      m.photoAccounts,
+    );
     db.flushNewWorkspace();
     return {
       revisions: m.revisions.length,
       files: sums.size,
       notes: m.notes?.length ?? 0,
       contributions: m.contributions?.length ?? 0,
+      ...(m.photoAccounts && { photoAccounts: accountCounts(m.photoAccounts) }),
     };
   });
 }
@@ -316,6 +325,7 @@ export async function duplicateProject(directory: string, digest: string) {
       record.m.notes,
       prepared.protect,
       record.m.contributions,
+      record.m.photoAccounts,
     );
     prepared.complete();
     return prepared.id;

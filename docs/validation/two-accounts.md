@@ -1,0 +1,39 @@
+# Two accounts of one photograph
+
+Inés remembers that everyone had eaten by the time a boat arrived. Mateo remembers the boat bringing bread for lunch. The organizer can keep both recollections alongside a single photograph and its source credit. Each narrator can later ask for their own words to be removed.
+
+## From one home to another
+
+1. Accept the original through **Nuevo proyecto → Aportes familiares** and create the local project. Its source receipt records who supplied the image and the permission for family use.
+2. In **Clips → Aportes familiares**, choose **Descargar invitación para esta foto**. Give the invitation to the relative who has the same original. The invitation contains the project reference and the photo’s content fingerprint. Share the photo separately only if its permissions allow.
+3. The relative opens the invitation in a browser without a network connection. They choose their local photo, see it after verification, enter a name and their own recollection, and approve storage in this project and its private backups. **Guardar mi relato para enviar** creates a small JSON file for the organizer. **Guardar mi ficha de retirada** creates a second, text-free file for the narrator to keep.
+4. The organizer opens **Revisar una ficha recibida** under the photo, reads the proposed account, confirms its origin with the sender and checks the box to keep it. Repeat for another person. Each author appears below their own words. The project retains one photograph.
+5. If a narrator sends their withdrawal file, review it under the same photo. Studio shows exactly whose words it would remove. The organizer can also choose **Retirar el relato de…** after hearing directly from that person. Confirming removes the name and text from this project’s notebook. A reference prevents an old return from bringing the account back. Recipients keep any copies they already hold.
+6. Under **Guardar una copia privada**, choose **Incluir los relatos privados de las fotos y sus retiradas** to carry the accounts and withdrawal references into an unencrypted project archive. Original media, the original contributor’s credits and the dated notebook each have their own choices. On the CLI use `--include-photo-accounts`. On recovery, open **Clips → Aportes familiares** to read the accounts. A withdrawal also works in an edits-only recovery.
+
+## What the files carry
+
+The invitation uses a versioned photo-account slip limited to 8 KiB. The source digest and project ID tie new accounts to a particular invitation. The author may use a nickname of up to 80 characters and write up to 400 characters. Both returns and receipts can be read with a text editor.
+
+The narrator’s withdrawal file contains a randomly generated key. The public return contains its digest, which is the account ID. The owner can match a delivered withdrawal to the exact account without including its contents or the key in project archives. A person in possession of a withdrawal file can request that withdrawal. Confirm the sender through the family’s own channel.
+
+The owner reviews one return at a time. The server checks the current project, its photo catalog and the bytes of the accepted original. Equal returns leave the notebook revision alone. Reused IDs with different text, unknown permissions and mismatched photos fail. The notebook stores at most 128 active accounts and withdrawal references per project. Withdrawn entries retain only their ID, source digest and withdrawal marker.
+
+A version 1 project archive may contain a `photoAccounts` array. The reader requires local-family provenance and a matching photo in the published catalogs. Older archives open normally. A Studio build that understands this optional field is needed to reopen a backup that includes it. The original receipt format remains version 1. A fresh project created from either the original or recovered media folder starts with its own notebook. The family can choose private accounts independently of the original source receipt. Compact chapter copies exclude the accounts.
+
+## Repeat the checks
+
+- `pnpm exec vitest run tests/family-contributions.test.ts tests/years.test.ts --maxWorkers=1` exercises the contracts for original rights, story consent, verified bytes, duplicate and changed returns, stale edits, private export, independent withdrawal and offline recovery.
+- `pnpm exec playwright test tests/two-accounts.spec.ts --workers=1` exercises the offline invitation, declined and accepted stories, default and opted-in backups, recovery, a narrator’s withdrawal slip and the owner’s direct withdrawal. Set `HEIRLOOM_ACCOUNT_PROOF` to save four screenshots and a machine-readable result.
+
+## Controlled rehearsal
+
+Two independent offline Chromium contexts used the same 1800 × 2710 photograph of a seaside village. The image is the repository’s licensed Unsplash demo JPEG `1516483638261-f4dbaf036963.jpg`, listed in [the license inventory](../reuse.md). The two narrators, the boat story and the source credit in this rehearsal are fictional.
+
+A different photograph kept the story form closed. Both tellers then matched the intended original, supplied conflicting accounts, approved private use and saved their own withdrawal files. The recipient cancelled the first review before returning to accept each story. A repeated return produced a neutral confirmation and kept the two rows intact. Neither disconnected teller made a network request.
+
+The ordinary backup omitted the accounts. A separately approved private backup restored both accounts with one byte-identical JPEG. Its source SHA-256 was `c8e2d7f5feb561c373fc3e3ef2b35d876dfd99f83cda340d867c0fb0c78404e3`. The three-second calibration film contained 90 frames. The restored project accepted Inés’s withdrawal and kept Mateo’s words. Removing Mateo’s account in the original project left Inés’s words there.
+
+The phone-width invitation showed the whole portrait without cropping. The owner’s photo panel kept both short accounts legible at 390 pixels. Visual review led to clearing an obsolete consent prompt, toning down the withdrawal buttons and identifying each narrator beside their words. Automated checks also covered a changed original, disputed source rights, text-free withdrawals, a backup racing a withdrawal and recovery into a fresh offline workspace.
+
+This rehearsal used one Linux host and generated calibration audio. Family comprehension, native phone attachment viewers and physical transfers remain open for a willing household.

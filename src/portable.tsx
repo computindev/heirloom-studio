@@ -17,6 +17,23 @@ import "./portable.css";
 const noteCount = (n: number) =>
   n === 1 ? "1 nota privada" : n + " notas privadas";
 
+function photoAccountSummary({
+  active,
+  withdrawn,
+}: {
+  active: number;
+  withdrawn: number;
+}) {
+  return [
+    active === 1
+      ? "1 relato privado de foto"
+      : active + " relatos privados de fotos",
+    ...(withdrawn
+      ? [withdrawn === 1 ? "1 retirada" : withdrawn + " retiradas"]
+      : []),
+  ].join(" · ");
+}
+
 export function Portable({ p }: { p: Project }) {
   const [originals, includeSources] = useState(false);
   const [transcripts, includeSpeech] = useState(false);
@@ -25,6 +42,7 @@ export function Portable({ p }: { p: Project }) {
     p.output?.revision === p.revision && p.run.status === "succeeded";
   const [opened, setOpened] = useState(false);
   const [approvedRevision, includeNotes] = useState<number>();
+  const [accountsRevision, includeAccounts] = useState<number>();
   const [familyRevision, includeFamily] = useState<number>();
   const notebook = useQuery({
     queryKey: ["backup-notes", p.id, p.revision],
@@ -36,6 +54,8 @@ export function Portable({ p }: { p: Project }) {
   });
   const available = notebook.data;
   const consent = !!available?.count && available.revision === approvedRevision;
+  const accountsConsent =
+    !!available?.photoAccounts && available.revision === accountsRevision;
   const familyConsent =
     !!available?.contributions && available.revision === familyRevision;
   const action = useMutation({
@@ -49,12 +69,14 @@ export function Portable({ p }: { p: Project }) {
           transcripts,
           ...(consent ? { notesRevision: approvedRevision } : {}),
           ...(familyConsent ? { familyRevision } : {}),
+          ...(accountsConsent ? { accountsRevision } : {}),
         },
       }),
     retry: false,
     onSettled() {
       includeNotes(undefined);
       includeFamily(undefined);
+      includeAccounts(undefined);
     },
   });
   const { data, isPending } = action;
@@ -76,6 +98,7 @@ export function Portable({ p }: { p: Project }) {
         if (!e.currentTarget.open) {
           includeNotes(undefined);
           includeFamily(undefined);
+          includeAccounts(undefined);
         }
       }}
     >
@@ -140,6 +163,27 @@ export function Portable({ p }: { p: Project }) {
                 </small>
               </>
             )}
+            {available?.photoAccounts && (
+              <>
+                <label className="consent">
+                  <input
+                    type="checkbox"
+                    checked={accountsConsent}
+                    onChange={(e) =>
+                      includeAccounts(
+                        e.target.checked ? available.revision : undefined,
+                      )
+                    }
+                  />
+                  Incluir los relatos privados de las fotos y sus retiradas
+                </label>
+                <small>
+                  {photoAccountSummary(available.photoAccounts)}. La copia
+                  guarda las palabras y los nombres sin cifrar. Cada retirada
+                  conserva solo su referencia.
+                </small>
+              </>
+            )}
             {available && available.count > 0 && (
               <>
                 <label className="consent">
@@ -181,8 +225,13 @@ export function Portable({ p }: { p: Project }) {
                 · {data.files} archivos comprobados
                 {data.notes > 0
                   ? " · " + noteCount(data.notes)
-                  : " · Sin notas privadas"}
+                  : data.photoAccounts
+                    ? ""
+                    : " · Sin notas privadas"}
               </small>
+              {data.photoAccounts && (
+                <small>{photoAccountSummary(data.photoAccounts)}</small>
+              )}
               {data.contributions > 0 && (
                 <small>
                   Aportes familiares con crédito y relato: {data.contributions}
@@ -550,6 +599,9 @@ function RecoveryPanel() {
                   : ""}
               </small>
               <small>
+                {info.photoAccounts && (
+                  <>{photoAccountSummary(info.photoAccounts)}. </>
+                )}
                 {info.contributions > 0 && (
                   <>
                     Aportes familiares con créditos y relatos sin cifrar:{" "}
@@ -559,7 +611,9 @@ function RecoveryPanel() {
                 {info.notes > 0
                   ? noteCount(info.notes) +
                     " sin cifrar. Consulta las notas en Clips → Recuerdos entre años. Las sugerencias en Inicio quedarán desactivadas hasta que las actives."
-                  : "Sin notas privadas."}
+                  : info.photoAccounts
+                    ? ""
+                    : "Sin notas privadas."}
               </small>
             </>
           )}

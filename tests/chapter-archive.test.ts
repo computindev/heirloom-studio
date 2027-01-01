@@ -524,6 +524,29 @@ test("reject altered metadata and mismatched editions even with regenerated chec
   );
   rewrite(nestedIndex, text(bad, nestedIndex));
   await expect(verifyStory(bad)).rejects.toThrow(/datos privados/);
+  const photo = manifest.revisions[0].catalog.clips.find(
+    (c: { photo?: boolean }) => c.photo,
+  );
+  rewrite(
+    "project.json",
+    JSON.stringify({
+      ...manifest,
+      familyLocal: true,
+      photoAccounts: [
+        {
+          id: "7".repeat(64),
+          sourceHash: photo.sourceHash,
+          withdrawn: true,
+        },
+      ],
+    }),
+    nested,
+  );
+  rewrite(nestedIndex, text(bad, nestedIndex));
+  await expect(verifyProject(nested)).resolves.toMatchObject({
+    photoAccounts: { active: 0, withdrawn: 1 },
+  });
+  await expect(verifyStory(bad)).rejects.toThrow(/datos privados/);
 });
 
 test("a damaged last chapter leaves no partial library and never overwrites a destination", async () => {

@@ -1,3 +1,4 @@
+import { accountCounts } from "../../photo-accounts";
 import { mkdir, realpath, readdir, lstat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, join, resolve, sep, isAbsolute } from "node:path";
@@ -81,12 +82,14 @@ export async function saveBackup(choice: BackupChoice) {
       transcripts: choice.transcripts,
       notes: choice.notesRevision !== undefined,
       contributions: choice.familyRevision !== undefined,
+      photoAccounts: choice.accountsRevision !== undefined,
       progress,
       expected: {
         revision: choice.revision,
         outputId: choice.outputId,
         notesRevision: choice.notesRevision,
         familyRevision: choice.familyRevision,
+        accountsRevision: choice.accountsRevision,
       },
     });
     written = true;
@@ -261,6 +264,7 @@ export async function backupSummary(folder: string) {
     transcripts: m.includeTranscripts,
     notes: m.notes?.length ?? 0,
     contributions: m.contributions?.length ?? 0,
+    ...(m.photoAccounts && { photoAccounts: accountCounts(m.photoAccounts) }),
   };
 }
 

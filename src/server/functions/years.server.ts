@@ -88,6 +88,10 @@ export function getYearNotes(input: unknown) {
       state.contributions?.filter((entry) =>
         catalog.clips.some((clip) => clip.sourceHash === entry.sourceHash),
       ) ?? [],
+    photoAccounts:
+      state.photoAccounts?.filter((r) =>
+        catalog.clips.some((c) => c.photo && c.sourceHash === r.sourceHash),
+      ) ?? [],
     home: state.home,
     discarded: state.dismissed.length,
     ideas: matchingIdeas(state.entries, catalog).filter(
@@ -104,7 +108,47 @@ export function editYears(input: unknown) {
       throw new NoteError(
         "Las notas cambiaron en otra pestaña. Revisa la versión guardada antes de continuar.",
       );
-    const next = applyYearChange(state, currentCatalog(projectId), action);
+    const catalog = currentCatalog(projectId);
+    if (
+      action.kind === "photo-slip" ||
+      action.kind === "withdraw-photo-account"
+    ) {
+      const project = get(projectId);
+      if (!project.familyLocal)
+        throw new NoteError(
+          "Elige un proyecto con fotos familiares aceptadas.",
+        );
+      // New words require an original that can still be verified. Withdrawals
+      // must remain available on an edits-only recovery or a disconnected drive.
+      if (
+        action.kind === "photo-slip" &&
+        action.slip.format === "heirloom-photo-account"
+      ) {
+        if (
+          action.slip.projectId !== projectId ||
+          !catalog.clips.some(
+            (c) => c.photo && c.sourceHash === action.slip.sourceHash,
+          )
+        )
+          throw new NoteError(
+            "Esta ficha corresponde a otra foto o a otro proyecto.",
+          );
+        try {
+          if (
+            !familyPreview(
+              project.folderId,
+              action.slip.sourceHash,
+            ).type.startsWith("image/")
+          )
+            throw Error();
+        } catch {
+          throw new NoteError(
+            "No pude comprobar la foto. Conecta el disco con el original aceptado y vuelve a intentarlo.",
+          );
+        }
+      }
+    }
+    const next = applyYearChange(state, catalog, action);
     if (action.kind === "clarify" && action.reuseCredit === true) {
       const project = get(projectId);
       const current = next.contributions!.find(

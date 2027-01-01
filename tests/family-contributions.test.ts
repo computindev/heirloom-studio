@@ -614,3 +614,334 @@ test("a folder credit requires opt-in, affects only future projects from the sam
     renameSync(inputs + "-unmounted", inputs);
   }
 });
+
+test("photo account slips require explicit bounded consent and cannot relax a disputed media claim", async () => {
+  const { readPhotoSlip, photoAccountPermission, photoSlipBytes } =
+    await import("../src/photo-accounts");
+  const story = {
+    format: "heirloom-photo-account",
+    version: 1,
+    projectId: crypto.randomUUID(),
+    permission: photoAccountPermission,
+    sourceHash: first.sourceHash,
+    id: "f".repeat(64),
+    author: "Luz",
+    text: "Era verano.",
+  };
+  expect(readPhotoSlip(JSON.stringify(story))).toEqual(story);
+  for (const invalid of [
+    { ...story, permission: undefined },
+    { ...story, permission: familyFormat.permission },
+    { ...story, permission: "public" },
+    { ...story, version: 9 },
+    { ...story, text: " " },
+    { ...story, text: "X".repeat(401) },
+    { ...story, author: "A".repeat(81) },
+    { ...story, grantOriginal: true },
+    { ...story, id: "" },
+    JSON.parse(json([first])),
+  ])
+    expect(() => readPhotoSlip(JSON.stringify(invalid))).toThrow(/ficha/);
+  expect(() =>
+    readPhotoSlip(" ".repeat(photoSlipBytes) + JSON.stringify(story)),
+  ).toThrow(/ficha/);
+  expect(() => readFamilyManifest(JSON.stringify(story))).toThrow(/ficha/);
+  const incompatible = new File(
+    [
+      JSON.stringify({
+        ...familyFormat,
+        permission: "other-use",
+        entries: [first],
+      }),
+    ],
+    "otra.json",
+  );
+  const batch = await reviewFamilyFiles(
+    [document([first, second]), incompatible, photo, video],
+    new AbortController().signal,
+  );
+  expect(batch.rows[0].problem).toMatch(/permiso/);
+  expect(batch.rows[1].problem).toBeUndefined();
+});
+
+test("two photo accounts keep separate consent through withdrawal and opt-in offline recovery", async () => {
+  const { randomUUID } = await import("node:crypto");
+  const { existsSync } = await import("node:fs");
+  const { photoAccountPermission } = await import("../src/photo-accounts");
+  const { getYearNotes, editYears } =
+    await import("../src/server/functions/years.server");
+  const { exportProject, backupNoteCount } =
+    await import("../src/server/archive/export");
+  const { readManifest } = await import("../src/server/archive/format");
+  const { duplicateProject, verifyProject } =
+    await import("../src/server/archive/restore");
+  const { readStore, readRow } =
+    await import("../src/server/editorial/year-store");
+  const { hash } = await import("../src/server/editorial/bounds");
+  const rights = { ...first, credit: "Archivo de la familia", context: "" };
+  const { folderId } = await (await copy([photo], json([rights]))).json();
+  execFileSync("ffmpeg", [
+    "-v",
+    "error",
+    "-f",
+    "lavfi",
+    "-i",
+    "sine=frequency=230:duration=5",
+    join(inputs, "Prueba para relatos.wav"),
+  ]);
+  const create = (commandId: string) =>
+    db.command({
+      action: "create",
+      commandId,
+      name: commandId,
+      folderId,
+      musicId: hash("Prueba para relatos.wav"),
+      targetFrames: 90,
+      photos: true,
+    }).projectId;
+  const owner = create("dos-relatos");
+  const project = db.claim(owner)!;
+  const { processJob } = await import("../src/server/effect/pipeline/run");
+  await processJob(project);
+  const published = db.get(owner);
+  expect(published.run.status, published.run.error).toBe("succeeded");
+  expect(published.catalog!.clips).toHaveLength(1);
+  const sourceHash = first.sourceHash;
+  const make = (author: string, text: string) => {
+    const key = randomUUID();
+    const id = createHash("sha256").update(key).digest("hex");
+    return {
+      account: {
+        format: "heirloom-photo-account",
+        version: 1,
+        permission: photoAccountPermission,
+        projectId: owner,
+        id,
+        sourceHash,
+        author,
+        text,
+      },
+      withdrawal: {
+        format: "heirloom-photo-withdrawal",
+        version: 1,
+        sourceHash,
+        key,
+      },
+    };
+  };
+  const ana = make("Inés", "Ya habíamos comido cuando llegó la barca.");
+  const teo = make("Mateo", "La barca trajo el pan para el almuerzo.");
+  const submit = (
+    projectId: string,
+    slip: unknown,
+    revision = getYearNotes(projectId).revision,
+  ) =>
+    editYears({
+      projectId,
+      expectedRevision: revision,
+      action: { kind: "photo-slip", slip },
+    });
+  const count = submit(owner, ana.account);
+  expect(submit(owner, ana.account)).toBe(count);
+  expect(() =>
+    submit(owner, { ...ana.account, text: "Dicen otra cosa." }),
+  ).toThrow(/difiere/);
+  expect(() =>
+    submit(owner, { ...teo.account, sourceHash: second.sourceHash }),
+  ).toThrow(/otra foto/);
+  const sibling = create("otra-copia-de-la-misma-foto");
+  const siblingState = db.claim(sibling)!;
+  siblingState.catalog = { ...published.catalog!, projectId: sibling };
+  db.update(siblingState, "succeeded");
+  expect(() => submit(sibling, ana.account)).toThrow(/otro proyecto/);
+  expect(getYearNotes(sibling).photoAccounts).toEqual([]);
+  const original = join(
+    inputs,
+    db.sources().folders.find((f) => f.id === folderId)!.label,
+    sourceHash + ".jpg",
+  );
+  renameSync(original, original + ".unplugged");
+  try {
+    expect(() => submit(owner, teo.account)).toThrow(/original aceptado/);
+  } finally {
+    renameSync(original + ".unplugged", original);
+  }
+  submit(owner, teo.account);
+  expect(() => submit(owner, ana.withdrawal, count)).toThrow(/otra pestaña/);
+  expect(() => submit(owner, { ...ana.withdrawal, key: randomUUID() })).toThrow(
+    /no corresponde/,
+  );
+  const records = getYearNotes(owner).photoAccounts;
+  const { photoAccountLimit, readPhotoSlip } =
+    await import("../src/photo-accounts");
+  const full = {
+    ...emptyNotes,
+    photoAccounts: Array.from({ length: photoAccountLimit }, (_, i) => ({
+      sourceHash,
+      id: i.toString(16).padStart(64, "0"),
+      withdrawn: true as const,
+    })),
+  };
+  const nextSlip = {
+    kind: "photo-slip" as const,
+    slip: readPhotoSlip(JSON.stringify(teo.account)),
+  };
+  expect(() => applyYearChange(full, published.catalog!, nextSlip)).toThrow(
+    /128 fichas/,
+  );
+  const videoOnly: Catalog = {
+    ...published.catalog!,
+    clips: [{ ...published.catalog!.clips[0], photo: false }],
+  };
+  expect(() => applyYearChange(emptyNotes, videoOnly, nextSlip)).toThrow(
+    /foto del catálogo/,
+  );
+  expect(
+    applyYearChange(
+      { ...emptyNotes, photoAccounts: records },
+      published.catalog!,
+      { kind: "clear" },
+    ).photoAccounts,
+  ).toEqual(records);
+  expect(records.map((r) => "text" in r && r.text)).toEqual([
+    ana.account.text,
+    teo.account.text,
+  ]);
+  expect(db.familyChoices(folderId)).toHaveLength(1);
+  expect(
+    JSON.stringify([db.familyChoices(folderId), db.projects()]),
+  ).not.toMatch(/Inés|Mateo|barca/);
+
+  const options = { work, inputs, originals: false, transcripts: false };
+  const notes = await backupNoteCount(work, owner);
+  expect(notes).toMatchObject({
+    photoAccounts: { active: 2, withdrawn: 0 },
+    contributions: 1,
+  });
+  expect(JSON.stringify(notes)).not.toContain("barca");
+  const expected = {
+    revision: published.revision,
+    outputId: published.output!.id,
+    accountsRevision: count,
+  };
+  const stale = join(base, "stale-accounts");
+  await expect(
+    exportProject(owner, stale, { ...options, photoAccounts: true, expected }),
+  ).rejects.toThrow(/notas cambiaron/);
+  expect(existsSync(stale)).toBe(false);
+  const ordinary = join(base, "credits-only");
+  await exportProject(owner, ordinary, { ...options, contributions: true });
+  expect(readFileSync(join(ordinary, "project.json"), "utf8")).not.toMatch(
+    /photoAccounts|barca|Inés|Mateo/,
+  );
+  const dir = join(base, "explicit-accounts");
+  await exportProject(owner, dir, {
+    ...options,
+    photoAccounts: true,
+    originals: true,
+    expected: { ...expected, accountsRevision: notes.revision },
+  });
+  const manifestText = readFileSync(join(dir, "project.json"), "utf8");
+  const m = readManifest(JSON.parse(manifestText));
+  expect(m.photoAccounts).toEqual(records);
+  expect(m.contributions).toBeUndefined();
+  expect(m.originals).toEqual([sourceHash + ".jpg"]);
+  expect(readdirSync(join(dir, "originals"))).toHaveLength(1);
+  expect(manifestText).not.toContain(ana.withdrawal.key);
+  expect(manifestText).not.toContain(teo.withdrawal.key);
+  for (const bad of [
+    { ...m, familyLocal: undefined },
+    { ...m, photoAccounts: [records[0], records[0]] },
+    { ...m, photoAccounts: [{ ...records[0], sourceHash: "1".repeat(64) }] },
+    { ...m, photoAccounts: [{ ...records[0], withdrawn: true }] },
+  ])
+    expect(() => readManifest(bad)).toThrow();
+  expect(await verifyProject(dir)).toMatchObject({
+    photoAccounts: { active: 2, withdrawn: 0 },
+  });
+  const fork = await duplicateProject(
+    dir,
+    createHash("sha256").update(manifestText).digest("hex"),
+  );
+  expect(getYearNotes(fork).photoAccounts).toEqual(records);
+  expect(getYearNotes(fork).contributions).toEqual([]);
+  expect(
+    readFileSync(
+      join(inputs, "Fuentes recuperadas " + fork, familyMarker),
+      "utf8",
+    ),
+  ).not.toMatch(/barca|Inés|Mateo/);
+  submit(fork, teo.withdrawal);
+  expect(getYearNotes(owner).photoAccounts).toEqual(records);
+  expect(getYearNotes(fork).photoAccounts).toEqual([
+    records[0],
+    { sourceHash, id: teo.account.id, withdrawn: true },
+  ]);
+
+  const duringCopy = join(base, "changed-during-copy");
+  let changed = false;
+  await expect(
+    exportProject(owner, duringCopy, {
+      ...options,
+      photoAccounts: true,
+      expected: { ...expected, accountsRevision: notes.revision },
+      progress: () => {
+        if (!changed) {
+          changed = true;
+          submit(owner, ana.withdrawal);
+        }
+      },
+    }),
+  ).rejects.toThrow(/notas cambiaron/i);
+  expect(existsSync(duringCopy)).toBe(false);
+  const remaining = [
+    { sourceHash, id: ana.account.id, withdrawn: true },
+    records[1],
+  ];
+  expect(getYearNotes(owner).photoAccounts).toEqual(remaining);
+  expect(submit(owner, ana.withdrawal)).toBe(getYearNotes(owner).revision);
+  expect(() => submit(owner, ana.account)).toThrow(/se retiró/);
+  const compact = join(base, "one-account");
+  const summary = execFileSync(
+    process.execPath,
+    [
+      "--import",
+      "tsx",
+      "scripts/archive.ts",
+      "export",
+      owner,
+      compact,
+      "--include-photo-accounts",
+    ],
+    { encoding: "utf8" },
+  );
+  expect(summary).toContain("1 relato de foto · 1 retirada");
+  expect(summary).not.toMatch(/Inés|Mateo|barca/);
+  const compactJson = readFileSync(join(compact, "project.json"), "utf8");
+  expect(compactJson).not.toContain(ana.account.author);
+  expect(compactJson).not.toContain(ana.account.text);
+  const fresh = join(base, "offline-recovery");
+  execFileSync(
+    process.execPath,
+    ["--import", "tsx", "scripts/archive.ts", "restore", compact, fresh],
+    { encoding: "utf8" },
+  );
+  expect(
+    readStore(
+      join(fresh, "workspace"),
+      (sql) => readRow(owner, sql).state.photoAccounts,
+    ),
+  ).toEqual(remaining);
+  expect(
+    readFileSync(join(fresh, "workspace", owner, "manifest.json"), "utf8"),
+  ).not.toContain("barca");
+  expect(
+    readFileSync(
+      join(fresh, "imports", "Fuentes recuperadas", familyMarker),
+      "utf8",
+    ),
+  ).not.toContain("barca");
+  expect(getYearNotes(owner).contributions).toEqual([
+    { sourceHash, credit: rights.credit, context: "" },
+  ]);
+});
