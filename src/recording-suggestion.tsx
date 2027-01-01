@@ -91,7 +91,7 @@ export function RecordingSuggestion({
     pending.current = true;
     setPlaying(true);
     if (!audio.getAttribute("src") || audio.error) {
-      // Native media fragments also bound playback if JS timers are delayed.
+      // Use a fragment as a seek hint. Only play from the approved export.
       audio.preload = "auto";
       audio.src =
         "/api/media/" + p.id + "/" + p.output!.id + "#t=" + start + "," + end;

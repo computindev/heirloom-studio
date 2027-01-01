@@ -1,6 +1,6 @@
 # Check one camera recording
 
-Montaje and the local Director can flag one camera recording for a listen. The card names the film, shot and movie time. Its player uses the current verified stereo export. It waits for the requested movie position before playing and stops after the following join. The editor can open the existing per-take level control, select the same shot in the Director, or dismiss the card for this review. The headless project tool and the local browser agent receive the shot number and four movie-frame coordinates. The cue remains local when a provider is connected.
+Montaje and the local Director can flag one camera recording for a listen. The card names the film, shot and movie time. Its player uses the current verified stereo export. It waits for the requested movie position before playing and requests a stop after the following join. Browser timers and media fragments can overshoot when the main thread stalls. The player uses only material already in the owner’s completed film. It cannot isolate a sample-accurate excerpt or reveal omitted source material. The editor can open the existing per-take level control, select the same shot in the Director, or dismiss the card for this review. The headless project tool and the local browser agent receive the shot number and four movie-frame coordinates. The cue remains local when a provider is connected.
 
 ## Selection
 
