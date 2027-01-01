@@ -40,10 +40,22 @@ test("elegir antes de crear y cambiar la foto sin perder el sonido", async ({
   await page.setViewportSize({ width: 375, height: 780 });
   const storyURL = page.url();
   await page.goto("/");
-  const latest = page.locator(".hero");
-  await expect(latest).toContainText("3 fotos · 1 vídeo", { timeout: 5000 });
-  await expect(latest).not.toContainText("00:10");
-  await latest.getByRole("link", { name: "Elegir historia" }).click();
+  // Another owner tab can legitimately update a project before this one
+  // reopens Home. Follow the same project's story action in either layout.
+  const path = new URL(storyURL).pathname;
+  const hero = page
+    .locator(".hero")
+    .filter({ has: page.locator('a[href="' + path + '"]') });
+  const tile = page.locator('a.tile[href="' + path + '"]');
+  const card = hero.or(tile);
+  await expect(card).toContainText("Pasos en el bosque");
+  await expect(card).toContainText("3 fotos · 1 vídeo", { timeout: 5000 });
+  await expect(card).not.toContainText("00:10");
+  const resume = hero
+    .getByRole("link", { name: "Elegir historia" })
+    .or(tile.filter({ hasText: "Elige una historia" }));
+  await expect(resume).toHaveAttribute("href", path);
+  await resume.click();
   await expect(page).toHaveURL(storyURL);
   await stories.getByRole("group").getByRole("button").nth(1).click();
   await expect(
