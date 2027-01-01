@@ -1,5 +1,10 @@
 import { closingMix, photoRuns } from "../../music-bridge";
-import { firstReturnShot, hasScoredEnding, musicPauses } from "../../mix";
+import {
+  answerAudioCuts,
+  firstReturnShot,
+  hasScoredEnding,
+  musicPauses,
+} from "../../mix";
 import {
   movieId,
   matchesMovie,
@@ -34,7 +39,8 @@ function renderKey(p: Project, plan: RenderPlan, version: string) {
   // option back off or when the final pause runs through the credits.
   const { quietReturn, musicBridge, lowerTitle, photoEnding, ...look } =
     p.finish ?? {};
-  const cuts = plan.edl.acts.flat();
+  const mark = plan.edl.keptMoment;
+  const cuts = answerAudioCuts(plan.edl.acts.flat(), mark);
   // Older renders could use a replaced microphone and still pass final
   // container checks. Rebuild once when the selected sources carry pins.
   const receipts = plan.sources.map((x) => p.editingDigests?.[x.clipId]);
@@ -44,6 +50,9 @@ function renderKey(p: Project, plan: RenderPlan, version: string) {
   const returnChangesMix = quietReturn && firstReturnShot(cuts) >= 0;
   return hash([
     "export-9",
+    ...(mark?.answer
+      ? [["answer-audio-1", mark.clipId, mark.inFrame, mark.outFrame]]
+      : []),
     ...(receipts.some(Boolean) ? [["checked-media-1", receipts]] : []),
     ...(plan.archivalSilence ? ["archival-silence-1"] : []),
     ...(reducedMic ? ["relative-mic-1"] : []),
