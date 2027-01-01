@@ -2,9 +2,9 @@
 
 Read the [job ledger](execution-ledger.md) for states, the [product inventory](../product/current-state.md) for boundaries and the [quality review](../validation/quality.md) for evidence and confidence. Keep this page short enough to resume after a lost session. Confirm the active branch and remote checks before starting another run.
 
-## Daily briefing · 16:52 UTC
+## Daily briefing · 17:14 UTC
 
-- Main reached 9579538. PRs 23–80 passed both merge gates. Main passed after PR 79. Check [first start](../validation/first-start.md) if either runtime fails on a new library. The [editable cost model](../product/unit-economics.md) separates the streaming subscription from full-resolution storage.
+- Main reached 95260a2. PRs 23–81 passed both merge gates. Main passed after PR 80. Check [first start](../validation/first-start.md) if either runtime fails on a new library. The [editable cost model](../product/unit-economics.md) separates the streaming subscription from full-resolution storage.
 - After the host changed, the [new showcase](../validation/rehearsal.md) produced five downloadable cuts, a stand-alone player, a verified editable project and a source kit. Use its hashes for the current downloads. No media or credentials belong in the repository.
 - Restoring the first five cuts enabled [scene protection](../validation/protected-shot.md). The following [two edits](../validation/laughter.md) moved a reaction and lowered the chord just before it. Compare the evening close and the returning laugh. Audience response remains unknown.
 - [The second collection](../validation/decade.md) covers museum photographs, recurring birthdays, readable dates, six recovered edits and two renderers. [A separate recording](../validation/hidden-voice.md) exercises a late voice in a long fictional scene.
@@ -30,6 +30,7 @@ Read the [job ledger](execution-ledger.md) for states, the [product inventory](.
 - The first museum film stopped at 70% on the built-in Nostalgia track. [The AAC rehearsal](../validation/piano-headroom.md) reproduced the failure on two FFmpeg versions. The same project now produces the full eight-second film with its requested soundtrack.
 - [Compare expressions](../validation/favorite-expression.md) before accepting the opening picture. The new [last-photo audition](../validation/quiet-photograph.md) keeps a piano chord from jumping out when the field recording ends. The start of that passage measured 11.81 dB lower over 160 ms.
 - [Late camera dates](../validation/date-pages.md) and [two notebooks](../validation/family-tradition.md) let the owner compare one event in separate years. The mixed folder needs an explicit media choice before scanning. Only individually marked notes can cross albums.
+- [A day in one folder](../validation/one-day.md) checks the photographs with the family before making a film. The [likely years](../validation/year-interval.md) of an archival scan travel with the owner’s explanation and stay out of precise date matches.
 
 ## Resume in order of dependency
 
