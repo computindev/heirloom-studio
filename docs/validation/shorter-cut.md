@@ -1,0 +1,7 @@
+# Reviewing shorter cuts
+
+An independent test gave red, green and blue stills the same brightness signature. The Director proposed removing the green picture. New imports keep a local 32 × 18 RGB sample for each photo. Visually similar files must also pass the existing brightness check, differ by at most 12 at every sampled channel and average at most 1.5 levels of difference. A local detail can veto an otherwise close match. Older catalogs with only brightness measurements can still identify identical source hashes. Separately encoded files in those catalogs require new color evidence. The automatic planning service omits these RGB samples from its remote catalog.
+
+The nine-photo browser trial re-encodes the first repository demo photograph as a new JPEG. Its source hash changes. The RGB difference averaged 0.134 levels with a maximum of 3. The browser compares the removed fragment against its new join before approval. A small sampled image can miss fine detail, so the final choice stays with the reviewer.
+
+In the J rehearsal, extending shot 3 by five frames and then asking for a shorter film retained the extension and yielded 14 review links against the saved cut. Each link uses the actual proposed timeline for its join. Independent changes to a shot’s mix or end frame keep its identity. A reorder or replacement that breaks source-order matching falls back to the general comparison.

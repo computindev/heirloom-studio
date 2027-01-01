@@ -86,27 +86,20 @@ export function changedRanges(before: Timeline, after: Timeline) {
   return ranges;
 }
 
-// Pure removals have two useful coordinates: the first missing saved frame
+// Removed intervals have two useful coordinates: the first missing saved frame
 // and the point where playback resumes in the shorter film. A general
-// reorder, replacement or mix change needs the usual movie-time comparison.
+// reorder or replacement needs the usual movie-time comparison. Mix changes
+// and tail extensions keep source identity and are reflected in next.end.
 export function removedIntervals(before: Timeline, after: Timeline) {
   const removed: { shot: number; start: number; end: number; join: number }[] =
     [];
-  if (after.frames >= before.frames) return removed;
+
   let index = 0;
   for (const saved of before.shots) {
     const next = after.shots[index];
     const a = saved.cut,
       b = next?.cut;
     if (b && a.clipId === b.clipId && a.inFrame === b.inFrame) {
-      if (
-        b.outFrame > a.outFrame ||
-        a.keepOriginalAudio !== b.keepOriginalAudio ||
-        !!a.muteMusic !== !!b.muteMusic ||
-        a.originalReduction !== b.originalReduction ||
-        a.cutawayPhotoId !== b.cutawayPhotoId
-      )
-        return [];
       if (b.outFrame < a.outFrame)
         removed.push({
           shot: saved.index + 1,

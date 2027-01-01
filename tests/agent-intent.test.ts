@@ -1406,10 +1406,15 @@ test("an alternate can move two intact passages when rotation would reverse an a
 
 function familyAlbum() {
   const signature = "0a".repeat(108);
+  const photoRgb = Buffer.alloc(1728, 48).toString("base64");
   const images = [
-    clip("one", { photo: true, signature }),
-    clip("again", { photo: true, signature: "0b" + signature.slice(2) }),
-    clip("essential", { photo: true, signature }),
+    clip("one", { photo: true, photoRgb, signature }),
+    clip("again", {
+      photo: true,
+      photoRgb,
+      signature: "0b" + signature.slice(2),
+    }),
+    clip("essential", { photo: true, photoRgb, signature }),
     clip("unique", { photo: true }),
   ];
   const p = project({}, {}, images);
@@ -1665,4 +1670,47 @@ test("a shorter, less repetitive version lists each original position once and d
     next.candidate,
   );
   expect(again.candidate).toBeUndefined();
+});
+
+test("legacy brightness, equal-brightness colors and locally different details cannot authorize a removal", () => {
+  for (const variant of ["legacy", "color", "detail"]) {
+    const p = familyAlbum();
+    const clips = p.catalog!.clips.map((c) => {
+      const pixels = Buffer.alloc(1728);
+      for (let i = 0; i < pixels.length; i += 3)
+        pixels[i + (variant === "color" && c.clipId === "again" ? 1 : 0)] = 255;
+      if (variant === "detail" && c.clipId === "again") pixels[0] = 0;
+      return {
+        ...c,
+        photoRgb: variant === "legacy" ? undefined : pixels.toString("base64"),
+      };
+    });
+    p.catalog = { ...p.catalog!, clips: [clips[0], ...clips.slice(1)] };
+    p.edl = {
+      ...compile({ acts: clean(p.edl!) }, p.catalog, 7),
+      keptMoment: p.edl!.keptMoment,
+    };
+    for (const message of [
+      "Remove the repetitive shots.",
+      "Quita las tomas repetidas.",
+    ])
+      expect(propose(p, message).candidate).toBeUndefined();
+  }
+});
+test("removed frames map through an independent extension and mix adjustment but decline a reorder", () => {
+  const before = [shot("a"), shot("b"), shot("c")];
+  const after = [
+    { ...before[0], outFrame: 75, muteMusic: true },
+    { ...before[1], outFrame: 55 },
+    before[2],
+  ];
+  expect(removedIntervals(indexTimeline(before), indexTimeline(after))).toEqual(
+    [{ shot: 2, start: 105, end: 120, join: 110 }],
+  );
+  expect(
+    removedIntervals(
+      indexTimeline(before),
+      indexTimeline([after[1], after[0], after[2]]),
+    ),
+  ).toEqual([]);
 });

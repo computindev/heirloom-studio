@@ -17,11 +17,29 @@ test("review the removed original frames and the corresponding join before appro
       mimeType: "image/jpeg",
       buffer: readFileSync(join("public/demo", name)),
     }));
-  // A separate file with the same visible photo and different trailing bytes.
+  // Re-encode the pixels so the second photograph has different JPEG data.
   files.splice(1, 0, {
     ...files[0],
     name: "foto-1b.jpg",
-    buffer: Buffer.concat([files[0].buffer, Buffer.from([0, 1])]),
+    buffer: execFileSync(
+      "ffmpeg",
+      [
+        "-v",
+        "error",
+        "-i",
+        "pipe:0",
+        "-frames:v",
+        "1",
+        "-threads",
+        "1",
+        "-q:v",
+        "2",
+        "-f",
+        "mjpeg",
+        "pipe:1",
+      ],
+      { input: files[0].buffer, maxBuffer: 8000000 },
+    ),
   });
   execFileSync("ffmpeg", [
     "-y",

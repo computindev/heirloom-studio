@@ -8,6 +8,22 @@ type Span = Pick<Piece, "clipId" | "inFrame" | "outFrame">;
 const overlaps = (a: Span, b: Span) =>
   a.clipId === b.clipId && a.inFrame < b.outFrame && b.inFrame < a.outFrame;
 
+// Compare the same 32 × 18 area samples channel by channel. Limit both the
+// average and worst difference so a small distinct detail survives review.
+function samePhotoPixels(x?: string, y?: string) {
+  if (x?.length !== 2304 || y?.length !== 2304) return false;
+  const a = Buffer.from(x, "base64"),
+    b = Buffer.from(y, "base64");
+  if (a.length !== 1728 || b.length !== 1728) return false;
+  let total = 0;
+  for (let i = 0; i < a.length; i++) {
+    const delta = Math.abs(a[i] - b[i]);
+    if (delta > 12) return false;
+    total += delta;
+  }
+  return total <= a.length * 1.5;
+}
+
 function match(a: Piece, x: Clip, b: Piece, y: Clip) {
   if (Boolean(x.photo) !== Boolean(y.photo)) return;
   if (
@@ -21,7 +37,8 @@ function match(a: Piece, x: Clip, b: Piece, y: Clip) {
     x.photo &&
     /^[a-f0-9]{216}$/i.test(x.signature ?? "") &&
     /^[a-f0-9]{216}$/i.test(y.signature ?? "") &&
-    similar(x, y)
+    similar(x, y) &&
+    samePhotoPixels(x.photoRgb, y.photoRgb)
   )
     return "fotos visualmente similares";
 }

@@ -29,6 +29,7 @@ export const Asset = S.Struct({
   vertical: S.optional(S.Boolean),
   motion: S.optional(S.Finite),
   signature: S.optional(S.String),
+  photoRgb: S.optionalKey(S.String),
   focusFrame: S.optional(S.Natural),
   photo: S.optional(S.Boolean),
   encoder: S.optional(S.String),
