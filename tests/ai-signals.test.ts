@@ -381,6 +381,51 @@ test("un 503 no repite el envío si la mezcla ya no cabe y un acierto de caché 
   }
 });
 
+test("si el disco se llena al serializar la muestra se conserva el error local sin enviar ni reintentar", async () => {
+  const { p, clip } = fixture();
+  let available = 4096000n;
+  const free = vi.spyOn(fs.promises, "statfs").mockImplementation(
+    async () =>
+      ({
+        bsize: 1n,
+        blocks: 4096000n,
+        bavail: available,
+      }) as BigIntStatsFs,
+  );
+  syncBuiltinESMExports();
+  const send = vi.fn().mockResolvedValueOnce(answer(vision));
+  vi.stubGlobal("fetch", send);
+  let serializations = 0;
+  const stringify = JSON.stringify;
+  const serialization = vi
+    .spyOn(JSON, "stringify")
+    .mockImplementation((...args) => {
+      const json = stringify(...args);
+      if (
+        args[0]?.contents?.[0]?.parts?.some(
+          (part: { inlineData?: unknown }) => part.inlineData,
+        )
+      ) {
+        serializations++;
+        available = 4096n;
+      }
+      return json;
+    });
+  try {
+    await expect(analyze(p, clip)).rejects.toMatchObject({
+      _tag: "StorageError",
+      shortfall: { purpose: "mix", neededBytes: 1152000, availableBytes: 4096 },
+    });
+    expect(serializations).toBe(1);
+    expect(send).not.toHaveBeenCalled();
+    expect(db.get(p.id).usage).toEqual([]);
+  } finally {
+    serialization.mockRestore();
+    free.mockRestore();
+    syncBuiltinESMExports();
+  }
+});
+
 test.each(["otros pendientes", "metraje insuficiente"])(
   "un reintento sin exportación solo necesita espacio para el resultado · %s",
   async (caseName) => {

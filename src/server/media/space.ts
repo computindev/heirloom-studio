@@ -29,13 +29,12 @@ export async function checkSpace(
 }
 
 export function firstFilmMix(p: Project) {
-  // Existing edits may only produce a proposal or reuse a verified export.
+  // A current edit can produce just a proposal or reuse its verified export.
+  // A replacement ingest keeps the previous export even after clearing the edit.
   // A targeted retry can complete one clip while the others remain pending.
   if (
     p.mode !== "automatic" ||
     p.edl ||
-    p.output ||
-    p.archive ||
     p.run.operation === "qa" ||
     (p.run.retryClipId && Object.keys(p.indexErrors ?? {}).length > 1)
   )

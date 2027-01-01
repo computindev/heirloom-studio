@@ -187,35 +187,52 @@ export function AiServiceLive(
           " · Se alcanzó el límite de Gemini. Inténtalo de nuevo más tarde.",
       });
     if (limited.has(model)) throw quota();
-    let payload: UserContent | undefined;
-    let response;
-    for (let attempt = 0; ; attempt++) {
-      signal.throwIfAborted();
-      await checkSpace(
+    const checkRequestSpace = () =>
+      checkSpace(
         artifact(project, ""),
         minimumMix || 1,
         minimumMix ? "mix" : "result",
       );
+    let payload: UserContent | undefined;
+    let response;
+    for (let attempt = 0; ; attempt++) {
+      signal.throwIfAborted();
+      await checkRequestSpace();
       payload ??= typeof content === "function" ? content() : content;
       signal.throwIfAborted();
       if (!canSendAi(project)) throw failure("El trabajo ya no está activo.");
       if (limited.has(model)) throw quota();
+      const attemptSignal = AbortSignal.any([
+        signal,
+        AbortSignal.timeout(limits.timeout),
+      ]);
       try {
         response = await requestObject(
           apiKey,
           model,
           schema,
           payload,
-          AbortSignal.any([signal, AbortSignal.timeout(limits.timeout)]),
+          attemptSignal,
           "edit",
-          (input, init) => {
+          async (input, init) => {
+            // The SDK has serialized the sample or catalog by this point.
+            await checkRequestSpace();
+            attemptSignal.throwIfAborted();
             if (!canSendAi(project))
               throw failure("El trabajo ya no está activo.");
+            if (limited.has(model)) throw quota();
             return fetch(input, init);
           },
         );
         break;
       } catch (e) {
+        if (
+          e instanceof StorageError ||
+          isStorageFailure(e) ||
+          e instanceof AiError ||
+          e instanceof AiRateLimitError
+        )
+          throw e;
         if (NoObjectGeneratedError.isInstance(e) && e.usage) record(e.usage);
         const api = APICallError.isInstance(e) ? e : null;
         const status = api?.statusCode;

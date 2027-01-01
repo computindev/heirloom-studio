@@ -990,6 +990,98 @@ test("el primer álbum se detiene antes de preparar medios y explica en qué dis
   }
 });
 
+test("un nuevo montaje con una exportación anterior comprueba la mezcla antes de repetir un envío", async () => {
+  const db = await import("../src/server/jobs/db");
+  const { processJob } = await import("../src/server/effect/pipeline/run");
+  vi.stubEnv("GOOGLE_GENERATIVE_AI_API_KEY", "test-only");
+  const name = "Nueva selección";
+  const dir = join(root, name);
+  mkdirSync(dir);
+  const photo = join(dir, "01.png");
+  writeFileSync(photo, png);
+  const { projectId } = db.command({
+    action: "create",
+    commandId: "film-before-reimport",
+    name,
+    photos: true,
+    mode: "automatic",
+    consent: true,
+    folderId: db.sources().folders.find((f) => f.label === name)!.id,
+    musicId: "walzer-tender",
+    targetFrames: 90,
+  });
+  let available = 4096000n;
+  vi.spyOn(fs.promises, "statfs").mockImplementation(
+    async () =>
+      ({
+        blocks: 4096000n,
+        bsize: 1n,
+        bavail: available,
+      }) as fs.BigIntStatsFs,
+  );
+  syncBuiltinESMExports();
+  const send = filmTransport();
+  vi.stubGlobal("fetch", send);
+  try {
+    await processJob(db.claim(projectId)!);
+    const first = db.get(projectId);
+    expect(first.run.status, first.run.error).toBe("succeeded");
+    expect(first.output?.frames).toBe(90);
+    expect(send).toHaveBeenCalledTimes(2);
+
+    available = 4096n;
+    db.command({
+      action: "direct",
+      commandId: "propose-only",
+      projectId,
+      expectedRevision: first.revision,
+    });
+    await processJob(db.claim(projectId)!);
+    const proposal = db.get(projectId);
+    expect(proposal.run.status, proposal.run.error).toBe("succeeded");
+    expect(proposal.output).toEqual(first.output);
+    expect(send).toHaveBeenCalledTimes(3);
+
+    available = 4096000n;
+    writeFileSync(
+      photo,
+      Buffer.concat([png, Buffer.from("new synthetic source")]),
+    );
+    db.command({
+      action: "ingest",
+      commandId: "replace-selection",
+      projectId,
+      expectedRevision: proposal.revision,
+    });
+    const replacement = db.claim(projectId)!;
+    expect(replacement.edl).toBeUndefined();
+    expect(replacement.output).toEqual(first.output);
+    send.mockClear();
+    send.mockImplementationOnce(async () => {
+      available = 4096n;
+      return Response.json(
+        { error: { code: 503, message: "fixture" } },
+        { status: 503 },
+      );
+    });
+    await processJob(replacement);
+    const failed = db.get(projectId);
+    expect(failed.run.space).toEqual({
+      purpose: "mix",
+      neededBytes: 1152000,
+      availableBytes: 4096,
+    });
+    expect(failed.run.status).toBe("failed");
+    expect(failed.output).toEqual(first.output);
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(failed.usage).toEqual(proposal.usage);
+  } finally {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+    syncBuiltinESMExports();
+  }
+});
+
 test("una copia entre discos mide solo la copia pendiente y deja pasar un clon en el mismo disco", async () => {
   const { Effect } = await import("effect");
   const { MediaProbe } = await import("../src/server/effect/services");
