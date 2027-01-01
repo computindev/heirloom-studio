@@ -27,6 +27,10 @@ The contribution source folder and its recovered versions carry the local-use ma
 
 The receiving family controls the transfer medium, and the original media may itself carry location, other people or conversations. Return slips and opted-in backups contain plain text. Ask before forwarding. Before sending, a relative can cancel or choose different files. After delivery, corrections or withdrawal require contact with the recipient. Studio cannot recall copies on someone else's storage. The organizer can keep a proposed source out of the project by leaving it unchecked.
 
+A new project starts on an ordinary album when one is available. A family return can otherwise be the first alphabetic folder, which would implicitly select the family's files and disable external modes for an unrelated new film. Selecting a returned folder explicitly clears any earlier external consent. If the only available album is a family return, the local controls still work.
+
+A recovery without original files keeps the local-use marker with an empty inventory and the edits-only flag. The recovered film remains available. The new-project selector hides the folder because there are no approved originals to preview or reuse. With original files included the selector can offer the recovered folder again.
+
 ## Verification
 
 - `pnpm exec vitest run tests/family-contributions.test.ts` checks version and permission validation, altered or missing bytes, extra files, conflicts, failure cleanup, racing submissions, local-only project creation and private corrections with generated media.

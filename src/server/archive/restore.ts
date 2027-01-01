@@ -241,6 +241,9 @@ async function copyPayload(
   if (musicFolder)
     for (const id of music)
       await copy(join(artifacts, id), join(musicFolder, id), id.split(".")[0]);
+  // Keep local-use provenance even on an edits-only restore. The marker
+  // below hides the folder from import. An empty inventory must not grant
+  // access to unrelated files later placed beside it.
   if (m.familyLocal)
     await writeFile(
       join(sources, familyMarker),
