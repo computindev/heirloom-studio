@@ -41,6 +41,34 @@ const privateQuery = {
   retry: false,
   networkMode: "always",
 } as const;
+const ideaCopy = {
+  event: {
+    noun: "evento",
+    field: "Evento",
+    example: "La feria de otoño",
+    home: "¿Una tradición que vuelve?",
+    heading: "Posible tradición",
+    reason: "El evento se repite en tus notas. ¿Podría ser una tradición?",
+  },
+  subject: {
+    noun: "tema",
+    field: "Tema",
+    example: "La mesa del jardín",
+    home: "Un tema a través del tiempo",
+    heading: "Tema en común",
+    reason:
+      "Tus notas comparten un tema. La coincidencia no identifica a nadie ni demuestra parentesco.",
+  },
+  place: {
+    noun: "lugar",
+    field: "Lugar confirmado",
+    example: "Patio del Olmo",
+    home: "Un lugar a través del tiempo",
+    heading: "Un lugar entre años",
+    reason:
+      "Tus notas sitúan estas tomas en el mismo lugar. Compara lo que ves en cada año.",
+  },
+};
 const anchor = "#recuerdos-";
 
 function useNotes(
@@ -125,14 +153,10 @@ export function ReturnIdea({ projects }: { projects: Project[] }) {
       </div>
       <div>
         <small>{p.name} · Solo en este estudio</small>
-        <h2>
-          {idea.kind === "event"
-            ? "¿Una tradición que vuelve?"
-            : "Un tema a través del tiempo"}
-        </h2>
+        <h2>{ideaCopy[idea.kind].home}</h2>
         <p>
-          Tus notas repiten el mismo {idea.kind === "event" ? "evento" : "tema"}{" "}
-          en {idea.years.length} años. Al abrir esta idea, quedará en Clips.
+          Tus notas repiten el mismo {ideaCopy[idea.kind].noun} en{" "}
+          {idea.years.length} años. Al abrir esta idea, quedará en Clips.
         </p>
       </div>
       <div className="actions">
@@ -439,7 +463,7 @@ function Connection({
     }),
     [sources],
   );
-  const event = idea.kind === "event";
+  const place = idea.kind === "place";
   const uncertainOrder = sources.some(({ note }, i) => {
     const next = sources[i + 1]?.note;
     return (
@@ -454,15 +478,26 @@ function Connection({
     <section className="yearConnection" aria-label="Historia sugerida">
       <div className="yearIntro">
         <small>
-          {event ? "Posible tradición" : "Tema en común"} · {idea.years.length}{" "}
-          años
+          {ideaCopy[idea.kind].heading} · {idea.years.length} años
         </small>
         <h2>{idea.label}</h2>
-        <p>
-          {event
-            ? "El evento se repite en tus notas. ¿Podría ser una tradición?"
-            : "Tus notas comparten un tema. La coincidencia no identifica a nadie ni demuestra parentesco."}
-        </p>
+        <p>{ideaCopy[idea.kind].reason}</p>
+        {place && (
+          <div
+            className="yearPair yearPlacePair"
+            aria-label="El lugar en dos años"
+            role="group"
+          >
+            {[sources[0], sources[sources.length - 1]].map(
+              ({ clip, note, number }) => (
+                <figure key={note.sourceHash}>
+                  <img src={image(p, clip)} alt={"Clip " + number} />
+                  <figcaption>{date(note)}</figcaption>
+                </figure>
+              ),
+            )}
+          </div>
+        )}
         {uncertainOrder && (
           <small>
             Las fechas de algunas tomas del mismo año no permiten saber cuál fue
@@ -535,16 +570,18 @@ function PhotoDates({
   entries,
   editing,
   addNote,
+  placesOnly,
 }: {
   p: Project;
   entries: readonly YearNote[];
   editing: Editing;
   addNote: () => void;
+  placesOnly: boolean;
 }) {
   const [review, show] = useState<DateReview | null>(null);
   const [loading, search] = useState(false);
   const [selected, select] = useState<Set<string>>(new Set());
-  const [event, label] = useState("");
+  const [name, label] = useState("");
   const saved = new Set(entries.map((n) => n.sourceHash));
   const photos = p
     .catalog!.clips.map((clip, index) => ({ clip, number: index + 1 }))
@@ -667,12 +704,15 @@ function PhotoDates({
         <form
           onSubmit={async (e) => {
             e.preventDefault();
-            if (!chosen.length || !event.trim()) return;
+            if (!chosen.length || !name.trim()) return;
             const entries = chosen.map(({ candidate }) => ({
               ...candidate,
-              event: event.trim(),
+              [placesOnly ? "place" : "event"]: name.trim(),
               evidence:
-                "Fecha de cámara del JPEG original (EXIF DateTimeOriginal). Evento indicado al revisar la foto.",
+                "Fecha de cámara del JPEG original (EXIF DateTimeOriginal). " +
+                (placesOnly
+                  ? "Lugar confirmado al revisar la foto."
+                  : "Evento indicado al revisar la foto."),
             }));
             if (
               await editing.edit(
@@ -691,7 +731,10 @@ function PhotoDates({
           <p>
             El reloj de la cámara puede estar equivocado. En un escaneo,
             comprueba la fecha de la foto con otra fuente. Marca solo las fotos
-            que reconozcas como parte del mismo evento.
+            que{" "}
+            {placesOnly
+              ? "reconozcas como tomas del mismo lugar."
+              : "reconozcas como parte del mismo evento."}
           </p>
           <div className="yearCandidates">
             {sections.map(({ key, items, years }) => (
@@ -729,19 +772,23 @@ function PhotoDates({
             ))}
           </div>
           <label>
-            Evento de las fotos marcadas
+            {placesOnly
+              ? "Lugar confirmado de las fotos marcadas"
+              : "Evento de las fotos marcadas"}
             <input
-              value={event}
+              value={name}
               onChange={(e) => label(e.target.value)}
               maxLength={100}
               disabled={editing.busy}
-              list="year-event"
-              placeholder="¿Qué estaba pasando?"
+              list={placesOnly ? "year-place" : "year-event"}
+              placeholder={
+                placesOnly ? "¿Dónde se tomaron?" : "¿Qué estaba pasando?"
+              }
             />
           </label>
           <button
             className="primary"
-            disabled={editing.busy || !chosen.length || !event.trim()}
+            disabled={editing.busy || !chosen.length || !name.trim()}
           >
             {chosen.length === 1
               ? "Guardar 1 nota"
@@ -760,6 +807,7 @@ function noteFields(note?: YearNote) {
     day: note?.day ? String(note.day) : "",
     event: note?.event ?? "",
     subject: note?.subject ?? "",
+    place: note?.place ?? "",
     evidence: note?.evidence ?? "",
     approximate: note?.approximate ?? false,
     exclude: note?.exclude ?? false,
@@ -829,6 +877,7 @@ function NoteForm({
         if (!draft || conflict || busy) return;
         const event = fields.event.trim();
         const subject = fields.subject.trim();
+        const place = fields.place.trim();
         const entry: YearNote = {
           sourceHash,
           year: Number(fields.year),
@@ -836,6 +885,7 @@ function NoteForm({
           ...(fields.day && { day: Number(fields.day) }),
           ...(event && { event }),
           ...(subject && { subject }),
+          ...(place && { place }),
           ...(fields.approximate && { approximate: true }),
           ...(fields.exclude && { exclude: true }),
           evidence: fields.evidence.trim(),
@@ -884,6 +934,7 @@ function NoteForm({
                   {note.exclude && " · Excluida de las ideas"}
                 </small>
                 {note.event && <small>Evento · {note.event}</small>}
+                {note.place && <small>Lugar confirmado · {note.place}</small>}
                 {note.subject && <small>Tema · {note.subject}</small>}
                 <small>{note.evidence}</small>
               </details>
@@ -959,12 +1010,13 @@ function NoteForm({
           Fecha aproximada · Se excluye de las ideas
         </label>
         <p>
-          Indica un evento o un tema. Usa la misma etiqueta para reconocerlo en
-          otros años.
+          Indica un evento, un tema o un lugar. Si reconoces el lugar, escribe
+          el mismo nombre en las tomas de otros años y explica en la fuente cómo
+          lo sabes.
         </p>
-        {(["event", "subject"] as const).map((field) => (
+        {(["event", "subject", "place"] as const).map((field) => (
           <label key={field}>
-            {field === "event" ? "Evento" : "Tema"}
+            {ideaCopy[field].field}
             <input
               name={field}
               maxLength={100}
@@ -972,9 +1024,7 @@ function NoteForm({
               disabled={busy}
               onChange={(e) => update(field, e.target.value)}
               list={"year-" + field}
-              placeholder={
-                field === "event" ? "La feria de otoño" : "La mesa del jardín"
-              }
+              placeholder={ideaCopy[field].example}
             />
             <datalist id={"year-" + field}>
               {[...new Set(entries.map((n) => n[field]))].map(
@@ -1044,11 +1094,13 @@ function NoteForm({
 function YearNotebook({
   p,
   ideaId,
+  placesOnly,
   choose,
   draftEditor,
 }: {
   p: Project;
   ideaId: string;
+  placesOnly: boolean;
   choose: (ideaId: string) => void;
   draftEditor: DraftEditor;
 }) {
@@ -1074,7 +1126,10 @@ function YearNotebook({
       </p>
     );
   if (!data) return <small role="status">Consultando las notas…</small>;
-  const { entries, ideas, home, discarded, revision } = data;
+  const { entries, home, discarded, revision } = data;
+  const ideas = placesOnly
+    ? data.ideas.filter((idea) => idea.kind === "place")
+    : data.ideas;
   const idea = ideaId ? ideas.find((i) => i.id === ideaId) : ideas[0];
   const catalog = new Map(
     p.catalog!.clips.map((clip, i) => [
@@ -1092,10 +1147,10 @@ function YearNotebook({
     document.dispatchEvent(new Event("heirloom:pause"));
     select(hash);
     editor.current!.open = true;
-    requestAnimationFrame(() => {
-      editor.current?.scrollIntoView({ block: "nearest" });
-      editor.current?.querySelector<HTMLInputElement>('[name="year"]')?.focus();
-    });
+    // Focus as part of the action. A deferred focus can steal the next
+    // keystroke from someone already editing another field.
+    editor.current!.scrollIntoView({ block: "nearest" });
+    editor.current!.querySelector<HTMLInputElement>('[name="year"]')?.focus();
   }
   return (
     <div className="yearBook">
@@ -1106,12 +1161,27 @@ function YearNotebook({
             {entries.length === 1 ? "nota privada" : "notas privadas"} · Sin
             compartir con la IA
           </small>
-          {!ideas.length && (
+          <p>
+            <a href={placesOnly ? "#recuerdos" : "#lugares"}>
+              {placesOnly
+                ? "Ver todas las ideas"
+                : "Comparar un lugar entre años"}
+            </a>
+          </p>
+          {placesOnly && !ideas.length ? (
             <p>
-              Anota el mismo evento o tema en dos años distintos para ver los
-              recuerdos juntos. Usa la fecha de la toma. Si solo conoces la del
-              escaneo, deja la foto sin fechar.
+              Para comparar un lugar, anota su nombre en «Lugar confirmado» en
+              dos originales de años distintos. Indica cómo conoces el lugar y
+              la fecha de cada toma.
             </p>
+          ) : (
+            !ideas.length && (
+              <p>
+                Anota el mismo evento, tema o lugar en dos años distintos para
+                ver los recuerdos juntos. Usa la fecha de la toma. Si solo
+                conoces la del escaneo, deja la foto sin fechar.
+              </p>
+            )
           )}
         </div>
         <label className="consent">
@@ -1127,6 +1197,8 @@ function YearNotebook({
         </label>
       </div>
       <PhotoDates
+        key={placesOnly ? "place" : "event"}
+        placesOnly={placesOnly}
         p={p}
         entries={entries}
         editing={editing}
@@ -1149,7 +1221,9 @@ function YearNotebook({
             )}
             {ideas.map((item) => (
               <option key={item.id} value={item.id}>
-                {item.label} · {item.years[0]}–{item.years.at(-1)}
+                {item.label}
+                {item.kind === "place" ? " · lugar" : ""} · {item.years[0]}–
+                {item.years.at(-1)}
               </option>
             ))}
           </select>
@@ -1276,8 +1350,8 @@ function YearNotebook({
         </code>
         <p>
           El mes (month) y el día (day) son opcionales. Puedes indicar un tema
-          (subject) en lugar de un evento. Marca la fecha como aproximada con
-          approximate en true.
+          (subject) o un lugar confirmado (place), con o sin evento. Marca la
+          fecha como aproximada con approximate en true.
         </p>
         {revision > 0 && (
           <button
@@ -1528,6 +1602,7 @@ export function FamilyCredits({ p }: { p: Project }) {
 
 export function ProjectYears({ p }: { p: Project }) {
   const [ideaId, choose] = useState("");
+  const [placesOnly, setPlacesOnly] = useState(false);
   const [open, toggle] = useState(false);
   const [source, select] = useState("");
   const [drafts, setDrafts] = useState<Drafts>(() => new Map());
@@ -1536,8 +1611,15 @@ export function ProjectYears({ p }: { p: Project }) {
       const bookmark = location.hash.startsWith(anchor)
         ? location.hash.slice(anchor.length)
         : "";
+      const places = location.hash === "#lugares";
+      setPlacesOnly(places);
       choose(bookmark);
-      if (bookmark || location.hash === "#recuerdos") toggle(true);
+      if (bookmark || places || location.hash === "#recuerdos") toggle(true);
+      if (places) {
+        const notebook = document.getElementById("recuerdos");
+        notebook?.scrollIntoView();
+        notebook?.querySelector("summary")?.focus({ preventScroll: true });
+      }
     }
     followBookmark();
     window.addEventListener("hashchange", followBookmark);
@@ -1568,6 +1650,7 @@ export function ProjectYears({ p }: { p: Project }) {
         <YearNotebook
           p={p}
           ideaId={ideaId}
+          placesOnly={placesOnly}
           choose={choose}
           draftEditor={{ drafts, setDrafts, source, select }}
         />

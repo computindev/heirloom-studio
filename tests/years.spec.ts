@@ -293,4 +293,46 @@ test("una conexión privada entre años se puede ver, corregir, descartar y recu
   await ideas.selectOption({ label: "Otra reunión · 1980–2000" });
   await expect(idea.getByRole("heading")).toHaveText("Otra reunión");
   await expect(idea).toContainText("no permiten saber cuál fue primero");
+
+  await page
+    .getByRole("link", { name: "Comparar un lugar entre años" })
+    .click();
+  await expect(idea).toHaveCount(0);
+  await expect(
+    page.getByText(/Para comparar un lugar, anota su nombre/),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Revisar notas" }).click();
+  const place = page.getByLabel("Lugar confirmado", { exact: true });
+  for (const original of entries.slice(0, 2)) {
+    await originals.selectOption(original.sourceHash);
+    await place.fill("Patio del Olmo");
+    await evidence.fill(original.evidence + ". Lugar en el pie de foto.");
+    await saveChanges.click();
+    await expect(discardDraft).toHaveCount(0);
+  }
+  await page.goto(project + "#lugares");
+  await page.reload();
+  await expect(idea.getByRole("heading")).toHaveText("Patio del Olmo");
+  const pair = idea.getByRole("group", { name: "El lugar en dos años" });
+  await expect(pair.locator("figcaption")).toHaveText(["1990", "1995"]);
+  await expect(idea.getByRole("listitem")).toHaveCount(2);
+  await expect(idea).toContainText("Lugar en el pie de foto");
+  await expect(idea.getByText("Probar con música")).toBeVisible();
+  await idea.getByRole("button", { name: "Descartar esta idea" }).click();
+  await expect(idea).toHaveCount(0);
+  await page
+    .getByRole("button", { name: /Restaurar ideas descartadas/ })
+    .click();
+  await expect(idea.getByRole("heading")).toHaveText("Patio del Olmo");
+  await idea
+    .getByRole("button", { name: /Corregir clip/ })
+    .first()
+    .click();
+  await place.fill("Patio del Pino");
+  await saveChanges.click();
+  await expect(idea).toHaveCount(0);
+  await page.getByRole("link", { name: "Ver todas las ideas" }).click();
+  await expect(
+    ideas.getByRole("option", { name: /Feria de prueba/ }),
+  ).toHaveCount(1);
 });

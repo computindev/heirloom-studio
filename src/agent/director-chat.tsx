@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
 import {
   ArrowUp,
   Check,
@@ -19,6 +20,7 @@ import type { Project } from "../schemas/commands";
 import { configured } from "../schemas/google";
 import { chatTurn, chatSettings } from "../server/functions/assistant";
 import { DirectorTarget, useDirectorTools } from "./target";
+import { placeHistoryLanguage, placeHistoryReply } from "./place-history";
 import "./director-chat.css";
 import { agentModels, type Candidate, type Provider, type Turn } from "./types";
 
@@ -110,12 +112,14 @@ export function DirectorChat({
     : p.proposal
       ? "Acepta o descarta la propuesta pendiente antes de pedir otro cambio."
       : drafting
-        ? "Guarda o descarta tu borrador en Montaje antes de usar el director."
+        ? "Guarda o descarta tu borrador en Montaje antes de pedir otros cambios de edición."
         : inProgress
           ? "Espera a que termine el trabajo."
           : "";
   const blocked = !!problem || busy || staging || !!waiting;
   const canSend = !blocked && !unrelated && hasKey && (!outside || remote);
+  const canAskAboutPlace =
+    !waiting && !staging && !!placeHistoryLanguage(message);
 
   useEffect(
     () => () => {
@@ -126,7 +130,7 @@ export function DirectorChat({
   useEffect(() => {
     if (!open) return;
     modal.current?.showModal();
-    if (!problem) input.current?.focus({ preventScroll: true });
+    input.current?.focus({ preventScroll: true });
   }, [open]);
   useEffect(() => {
     if (open) bottom.current?.scrollIntoView({ block: "nearest" });
@@ -185,6 +189,21 @@ export function DirectorChat({
   }
   async function sendMessage(raw: string, fromAgent = false) {
     const text = raw.trim();
+    const placeLanguage = placeHistoryLanguage(text);
+    if (placeLanguage && !fromAgent && !active.current && !staging) {
+      inform("");
+      setLog((old) =>
+        remember(old, {
+          ...placeHistoryReply(p.id, placeLanguage),
+          message: text,
+          provider: "local",
+          session,
+          base: edit,
+        }),
+      );
+      write("");
+      return;
+    }
     if (
       !canSend ||
       active.current ||
@@ -407,6 +426,21 @@ export function DirectorChat({
                         : " · Uso sin confirmar"}
                   </small>
                   <p role={entry.error ? "alert" : undefined}>{entry.answer}</p>
+                  {entry.nextStep?.kind === "open_place_history" && (
+                    <Link
+                      to="/projects/$projectId/catalog"
+                      params={{ projectId: p.id }}
+                      search={{ escuchar: undefined }}
+                      hash="lugares"
+                      preload={false}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                    >
+                      {placeHistoryLanguage(entry.message) === "en"
+                        ? "Compare places across years (opens in a new tab)"
+                        : "Comparar lugares entre años (abre en otra pestaña)"}
+                    </Link>
+                  )}
                   {!!entry.changes.length && (
                     <ul>
                       {entry.changes.map((change, j) => (
@@ -624,12 +658,16 @@ export function DirectorChat({
             <div className="chatInput">
               <textarea
                 aria-label="Mensaje para el director"
-                placeholder="P. ej. Conserva su voz y quita la música"
+                placeholder={
+                  problem
+                    ? "P. ej. Muéstrame cómo ha cambiado este lugar con los años."
+                    : "P. ej. Conserva su voz y quita la música"
+                }
                 ref={input}
                 value={waiting ? "" : message}
                 maxLength={600}
                 rows={2}
-                disabled={blocked}
+                disabled={!!waiting || staging}
                 onChange={(e) => write(e.target.value)}
                 onKeyDown={(e) => {
                   if (
@@ -655,7 +693,7 @@ export function DirectorChat({
                   type="submit"
                   className="primary"
                   aria-label="Enviar al director"
-                  disabled={!canSend || !message.trim()}
+                  disabled={(!canSend && !canAskAboutPlace) || !message.trim()}
                 >
                   <ArrowUp />
                 </button>

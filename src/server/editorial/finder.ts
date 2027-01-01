@@ -245,7 +245,9 @@ export function findMemories<A extends SavedProject>(
         note &&
         (!year || byYear) &&
         (hasTopic
-          ? topicMatches(`${note.event ?? ""} ${note.subject ?? ""}`)
+          ? topicMatches(
+              `${note.event ?? ""} ${note.subject ?? ""} ${note.place ?? ""}`,
+            )
           : byYear)
       );
       const byText = literal.length

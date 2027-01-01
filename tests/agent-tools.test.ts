@@ -431,6 +431,44 @@ test("CLI JSON consume stdin, no eleva permisos y aplica órdenes idempotentes",
   expect(db.get(projectId).edl?.acts[0][0].keepOriginalAudio).toBe(true);
 });
 
+test("CLI y MCP ofrecen el cuaderno en solo lectura sin exponer datos", async () => {
+  const { db, p, env, projectId } = await workspace();
+  db.update(p, "succeeded");
+  const before = db.get(projectId);
+  const target = {
+    projectId,
+    expectedRevision: p.revision,
+    expectedCatalogHash: p.edl!.catalogHash,
+  };
+  const expected = {
+    ok: true,
+    recovery: {
+      effect: "unchanged",
+      next: { kind: "open_place_history", askHuman: true, readProject: false },
+    },
+    nextStep: {
+      kind: "open_place_history",
+      href: "/projects/" + projectId + "/catalog#lugares",
+      requiresConfirmation: true,
+      readOnly: true,
+    },
+  };
+  expect(
+    cli(env, ["director"], {
+      ...target,
+      message: "Show how this place has changed over the years.",
+    }),
+  ).toEqual(expected);
+  const { call } = await connect(env);
+  expect(
+    await call("director", {
+      ...target,
+      message: "Muéstrame cómo ha cambiado este lugar con los años.",
+    }),
+  ).toEqual(expected);
+  expect(db.get(projectId)).toEqual(before);
+});
+
 test("la búsqueda maneja un catálogo vacío recuperado sin exponer datos", async () => {
   const { p, projectId, db } = await workspace();
   // Existing snapshots are loaded from SQLite before full catalog validation.

@@ -85,7 +85,10 @@ export function Screening({
       // The viewer explicitly left, so leave the rest of Studio available.
       if (v !== video.current || (entered && document.fullscreenElement !== v))
         return;
-      if (!document.fullscreenElement) dialog.current?.showModal();
+      if (!document.fullscreenElement) {
+        dialog.current?.showModal();
+        setShowManager(true);
+      }
       say("Pulsa el control de pantalla completa del vídeo para continuar.");
     }
   }
@@ -131,7 +134,10 @@ export function Screening({
       )}
       <dialog
         ref={dialog}
-        onClose={() => setShowManager(false)}
+        onClose={(event) => {
+          // Fullscreen can be denied before the queued close event arrives.
+          if (!event.currentTarget.open) setShowManager(false);
+        }}
         aria-label="Ver en TV"
         className="tvSheet"
       >
@@ -206,13 +212,19 @@ export function TVManager({
   );
   const section = useRef<HTMLElement>(null);
   const requested = useRef(false);
+  const checking = useRef(false);
   async function checkManager(activate = false) {
+    // StrictMode replays the mount effect. A second response could replace
+    // the result of a later explicit check after a library switch.
+    if (checking.current) return;
+    checking.current = true;
     setPending(activate ? "starting" : "checking");
     try {
       setManager(await (activate ? activateTV() : tvManager()));
     } catch {
       setManager({ state: "failed" });
     } finally {
+      checking.current = false;
       setPending(null);
     }
   }
