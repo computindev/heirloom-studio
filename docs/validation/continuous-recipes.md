@@ -23,3 +23,5 @@ Compared frame by frame with the corresponding region of the 600-frame film, the
 ```sh
 pnpm exec playwright test tests/other-cut.spec.ts -g 'continuous recording' --workers=1
 ```
+
+Integration found an older expectation that a disconnected automatic project would shuffle three adjacent ranges around an illustrated, protected recording. That would send the beginning to the end solely because the microphone changed. The integration case now checks both outcomes on the same offline project. A single take remains intact with the continuity notice. Giving the film a separate final photograph makes another order valid. The new proposal leads with the photograph, retains the adjoining ranges and protection together, and leaves the original export and provider usage unchanged.
