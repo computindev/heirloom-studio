@@ -1893,3 +1893,46 @@ test("grandparents music choice keeps recording levels, score pauses and deliber
     propose(p, "Haz una versión para los abuelos").candidate,
   ).toBeUndefined();
 });
+
+test("el ajuste para los abuelos respeta una cifra explícita incluso si coincide con la guardada", () => {
+  const p = project();
+  const acts = clean(p.edl!);
+  acts[0][0] = { ...acts[0][0], keepOriginalAudio: true };
+  p.edl = compile({ acts }, p.catalog!, 7);
+  p.finish = { ...p.finish!, duckDb: 18 };
+  for (const request of [
+    "Baja la música 18 dB; Haz una versión para los abuelos",
+    "Make a version for the grandparents; lower music by 18 dB",
+  ]) {
+    const r = propose(p, request);
+    expect(r.candidate?.finish.duckDb).toBe(18);
+    expect(r.changes.join(" ")).not.toContain("20 dB");
+    expect(r.candidate?.finish.largeCards).toBe(true);
+  }
+});
+
+test("explica el límite de lectura si el crédito ya ocupa todo el ancho", () => {
+  const p = project();
+  p.format = "portrait";
+  p.finish = {
+    ...p.finish!,
+    title: "",
+    credit: "ALEJANDRO MONTENEGRO Y MAGDALENA FERNÁNDEZ",
+  };
+  const r = propose(p, "Haz una versión para los abuelos");
+  expect(r.candidate).toBeUndefined();
+  expect(r.answer).toMatch(/no cabe|tamaño|abrevia/i);
+  expect(r.changes).toEqual([]);
+});
+
+test("avisa si la imagen final deja poco tiempo para leer el crédito", () => {
+  const p = project();
+  const acts = clean(p.edl!);
+  const tail = acts[2][0];
+  acts[2][0] = { ...tail, outFrame: tail.inFrame + 15 };
+  p.edl = compile({ acts }, p.catalog!, 7);
+  p.finish = { ...p.finish!, title: "", credit: "Gracias por todo" };
+  const r = propose(p, "Make a version for the grandparents");
+  expect(r.candidate?.acts).toEqual(acts);
+  expect(r.answer).toMatch(/imagen final|última imagen/);
+});

@@ -5,7 +5,7 @@
 - Both brief phrases produce a local draft for comparison, approval and undo.
 - Let short standalone stills approach 3½ seconds, within source handles and score capacity. Preserve shot order, protected material, edited boundaries in the current draft, recordings, photographic inserts and musical pauses.
 - Where recorded sound and score overlap, use the existing music automation for clearer listening. Respect stronger ducking and the mix of a protected recording.
-- Where title or credit text exists, show the same words with larger, fitted lettering and dark backing in the monitor and rendered picture. Never infer identities or compose a dedication.
+- Keep the exact title and credit. Fit the type on dark backing in the monitor and rendered picture. Explain a width limit and flag very short reading time. Never infer identities or compose a dedication.
 - Repeating a satisfied instruction produces no candidate. Explain changes and review them before saving. Remote scope and semantic privacy remain subject to the local contract.
 
 ## Checks
@@ -22,4 +22,6 @@ The NPS snapshot contains no title or credit. Synthetic FFmpeg checks exercise b
 
 In Director, choose **Haz una versión para los abuelos**, compare the preview, and use the existing undo or discard action to return to the prior draft. Once approved, the version-history restore operation recovers an earlier saved edit. **Color, fundidos y títulos** includes a separate control for the card treatment.
 
-Verification on the feature branch passed TypeScript compilation and 175 tests across agent intent, mocked BYOK, headless tools, saved-version recovery and rendered credits. No remote model was called. The licensed rehearsal here validates edit metadata. The pixel checks use synthetic footage.
+Independent checks caught a repeated numeric command and an unchanged 58 px portrait credit. A ducking amount supplied in the same request now takes precedence even when it equals the saved value. A credit that already occupies the full width cannot by itself produce a new proposal. Comparison of a size change to a closing credit alone opens at the last shot. A brief closing shot stays on its original boundary. If less than 1½ seconds or two frames per character remain at full strength, the Director suggests a longer closing image or fewer words. The family still needs to assess readability at viewing distance.
+
+Initial verification on the feature branch passed TypeScript compilation and 175 tests across agent intent, mocked BYOK, headless tools, saved-version recovery and rendered credits. No remote model was called. The licensed rehearsal here validates edit metadata. The pixel checks use synthetic footage.

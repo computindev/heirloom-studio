@@ -1,4 +1,6 @@
 import { setOriginalReduction } from "../../mix";
+import { creditLayout, creditTiming, finalImageFrames } from "../../credit";
+import { formats } from "../../schemas/formats";
 import { editableFrames } from "../../photo-time";
 import type { Project } from "../../schemas/commands";
 import { Finish } from "../../schemas/commands";
@@ -711,6 +713,7 @@ export function applyPlan(
         const duck = finish.duckDb ?? 14;
         if (
           !protectedMix &&
+          !plan.actions.some(({ op }) => op === "duck") &&
           duck < 20 &&
           cuts.some((c) => c.keepOriginalAudio && !c.muteMusic) &&
           duck === (p.finish?.duckDb ?? 14)
@@ -720,15 +723,37 @@ export function applyPlan(
             `Para oír mejor la grabación, la música baja 20 dB donde se mezclan ambas pistas (antes, ${duck} dB).`,
           );
         }
-        if (
-          (finish.title.trim() || finish.credit.trim()) &&
-          !finish.largeCards &&
-          !p.finish?.largeCards
-        ) {
-          finish = { ...finish, largeCards: true };
-          changes.push(
-            "Rótulos más grandes sobre fondo oscuro para leerlos a distancia. Conservé las palabras.",
+        if (!finish.largeCards && !p.finish?.largeCards) {
+          const { width, height } = formats[p.format ?? "wide"];
+          const current = creditLayout(finish.credit, width, height);
+          const large = creditLayout(finish.credit, width, height, true);
+          const bigger = large && current && large.size > current.size;
+          if (finish.title.trim() || bigger) {
+            finish = { ...finish, largeCards: true };
+            changes.push(
+              "Ajusté los rótulos sobre fondo oscuro para leerlos a distancia. Conservé las palabras.",
+            );
+          }
+          if (current && !bigger)
+            notices.push(
+              "El crédito ya ocupa el ancho disponible. Para aumentar su tamaño, abrevia el texto en Montaje.",
+            );
+        }
+        if (finish.credit.trim()) {
+          const finalCuts = acts.flat();
+          const total = finalCuts.reduce((n, c) => n + lengthOf(c), 0);
+          const last = finalImageFrames(
+            finalCuts,
+            (id) => catalog.clips.find((c) => c.clipId === id)?.frames,
           );
+          const { start, fade } = creditTiming(total, last);
+          if (
+            total - start - 2 * fade <
+            Math.max(45, Array.from(finish.credit.trim()).length * 2)
+          )
+            notices.push(
+              "La imagen final deja poco tiempo para leer el crédito. Prueba con una toma más larga o menos palabras.",
+            );
         }
         notices.push(
           changes.length > changeIndex

@@ -81,8 +81,10 @@ export function CompareEdits({
   );
   const [removalIndex, chooseRemoval] = useState(0);
   const removal = removed[Math.min(removalIndex, removed.length - 1)];
+  const cardSizeChanged = !!finish?.largeCards !== !!p.finish?.largeCards;
   const creditOnly =
-    (finish?.credit ?? "") !== (p.finish?.credit ?? "") &&
+    ((finish?.credit ?? "") !== (p.finish?.credit ?? "") ||
+      (cardSizeChanged && !!finish?.credit.trim() && !finish?.title.trim())) &&
     (finish?.title ?? "") === (p.finish?.title ?? "");
   const endingChanged = !!finish?.quietEnding !== !!p.finish?.quietEnding;
   const first =
