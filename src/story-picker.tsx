@@ -294,6 +294,24 @@ export function StoryPicker({
     );
   const samePicture =
     hasAmbience && ideas.some((s) => s.soundExcerpt?.inFrame === 0);
+  // Look at the same uninterrupted picture while comparing sound. Three
+  // technical acts would otherwise restart the player twice and make
+  // "Repetir toma" loop just the first third. Keep the real EDL untouched.
+  const preview = useMemo(() => {
+    if (!continuous || !hasAmbience || story.kind !== "sequence") return draft;
+    const takes = draft.acts.flat();
+    if (
+      takes.some(
+        (take) =>
+          take.keepOriginalAudio || take.muteMusic || take.cutawayPhotoId,
+      )
+    )
+      return draft;
+    return {
+      ...draft,
+      acts: [[{ ...takes[0], outFrame: takes.at(-1)!.outFrame }]],
+    };
+  }, [continuous, hasAmbience, story.kind, draft]);
   const duration = (story.edl.durationFrames / 30).toLocaleString("es", {
     maximumFractionDigits: 1,
   });
@@ -426,7 +444,7 @@ export function StoryPicker({
           <Preview
             key={story.id}
             p={p}
-            draft={draft}
+            draft={preview}
             at={at}
             jump={jump}
             auditionRef={audition}

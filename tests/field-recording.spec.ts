@@ -168,6 +168,22 @@ test("una toma vertical breve permite elegir su sonido sin escuchar antes de dec
     picker
       .locator(selector)
       .evaluate((video) => video.getBoundingClientRect().width);
+  // The three acts here are technical boundaries in a single take. A
+  // repeat should play the entire take, including the final seconds.
+  const monitor = picker.locator(".monitor");
+  await expect(monitor).not.toContainText("1/3");
+  await button("Repetir toma").click();
+  await button("Reproducir montaje").click();
+  await expect
+    .poll(
+      () =>
+        monitor
+          .locator("video")
+          .evaluate((v: HTMLVideoElement) => v.currentTime),
+      { timeout: 8500 },
+    )
+    .toBeGreaterThan(4.2);
+  await button("Pausar montaje").click();
   const scoreWidth = await width(".monitor");
   expect(requested).toHaveLength(0);
   await listen.click();
