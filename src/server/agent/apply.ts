@@ -24,6 +24,7 @@ import {
   hasCompleteLaughter,
   reading,
 } from "../../dialogue";
+import { photoRuns } from "../../music-bridge";
 import { musicPauses, hasScoredEnding, firstReturnShot } from "../../mix";
 import { momentAt } from "../../kept-moment";
 import { cutawayWindow } from "../../cutaway";
@@ -112,6 +113,7 @@ function snapshot(acts: Sequence, finish: Look) {
     !!finish.softenAmbience,
     !!finish.quietEnding,
     !!finish.quietReturn,
+    !!finish.musicBridge,
     !!finish.largeCards,
   ]);
 }
@@ -341,6 +343,7 @@ export function applyPlan(
             "intimate",
             "ending",
             "quietReturn",
+            "musicBridge",
             "status",
           ].includes(op),
       ))
@@ -401,10 +404,12 @@ export function applyPlan(
   // Every displaced position points to another recording, including the slots in between.
   // Ask for a fresh command instead of guessing which one the person meant.
   const vacated = new Set<number>();
-  // The return is a film-wide finish on the resulting score pauses.
+  // Film-wide score options depend on the resulting sequence.
+  const deferred = (a: Plan["actions"][number]) =>
+    a.op === "quietReturn" || a.op === "musicBridge";
   const ordered = [
-    ...plan.actions.filter((a) => a.op !== "quietReturn"),
-    ...plan.actions.filter((a) => a.op === "quietReturn"),
+    ...plan.actions.filter((a) => !deferred(a)),
+    ...plan.actions.filter(deferred),
   ];
   for (const a of ordered) {
     const { op, text, amount, shot } = a;
@@ -668,6 +673,29 @@ export function applyPlan(
           unconfirmed = true;
           notices.push("Sin confirmar · " + idea.missing.join(", "));
         }
+        break;
+      }
+      case "musicBridge": {
+        if (text || (amount !== 0 && amount !== 1))
+          fail(
+            "Indica si quieres suavizar la música entre las tomas o recuperar la mezcla habitual.",
+          );
+        if (
+          amount === 1 &&
+          (!photoRuns(cuts, catalog.clips).length || finish.duckDb === 0)
+        ) {
+          unconfirmed = true;
+          notices.push(
+            "Se necesita una foto con música antes de una grabación de ambiente analizada y una mezcla que baje la pista.",
+          );
+          break;
+        }
+        finish = { ...finish, musicBridge: amount === 1 };
+        changes.push(
+          amount
+            ? "Suavizo la música de las fotos que llevan a un ambiente audible. La grabación conserva su nivel."
+            : "Recupero la música habitual entre las tomas.",
+        );
         break;
       }
       case "quietReturn": {

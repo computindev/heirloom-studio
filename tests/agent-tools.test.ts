@@ -1234,3 +1234,48 @@ test("MCP proposes and reports quiet return using the existing finish contract",
   expect(state).not.toHaveProperty("finish.quietReturn");
   expect(db.get(projectId).revision).toBe(p.revision);
 });
+
+test("MCP proposes the music bridge without changing the approved revision", async () => {
+  const { p, env, projectId, db } = await workspace();
+  const field = { ...clip("field"), transcript: null, voice: [], moments: [] };
+  p.catalog = {
+    ...p.catalog!,
+    clips: [field, { ...field, clipId: "photo", photo: true, hasAudio: false }],
+  };
+  const shot = (clipId: string, from: number, to: number) => ({
+    clipId,
+    inFrame: from,
+    outFrame: to,
+    keepOriginalAudio: clipId === "field",
+  });
+  p.edl = compile(
+    {
+      acts: [
+        [shot("field", 0, 30)],
+        [shot("photo", 0, 30)],
+        [shot("field", 60, 90)],
+      ],
+    },
+    p.catalog,
+    p.revision,
+  );
+  p.finish = { ...p.finish!, title: "", credit: "" };
+  db.update(p, "succeeded");
+  const { call, send } = await connect(env, "--propose-only");
+  const proposal = await call("director", {
+    projectId,
+    expectedRevision: p.revision,
+    expectedCatalogHash: p.edl.catalogHash,
+    message: "Suaviza la música entre las tomas",
+  });
+  expect(proposal).toMatchObject({
+    ok: true,
+    operations: ["musicBridge"],
+    command: { action: "propose", finish: { musicBridge: true } },
+  });
+  expect(await send(proposal.command)).toMatchObject({ ok: true });
+  const state = await call("project", { projectId });
+  expect(state).toHaveProperty("proposal.finish.musicBridge", true);
+  expect(state).not.toHaveProperty("finish.musicBridge");
+  expect(db.get(projectId).revision).toBe(p.revision);
+});

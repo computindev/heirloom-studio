@@ -354,6 +354,7 @@ function mix(f: Project["finish"], { labels }: Permissions) {
     sourceReduction: f?.sourceReduction ?? 0,
     ...(f?.largeCards ? { largeCards: true } : {}),
     ...(f?.quietEnding ? { quietEnding: true } : {}),
+    ...(f?.musicBridge ? { musicBridge: true } : {}),
     ...(f?.quietReturn ? { quietReturn: true } : {}),
     ...(f?.softenAmbience ? { softenAmbience: true } : {}),
     duckDb: f?.duckDb ?? 14,

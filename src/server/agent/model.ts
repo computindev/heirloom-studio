@@ -20,6 +20,7 @@ const instructions = [
   "title o credit usan text literal de hasta 44 caracteres, vacío para limpiar. color usa text sun, natural o silver. transition usa text cut, cross o dip.",
   "duck reduce la música durante el sonido original de 0 a 24 dB en amount. shotGain ajusta solo la toma shot en 0, 6 o 9 dB. gain reduce el micrófono de toda la película en 0, 6, 12 o 18 dB en amount.",
   "ending limita la música al final sin reducir la grabación ni cambiar cortes. Usa amount 1 si pide un final más tranquilo y 0 para recuperar la música del final.",
+  "musicBridge suaviza la música entre las tomas, solo durante fotos antes de un ambiente audible analizado. Usa amount 1 para activarlo y 0 para recuperar la mezcla habitual.",
   "quietReturn limita cómo vuelve la música tras una toma sin música. Usa amount 1 para suavizar la vuelta y 0 para recuperar la entrada habitual.",
   "grandparents prepara una versión para los abuelos usando solo decisiones locales sobre fotos, mezcla y rótulos existentes. Usa amount 0 y text vacío.",
   "intimate suaviza las transiciones y deja espacio a la grabación, sin reordenar la película. Para pedir más intimidad junto a fotos o voz utiliza intimate, no arrange.",
@@ -197,6 +198,7 @@ export async function remotePlan(p: Project, turn: Turn, signal: AbortSignal) {
           a.op === "deduplicate" ||
           a.op === "shorterFilm" ||
           a.op === "grandparents" ||
+          a.op === "musicBridge" ||
           a.op === "quietReturn" ||
           a.op === "shotGain" ||
           a.op === "gain" ||
@@ -208,7 +210,10 @@ export async function remotePlan(p: Project, turn: Turn, signal: AbortSignal) {
     ) {
       const intent = (actions: typeof plan.actions) =>
         actions.map((a) =>
-          a.op === "gain" || a.op === "duck" || a.op === "quietReturn"
+          a.op === "gain" ||
+          a.op === "duck" ||
+          a.op === "quietReturn" ||
+          a.op === "musicBridge"
             ? [a.op, a.amount]
             : [a.op, a.shot, a.amount, a.text],
         );

@@ -1,3 +1,4 @@
+import { bridgeAudition, photoRuns } from "./music-bridge";
 import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { endingRamp, musicPauses, firstReturnShot } from "./mix";
 import {
@@ -34,6 +35,7 @@ function finishDescription(look: Look, onlyPhotos = false) {
     !onlyPhotos && "Sonido original " + reduction(look.sourceReduction ?? 0),
     look.softenAmbience && "Ambiente suave al exportar",
     look.quietEnding && "Cierre tranquilo",
+    look.musicBridge && "Música suave entre las tomas",
     look.quietReturn && "Vuelta suave de la música",
   ]
     .filter(Boolean)
@@ -98,8 +100,14 @@ export function CompareEdits({
     firstReturn > 0
       ? Math.max(pauses[0].start, after.shots[firstReturn].start - 30)
       : undefined;
+  const bridgeCue =
+    !!finish?.musicBridge !== !!p.finish?.musicBridge
+      ? bridgeAudition(acts.flat(), photoRuns(acts.flat(), p.catalog!.clips))
+          ?.frame
+      : undefined;
   const first =
     changed[0] ??
+    bridgeCue ??
     returnCue ??
     (creditOnly
       ? after.shots.at(-1)!.start

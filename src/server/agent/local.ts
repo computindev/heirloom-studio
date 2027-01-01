@@ -192,6 +192,18 @@ function actionFor(
   )
     return a("quietReturn", "", 0);
   if (
+    /^(?:suavizar? la musica entre las tomas|smooth the music between shots)$/.test(
+      s,
+    )
+  )
+    return a("musicBridge", "", 1);
+  if (
+    /^(?:recupera la musica habitual entre las tomas|restore the usual music between shots)$/.test(
+      s,
+    )
+  )
+    return a("musicBridge", "", 0);
+  if (
     /^(?:remove (?:the )?(?:repetitive|repeated|duplicate) shots|(?:quita|elimina|retira) (?:las (?:tomas|escenas)|los planos) (?:repetitiv[ao]s|repetid[ao]s|duplicad[ao]s|que se repiten))$/.test(
       s,
     )

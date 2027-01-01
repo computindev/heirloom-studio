@@ -3,7 +3,7 @@ import { Readable } from "node:stream";
 import { artifact, inside, mediaFile, get } from "../jobs/db";
 import { range } from "../../tv/stream";
 import { local } from "./local.server";
-// Only return the audibility decision for a catalogued proxy. The stereo
+// Return the audibility or ordinary-ambience decision for a catalogued proxy. The stereo
 // source WAV stays local, including when the shot is a user's temporary trim.
 export async function measureMic(
   req: Request,
@@ -36,6 +36,7 @@ export async function measureMic(
       Number(start),
       Number(end),
       req.signal,
+      params.get("ordinaryAmbience") === "1",
     );
     return Response.json(
       { audible },

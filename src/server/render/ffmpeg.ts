@@ -1,4 +1,11 @@
 import {
+  ambientEdge,
+  connectedRecording,
+  photoRuns,
+  bridgeCurves,
+  type BridgeCurve,
+} from "../../music-bridge";
+import {
   attenuation,
   endingRamp,
   firstReturnShot,
@@ -14,7 +21,7 @@ import { Layer, Effect } from "effect";
 import { renameSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import type { Project } from "../../schemas/commands";
-import type { RenderPlan, Edl, Catalog } from "../../schemas/contracts";
+import type { RenderPlan, Edl } from "../../schemas/contracts";
 import {
   RenderEngine,
   FfmpegRenderError,
@@ -27,26 +34,7 @@ import { hash } from "../editorial/bounds";
 
 export const gain = attenuation();
 
-// An unscanned microphone might carry words. A detected exchange, a
-// deliberate music pause and a laugh keep the original edge treatment.
-export function ambientEdge(
-  cut: Edl["acts"][number][number],
-  clip?: Catalog["clips"][number],
-) {
-  if (
-    !clip ||
-    !cut.keepOriginalAudio ||
-    cut.muteMusic ||
-    !Array.isArray(clip.voice)
-  )
-    return false;
-  return ![
-    ...clip.voice,
-    ...(clip.reservedVoice ?? []),
-    ...(clip.transcript ?? []),
-    ...(clip.laughter ?? []),
-  ].some((e) => e.inFrame < cut.outFrame && e.outFrame > cut.inFrame);
-}
+export { ambientEdge } from "../../music-bridge";
 function cutInput(path: string, from: number, to: number) {
   return ["-ss", String(from / 30), "-t", String((to - from) / 30), "-i", path];
 }
@@ -60,13 +48,18 @@ export async function measureAudibleCut(
   from: number,
   to: number,
   signal: AbortSignal,
+  excludeSoftened = false,
 ) {
+  const meter = excludeSoftened ? ambienceMeter : "volumedetect";
   const { err } = await ff(
-    [...cutInput(path, from, to), "-af", "volumedetect", "-f", "null", "-"],
+    [...cutInput(path, from, to), "-af", meter, "-f", "null", "-"],
     signal,
   );
   if (!err.includes("max_volume:")) throw Error("Medición incompleta.");
-  return audiblePeak(err);
+  return (
+    audiblePeak(err) &&
+    !(excludeSoftened && ambienceFilter(err, (to - from) * 1600, false))
+  );
 }
 
 // Measure the exact cut in the existing audibility pass. Suppress the EBU
@@ -218,6 +211,17 @@ function maximum(values: string[]): string {
     maximum(values.slice(mid)) +
     ")"
   );
+}
+function bridgeCeiling(curves: BridgeCurve[], depth: number) {
+  const reductions = curves.map(
+    ({ start, end, weight, lift, rise, symmetric }) => {
+      const remaining = `(${end}-30*t)`;
+      const dist = symmetric ? `min(30*t-${start},${remaining})` : remaining;
+      const phase = `clip(${dist}/${rise},0,1)`;
+      return `if(gte(30*t,${start})*lt(30*t,${end}),${weight}*(1-${lift / 2}*(1-cos(PI*${phase}))),0)`;
+    },
+  );
+  return `pow(10,-${depth}*(${maximum(reductions)})/20)`;
 }
 export function bedFilter(e: Edl, pauses = musicPauses(e.acts.flat())) {
   const ramps = pauses.map(
@@ -512,10 +516,6 @@ export function FfmpegEngineLive(p: Project, tmp: string, picture?: string) {
     const reducedMic = cuts.some(
       (c) => c.keepOriginalAudio && c.originalReduction,
     );
-    const anchorReturn =
-      !reducedMic && p.finish?.quietReturn && firstReturnShot(cuts) >= 0;
-    const reference =
-      reducedMic || anchorReturn ? join(tmp, "reference.wav") : undefined;
     const pictures = pictureCuts(cuts, plan.sources);
     for (const [i, c] of pictures.entries()) {
       const length = c.outFrame - c.inFrame;
@@ -539,16 +539,9 @@ export function FfmpegEngineLive(p: Project, tmp: string, picture?: string) {
     }
     for (const [i, c] of cuts.entries()) {
       const length = c.outFrame - c.inFrame;
-      const connected =
-        (cuts[i - 1]?.keepOriginalAudio &&
-          cuts[i - 1].clipId === c.clipId &&
-          cuts[i - 1].outFrame === c.inFrame) ||
-        (cuts[i + 1]?.keepOriginalAudio &&
-          cuts[i + 1].clipId === c.clipId &&
-          cuts[i + 1].inFrame === c.outFrame);
       const ambient =
         !!p.finish?.softenAmbience &&
-        !connected &&
+        !connectedRecording(cuts, i) &&
         ambientEdge(
           c,
           p.catalog?.clips.find((x) => x.clipId === c.clipId),
@@ -648,6 +641,21 @@ export function FfmpegEngineLive(p: Project, tmp: string, picture?: string) {
         score = `min(${score},${cap})`;
       }
     }
+    const depth = p.finish?.duckDb ?? 14;
+    const curves =
+      p.finish?.musicBridge && depth
+        ? bridgeCurves(
+            photoRuns(cuts, p.catalog?.clips ?? []),
+            (i) => !!audible[i] && !softened[i],
+          )
+        : [];
+    if (curves.length) score = `min(${score},${bridgeCeiling(curves, depth)})`;
+    const anchorBed =
+      !reducedMic &&
+      (curves.length > 0 ||
+        (p.finish?.quietReturn && firstReturnShot(cuts) >= 0));
+    const reference =
+      reducedMic || anchorBed ? join(tmp, "reference.wav") : undefined;
     const concat = (k: "v" | "a" | "r") => {
       const segments = k === "v" ? pictures : cuts;
       return (
@@ -661,7 +669,7 @@ export function FfmpegEngineLive(p: Project, tmp: string, picture?: string) {
     ag.push(
       concat("a") +
         original +
-        (anchorReturn ? ",asplit=2[orig][baseline]" : "[orig]"),
+        (anchorBed ? ",asplit=2[orig][baseline]" : "[orig]"),
     );
     if (reducedMic) ag.push(concat("r") + original + "[baseline]");
     audio.push("-i", file(plan.musicId));
@@ -683,10 +691,10 @@ export function FfmpegEngineLive(p: Project, tmp: string, picture?: string) {
       (total * 1600 - tailSamples) +
       ":ns=" +
       tailSamples;
-    if (anchorReturn) {
+    if (anchorBed) {
       ag.push(
-        source + ",asplit=2[returnBed][usualBed]",
-        "[returnBed]" + music(score) + "[music]",
+        source + ",asplit=2[editedBed][usualBed]",
+        "[editedBed]" + music(score) + "[music]",
         "[usualBed]" + music(usualScore) + "[score]",
       );
     } else {
@@ -724,7 +732,7 @@ export function FfmpegEngineLive(p: Project, tmp: string, picture?: string) {
     try {
       await encodeMix(mix, track, total, signal, reference);
     } catch (error) {
-      if (!anchorReturn || !(error instanceof MixLevelError)) throw error;
+      if (!anchorBed || !(error instanceof MixLevelError)) throw error;
       // A short film can consist almost entirely of capped entrances. Keep
       // its audible mix and normal delivery checks when the usual envelope
       // cannot deliver it. The stricter per-recording contract never falls back.

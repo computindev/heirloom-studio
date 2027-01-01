@@ -1,3 +1,10 @@
+import {
+  connectedRecording,
+  bridgeAudition,
+  photoRuns,
+  bridgeGain,
+  bridgeCurves,
+} from "./music-bridge";
 import { creditLayout, creditTiming, finalImageFrames } from "./credit";
 import { formats } from "./schemas/formats";
 import { DialoguePanel } from "./dialogue-panel";
@@ -71,6 +78,42 @@ const initial: Finish = {
 const seconds = (n: number) => (n / 30).toFixed(1) + " s";
 const labels = ["Apertura", "Desarrollo", "Cierre"];
 
+function useMicReading(meterUrl: string | undefined) {
+  const [measured, setMeasured] = useState<{
+    url: string;
+    audible?: boolean;
+  }>();
+  const pendingMeter = !!meterUrl && meterUrl !== measured?.url;
+  useEffect(() => {
+    if (!meterUrl) return;
+    const controller = new AbortController();
+    const signal = controller.signal;
+    async function read(url: string) {
+      let audible: boolean | undefined;
+      try {
+        const response = await fetch(url, {
+          signal: AbortSignal.any([signal, AbortSignal.timeout(10000)]),
+        });
+        if (response.ok) {
+          const result = await response.json();
+          if (typeof result.audible === "boolean") audible = result.audible;
+        }
+      } catch {
+        /* A missing WAV leaves the ordinary rehearsal estimate. */
+      }
+      if (!signal.aborted) setMeasured({ url, audible });
+    }
+    void read(meterUrl);
+    return () => controller.abort();
+  }, [meterUrl]);
+  const audible =
+    meterUrl && measured?.url === meterUrl ? measured.audible : undefined;
+  return {
+    audible,
+    pending: pendingMeter,
+    unknown: !!meterUrl && !pendingMeter && audible === undefined,
+  };
+}
 export type PreviewCursor = { frame: number; mute: boolean; loop: boolean };
 export function Preview({
   p,
@@ -86,7 +129,7 @@ export function Preview({
   draft: Pick<Revision, "acts" | "finish">;
   at: number;
   jump: (to: number) => void;
-  auditionRef?: Ref<(shot: number) => void>;
+  auditionRef?: Ref<(shot: number, offset?: number) => void>;
   initialOffset?: number;
   onPosition?: (frame: number) => void;
   memory?: { current: PreviewCursor };
@@ -147,51 +190,63 @@ export function Preview({
   const pauses = useMemo(() => musicPauses(draft.acts.flat()), [draft.acts]);
   // A kept microphone can contain silence. Check the same stereo interval
   // as export on both sides of an audition before starting its score.
+  const runs = useMemo(
+    () =>
+      finish.duckDb !== 0 ? photoRuns(draft.acts.flat(), p.catalog!.clips) : [],
+    [finish.duckDb, draft.acts, p.catalog],
+  );
+  const run = finish.musicBridge
+    ? runs.find((r) => r.first <= at && at < r.after)
+    : undefined;
+  function meterFor(index: number | undefined, ordinaryEdge = false) {
+    if (index === undefined) return;
+    const anchor = cuts[index];
+    const source = p.catalog!.clips.find((c) => c.clipId === anchor.clipId)!;
+    return (
+      media(p, source.proxyId) +
+      "?micIn=" +
+      anchor.inFrame +
+      "&micOut=" +
+      anchor.outFrame +
+      (ordinaryEdge && finish.softenAmbience && !connectedRecording(cuts, index)
+        ? "&ordinaryAmbience=1"
+        : "")
+    );
+  }
+  const probeRun = finish.musicBridge
+    ? (run ?? runs.find((r) => r.first === at + 1))
+    : undefined;
+  const leftMic = useMicReading(meterFor(probeRun?.before, true));
+  const rightMic = useMicReading(meterFor(probeRun?.after, true));
   const meterUrl =
     cut.keepOriginalAudio &&
     !cut.muteMusic &&
-    quietReturnGain(pauses, start) < 1
-      ? media(p, clip.proxyId) +
-        "?micIn=" +
-        cut.inFrame +
-        "&micOut=" +
-        cut.outFrame
+    (quietReturnGain(pauses, start) < 1 ||
+      runs.some((r) => r.before === at || r.after === at))
+      ? meterFor(at)
       : undefined;
-  const [measured, setMeasured] = useState<{
-    url: string;
-    audible?: boolean;
-  }>();
-  const pendingMeter = !!meterUrl && meterUrl !== measured?.url;
-  useEffect(() => {
-    if (!meterUrl) return;
-    const controller = new AbortController();
-    const signal = controller.signal;
-    async function read(url: string) {
-      let audible: boolean | undefined;
-      try {
-        const response = await fetch(url, {
-          signal: AbortSignal.any([signal, AbortSignal.timeout(10000)]),
-        });
-        if (response.ok) {
-          const result = await response.json();
-          if (typeof result.audible === "boolean") audible = result.audible;
-        }
-      } catch {
-        /* A missing WAV leaves the ordinary rehearsal estimate. */
-      }
-      if (!signal.aborted) setMeasured({ url, audible });
-    }
-    void read(meterUrl);
-    return () => controller.abort();
-  }, [meterUrl]);
-  const duck =
-    cut.keepOriginalAudio &&
-    !(meterUrl && measured?.url === meterUrl && measured.audible === false);
+  const currentMic = useMicReading(meterUrl);
+  const curves = useMemo(
+    () =>
+      run
+        ? bridgeCurves(
+            [run],
+            (i) => !!(i === run.after ? rightMic.audible : leftMic.audible),
+          )
+        : [],
+    [run, leftMic.audible, rightMic.audible],
+  );
+  const pendingMeter =
+    currentMic.pending || (!!run && (leftMic.pending || rightMic.pending));
+  const unknownMeter =
+    currentMic.unknown || (!!run && (leftMic.unknown || rightMic.unknown));
+  const duck = cut.keepOriginalAudio && currentMic.audible !== false;
   const volume = (delta: number) =>
     0.8 *
     Math.min(
       duck ? attenuation(finish.duckDb) : 1,
       finish.quietEnding ? endingGain(total, start + delta, pauses) : 1,
+      bridgeGain(curves, start + delta, finish.duckDb),
       finish.quietReturn ? quietReturnGain(pauses, start + delta) : 1,
     ) *
     bedVolume(pauses, start + delta);
@@ -317,6 +372,7 @@ export function Preview({
     audition.ready,
     audition.url,
     pendingMeter,
+    curves,
     duck,
   ]);
   function locate(n: number, resume = false) {
@@ -330,11 +386,11 @@ export function Preview({
     else if (video.current!.readyState)
       video.current!.currentTime = proxyTime(n);
   }
-  useImperativeHandle(auditionRef, () => (shot) => {
+  useImperativeHandle(auditionRef, () => (shot, offset = 0) => {
     document.dispatchEvent(new Event("heirloom:pause"));
     if (audition.failed) audition.retry();
     locate(
-      cuts.slice(0, shot).reduce((n, c) => n + lengthOf(c), 0),
+      cuts.slice(0, shot).reduce((n, c) => n + lengthOf(c), offset),
       true,
     );
   });
@@ -399,16 +455,20 @@ export function Preview({
           src={audition.recompose ? audition.url : media(p, p.grid.musicHash)}
         />
       )}
-      {meterUrl &&
-        (pendingMeter ? (
-          <small role="status">Comprobando el nivel de la grabación…</small>
-        ) : (
-          measured?.audible === undefined && (
-            <small>
-              Mezcla aproximada. No se pudo medir esta grabación para la prueba.
-            </small>
-          )
-        ))}
+      {pendingMeter && (
+        <small role="status">Comprobando el nivel de la grabación…</small>
+      )}
+      {run && rightMic.audible === false && (
+        <small>
+          Esta entrada conserva la música habitual porque la grabación es
+          silenciosa o ya tiene un fundido de ambiente.
+        </small>
+      )}
+      {unknownMeter && (
+        <small>
+          Mezcla aproximada. No se pudo medir esta grabación para la prueba.
+        </small>
+      )}
       {audition.preparing && (
         <small role="status">Preparando la música para esta duración…</small>
       )}
@@ -507,7 +567,13 @@ export function Workbench({
     cuts = active.acts.flat(),
     finish = active.finish;
   const entrance = firstReturnShot(cuts);
-  const audition = useRef<((shot: number) => void) | null>(null);
+  const bridgeRun =
+    finish.duckDb === 0
+      ? undefined
+      : bridgeAudition(cuts, photoRuns(cuts, p.catalog!.clips));
+  const audition = useRef<((shot: number, offset?: number) => void) | null>(
+    null,
+  );
   const mark = active.keptMoment;
   const protectedDraft = mark ? active : null;
   const options = useMemo(
@@ -1143,6 +1209,33 @@ export function Workbench({
           {entrance >= 0 && (
             <button type="button" onClick={() => audition.current?.(entrance)}>
               Escuchar la primera vuelta
+            </button>
+          )}
+          <label className="ambienceCheck">
+            <input
+              type="checkbox"
+              checked={!!finish.musicBridge}
+              disabled={!bridgeRun && !finish.musicBridge}
+              aria-describedby="bridgeHelp"
+              onChange={(e) =>
+                finishWith({ musicBridge: e.currentTarget.checked })
+              }
+            />
+            Suavizar la música entre las tomas
+          </label>
+          <small id="bridgeHelp">
+            {bridgeRun
+              ? "La música baja en la foto antes de volver al sonido ambiente. Entre dos grabaciones, una foto breve conserva la música de fondo."
+              : "Para probarlo, coloca una foto con música antes de una grabación de ambiente analizada y elige una mezcla que baje la pista."}
+          </small>
+          {bridgeRun && (
+            <button
+              type="button"
+              onClick={() =>
+                audition.current?.(bridgeRun.shot, bridgeRun.offset)
+              }
+            >
+              Escuchar el paso al ambiente
             </button>
           )}
         </div>
