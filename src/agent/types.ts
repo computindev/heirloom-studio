@@ -12,6 +12,7 @@ export const operations = [
   "duck",
   "gain",
   "shotGain",
+  "reduceWind",
   "scene",
   "intimate",
   "grandparents",
@@ -25,6 +26,7 @@ export const operations = [
   "deduplicate",
   "shorterFilm",
   "hold",
+  "passage",
   "slip",
   "roll",
   "arrange",
@@ -79,6 +81,7 @@ export type AssistantReply = {
   changes: string[];
   nextStep?: PlaceHistoryStep;
   candidate?: Candidate;
+  restoredSaved?: true;
   hasUnconfirmedRequests?: boolean;
   tokens?: number;
   error?: boolean;

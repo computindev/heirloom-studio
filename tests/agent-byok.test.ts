@@ -298,6 +298,8 @@ for (const provider of ["gemini", "openai"] as const) {
     ["Restaura el nivel original de la toma 1", "gain", 1, 0],
     ["Baja la música en 6 dB", "shotGain", 1, 6],
     ["Remove the repetitive shots.", "shorterFilm", 1, 0],
+    ["Empieza la grabación en 1:09,40", "slip", 1, 30],
+    ["Desplaza la toma 1 en 1 segundo", "passage", 1, 0],
     [
       "Make a shorter version without losing the important moments.",
       "shorten",
@@ -307,8 +309,15 @@ for (const provider of ["gemini", "openai"] as const) {
     ["Color cálido", "deduplicate", 1, 0],
     ["Make a version for the grandparents.", "shorterFilm", 2, 0],
     ["Color cálido", "grandparents", 2, 0],
+    ["Reduce el viento", "gain", 2, 6],
+    ["Deja el sonido original sin filtro", "reduceWind", 2, 1],
+    ["Quita el filtro de viento", "reduceWind", 2, 1],
+    ["Menos viento", "gain", 2, 6],
+    ["Color cálido", "reduceWind", 2, 1],
     ["Un final más tranquilo", "quietReturn", 2, 1],
     ["Un final más tranquilo", "musicBridge", 2, 1],
+    ["Keep the piano low over the last photo", "ending", 2, 1],
+    ["Mantener la música baja al pasar a las fotos", "duck", 2, 18],
     ["Smooth the music between shots", "duck", 2, 14],
     ["Ease the music back in", "ending", 2, 1],
     ["No bajes la voz de la toma 2", "shotGain", 2, 6],
@@ -337,6 +346,50 @@ for (const provider of ["gemini", "openai"] as const) {
       expect(result).toMatchObject({ error: true, changes: [], tokens });
       expect(result.answer).toContain("propuesta válida");
       expect(result.candidate).toBeUndefined();
+    },
+  );
+  test(
+    provider +
+      " checks the microphone on device after a consented wind request",
+    async () => {
+      const message = "Reduce el viento";
+      transport.mockResolvedValueOnce(
+        stream(
+          provider,
+          JSON.stringify({
+            reply: "",
+            actions: [{ op: "reduceWind", shot: 2, amount: 1, text: "" }],
+          }),
+        ),
+      );
+      const result = await ask({ provider, message });
+      const offline = await ask({ provider: "local", remote: false, message });
+      expect(result).toEqual({ ...offline, tokens });
+      expect(result).toMatchObject({ error: true, changes: [] });
+      expect(result.answer).toContain("grabación continua");
+      const sent = await new Request(...transport.mock.calls[0]).text();
+      expect(sent).not.toMatch(/PRIVADO|sourceHash|fieldRecording|clipId/);
+    },
+  );
+  test(
+    provider + " cannot drop the second half of a wind request",
+    async () => {
+      transport.mockResolvedValueOnce(
+        stream(
+          provider,
+          JSON.stringify({
+            reply: "",
+            actions: [action],
+          }),
+        ),
+      );
+      const result = await ask({
+        provider,
+        message: "Reduce el viento y conserva su voz",
+      });
+      expect(result.changes).toEqual([]);
+      expect(result.candidate).toBeUndefined();
+      expect(result.answer).toContain("Pide los demás cambios");
     },
   );
   test(
@@ -725,6 +778,22 @@ test.each(["gemini", "openai"] as const)(
     expect(transport).toHaveBeenCalledTimes(1);
   },
 );
+test.each(["gemini", "openai"] as const)(
+  "%s vuelve a comprobar el proyecto al enviar una consulta ya autorizada",
+  async (provider) => {
+    const answer = ask({ provider });
+    // The initial snapshot is valid. Another action supersedes it while
+    // the adapter loads, before the request is handed to fetch.
+    db.command({
+      action: "render",
+      commandId: crypto.randomUUID(),
+      projectId: p.id,
+      expectedRevision: p.revision,
+    });
+    expect(await answer).toMatchObject({ error: true });
+    expect(transport).not.toHaveBeenCalled();
+  },
+);
 test("no inicia una consulta cancelada ni envía claves mal formadas o cruzadas", async () => {
   expect((await ask({}, AbortSignal.abort(Error("PRIVADO")))).answer).toContain(
     "cancelada",
@@ -750,4 +819,22 @@ test("los rechazos de contrato no imprimen los datos rechazados", () => {
   expect(() => readPlan({ reply: openai, actions: [] })).toThrow(
     /^Propuesta no válida\.$/,
   );
+});
+
+test("cancelled, stale and unconsented wind requests preserve the current edit", async () => {
+  const message = "Reduce el viento";
+  const local = { provider: "local" as const, remote: false, message };
+  expect(await ask(local, AbortSignal.abort())).toMatchObject({
+    error: true,
+    changes: [],
+    answer: "Consulta cancelada.",
+  });
+  expect(
+    await ask({ ...local, expectedRevision: p.revision + 1 }),
+  ).toMatchObject({ error: true, changes: [] });
+  expect(
+    await ask({ provider: "openai", remote: false, message }),
+  ).toMatchObject({ error: true, changes: [] });
+  expect(transport).not.toHaveBeenCalled();
+  expect(db.get(p.id)).toEqual(p);
 });

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
   ArrowLeft,
@@ -8,6 +8,7 @@ import {
   Clapperboard,
   LockKeyhole,
   LogOut,
+  Moon,
   Play,
   RotateCcw,
   Tv,
@@ -15,7 +16,8 @@ import {
 import { QRCodeSVG } from "qrcode.react";
 import type { Film, Session } from "./contract";
 import { Brand, clock, subtitles } from "./client";
-import { Player } from "./player";
+import { FamilyNight } from "./family-night";
+import { playbackFrame, Player } from "./player";
 import { progress, remote, useRemote, useSession } from "./remote";
 import "./receiver.css";
 
@@ -172,14 +174,28 @@ function runtime(film: Film) {
     : clock(film.frames / 30);
 }
 
-type View = "home" | "shelf" | "player" | "retry" | "finished" | "forget";
+type View =
+  | "home"
+  | "shelf"
+  | "player"
+  | "retry"
+  | "finished"
+  | "forget"
+  | "program"
+  | "review"
+  | "checking"
+  | "leave-program"
+  | "program-end"
+  | "stopped";
 function Cinema({
   data,
+  revalidate,
   exit,
   cc,
   setCaptions,
 }: {
   data: Ready;
+  revalidate: () => Promise<Session | undefined>;
   exit: (forget: boolean) => void;
   cc: boolean;
   setCaptions: (grant: string | null) => void;
@@ -187,28 +203,100 @@ function Cinema({
   const [selected, select] = useState<string>();
   const [view, set] = useState<View>("home");
   const [start, from] = useState({ frame: 0, playing: true });
+  const video = useRef<HTMLVideoElement>(null);
+  const [ids, setIds] = useState<string[]>([]);
+  const byId = new Map(data.films.map((f) => [f.id, f]));
+  const program = ids.flatMap((id) => byId.get(id) ?? []);
+  const lostGrant = program.length !== ids.length;
   const film =
-    data.films.find((f) => f.id === selected) ??
-    progress.resume(data.films) ??
+    (selected && byId.get(selected)) ||
+    progress.resume(data.films) ||
     data.films[0];
   const removed = !!selected && selected !== film?.id;
-  const screen = removed ? "home" : view;
+  const browsingProgram = view === "program" || view === "review";
+  const keepView =
+    browsingProgram || view === "stopped" || view === "program-end";
+  const screen = lostGrant ? "stopped" : removed && !keepView ? "home" : view;
   const position = film ? resumeFrame(film) : 0;
   useEffect(() => {
-    if (removed) set("home");
+    if (screen !== view) set(screen);
+    if (screen === "stopped" && ids.length) setIds([]);
     select(film?.id);
-  }, [film?.id, removed]);
+  }, [film?.id, screen, ids.length, view]);
+
+  // Reuse the session poller so a queued film can only mount after a fresh
+  // response. Leaving this view invalidates the continuation.
+  useEffect(() => {
+    if (screen !== "checking") return;
+    let current = true;
+    void revalidate().then((session) => {
+      if (!current || document.hidden) return;
+      const allowed =
+        session?.state === "ready" &&
+        ids.length >= 2 &&
+        ids.includes(selected ?? "") &&
+        ids.every((id) => session.films.some((f) => f.id === id));
+      set((view) => {
+        if (view !== "checking") return view;
+        return allowed ? "player" : "stopped";
+      });
+    });
+    return () => {
+      current = false;
+    };
+  }, [screen, selected, ids, revalidate]);
 
   function play(frame: number) {
     from({ frame, playing: true });
     set("player");
   }
-  function back() {
-    if (screen === "forget") set("shelf");
-    else if (screen === "home") finish();
-    else set("home");
+  function playProgram(id: string) {
+    select(id);
+    from({ frame: 0, playing: true });
+    set("checking");
   }
-  useRemote(screen, back, film?.id);
+  function leaveProgram() {
+    setIds([]);
+    set("shelf");
+  }
+  function back() {
+    if (screen === "review") set("program");
+    else if (screen === "leave-program") set("checking");
+    else if (
+      screen === "program" ||
+      screen === "program-end" ||
+      screen === "stopped"
+    )
+      leaveProgram();
+    else if (
+      ids.length &&
+      (screen === "player" || screen === "retry" || screen === "checking")
+    ) {
+      if (screen === "player" && film && video.current?.readyState)
+        from({
+          frame: Math.min(
+            film.frames - 1,
+            Math.round(video.current.currentTime * 30),
+          ),
+          playing: !video.current.paused,
+        });
+      set("leave-program");
+    } else if (screen === "forget") set("shelf");
+    else if (screen === "home") finish();
+    else {
+      // Home renders before Player's cleanup. A quick exit after a seek
+      // must focus the action for the frame visible now, even when the
+      // receiver is still waiting for the next session response.
+      if (screen === "player" && film && video.current) {
+        const v = video.current;
+        v.pause();
+        const frame = playbackFrame(v, film);
+        if (frame !== undefined) progress.record(film.id, frame, true);
+      }
+      set("home");
+    }
+  }
+  useRemote(screen, back, browsingProgram ? undefined : film?.id);
   useEffect(() => {
     if (!history.state?.cinema) history.pushState({ cinema: true }, "", "/");
     function pop() {
@@ -226,6 +314,82 @@ function Cinema({
     exit(true);
   }
 
+  if (screen === "program" || screen === "review")
+    return (
+      <FamilyNight
+        films={data.films}
+        program={program}
+        review={screen === "review"}
+        toggle={(id) => {
+          setIds(
+            ids.includes(id)
+              ? ids.filter((chosen) => chosen !== id)
+              : [...ids, id],
+          );
+          if (screen === "review") set("program");
+        }}
+        next={() =>
+          screen === "program" ? set("review") : playProgram(ids[0])
+        }
+        back={back}
+      />
+    );
+  if (screen === "checking")
+    return (
+      <main className="neutral">
+        <Brand />
+        <p role="status">Comprobando el programa…</p>
+        <div data-row>
+          <button data-start onClick={back}>
+            <ArrowLeft /> Atrás
+          </button>
+        </div>
+      </main>
+    );
+  if (screen === "leave-program")
+    return (
+      <main className="neutral">
+        <Brand />
+        <h1>¿Salir de la noche en familia?</h1>
+        <p>El programa está en pausa.</p>
+        <div data-row>
+          <button data-start onClick={back}>
+            <Play /> Seguir con el programa
+          </button>
+          <button onClick={leaveProgram}>
+            <ArrowLeft /> Salir del programa
+          </button>
+        </div>
+      </main>
+    );
+  if (screen === "stopped" || screen === "program-end")
+    return (
+      <main className="neutral">
+        <Night />
+        <Brand />
+        <h1>
+          {screen === "stopped"
+            ? "El programa se ha detenido"
+            : "Fin de la noche en familia"}
+        </h1>
+        {screen === "stopped" && (
+          <p>No se pudo confirmar el acceso a todos los cortos.</p>
+        )}
+        <div data-row>
+          {screen === "program-end" && (
+            <button data-start onClick={finish}>
+              Terminar
+            </button>
+          )}
+          <button
+            data-start={screen === "stopped" || undefined}
+            onClick={leaveProgram}
+          >
+            <Clapperboard /> Volver a películas
+          </button>
+        </div>
+      </main>
+    );
   if (screen === "retry" && film)
     return (
       <main className="neutral">
@@ -235,7 +399,10 @@ function Cinema({
           Se interrumpió la película en {clock(start.frame / 30)}.
         </p>
         <div data-row>
-          <button data-start onClick={() => set("player")}>
+          <button
+            data-start
+            onClick={() => set(ids.length ? "checking" : "player")}
+          >
             <RotateCcw /> Reintentar
           </button>
           <button onClick={back}>
@@ -247,6 +414,16 @@ function Cinema({
   if (screen === "player" && film)
     return (
       <Player
+        key={film.id}
+        video={video}
+        programPosition={
+          ids.length
+            ? "Noche en familia · " +
+              (ids.indexOf(film.id) + 1) +
+              " de " +
+              ids.length
+            : undefined
+        }
         film={film}
         start={start.frame}
         playing={start.playing}
@@ -254,10 +431,19 @@ function Cinema({
           from({ frame, playing });
           set("retry");
         }}
-        leave={() => set("home")}
-        end={() => set("finished")}
+        leave={back}
+        end={() => {
+          if (!ids.length) return set("finished");
+          const next = ids[ids.indexOf(film.id) + 1];
+          if (next) playProgram(next);
+          else {
+            setIds([]);
+            set("program-end");
+          }
+        }}
         cc={cc}
         toggle={() => setCaptions(cc ? null : film.id)}
+        captionsReady={() => setCaptions(film.id)}
       />
     );
   if (screen === "forget")
@@ -284,7 +470,16 @@ function Cinema({
             {data.name}
           </span>
         </header>
-        <h1>Películas en casa</h1>
+        <div className="shelf-title">
+          <h1>Películas en casa</h1>
+          {data.films.length > 1 && (
+            <div data-row>
+              <button onClick={() => set("program")}>
+                <Moon aria-hidden /> Noche en familia
+              </button>
+            </div>
+          )}
+        </div>
         <div className="list">
           {data.films.map((f) => (
             <div key={f.id} data-row>
@@ -443,9 +638,9 @@ function Neutral({
             <>
               <h1>Sin conexión</h1>
               <p>
-                Comprueba la conexión de la TV. Pide a quien compartió la
-                película que mantenga su equipo encendido con Heirloom TV
-                abierto. Volveremos a conectar automáticamente.
+                Comprueba la conexión de la TV. El equipo donde vinculaste esta
+                pantalla debe estar encendido con Heirloom TV abierto.
+                Volveremos a conectar automáticamente.
               </p>
             </>
           )}
@@ -476,7 +671,7 @@ function Receiver() {
         ? "rest"
         : "active",
   );
-  const { session, retry } = useSession(mode === "active");
+  const { session, retry, revalidate } = useSession(mode === "active");
   const [captionGrant, saveGrant] = useState(savedCaptionGrant);
   const ready =
     typeof session !== "string" && session.state === "ready"
@@ -484,6 +679,7 @@ function Receiver() {
       : undefined;
   const cc = !!ready?.films.some((film) => film.id === captionGrant);
   function setCaptions(grant: string | null) {
+    if (grant && grant === captionGrant) return;
     saveGrant(grant);
     try {
       if (grant && ready && !ready.guest)
@@ -539,7 +735,13 @@ function Receiver() {
     );
   if (session.state === "pair") return <Pair data={session} />;
   return (
-    <Cinema data={session} exit={exit} cc={cc} setCaptions={setCaptions} />
+    <Cinema
+      data={session}
+      revalidate={revalidate}
+      exit={exit}
+      cc={cc}
+      setCaptions={setCaptions}
+    />
   );
 }
 const nonce = location.hash.match(/^#enlace=([a-f0-9]{64})$/)?.[1];

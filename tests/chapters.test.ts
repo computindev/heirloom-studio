@@ -9,7 +9,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { test, expect, onTestFinished } from "vitest";
+import { test, expect, onTestFinished, vi } from "vitest";
 import type { Chapter, LivingStory } from "../src/chapters";
 import { textHash } from "../src/server/archive/files";
 import { verify } from "../src/server/chapters/films";
@@ -109,6 +109,87 @@ function library() {
   return { work, sql, first, next, projectId, file, start, publish, decide };
 }
 
+test("a returned film only offers eligible stories and its reviewed receipt must still match", async () => {
+  const { work, sql, first, next, publish, file, start } = library();
+  vi.stubEnv("WORKSPACE_ROOT", work);
+  vi.resetModules();
+  onTestFinished(() => {
+    vi.unstubAllEnvs();
+  });
+  const { destinations, preview } =
+    await import("../src/server/functions/chapters.server");
+  const source = {
+    projectId: next.projectId,
+    movieId: next.movieId,
+    revision: next.revision,
+    sha256: next.sha256,
+  };
+  expect(() => destinations(source)).toThrow();
+  sql
+    .prepare(
+      "UPDATE projects SET data=json_set(data,'$.familyLocal',json('true')) WHERE id=?",
+    )
+    .run(next.projectId);
+  const competing = publish("Competing");
+  const review = await proposeChapter(work, {
+    ...start,
+    first: competing,
+    projectId: competing.projectId,
+  });
+  const damaged = publish("Damaged");
+  sql
+    .prepare("UPDATE published_films SET data='{}' WHERE project=?")
+    .run(damaged.projectId);
+  const editing = publish("Still editing");
+  sql
+    .prepare(
+      "UPDATE projects SET data=json_set(data,'$.revision',2) WHERE id=?",
+    )
+    .run(editing.projectId);
+  const ready = destinations(source);
+  expect(ready.map((r) => r.projectId)).toEqual([first.projectId]);
+  expect(ready[0].opening).toEqual({
+    projectId: first.projectId,
+    revision: first.revision,
+    movieId: first.movieId,
+    sha256: first.sha256,
+  });
+  expect(JSON.stringify(ready)).not.toMatch(
+    /PRIVATE-SPEECH|PRIVATE-PATH|Primo/,
+  );
+  expect(() => destinations({ ...source, sha256: first.sha256 })).toThrow();
+  const selection = (c: Chapter) => ({
+    title: c.title,
+    projectId: c.projectId,
+    revision: c.revision,
+    movieId: c.movieId,
+    expectedSha256: c.sha256,
+  });
+  const request = {
+    projectId: first.projectId,
+    expectedVersion: 0,
+    first: selection(first),
+    next: selection(next),
+  };
+  // An MP4 ID alone is insufficient for older publications. The client can
+  // narrow the server's lookup, but cannot override its verified receipt.
+  await expect(
+    preview({
+      ...request,
+      next: { ...request.next, expectedSha256: first.sha256 },
+    }),
+  ).rejects.toThrow("exportación cambió");
+  writeFileSync(file(next), "replaced");
+  await expect(preview(request)).rejects.toThrow("cambió su contenido");
+  expect(readStory(work, first.projectId)).toMatchObject({
+    version: 0,
+    chapters: [],
+  });
+  expect(readStory(work, competing.projectId).proposal).toEqual(
+    review.proposal,
+  );
+});
+
 test("preview an explicit historical opening and append approved films without changing any project", async () => {
   const { work, sql, first, next, projectId, file, start, publish, decide } =
     library();
@@ -157,13 +238,28 @@ test("preview an explicit historical opening and append approved films without c
   ).rejects.toThrow(ChapterError);
 });
 
-test("reject changed work and stale decisions but allow dismissal even after media loss", async () => {
+test("review pins an older continuation across newer editions of both projects", async () => {
+  const { work, first, next, projectId, file, start, publish, decide } =
+    library();
+  publish("Another export of the same edit", 1, next.projectId);
+  publish("Later continuation", 2, next.projectId);
+  const draft = await proposeChapter(work, start);
+  publish("New opening", 2, projectId);
+  publish("Newest continuation", 3, next.projectId);
+  expect(await resolveChapter(work, projectId, 1, draft.proposal!.id)).toBe(
+    file(next),
+  );
+  expect((await decide(draft)).chapters).toEqual([first, next]);
+  expect(await resolveChapter(work, projectId, 1)).toBe(file(next));
+});
+
+test("reject missing media and stale decisions but allow dismissal even after media loss", async () => {
   const { work, first, next, projectId, file, start, publish, decide } =
     library();
   const pending = await proposeChapter(work, start);
   const newer = publish("B2", 2, next.projectId);
-  await expect(decide(pending)).rejects.toThrow(ChapterError);
   rmSync(file(next));
+  await expect(decide(pending)).rejects.toThrow(ChapterError);
   const dismissed = await decide(pending, "dismiss");
   expect(dismissed).toEqual({ projectId, version: 2, chapters: [] });
   expect(await decide(pending, "dismiss")).toEqual(dismissed);
@@ -177,18 +273,35 @@ test("reject changed work and stale decisions but allow dismissal even after med
   expect((await decide(retry)).chapters).toEqual([first, newer]);
 });
 
+test("an expired stored review can be dismissed and reviewed again", async () => {
+  const { work, sql, projectId, start, decide } = library();
+  const original = await proposeChapter(work, start);
+  const expiredId = textHash("review created by an older Studio");
+  sql
+    .prepare(
+      "UPDATE chapter_stories SET data=json_set(data,'$.story.proposal.id',?) WHERE project=?",
+    )
+    .run(expiredId, projectId);
+  const expired = readStory(work, projectId);
+  await expect(decide(expired)).rejects.toThrow(/vista previa caducó/);
+  await expect(decide(original)).rejects.toThrow(ChapterError);
+  const dismissed = await decide(expired, "dismiss");
+  const fresh = await proposeChapter(work, {
+    ...start,
+    expectedVersion: dismissed.version,
+  });
+  expect((await decide(fresh)).chapters).toEqual([start.first, start.next]);
+});
+
 test("both pending films must remain verified and local until approval", async () => {
   const { work, sql, next, projectId, file, start, decide } = library();
   const pending = await proposeChapter(work, start);
-  const update = (status: string) =>
-    sql
-      .prepare(
-        "UPDATE projects SET data=json_set(data,'$.run.status',?) WHERE id=?",
-      )
-      .run(status, projectId);
-  update("running");
+  const original = sql
+    .prepare("SELECT data FROM projects WHERE id=?")
+    .get(projectId)!;
+  sql.prepare("DELETE FROM projects WHERE id=?").run(projectId);
   await expect(decide(pending)).rejects.toThrow(ChapterError);
-  update("succeeded");
+  sql.prepare("INSERT INTO projects VALUES(?,?)").run(projectId, original.data);
   writeFileSync(file(next), "X");
   await expect(decide(pending)).rejects.toThrow(ChapterError);
   const outside = join(work, "other");
@@ -276,10 +389,13 @@ test("an interrupted approval can retry, and a replaced approved film cannot pla
   expect(await decide(pending)).toEqual(approved);
 });
 
-test("changing a project during media verification invalidates the pending write", async () => {
-  const { work, projectId, start, publish } = library();
+test("withdrawing a selected receipt during media verification invalidates the pending write", async () => {
+  const { work, sql, projectId, first, start, publish } = library();
+  publish("New opening", 2, projectId);
   const preview = proposeChapter(work, start);
-  publish("Another render", 1, projectId);
+  sql
+    .prepare("DELETE FROM published_films WHERE project=? AND movie=?")
+    .run(projectId, first.movieId);
   await expect(preview).rejects.toThrow(ChapterError);
   expect(readStory(work, projectId).version).toBe(0);
 });

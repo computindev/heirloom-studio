@@ -97,6 +97,19 @@ export function readRow(projectId: string, db?: DatabaseSync) {
   }
 }
 
+export function clearVoiceSuggestion(db: DatabaseSync, projectId: string) {
+  if (
+    db
+      .prepare(
+        "SELECT 1 FROM sqlite_schema WHERE type='table' AND name='voice_suggestion'",
+      )
+      .get()
+  )
+    db.prepare(
+      "UPDATE voice_suggestion SET project=NULL,catalog=NULL,dismissed=NULL,version=version+1 WHERE project=?",
+    ).run(projectId);
+}
+
 const creditTable = "family_credit_overrides";
 function hasFolderCredits(db: DatabaseSync, schema: "main" | "notebook") {
   return db

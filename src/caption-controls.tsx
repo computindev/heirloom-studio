@@ -1,6 +1,15 @@
-import { useEffect, useId, useMemo, useState, type RefObject } from "react";
+import {
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type RefObject,
+} from "react";
 import {
   Captions,
+  Check,
+  ArrowUp,
   ChevronDown,
   Download,
   SkipBack,
@@ -10,16 +19,40 @@ import {
   captionFile,
   captionTimestamp,
   searchCaptions,
-  type Caption,
+  type FilmCue,
 } from "./captions";
 import { captionLabel } from "./caption-language";
 import "./captions.css";
 
-function fileUrl(cues: readonly Caption[], format: "srt" | "vtt") {
+function fileUrl(cues: readonly FilmCue[], format: "srt" | "vtt") {
   const type = format === "vtt" ? "text/vtt" : "application/x-subrip";
   return URL.createObjectURL(
     new Blob([captionFile(cues, format)], { type: type + ";charset=utf-8" }),
   );
+}
+
+type CaptionSource = "studio" | "local" | "draft";
+export function downloadCaptions(
+  cues: readonly FilmCue[],
+  format: "srt" | "vtt",
+  revision: number,
+  language: "en" | "es" | undefined,
+  source: CaptionSource,
+  film?: string,
+) {
+  const link = document.createElement("a");
+  link.href = fileUrl(cues, format);
+  link.download = [
+    "heirloom-v" + revision + (film ? "-" + film.slice(0, 12) : ""),
+    source !== "studio" && "local",
+    source === "draft" && "borrador",
+    language,
+    format,
+  ]
+    .filter(Boolean)
+    .join(".");
+  link.click();
+  window.setTimeout(() => URL.revokeObjectURL(link.href), 1000);
 }
 
 export function CaptionControls({
@@ -27,14 +60,24 @@ export function CaptionControls({
   cues,
   revision,
   language,
+  source = "studio",
+  film,
+  onCue,
+  ready = true,
 }: {
   video: RefObject<HTMLVideoElement | null>;
-  cues: readonly Caption[];
+  cues: readonly FilmCue[];
   revision: number;
   language?: "en" | "es";
+  source?: CaptionSource;
+  film?: string;
+  onCue?: () => boolean;
+  ready?: boolean;
 }) {
   const panel = useId();
   const [enabled, enable] = useState(false);
+  const [above, moveUp] = useState(false);
+  const native = useRef<HTMLTrackElement | null>(null);
   const [error, setError] = useState(false);
   const [open, expand] = useState(false);
   const [query, search] = useState("");
@@ -58,6 +101,7 @@ export function CaptionControls({
       setError(true);
       enable(false);
     };
+    native.current = track;
     player.append(track);
     track.track.mode = "showing";
     function sync() {
@@ -66,11 +110,26 @@ export function CaptionControls({
     player.textTracks.addEventListener("change", sync);
     return () => {
       player.textTracks.removeEventListener("change", sync);
+      native.current = null;
       track.onerror = null;
       track.remove();
       URL.revokeObjectURL(track.src);
     };
   }, [video, cues, enabled, language]);
+
+  // Position only this temporary track. Keep the saved text, downloadable
+  // files and native video controls independent of the viewer's choice.
+  useEffect(() => {
+    const track = native.current;
+    if (!track) return;
+    const position = () => {
+      for (const cue of Array.from(track.track.cues ?? []))
+        if ("line" in cue) cue.line = above ? 1 : "auto";
+    };
+    track.addEventListener("load", position);
+    position();
+    return () => track.removeEventListener("load", position);
+  }, [above, video, cues, enabled, language]);
 
   useEffect(() => {
     const player = video.current;
@@ -85,29 +144,23 @@ export function CaptionControls({
     };
   }, [video, open]);
 
-  function seek(cue?: Caption) {
+  function seek(cue?: FilmCue) {
     const player = video.current;
-    if (!player || !cue) return;
+    if (!player || !cue || !ready || onCue?.() === false) return;
     // Land inside the frame even when WebVTT rounds its time up to a millisecond.
     player.currentTime = Math.ceil((cue.inFrame * 1000) / 30) / 1000;
     setFrame(cue.inFrame);
   }
 
-  function download(format: "vtt" | "srt") {
-    const link = document.createElement("a");
-    link.href = fileUrl(cues, format);
-    link.download = ["heirloom-v" + revision, language, format]
-      .filter(Boolean)
-      .join(".");
-    link.click();
-    window.setTimeout(() => URL.revokeObjectURL(link.href), 1000);
-  }
-
   return (
     <section className="captions" aria-label="Subtítulos y diálogo">
+      {source === "draft" && (
+        <small role="status">Vista previa del borrador sin guardar</small>
+      )}
       <div className="captionActions">
         <button
           aria-pressed={enabled}
+          disabled={!ready}
           onClick={() => {
             setError(false);
             enable(!enabled);
@@ -115,6 +168,16 @@ export function CaptionControls({
         >
           <Captions aria-hidden /> Subtítulos
         </button>
+        {enabled && (
+          <button
+            type="button"
+            aria-pressed={above}
+            onClick={() => moveUp(!above)}
+          >
+            {above ? <Check aria-hidden /> : <ArrowUp aria-hidden />}
+            Subtítulos arriba
+          </button>
+        )}
         <button
           aria-expanded={open}
           aria-controls={panel}
@@ -134,8 +197,9 @@ export function CaptionControls({
         {open && (
           <div className="captionPanel">
             <small>
-              Solo se incluyen frases completas del audio original. Se omiten
-              las conversaciones detectadas como delicadas.
+              {source !== "studio"
+                ? "Frases y sonidos escritos por ti para esta película."
+                : "Solo se incluyen frases completas del audio original. Se omiten las conversaciones detectadas como delicadas."}
             </small>
             <div className="captionSearch">
               <input
@@ -151,14 +215,14 @@ export function CaptionControls({
               />
               <button
                 aria-label="Frase anterior"
-                disabled={!previous}
+                disabled={!ready || !previous}
                 onClick={() => seek(previous)}
               >
                 <SkipBack aria-hidden />
               </button>
               <button
                 aria-label="Frase siguiente"
-                disabled={!next}
+                disabled={!ready || !next}
                 onClick={() => seek(next)}
               >
                 <SkipForward aria-hidden />
@@ -176,6 +240,7 @@ export function CaptionControls({
                 {results.map((cue) => (
                   <li key={[cue.inFrame, cue.outFrame, cue.text].join("/")}>
                     <button
+                      disabled={!ready}
                       onClick={() => seek(cue)}
                       aria-current={
                         cue.inFrame <= frame && frame < cue.outFrame
@@ -193,15 +258,48 @@ export function CaptionControls({
             <small>
               Los subtítulos se muestran en este reproductor. Se descargan
               completos y por separado del MP4.
+              {film && (
+                <>
+                  {" "}
+                  El nombre incluye el código de esta película,{" "}
+                  <code>{film.slice(0, 12)}</code>.
+                </>
+              )}
             </small>
             <div className="captionActions">
-              <button onClick={() => download("vtt")}>
+              <button
+                onClick={() =>
+                  downloadCaptions(
+                    cues,
+                    "vtt",
+                    revision,
+                    language,
+                    source,
+                    film,
+                  )
+                }
+              >
                 <Download aria-hidden />
-                Descargar WebVTT
+                {source === "draft"
+                  ? "Descargar borrador WebVTT"
+                  : "Descargar WebVTT"}
               </button>
-              <button onClick={() => download("srt")}>
+              <button
+                onClick={() =>
+                  downloadCaptions(
+                    cues,
+                    "srt",
+                    revision,
+                    language,
+                    source,
+                    film,
+                  )
+                }
+              >
                 <Download aria-hidden />
-                Descargar SRT
+                {source === "draft"
+                  ? "Descargar borrador SRT"
+                  : "Descargar SRT"}
               </button>
             </div>
           </div>

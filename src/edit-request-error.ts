@@ -4,7 +4,10 @@ export class EditRequestError extends Error {
   constructor(
     message: string,
     readonly next:
-      "clarify_request" | "revise_request" | "read_project" = "revise_request",
+      | "clarify_request"
+      | "revise_request"
+      | "read_project"
+      | "review_in_studio" = "revise_request",
     readonly hint = message,
   ) {
     super(message);

@@ -1,3 +1,4 @@
+import { archivalSilence } from "./archival-silence";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { History } from "lucide-react";
@@ -60,8 +61,7 @@ export function VersionHistory({
           <small role="status">Buscando versiones…</small>
         ) : !selected ? (
           <small>
-            No hay versiones anteriores compatibles con el catálogo y la pista
-            actuales.
+            No hay versiones anteriores compatibles con esta edición.
           </small>
         ) : (
           <>
@@ -98,15 +98,20 @@ export function VersionHistory({
             </small>
             {selected.protectedConflict ? (
               <small role="status">
-                Esta versión cambia la toma protegida o su sonido.{" "}
+                {p.edl?.keptMoment?.answer
+                  ? "Esta versión cambia la respuesta protegida o su mezcla."
+                  : "Esta versión cambia la toma protegida o su sonido."}{" "}
                 {canWatch && "Puedes verla en Vista previa. "}
                 Para proponerla, quita la protección en Montaje y guarda la
                 edición.
               </small>
             ) : (
               <small>
-                La propuesta recupera los cortes y el acabado con la pista
-                actual. Podrás revisarla antes de exportar una nueva versión.
+                La propuesta recupera los cortes y el acabado{" "}
+                {p.musicId === archivalSilence
+                  ? "con el silencio original"
+                  : "con la pista actual"}
+                . Podrás revisarla antes de exportar una nueva versión.
               </small>
             )}
             <div className="actions">

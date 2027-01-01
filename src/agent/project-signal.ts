@@ -9,6 +9,8 @@ export const projectSignal = (p: Project) =>
     p.run.id,
     p.run.status,
     p.proposalId,
+    p.output?.revision,
     p.output?.id,
+    p.output?.receipt?.final.sha256,
     p.edl?.catalogHash,
   ]);

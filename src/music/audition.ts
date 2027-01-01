@@ -6,13 +6,15 @@ import { scoreFor } from "../scores";
 export function useAudition(
   musicId: string,
   frames: number,
-  originalFrames: number | undefined,
+  originalFrames: number | "new" | undefined,
   playing: boolean,
+  from = 0,
+  to = frames,
 ) {
   const recompose =
     !!scoreFor(musicId) && !!originalFrames && frames !== originalFrames;
   const [attempt, retry] = useState(0);
-  const key = recompose ? [musicId, frames, attempt].join("/") : "";
+  const key = recompose ? [musicId, frames, from, to, attempt].join("/") : "";
   const [done, setDone] = useState<{ key: string; url?: string }>();
   const result = key && done?.key === key ? done : undefined;
   const ready = !!result?.url || !recompose;
@@ -32,7 +34,7 @@ export function useAudition(
         if (cancelled) return;
         if (
           !(data instanceof ArrayBuffer) ||
-          data.byteLength !== 44 + frames * 6400
+          data.byteLength !== 44 + (to - from) * 6400
         )
           return fail();
         setDone({
@@ -42,7 +44,7 @@ export function useAudition(
       };
       worker.onerror = fail;
       worker.onmessageerror = fail;
-      worker.postMessage({ mood: musicId, frames });
+      worker.postMessage({ mood: musicId, frames, from, to });
     } catch {
       fail();
     }
@@ -52,7 +54,7 @@ export function useAudition(
       clearTimeout(timeout);
       worker?.terminate();
     };
-  }, [key, musicId, frames, preparing]);
+  }, [key, musicId, frames, from, to, preparing]);
   useEffect(() => {
     if (done && done.key !== key) setDone(undefined);
   }, [key, done]);

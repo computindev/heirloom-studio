@@ -1,6 +1,6 @@
 import { setOriginalReduction } from "./mix";
 import { editableFrames } from "./photo-time";
-import { useMemo, useState } from "react";
+import { useMemo, useState, type Ref } from "react";
 import {
   ChevronLeft,
   ChevronRight,
@@ -96,7 +96,13 @@ function Steps({
     </div>
   );
 }
-export function Trim({ p, acts, at, apply }: { at: number } & Editor) {
+export function Trim({
+  p,
+  acts,
+  at,
+  apply,
+  levelRef,
+}: { at: number; levelRef?: Ref<HTMLSelectElement> } & Editor) {
   const cuts = acts.flat(),
     c = cuts[at],
     clip = p.catalog!.clips.find((x) => x.clipId === c.clipId)!;
@@ -213,6 +219,7 @@ export function Trim({ p, acts, at, apply }: { at: number } & Editor) {
           <label>
             Nivel original de esta toma
             <select
+              ref={levelRef}
               value={c.originalReduction ?? 0}
               onChange={(e) =>
                 apply(
@@ -262,10 +269,15 @@ export function Trim({ p, acts, at, apply }: { at: number } & Editor) {
                   );
                 }}
               >
-                <option value="">Solo el vídeo</option>
+                <option value="">
+                  {p.voiceNote?.detail
+                    ? "Sin ampliación ni foto superpuesta"
+                    : "Solo el vídeo"}
+                </option>
                 {photos.map(({ c: x, index }) => (
                   <option key={x.clipId} value={x.clipId}>
-                    {index} · {x.description}
+                    {!p.voiceNote && index + " · "}
+                    {x.description}
                   </option>
                 ))}
               </select>
@@ -277,8 +289,9 @@ export function Trim({ p, acts, at, apply }: { at: number } & Editor) {
                   alt={chosenPhoto.description}
                 />
                 <small>
-                  La voz continúa bajo la foto. Elige «Solo el vídeo» para poder
-                  silenciarla.
+                  {p.voiceNote?.detail
+                    ? "La voz sigue sonando. Elige «Sin ampliación ni foto superpuesta» para recuperar la imagen completa."
+                    : "La voz continúa bajo la foto. Elige «Solo el vídeo» para poder silenciarla."}
                 </small>
               </>
             ) : (

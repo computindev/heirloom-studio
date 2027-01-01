@@ -1,4 +1,11 @@
-import { bridgeAudition, photoRuns } from "./music-bridge";
+import { canCompareWind } from "./wind";
+import { archivalSilence } from "./archival-silence";
+import {
+  bridgeAudition,
+  photoRuns,
+  closingMix,
+  closingCue,
+} from "./music-bridge";
 import {
   useEffect,
   useEffectEvent,
@@ -8,7 +15,12 @@ import {
   useRef,
   useState,
 } from "react";
-import { endingRamp, musicPauses, firstReturnShot } from "./mix";
+import {
+  answerAudioCuts,
+  endingRamp,
+  musicPauses,
+  firstReturnShot,
+} from "./mix";
 import {
   changedRanges,
   comparisonSide,
@@ -17,15 +29,23 @@ import {
   type ReviewSide,
 } from "./comparison";
 import { clean, type Sequence } from "./arrange";
+import type { DraftEdit } from "./draft";
 import type { Project } from "./schemas/commands";
 import { Preview } from "./workbench";
+import type { RecordingLevelChange } from "./proposal-review";
+import type { LevelPassage } from "./passage-media";
 import { momentAt } from "./kept-moment";
 import { timecode } from "./trim";
 
 type Look = NonNullable<Project["finish"]>;
 const base: Look = { color: "natural", dissolve: false, title: "", credit: "" };
 
-function finishDescription(look: Look, onlyPhotos = false) {
+function finishDescription(
+  look: Look,
+  onlyPhotos = false,
+  photoEnding = false,
+  unscored = false,
+) {
   const reduction = (db: number) => (db ? "−" + db : "0") + " dB";
   return [
     { natural: "Color natural", sun: "Color cálido", silver: "Blanco y negro" }[
@@ -37,19 +57,31 @@ function finishDescription(look: Look, onlyPhotos = false) {
         ? "Fundido a negro"
         : "Corte directo",
     look.title && "Título «" + look.title + "»",
+    look.lowerTitle && look.title && "Título abajo",
     look.largeCards && (look.title || look.credit) && "Rótulos grandes",
     look.credit && "Crédito «" + look.credit + "»",
-    !onlyPhotos && "Música bajo el original " + reduction(look.duckDb ?? 14),
+    !onlyPhotos &&
+      !unscored &&
+      "Música bajo el original " + reduction(look.duckDb ?? 14),
     !onlyPhotos && "Sonido original " + reduction(look.sourceReduction ?? 0),
+    look.reduceWind && "Viento reducido",
     look.softenAmbience && "Ambiente suave al exportar",
-    look.quietEnding && "Cierre tranquilo",
+    look.quietEnding &&
+      (photoEnding
+        ? "Cierre tranquilo al pasar a las fotos"
+        : "Cierre tranquilo"),
     look.musicBridge && "Música suave entre las tomas",
     look.quietReturn && "Vuelta suave de la música",
   ]
     .filter(Boolean)
     .join(" · ");
 }
-export type InspectMoment = (side: "saved" | "proposal", frame: number) => void;
+type LevelAudition = { level: RecordingLevelChange; play?: boolean };
+export type InspectMoment = (
+  side: "saved" | "proposal",
+  frame: number,
+  audition?: LevelAudition,
+) => void;
 
 export function CompareEdits({
   p,
@@ -58,19 +90,24 @@ export function CompareEdits({
   cursor,
   onReview,
   savedPreview,
+  fileReview,
+  proposedAnswer,
   inspectRef,
 }: {
   p: Project;
   acts: Sequence;
   savedPreview?: Sequence;
+  proposedAnswer?: DraftEdit["keptMoment"];
+  fileReview?: { open: DraftEdit; keptMoment: DraftEdit["keptMoment"] };
   inspectRef?: Ref<InspectMoment>;
   finish?: Look;
   onReview?: (side: ReviewSide) => void;
   cursor?: { shot: number; request: number; focus: (shot: number) => void };
 }) {
+  const openFinish = fileReview?.open.finish ?? p.finish;
   const current = useMemo(
-    () => savedPreview ?? clean(p.edl!),
-    [p.edl, savedPreview],
+    () => savedPreview ?? fileReview?.open.acts ?? clean(p.edl!),
+    [p.edl, savedPreview, fileReview?.open.acts],
   );
   const photos = useMemo(
     () =>
@@ -96,15 +133,36 @@ export function CompareEdits({
   );
   const [removalIndex, chooseRemoval] = useState(0);
   const removal = removed[Math.min(removalIndex, removed.length - 1)];
-  const cardSizeChanged = !!finish?.largeCards !== !!p.finish?.largeCards;
+  const cardSizeChanged = !!finish?.largeCards !== !!openFinish?.largeCards;
   const creditOnly =
-    ((finish?.credit ?? "") !== (p.finish?.credit ?? "") ||
+    ((finish?.credit ?? "") !== (openFinish?.credit ?? "") ||
       (cardSizeChanged && !!finish?.credit.trim() && !finish?.title.trim())) &&
-    (finish?.title ?? "") === (p.finish?.title ?? "");
-  const endingChanged = !!finish?.quietEnding !== !!p.finish?.quietEnding;
-  const pauses = useMemo(() => musicPauses(acts.flat()), [acts]);
+    (finish?.title ?? "") === (openFinish?.title ?? "") &&
+    (!finish?.title || !!finish.lowerTitle === !!openFinish?.lowerTitle);
+  const endingChanged =
+    !!finish?.quietEnding !== !!openFinish?.quietEnding ||
+    !!finish?.photoEnding !== !!openFinish?.photoEnding;
+  const openMark = savedPreview
+    ? undefined
+    : fileReview
+      ? fileReview.open.keptMoment
+      : p.edl?.keptMoment;
+  const newMark = savedPreview
+    ? undefined
+    : fileReview
+      ? fileReview.keptMoment
+      : (proposedAnswer ?? p.edl?.keptMoment);
+  const openMic = useMemo(
+    () => answerAudioCuts(current.flat(), openMark),
+    [current, openMark],
+  );
+  const newMic = useMemo(
+    () => answerAudioCuts(acts.flat(), newMark),
+    [acts, newMark],
+  );
+  const pauses = useMemo(() => musicPauses(newMic), [newMic]);
   const firstReturn =
-    !!finish?.quietReturn !== !!p.finish?.quietReturn
+    !!finish?.quietReturn !== !!openFinish?.quietReturn
       ? firstReturnShot(acts.flat())
       : -1;
   // Hear the end of the unscored shot before either entrance.
@@ -113,9 +171,8 @@ export function CompareEdits({
       ? Math.max(pauses[0].start, after.shots[firstReturn].start - 30)
       : undefined;
   const bridgeCue =
-    !!finish?.musicBridge !== !!p.finish?.musicBridge
-      ? bridgeAudition(acts.flat(), photoRuns(acts.flat(), p.catalog!.clips))
-          ?.frame
+    !!finish?.musicBridge !== !!openFinish?.musicBridge
+      ? bridgeAudition(newMic, photoRuns(newMic, p.catalog!.clips))?.frame
       : undefined;
   const first =
     changed[0] ??
@@ -124,12 +181,16 @@ export function CompareEdits({
     (creditOnly
       ? after.shots.at(-1)!.start
       : endingChanged
-        ? endingRamp(after.frames, pauses).start
+        ? (closingCue(finish, newMic, p.catalog!.clips) ??
+          closingCue(openFinish, openMic, p.catalog!.clips) ??
+          endingRamp(after.frames, pauses).start)
         : 0);
   const [open, setOpen] = useState(false);
   const [useNew, select] = useState(first < after.frames);
   const [position, setPosition] = useState(0);
   const [offset, startAt] = useState(0);
+  const pairedLevel = useRef<RecordingLevelChange | undefined>(undefined);
+  const [passage, setPassage] = useState<LevelPassage>();
   const [seekNumber, restart] = useState(0);
   const memory = useRef({ frame: first, mute: false, loop: false });
   const timeline = useNew ? after : before;
@@ -142,14 +203,35 @@ export function CompareEdits({
       onReview?.(next);
     }
   }
+  function counterpart(frame: number, fromProposal: boolean) {
+    const level = pairedLevel.current;
+    if (level) {
+      const offset = frame - level[fromProposal ? "proposal" : "saved"].frame;
+      if (offset >= 0 && offset < level.sourceOutFrame - level.sourceInFrame)
+        return level[fromProposal ? "saved" : "proposal"].frame + offset;
+    }
+  }
   function follow(frame: number, toNew = false) {
-    const state = toNew ? "proposal" : comparisonSide(before, after, frame);
+    const proposedFrame = toNew ? frame : (counterpart(frame, false) ?? frame);
+    const state = toNew
+      ? "proposal"
+      : comparisonSide(before, after, frame, proposedFrame);
     report(state);
     if (state === "different" || state === "missing") return;
-    const shot = after.locate(frame).index + 1;
+    const shot = after.locate(proposedFrame).index + 1;
     if (cursor && cursor.shot !== shot) cursor.focus(shot);
   }
-  function visit(toNew: boolean, time: number) {
+  function visit(toNew: boolean, time: number, audition?: LevelAudition) {
+    pairedLevel.current = audition?.level;
+    setPassage(
+      audition?.play
+        ? { level: audition.level, side: toNew ? "proposal" : "saved" }
+        : undefined,
+    );
+    if (audition?.play) {
+      document.dispatchEvent(new Event("heirloom:pause"));
+      memory.current.mute = false;
+    }
     const where = (toNew ? after : before).locate(time);
     select(toNew);
     startAt(where.offset);
@@ -158,7 +240,16 @@ export function CompareEdits({
     follow(where.frame, toNew);
   }
   function switchVersion(toNew: boolean) {
-    if (toNew !== useNew) visit(toNew, memory.current.frame);
+    if (toNew === useNew) return;
+    const frame = memory.current.frame;
+    const other = counterpart(frame, useNew);
+    visit(
+      toNew,
+      other ?? frame,
+      other !== undefined && pairedLevel.current
+        ? { level: pairedLevel.current }
+        : undefined,
+    );
   }
   // Picking a shot explicitly, including via the browser agent, always
   // refers to the proposed edit. Following playback never causes a seek.
@@ -170,14 +261,18 @@ export function CompareEdits({
     if (useNew) cursor?.focus(index + 1);
   }
   const panel = useRef<HTMLDetailsElement>(null);
-  const requested = useRef<{ toNew: boolean; frame: number } | null>(null);
-  useImperativeHandle(inspectRef, () => (side, frame) => {
+  const requested = useRef<{
+    toNew: boolean;
+    frame: number;
+    audition?: LevelAudition;
+  } | null>(null);
+  useImperativeHandle(inspectRef, () => (side, frame, audition) => {
     const element = panel.current;
     if (!element) return;
     const toNew = side === "proposal";
-    if (element.open) visit(toNew, frame);
+    if (open && element.open) visit(toNew, frame, audition);
     else {
-      requested.current = { toNew, frame };
+      requested.current = { toNew, frame, audition };
       element.open = true;
     }
     element.querySelector("summary")?.focus();
@@ -185,17 +280,25 @@ export function CompareEdits({
   });
   const sequence = useNew ? acts : current;
   const cuts = sequence.flat();
-  const mark = p.edl?.keptMoment;
-  const protectedAt = mark && !savedPreview ? momentAt(cuts, mark) : -1;
-  const look = (useNew ? finish : p.finish) ?? base;
+  const mark = useNew ? newMark : openMark;
+  const protectedAt = mark ? momentAt(cuts, mark) : -1;
+  const protectedFrame =
+    mark && protectedAt >= 0
+      ? timeline.shots[protectedAt].start +
+        mark.inFrame -
+        cuts[protectedAt].inFrame
+      : -1;
+  const look = (useNew ? finish : openFinish) ?? base;
   const draft = useMemo(
-    () => ({ acts: sequence, finish: look }),
-    [sequence, look],
+    () => ({ acts: sequence, finish: look, keptMoment: mark }),
+    [sequence, look, mark],
   );
   const selected = Math.min(position, cuts.length - 1);
   const seconds = (timeline.frames / 30).toFixed(1);
+  const archival = p.musicId === archivalSilence;
+  const field = canCompareWind(p, sequence, look, !!mark);
   const onlyPhotos =
-    !!savedPreview &&
+    (!!savedPreview || !!fileReview) &&
     cuts.every((c) => photos.has(c.clipId) && !c.keepOriginalAudio);
 
   return (
@@ -208,7 +311,11 @@ export function CompareEdits({
           document.dispatchEvent(new Event("heirloom:pause"));
           const target = requested.current;
           requested.current = null;
-          visit(target?.toNew ?? useNew, target?.frame ?? memory.current.frame);
+          visit(
+            target?.toNew ?? useNew,
+            target?.frame ?? memory.current.frame,
+            target?.audition,
+          );
         } else report("closed");
         setOpen(showing);
       }}
@@ -224,14 +331,14 @@ export function CompareEdits({
               aria-pressed={!useNew}
               onClick={() => switchVersion(false)}
             >
-              Versión guardada
+              {fileReview ? "Montaje abierto" : "Versión guardada"}
             </button>
             <button
               type="button"
               aria-pressed={useNew}
               onClick={() => switchVersion(true)}
             >
-              Propuesta
+              {fileReview ? "Borrador del archivo" : "Propuesta"}
             </button>
             {changed.length > 1 && (
               <button
@@ -248,10 +355,14 @@ export function CompareEdits({
             {protectedAt >= 0 && (
               <button
                 type="button"
-                onClick={() => visit(useNew, timeline.shots[protectedAt].start)}
+                onClick={() => visit(useNew, protectedFrame)}
               >
-                Ir a la toma protegida ·{" "}
-                {timecode(timeline.shots[protectedAt].start)}
+                {mark?.answer
+                  ? useNew && proposedAnswer
+                    ? "Ir a la respuesta elegida"
+                    : "Ir a la respuesta protegida"
+                  : "Ir a la toma protegida"}{" "}
+                · {timecode(protectedFrame)}
               </button>
             )}
           </div>
@@ -280,28 +391,49 @@ export function CompareEdits({
               </button>
               <button type="button" onClick={() => visit(true, removal.join)}>
                 {removal.join < after.frames
-                  ? "Ver unión en la propuesta"
-                  : "Ver final de la propuesta"}
+                  ? fileReview
+                    ? "Ver unión en el borrador"
+                    : "Ver unión en la propuesta"
+                  : fileReview
+                    ? "Ver final del borrador"
+                    : "Ver final de la propuesta"}
               </button>
             </div>
           )}
           <small>
-            {onlyPhotos ? "Foto" : "Toma"} {selected + 1} de {cuts.length} ·{" "}
+            {field
+              ? "Una grabación continua"
+              : (onlyPhotos ? "Foto " : "Toma ") +
+                (selected + 1) +
+                " de " +
+                cuts.length}{" "}
+            ·{" "}
             {onlyPhotos
               ? ""
               : cuts[selected].keepOriginalAudio
                 ? "Audio original"
                 : "Sin audio original"}{" "}
-            {cuts[selected].originalReduction &&
+            {cuts[selected].keepOriginalAudio &&
+              cuts[selected].originalReduction &&
               ` · −${cuts[selected].originalReduction} dB`}
             {!onlyPhotos && " · "}
-            {cuts[selected].muteMusic ? "Sin música" : "Con música"}
+            {archival
+              ? "Silencio original"
+              : cuts[selected].muteMusic
+                ? "Sin música"
+                : "Con música"}
             {cuts[selected].cutawayPhotoId && " · Foto sobre la grabación"}
             {side === "saved" &&
               cursor &&
               " · Editas la toma " + cursor.shot + " de la propuesta"}
-            {side === "different" && " · La imagen cambia en la propuesta"}
-            {side === "missing" && " · La propuesta termina antes"}
+            {side === "different" &&
+              (fileReview
+                ? " · La imagen cambia en el borrador"
+                : " · La imagen cambia en la propuesta")}
+            {side === "missing" &&
+              (fileReview
+                ? " · El borrador termina antes"
+                : " · La propuesta termina antes")}
           </small>
           <Preview
             key={seekNumber}
@@ -311,15 +443,27 @@ export function CompareEdits({
             jump={jump}
             memory={memory}
             initialOffset={offset}
+            initialPassage={passage}
             onPosition={useNew ? undefined : follow}
           />
           <small>
-            {seconds} s · {cuts.length} {onlyPhotos ? "fotos" : "tomas"} ·{" "}
-            {finishDescription(look, onlyPhotos)}
+            {seconds} s ·{" "}
+            {!field && (
+              <>
+                {cuts.length} {onlyPhotos ? "fotos" : "tomas"} ·{" "}
+              </>
+            )}
+            {finishDescription(
+              look,
+              onlyPhotos || archival,
+              !!closingMix(look, useNew ? newMic : openMic, p.catalog!.clips),
+              field,
+            )}
           </small>
           <small>
-            Prueba con copias ligeras. Las transiciones y el acabado final se
-            aplican al exportar.
+            {field
+              ? "Prueba con imagen ligera y sonido de exportación."
+              : "Prueba con copias ligeras. Las transiciones y el acabado final se aplican al exportar."}
           </small>
         </section>
       )}

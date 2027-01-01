@@ -25,3 +25,11 @@ Run `pnpm exec vitest run tests/agent-tools.test.ts tests/agent-intent.test.ts t
 The earlier exchange also used a saved proposal to return from an alternate opening to the preferred cut. The resulting MP4 matched its earlier file byte for byte. In the collision trial, the preserved export’s SHA-256 was independently checked before and after (`4580e97f8a3b…`). A client seeing `verified` on its own has only the recorded verification. `filePresent` is a file availability check. A fresh digest requires a separate verification. Do not retry an unknown write blindly. Refresh the project first.
 
 **Confidence.** Local processes, real licensed material, typed results and one deliberately conflicting edit. No remote model calls or accounts were required. The rehearsal cannot establish that a family understood the explanation or would accept a proposed change.
+
+## A voice at a trim boundary
+
+The first agent proposal for a 42-second film retained original audio from the beginning of a recording through frame 449. A detected exchange continued through frame 558. The owner guard stopped the edit. The agent initially received an unknown result and a request to re-read the unchanged project.
+
+Replaying that exact command against an isolated copy of revision 1 now returns `review_in_studio`, `askHuman: true` and `effect: unchanged`. The stored project is byte-identical. A different command preserving the exchange leaves a reviewable proposal. The current edit, revision and verified MP4 digest remain the same.
+
+The CLI and MCP regression also compares an interrupted phrase with reserved audio. Both receive the same fixed guidance, without the words, source identifiers, timing or classification. A proposal one frame longer than an imported score gets `revise_request` and can be shortened under the existing authorization. Unknown failures retain their previous conservative recovery path.

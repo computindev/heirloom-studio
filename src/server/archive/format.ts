@@ -1,6 +1,20 @@
-import { memoOriginalName, voiceRanges, voiceSilence } from "../../voice-note";
+import { auditionDigest } from "../media/editing-files";
+import { checkWind } from "../../wind";
+import { editingFiles } from "../media/editing-files";
+export { masterId } from "../media/editing-files";
+import { archivalSilence } from "../../archival-silence";
+import {
+  detailLabel,
+  memoOriginalName,
+  voiceRanges,
+  voiceSilence,
+} from "../../voice-note";
 import { Schema as S } from "effect";
-import { matchesMovie } from "../render/identity";
+import {
+  matchesAudioDelivery,
+  matchesMovie,
+  mixIdentity,
+} from "../render/identity";
 import { captionsFor, captionFile } from "../../captions";
 import { Finish, type Project } from "../../schemas/commands";
 import { BeatGrid, Catalog, Edl, QaReport } from "../../schemas/contracts";
@@ -47,6 +61,7 @@ const Revision = S.Struct({
   musicFrames: length,
   scoreId: S.optionalKey(token),
   finish: S.optionalKey(Finish),
+  fieldRecording: S.optionalKey(S.String.check(S.isPattern(/^[0-9a-f]{64}$/))),
   photos: S.Boolean,
   protectVoices: S.Boolean,
   speechLanguage: S.optionalKey(S.Literals(["en", "es"])),
@@ -62,11 +77,19 @@ const Manifest = S.Struct({
   includeTranscripts: S.Boolean,
   notes: S.optionalKey(YearEntries.check(S.isMinLength(1))),
   familyLocal: S.optionalKey(S.Literal(true)),
+  localOnly: S.optionalKey(S.Literal(true)),
   contributions: S.optionalKey(FamilyEntries),
   voiceNote: S.optionalKey(
     S.Struct({
       photos: S.Int.check(S.isBetween({ minimum: 3, maximum: 5 })),
       cuts: S.optionalKey(S.Array(S.Int).check(S.isMaxLength(4))),
+      detail: S.optionalKey(
+        S.Struct({
+          photo: S.Int.check(S.isBetween({ minimum: 1, maximum: 5 })),
+          cell: S.Int.check(S.isBetween({ minimum: 0, maximum: 8 })),
+          sourceHash: S.String.check(S.isPattern(/^[a-f0-9]{64}$/)),
+        }),
+      ),
       original: S.optionalKey(S.String.check(S.isPattern(memoOriginalName))),
     }),
   ),
@@ -101,6 +124,8 @@ function checkOutput(o: Output) {
       r.final.passed &&
       r.final.decoded &&
       r.final.hasAudio &&
+      (!r.final.archivalSilence ||
+        matchesAudioDelivery(archivalSilence, r.final)) &&
       r.final.fps === 30 &&
       r.final.codec === "h264" &&
       /^[A-Za-z0-9._+~:-]+$/.test(r.version) &&
@@ -129,6 +154,7 @@ export function readManifest(value: unknown) {
     throw Error("El índice de la copia contiene datos no válidos.");
   }
   projectId(m.id);
+  const archival = m.revisions[0].scoreId === archivalSilence;
   let last = 0;
   for (const r of m.revisions) {
     const { catalog, edl, grid, output } = r;
@@ -141,11 +167,33 @@ export function readManifest(value: unknown) {
         musicPattern.test(grid.musicHash) &&
         (!r.scoreId ||
           scoreFor(r.scoreId) ||
+          r.scoreId === archivalSilence ||
           (r.scoreId === voiceSilence && m.voiceNote)) &&
-        output.receipt.mixId === hash([grid.musicHash, edl.acts]),
+        (r.scoreId === archivalSilence) === archival &&
+        matchesAudioDelivery(r.scoreId, output.receipt.final) &&
+        output.receipt.mixId ===
+          mixIdentity(r.scoreId, grid.musicHash, edl.acts),
       "La edición no corresponde a la película aprobada.",
     );
+    if (archival)
+      requireArchive(
+        m.localOnly &&
+          !m.voiceNote &&
+          !r.protectVoices &&
+          !r.speechLanguage &&
+          edl.durationFrames === output.frames &&
+          edl.beatsHash === hash(grid) &&
+          grid.musicHash.endsWith(".wav") &&
+          grid.method === "none" &&
+          grid.confidence === null &&
+          !grid.beats.length &&
+          !grid.onsets.length &&
+          catalog.clips.every((c) => !c.hasAudio) &&
+          Object.values(r.evidence).every((e) => e.provider === "local"),
+        "La copia no corresponde a un proyecto local con originales sin audio.",
+      );
     validate(edl, catalog);
+    if (r.finish?.reduceWind) checkWind(recovered(m, r), edl);
     for (const c of catalog.clips) {
       requireArchive(
         digestPattern.test(c.clipId) &&
@@ -174,7 +222,8 @@ export function readManifest(value: unknown) {
     checkOutput(output);
     const previous = movies.get(output.id);
     requireArchive(
-      output.revision <= last &&
+      matchesAudioDelivery(m.revisions[0].scoreId, output.receipt.final) &&
+        output.revision <= last &&
         (!previous || previous === output.receipt.final.sha256),
       "La revisión o la huella de la película no es coherente.",
     );
@@ -197,7 +246,19 @@ export function readManifest(value: unknown) {
       m.familyLocal && (!m.voiceNote.original || m.originals),
       "La grabación original requiere una copia familiar con originales.",
     );
-    if (m.voiceNote.cuts) {
+    const detail = m.voiceNote.detail;
+    if (detail)
+      requireArchive(
+        detail.photo <= m.voiceNote.photos &&
+          m.revisions.every((r) =>
+            r.catalog.clips.some(
+              (c) =>
+                c.photo && !c.hasAudio && c.sourceHash === detail.sourceHash,
+            ),
+          ),
+        "Falta el detalle de la fotografía del relato.",
+      );
+    if (m.voiceNote.cuts || detail) {
       const prepared = m.revisions[0].catalog.clips.find(
         (clip) => !clip.photo && clip.hasAudio,
       );
@@ -249,6 +310,21 @@ export function portableOutput(output: Project["output"]) {
   checkOutput(result);
   return result;
 }
+// Check this binding on both sides. A successful backup must pass the
+// same microphone check before the owner moves it off this machine.
+export function checkAuditions(m: Manifest, sums: ReadonlyMap<string, string>) {
+  for (const r of m.revisions) {
+    if (!r.fieldRecording) continue;
+    const [clip] = r.catalog.clips;
+    requireArchive(
+      r.catalog.clips.length === 1 &&
+        !!clip.hasAudio &&
+        r.fieldRecording ===
+          auditionDigest(clip, (id) => sums.get("media/" + id)!),
+      "La prueba de sonido no coincide con esta grabación.",
+    );
+  }
+}
 export function captureRevision(
   p: Project,
   selectedTranscripts: Set<string>,
@@ -277,11 +353,13 @@ export function captureRevision(
         ...clip,
         // Local labels may be import filenames. Use stable, path-free identifiers.
         description:
-          !include ||
-          sourceExtension.test(clip.description) ||
-          /[/\\]/.test(clip.description)
-            ? "Fuente " + (i + 1)
-            : clip.description,
+          p.voiceNote?.detail?.sourceHash === clip.sourceHash
+            ? detailLabel(p.voiceNote.detail)
+            : !include ||
+                sourceExtension.test(clip.description) ||
+                /[/\\]/.test(clip.description)
+              ? "Fuente " + (i + 1)
+              : clip.description,
         transcript: include ? clip.transcript : null,
         ...(!include && clip.transcript?.length
           ? {
@@ -318,10 +396,18 @@ export function captureRevision(
     grid: p.grid,
     output: portableOutput(p.output),
     musicFrames: p.musicFrames,
-    ...(scoreFor(p.musicId) || p.musicId === voiceSilence
+    ...(scoreFor(p.musicId) ||
+    p.musicId === voiceSilence ||
+    p.musicId === archivalSilence
       ? { scoreId: p.musicId }
       : {}),
     ...(p.finish ? { finish: p.finish } : {}),
+    ...(p.fieldRecording &&
+    p.chosenStory === "ambience" &&
+    catalog.clips.length === 1 &&
+    catalog.clips[0].hasAudio
+      ? { fieldRecording: p.fieldRecording }
+      : {}),
     photos: !!p.photos,
     protectVoices: !!p.protectVoices,
     ...(captioned && p.speechLanguage !== undefined
@@ -351,6 +437,7 @@ export function recovered(m: Manifest, r: Revision): Project {
     musicFrames: r.musicFrames,
     targetFrames: r.catalog.targetFrames,
     fromGooglePhotos: m.fromGooglePhotos ?? undefined,
+    ...(m.localOnly ? { localOnly: true } : {}),
     ...(m.familyLocal
       ? { familyLocal: true, familyFiles: archivedFamilyFiles(m, r) }
       : {}),
@@ -364,6 +451,9 @@ export function recovered(m: Manifest, r: Revision): Project {
     photos: r.photos,
     protectVoices: r.protectVoices,
     finish: r.finish,
+    ...(r.fieldRecording
+      ? { fieldRecording: r.fieldRecording, chosenStory: "ambience" as const }
+      : {}),
     ...(r.speechLanguage !== undefined
       ? { speechLanguage: r.speechLanguage }
       : {}),
@@ -388,7 +478,9 @@ export function texts(m: Manifest) {
     [
       "Heirloom · Copia privada del proyecto",
       "Abre " + filmPath(latest.output) + " con un reproductor de MP4.",
-      "Las películas anteriores están en films/. Los subtítulos disponibles están junto al MP4.",
+      m.revisions.length === 1 && !m.playbackHistory.length
+        ? "Esta carpeta contiene solo esta exportación y su montaje. Los subtítulos disponibles están junto al MP4."
+        : "Las películas anteriores están en films/. Los subtítulos disponibles están junto al MP4.",
       "project.json contiene los montajes a 30 fotogramas por segundo, los créditos, el catálogo y las referencias SHA-256 de las fuentes y de la música.",
       m.originals
         ? "originals/ contiene los archivos que Heirloom importó por su huella SHA-256. Fotos o Google Fotos pueden haber entregado una conversión."
@@ -440,11 +532,6 @@ export function texts(m: Manifest) {
   }
   return files;
 }
-export function masterId(c: Catalog["clips"][number]) {
-  return (
-    c.clipId + (c.photo && c.proxyId.endsWith("-6.mp4") ? "-still.mkv" : ".mov")
-  );
-}
 // The manifest determines every permitted payload name. A checksum list can
 // never select extra filesystem paths or remove an editing dependency.
 export function payload(m: Manifest) {
@@ -458,12 +545,7 @@ export function payload(m: Manifest) {
   }
   for (const r of m.revisions) {
     for (const c of r.catalog.clips) {
-      for (const id of [
-        masterId(c),
-        c.proxyId,
-        ...c.keyframeIds,
-        ...(c.hasAudio ? [c.clipId + ".wav"] : []),
-      ])
+      for (const id of editingFiles(c))
         files.set("media/" + id, { artifact: id });
     }
     const id = r.grid.musicHash;

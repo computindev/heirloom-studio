@@ -1,9 +1,11 @@
 import { createHash } from "node:crypto";
 import { constants } from "node:fs";
-import { open, opendir } from "node:fs/promises";
+import { open, opendir, type FileHandle } from "node:fs/promises";
 import { join } from "node:path";
 import { mixedAlbumLimit } from "../../album";
 import { inside } from "../jobs/db";
+import { unchangedFile } from "../media/verified";
+import type { CameraPhoto } from "../../one-day";
 
 const MiB = 1024 * 1024;
 const maxHeader = 256 * 1024;
@@ -11,7 +13,7 @@ export type CaptureDate = { year: number; month: number; day: number };
 
 // EXIF 2.3: IFD0 -> ExifIFDPointer (LONG) -> DateTimeOriginal (ASCII).
 // Ignore thumbnail IFDs, other subdirectories and every other tag's value.
-function originalDate(tiff: Buffer): CaptureDate | null {
+function originalDate(tiff: Buffer) {
   const order = tiff.toString("latin1", 0, 2);
   if (tiff.length < 8 || (order !== "II" && order !== "MM")) return null;
   const u16 = (i: number) =>
@@ -52,10 +54,10 @@ function originalDate(tiff: Buffer): CaptureDate | null {
     new Date(Date.UTC(year, month - 1, day)).getUTCDate() !== day
   )
     return null;
-  return { year, month, day };
+  return { year, month, day, clock: match[0].slice(11) };
 }
 
-export function jpegOriginalDate(header: Buffer): CaptureDate | null {
+function jpegCapture(header: Buffer) {
   if (header[0] !== 0xff || header[1] !== 0xd8) return null;
   let i = 2;
   while (i < header.length && header[i++] === 0xff) {
@@ -75,81 +77,175 @@ export function jpegOriginalDate(header: Buffer): CaptureDate | null {
   return null;
 }
 
+export function jpegOriginalDate(header: Buffer): CaptureDate | null {
+  const capture = jpegCapture(header);
+  return (
+    capture && { year: capture.year, month: capture.month, day: capture.day }
+  );
+}
+
+export class DateReviewChanged extends Error {}
+
+async function jpegNames(dir: string, signal?: AbortSignal) {
+  // Directory iteration order is filesystem-specific. Keep a stable order and
+  // reject stale positions if names change, without sending paths to the tab.
+  const names: string[] = [];
+  let visited = 0;
+  let limited = false;
+  for await (const entry of await opendir(dir)) {
+    signal?.throwIfAborted();
+    if (++visited > 4096) {
+      limited = true;
+      break;
+    }
+    if (entry.isFile() && /\.jpe?g$/i.test(entry.name)) names.push(entry.name);
+  }
+  names.sort();
+  return { names, limited };
+}
+
+const openPhoto = (dir: string, name: string) =>
+  open(
+    inside(dir, join(dir, name)),
+    constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+  );
+
+async function readCapture(
+  file: FileHandle,
+  size: number,
+  remaining: Set<string>,
+  chunk: Buffer,
+  header: Buffer,
+  signal?: AbortSignal,
+) {
+  const digest = createHash("sha256");
+  let read = 0;
+  while (read < size) {
+    signal?.throwIfAborted();
+    const { bytesRead } = await file.read(
+      chunk,
+      0,
+      Math.min(chunk.length, size - read),
+      read,
+    );
+    if (!bytesRead) break;
+    digest.update(chunk.subarray(0, bytesRead));
+    if (read < maxHeader)
+      chunk.copy(header, read, 0, Math.min(bytesRead, maxHeader - read));
+    read += bytesRead;
+  }
+  if (read !== size || (await file.stat()).size !== read) return;
+  const sourceHash = digest.digest("hex");
+  if (!remaining.delete(sourceHash)) return;
+  const date = jpegCapture(header.subarray(0, Math.min(read, maxHeader)));
+  return date ? { sourceHash, ...date } : undefined;
+}
+
 export async function reviewJpegDates(
   dir: string,
   wanted: Set<string>,
+  scope: string,
+  after?: string,
   signal?: AbortSignal,
 ) {
-  const candidates: ({ sourceHash: string } & CaptureDate)[] = [];
+  let { names, limited } = await jpegNames(dir, signal);
+  const inventory = createHash("sha256")
+    .update(JSON.stringify([scope, dir, names]))
+    .digest("hex");
+  const start = after ? Number(after.split(".")[0]) : 0;
+  if (
+    after &&
+    (start < 1 || start >= names.length || after !== start + "." + inventory)
+  )
+    throw new DateReviewChanged();
+
+  const candidates: CameraPhoto[] = [];
   const remaining = new Set(wanted);
+  const chunk = Buffer.allocUnsafe(64 * 1024);
+  const header = Buffer.allocUnsafe(maxHeader);
   let budget = 512 * MiB;
-  let visited = 0;
-  let jpegCount = 0;
-  let limited = false;
-  if (remaining.size) {
-    const chunk = Buffer.allocUnsafe(64 * 1024);
-    const header = Buffer.allocUnsafe(maxHeader);
-    for await (const entry of await opendir(dir)) {
-      signal?.throwIfAborted();
-      if (++visited > 4096) {
-        limited = true;
-        break;
-      }
-      if (!entry.isFile() || !/\.jpe?g$/i.test(entry.name)) continue;
-      if (++jpegCount > mixedAlbumLimit) {
-        limited = true;
-        break;
-      }
+  let index = start;
+  for (
+    ;
+    index < names.length && index - start < mixedAlbumLimit && remaining.size;
+    index++
+  ) {
+    signal?.throwIfAborted();
+    try {
+      const file = await openPhoto(dir, names[index]);
       try {
-        const file = await open(
-          inside(dir, join(dir, entry.name)),
-          constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
-        );
-        try {
-          const stat = await file.stat();
-          if (!stat.isFile() || !stat.size) continue;
-          if (stat.size > 64 * MiB || stat.size > budget) {
-            limited = true;
-            continue;
-          }
-          budget -= stat.size;
-          const digest = createHash("sha256");
-          let read = 0;
-          while (read < stat.size) {
-            signal?.throwIfAborted();
-            const { bytesRead } = await file.read(
-              chunk,
-              0,
-              Math.min(chunk.length, stat.size - read),
-              read,
-            );
-            if (!bytesRead) break;
-            digest.update(chunk.subarray(0, bytesRead));
-            if (read < maxHeader)
-              chunk.copy(
-                header,
-                read,
-                0,
-                Math.min(bytesRead, maxHeader - read),
-              );
-            read += bytesRead;
-          }
-          if (read !== stat.size || (await file.stat()).size !== read) continue;
-          const sourceHash = digest.digest("hex");
-          if (!remaining.delete(sourceHash)) continue;
-          const date = jpegOriginalDate(
-            header.subarray(0, Math.min(read, maxHeader)),
-          );
-          if (date) candidates.push({ sourceHash, ...date });
-        } finally {
-          await file.close();
+        const stat = await file.stat();
+        if (!stat.isFile() || !stat.size) continue;
+        if (stat.size > 64 * MiB) {
+          limited = true;
+          continue;
         }
-      } catch {
-        signal?.throwIfAborted();
-        // An unreadable or replaced original cannot supply a date.
+        // Leave the *next* file for a fresh byte budget, even if it has
+        // no usable date or does not turn out to belong to this project.
+        if (stat.size > budget) break;
+        budget -= stat.size;
+        const capture = await readCapture(
+          file,
+          stat.size,
+          remaining,
+          chunk,
+          header,
+          signal,
+        );
+        if (capture) candidates.push({ ...capture, position: index });
+      } finally {
+        await file.close();
       }
-      if (!remaining.size) break;
+    } catch {
+      signal?.throwIfAborted();
+      // An unreadable or replaced original cannot supply a date.
     }
   }
-  return { candidates, limited };
+  const next =
+    remaining.size && index < names.length
+      ? index + "." + inventory
+      : undefined;
+  return { candidates, limited, next, checked: index };
+}
+
+// Positions only locate candidates within the bounded, sorted JPEG inventory.
+// Re-read the bytes and capture tags of each approved original. Hold identity
+// checks until the project save so a replacement during verification fails.
+export async function verifyDayPhotos(
+  dir: string,
+  requested: readonly { position: number; sourceHash: string }[],
+  signal?: AbortSignal,
+) {
+  const { names } = await jpegNames(dir, signal);
+  const chunk = Buffer.allocUnsafe(64 * 1024);
+  const header = Buffer.allocUnsafe(maxHeader);
+  const photos: CameraPhoto[] = [];
+  const checks: (() => string)[] = [];
+  for (const { position, sourceHash } of requested) {
+    signal?.throwIfAborted();
+    const name = names[position];
+    if (!name) throw new DateReviewChanged();
+    const check = unchangedFile(inside(dir, join(dir, name)));
+    const file = await openPhoto(dir, name);
+    try {
+      const stat = await file.stat();
+      if (!stat.isFile() || !stat.size || stat.size > 64 * MiB)
+        throw new DateReviewChanged();
+      const capture = await readCapture(
+        file,
+        stat.size,
+        new Set([sourceHash]),
+        chunk,
+        header,
+        signal,
+      );
+      if (!capture) throw new DateReviewChanged();
+      check();
+      photos.push({ ...capture, position });
+      checks.push(check);
+    } finally {
+      await file.close();
+    }
+  }
+  return { photos, recheck: () => checks.forEach((check) => check()) };
 }

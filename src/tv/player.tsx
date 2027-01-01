@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type RefObject } from "react";
 import {
   ArrowLeft,
   Captions,
@@ -15,8 +15,17 @@ import { ok, progress } from "./remote";
 
 const stallMs = 8000;
 
+export function playbackFrame(v: HTMLVideoElement, film: Film) {
+  if (!v.readyState || v.error || !Number.isFinite(v.currentTime)) return;
+  return v.ended
+    ? 0
+    : Math.min(film.frames - 1, Math.max(0, Math.round(v.currentTime * 30)));
+}
+
 export function Player({
   film,
+  video,
+  programPosition,
   start,
   playing,
   interrupted,
@@ -24,8 +33,11 @@ export function Player({
   end,
   cc,
   toggle,
+  captionsReady,
 }: {
   film: Film;
+  video: RefObject<HTMLVideoElement | null>;
+  programPosition?: string;
   start: number;
   playing: boolean;
   interrupted: (frame: number, playing: boolean) => void;
@@ -33,16 +45,17 @@ export function Player({
   end: () => void;
   cc: boolean;
   toggle: () => void;
+  captionsReady: () => void;
 }) {
-  const video = useRef<HTMLVideoElement>(null);
   const overlay = useRef<HTMLDivElement>(null);
-  const [paused, pause] = useState(true);
-  const [shown, show] = useState(true);
+  const [paused, pause] = useState(!playing);
+  const [shown, show] = useState(false);
   const [position, seek] = useState(start / 30);
   const wantsPlay = useRef(playing);
   const [captionError, setCaptionError] = useState(false);
   const [buffering, buffer] = useState(false);
-  const [caption, setCaption] = useState("");
+  const [caption, setCaption] = useState<{ text: string; above: boolean }>();
+  const [hint, setHint] = useState("");
   const duration = film.frames / 30;
   const hide = useRef<number>(undefined);
   function reveal() {
@@ -62,14 +75,26 @@ export function Player({
     wantsPlay.current = shouldPlay;
     if (shouldPlay) void v.play().catch(() => pause(true));
     else v.pause();
-    reveal();
+    // A focused remote control stays available after selecting Play.
+    if (!overlay.current?.contains(document.activeElement)) show(false);
+  }
+  // The first picture and the authorized track can finish loading in either order.
+  function confirmCaptionPlayback() {
+    const v = video.current;
+    if (
+      v &&
+      !v.error &&
+      v.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA &&
+      v.querySelector("track")?.readyState === HTMLTrackElement.LOADED
+    )
+      captionsReady();
   }
   function captions() {
     if (captionError) setCaptionError(false);
     else toggle();
   }
   useEffect(() => {
-    setCaption("");
+    setCaption(undefined);
     const element = video.current?.querySelector("track");
     if (!element) return;
     const track = element.track;
@@ -82,10 +107,16 @@ export function Player({
     element.addEventListener("error", unavailable);
     track.mode = "hidden";
     function update() {
-      const lines = Array.from(track.activeCues ?? []).map(
-        (cue) => (cue as VTTCue).getCueAsHTML().textContent,
+      const cues = Array.from(track.activeCues ?? []) as VTTCue[];
+      const text = cues.map((c) => c.getCueAsHTML().textContent).join(" ");
+      // A viewing copy can lack an edit list. Keep the entire cue in one
+      // place when it touches the maximum opening or credit interval.
+      const above = cues.some(
+        (c) =>
+          c.startTime < Math.min(4, duration * 0.42) ||
+          c.endTime > duration - Math.min(4.6, duration * 0.55),
       );
-      setCaption(lines.join(" "));
+      setCaption(text ? { text, above } : undefined);
     }
     update();
     track.addEventListener("cuechange", update);
@@ -97,7 +128,12 @@ export function Player({
       element.removeEventListener("error", unavailable);
       track.removeEventListener("cuechange", update);
     };
-  }, [cc, captionError]);
+  }, [cc, captionError, duration]);
+  useEffect(() => {
+    if (!hint) return;
+    const timer = window.setTimeout(() => setHint(""), 1350);
+    return () => clearTimeout(timer);
+  }, [hint]);
   useEffect(() => {
     const v = video.current!;
     let last = start;
@@ -119,10 +155,9 @@ export function Player({
       interrupted(last, wantsPlay.current);
     }
     function record(flush = false) {
-      if (finished || !v.readyState || v.error) return;
-      const frame = v.ended
-        ? 0
-        : Math.min(film.frames - 1, Math.round(v.currentTime * 30));
+      if (finished) return;
+      const frame = playbackFrame(v, film);
+      if (frame === undefined) return;
       last = frame;
       progress.record(film.id, frame, flush);
     }
@@ -143,6 +178,7 @@ export function Player({
       if (Math.abs(v.currentTime * 30 - last) >= 20) record();
     }
     function done() {
+      if (finished) return;
       checkpoint();
       finished = true;
       end();
@@ -202,8 +238,11 @@ export function Player({
       } else if (["ArrowRight", "MediaFastForward"].includes(e.key)) jump(10);
       else if (["ArrowLeft", "MediaRewind"].includes(e.key)) jump(-10);
       else if (e.key === "ArrowUp" && film.subtitles) {
-        if (!e.repeat) captions();
-        reveal();
+        if (!e.repeat) {
+          if (!controls && !captionError)
+            setHint(cc ? "Subtítulos desactivados" : "Subtítulos activados");
+          captions();
+        }
       } else if (e.key === "ArrowDown") leave();
       else if (e.key === "MediaPause") play(false);
       else if (e.key === "MediaPlay") play(true);
@@ -213,7 +252,7 @@ export function Player({
     window.addEventListener("keydown", press);
     return () => window.removeEventListener("keydown", press);
   });
-  const controls = shown || paused || buffering;
+  const controls = shown || paused || buffering || captionError;
   return (
     <section
       className={"player" + (controls ? " shown" : "")}
@@ -225,6 +264,7 @@ export function Player({
         disablePictureInPicture
         preload="auto"
         src={"/watch/" + film.id + "/film.mp4"}
+        onLoadedData={confirmCaptionPlayback}
         onWaiting={() => buffer(true)}
         onSeeking={() => buffer(true)}
         onSeeked={() => buffer(false)}
@@ -232,7 +272,6 @@ export function Player({
         onPlaying={() => {
           pause(false);
           buffer(false);
-          reveal();
         }}
         onPause={() => {
           pause(true);
@@ -243,6 +282,7 @@ export function Player({
         {film.subtitles && cc && !captionError && (
           <track
             src={"/watch/" + film.id + "/captions.vtt"}
+            onLoadCapture={confirmCaptionPlayback}
             kind="captions"
             srcLang={film.captionLanguage}
             label={captionLabel(film.captionLanguage)}
@@ -252,7 +292,7 @@ export function Player({
       {controls && (
         <div className="overlay" ref={overlay} onBlur={reveal}>
           <button className="back" onClick={leave}>
-            <ArrowLeft /> Volver
+            <ArrowLeft /> {programPosition ? "Pausar el programa" : "Volver"}
           </button>
           {captionError ? (
             <p role="alert">
@@ -262,6 +302,7 @@ export function Player({
             buffering && <p role="status">Cargando película…</p>
           )}
           <div className="transport">
+            {programPosition && <small>{programPosition}</small>}
             <strong>{film.title}</strong>
             <div>
               <span>{clock(position)}</span>
@@ -309,9 +350,14 @@ export function Player({
         </div>
       )}
       {cc && caption && (
-        <div className="subtitles">
-          <span>{caption}</span>
+        <div className={"subtitles" + (caption.above ? " above" : "")}>
+          <span>{caption.text}</span>
         </div>
+      )}
+      {!controls && hint && !(cc && caption) && (
+        <span role="status" className="captionHint">
+          {hint}
+        </span>
       )}
     </section>
   );

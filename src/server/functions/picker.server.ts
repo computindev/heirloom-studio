@@ -4,6 +4,7 @@ import { mkdtemp, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { pipeline } from "node:stream/promises";
 import { hash } from "../editorial/bounds";
+import { albumInventory } from "../jobs/album-preview";
 import { imports, pickerMarker } from "../jobs/db";
 
 const api = "https://photospicker.googleapis.com/v1/";
@@ -196,11 +197,13 @@ export async function importSelection(
     }
     await writeFile(join(tmp, pickerMarker), "", { flag: "wx", mode: 0o600 });
     signal.throwIfAborted();
+    const albumVersion = albumInventory(tmp, hash(label), true).version;
     await rename(tmp, join(imports, label));
     const stills = items.filter((i) => i.type === "PHOTO").length;
     const videos = items.length - stills;
     return {
       folderId: hash(label),
+      albumVersion,
       photos,
       count: items.length,
       album: {

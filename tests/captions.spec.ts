@@ -19,7 +19,7 @@ test("subtítulos locales, navegación, archivo separado y retirada al cambiar l
     },
   );
   const controls = page.getByRole("region", { name: "Subtítulos y diálogo" });
-  const cc = controls.getByRole("button", { name: "Subtítulos" });
+  const cc = controls.getByRole("button", { name: "Subtítulos", exact: true });
   const video = page.locator(".summary video");
   await expect(cc).toHaveAttribute("aria-pressed", "false");
   await expect(video.locator("track")).toHaveCount(0);
@@ -121,7 +121,9 @@ for (const language of ["en", undefined] as const) {
       const controls = page.getByRole("region", {
         name: "Subtítulos y diálogo",
       });
-      await controls.getByRole("button", { name: "Subtítulos" }).click();
+      await controls
+        .getByRole("button", { name: "Subtítulos", exact: true })
+        .click();
       const track = page.locator(".summary video track");
       await expect(track).toHaveCount(1);
       expect(await track.getAttribute("srclang")).toBe(language ?? null);

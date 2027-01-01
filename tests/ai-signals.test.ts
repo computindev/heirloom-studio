@@ -311,3 +311,30 @@ test("una foto usa una sola muestra, exige evidencia en ella y no inventa el cos
   expect((await analyze(p, clip)).errors).toEqual({});
   expect(fetch).toHaveBeenCalledTimes(2);
 });
+
+test("el mismo MOV con otra pista usa la transcripción de la grabación elegida", async () => {
+  const { p, clip } = fixture(wav(true));
+  const words = (text: string) =>
+    answer({ ...quiet, transcript: [{ inFrame: 6, outFrame: 9, text }] });
+  const fetch = vi
+    .fn()
+    .mockResolvedValueOnce(words("Primera"))
+    .mockResolvedValueOnce(answer(vision))
+    .mockResolvedValueOnce(words("Segunda"))
+    .mockResolvedValueOnce(answer(vision));
+  vi.stubGlobal("fetch", fetch);
+  const other = { ...clip, clipId: "second" };
+  const otherWav = wav(true);
+  otherWav.writeInt16LE(10, 44 + 6 * bytesPerFrame);
+  writeFileSync(db.artifact(p, "second.wav"), otherWav);
+  p.evidence!.clip.audioStream = 2;
+  p.evidence!.second = { ...p.evidence!.clip, audioStream: 1 };
+  for (const c of [clip, other, clip, other]) {
+    const result = await analyze(p, c);
+    expect(result.errors).toEqual({});
+    expect(result.clips[0].transcript?.[0].text).toBe(
+      c === clip ? "Primera" : "Segunda",
+    );
+  }
+  expect(fetch).toHaveBeenCalledTimes(4);
+});

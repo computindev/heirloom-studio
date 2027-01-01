@@ -1,8 +1,62 @@
 // The optional soundtrack never counts as a photograph or video.
+// The Google picker and private date records retain their original budgets.
 export const mixedAlbumLimit = 230;
 export const videoAlbumLimit = 30;
+export const localMixedAlbumLimit = 1150;
+export const localVideoAlbumLimit = 150;
+export const localAlbumLimit = (includesPhotos: boolean) =>
+  includesPhotos ? localMixedAlbumLimit : localVideoAlbumLimit;
 export const albumLimit = (includesPhotos: boolean) =>
   includesPhotos ? mixedAlbumLimit : videoAlbumLimit;
+
+// Only an explicit local file import in this Studio browser writes a receipt.
+// The key and value are opaque and contain no media or project names.
+export function importedAlbumVersion(folderId: string, version?: string) {
+  try {
+    const key = "heirloom:local-import:" + folderId;
+    if (version) localStorage.setItem(key, version);
+    return localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+export type AlbumInventory = {
+  photos: number;
+  videos: number;
+  emptyPhotos: number;
+  emptyVideos: number;
+  fromGoogle: boolean;
+  version: string;
+};
+
+export function projectAlbum(
+  inventory: AlbumInventory,
+  includePhotos?: boolean,
+) {
+  const photos = includePhotos ? inventory.photos : 0;
+  const total = photos + inventory.videos;
+  const empty =
+    inventory.emptyVideos + (includePhotos ? inventory.emptyPhotos : 0);
+  const limit = (inventory.fromGoogle ? albumLimit : localAlbumLimit)(
+    photos > 0,
+  );
+
+  function issue() {
+    if (!inventory.photos && !inventory.videos)
+      return "Esta carpeta no contiene fotos ni vídeos compatibles.";
+    if (includePhotos === undefined)
+      return "Elige si quieres incluir las fotos en este montaje.";
+    if (!total)
+      return "Incluye las fotos para crear un montaje con esta carpeta.";
+    if (total === empty)
+      return "Todos los archivos seleccionados están vacíos.";
+    if (total > limit)
+      return `La selección supera el máximo de ${limit} archivos.`;
+    return "";
+  }
+  return { photos, empty, issue: issue() };
+}
 
 // A suggestion only. The worker verifies the actual frame count after import.
 export function albumLength(photos: number, videos: (number | null)[]) {

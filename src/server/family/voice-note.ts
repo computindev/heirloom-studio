@@ -1,21 +1,27 @@
+import { privateTags } from "../media/metadata";
 import Busboy from "@fastify/busboy";
 import { createWriteStream, createReadStream } from "node:fs";
-import { link, mkdir, mkdtemp, rm, stat } from "node:fs/promises";
+import { link, mkdir, mkdtemp, rename, rm, stat } from "node:fs/promises";
 import { extname, join } from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { Schema as S } from "effect";
 import { familyCredit, familyFormat } from "../../family-contribution";
 import {
+  readDetail,
+  detailTiming,
+  detailView,
+  type PhotoDetail,
   voiceAudio,
   voiceLimit,
   voicePhotos,
   voiceRanges,
   voiceSilence,
 } from "../../voice-note";
-import { createVoiceNote, imports, inside } from "../jobs/db";
+import { reserveVoiceNote, imports, inside } from "../jobs/db";
 import { hash } from "../editorial/bounds";
 import { fingerprint } from "../media/ingest";
+import { PhotoOrientationError, visiblePhoto } from "../media/visible-photo";
 import { ff, probe } from "../media/process";
 import { publishFamily } from "./publish";
 
@@ -54,6 +60,7 @@ async function prepare(
   photos: string[],
   cuts: number[] | undefined,
   reviewFrames: number | undefined,
+  detail: PhotoDetail | undefined,
   signal: AbortSignal,
 ) {
   const memoPath = join(tmp, memo);
@@ -144,12 +151,21 @@ async function prepare(
     if (reviewed && frames <= 1800 && reviewed.at(-1)!.inFrame > frames - 60)
       throw new ChangedPhotoReview(frames);
     ranges = voiceRanges(frames, photos.length, cuts);
+    if (reviewed && detail && reviewFrames !== undefined) {
+      const before = detailTiming(detail, reviewFrames, photos.length, cuts);
+      const after = detailTiming(detail, frames, photos.length, cuts);
+      if (before.start !== after.start || before.end !== after.end)
+        throw new ChangedPhotoReview(frames);
+    }
     if (reviewed?.some((range, i) => range.inFrame !== ranges[i].inFrame))
       throw new ChangedPhotoReview(frames);
   } catch (error) {
     if (error instanceof ChangedPhotoReview) throw error;
     throw new VoiceNoteInputError((error as Error).message);
   }
+  const detailName = "detail.png";
+  const fullFrame =
+    "scale=1920:1080:force_original_aspect_ratio=decrease:force_divisible_by=2,pad=1920:1080:(ow-iw)/2:(oh-ih)/2,setsar=1";
   const args: string[] = [],
     filters: string[] = [];
   for (const [i, name] of photos.entries()) {
@@ -172,10 +188,36 @@ async function prepare(
           (i + 1) +
           ". Prueba otra copia en JPG, PNG o WebP.",
       );
+    const picture = await visiblePhoto(path, still.video, signal);
+    if (detail?.photo === i + 1) {
+      // Use the same upright rectangle as in the browser. Pad like the photo
+      // so the player never invents a background at the cut.
+      if (Math.min(still.video.width, still.video.height) < 6)
+        throw new VoiceNoteInputError(
+          "La foto es demasiado pequeña para ver ese detalle.",
+        );
+      const { x, y, size } = detailView(detail.cell);
+      await ff(
+        [
+          "-xerror",
+          ...picture.input,
+          ...input(format, path),
+          "-vf",
+          `${picture.prefix}format=rgb24,crop=round(iw*${size}):round(ih*${size}):round((iw-ow)*${x}):round((ih-oh)*${y}):exact=1,${fullFrame}`,
+          "-frames:v",
+          "1",
+          ...privateTags,
+          "-threads",
+          "1",
+          join(tmp, detailName),
+        ],
+        signal,
+      );
+    }
     const count = ranges[i].outFrame - ranges[i].inFrame;
-    args.push(...input(format, path));
+    args.push(...picture.input, ...input(format, path));
     filters.push(
-      `[${i}:v]trim=end_frame=1,scale=1920:1080:force_original_aspect_ratio=decrease:force_divisible_by=2,pad=1920:1080:(ow-iw)/2:(oh-ih)/2,setsar=1,format=yuv420p,settb=1/30,setpts=0,tpad=stop_mode=clone:stop=${count - 1},settb=1/30,setpts=N[v${i}]`,
+      `[${i}:v]trim=end_frame=1,${picture.prefix}${fullFrame},format=yuv420p,settb=1/30,setpts=0,tpad=stop_mode=clone:stop=${count - 1},settb=1/30,setpts=N[v${i}]`,
     );
   }
   const digest = await fingerprint(memoPath, signal);
@@ -218,8 +260,7 @@ async function prepare(
       "18",
       "-c:a",
       "pcm_s16le",
-      "-map_metadata",
-      "-1",
+      ...privateTags,
       join(tmp, movie),
     ],
     signal,
@@ -230,7 +271,7 @@ async function prepare(
     prepared.audio?.codec_name !== "pcm_s16le"
   )
     throw Error();
-  return { frames, movie, digest };
+  return { frames, movie, digest, detailName };
 }
 
 export async function receiveVoiceNote(request: Request) {
@@ -253,7 +294,7 @@ export async function receiveVoiceNote(request: Request) {
   try {
     const bus = new Busboy({
       headers: { "content-type": request.headers.get("content-type")! },
-      limits: { files: 6, fields: 6, fieldSize: 512, fileSize: voiceLimit + 1 },
+      limits: { files: 6, fields: 7, fieldSize: 512, fileSize: voiceLimit + 1 },
     });
     bus.on("filesLimit", reject).on("fieldsLimit", reject);
     bus.on("field", (key, value, keyCut, valueCut) => {
@@ -265,6 +306,7 @@ export async function receiveVoiceNote(request: Request) {
           "commandId",
           "cuts",
           "reviewFrames",
+          "detail",
         ].includes(key) ||
         fields.has(key) ||
         keyCut ||
@@ -351,20 +393,35 @@ export async function receiveVoiceNote(request: Request) {
         );
       reviewFrames = Number(value);
     }
-    const { frames, movie, digest } = await prepare(
+    let detail: PhotoDetail | undefined;
+    if (fields.has("detail")) {
+      try {
+        if (!reviewFrames) throw Error();
+        detail = readDetail(JSON.parse(fields.get("detail")!), photos.length);
+      } catch {
+        throw new VoiceNoteInputError(
+          "Elige un detalle de la foto y vuelve a escuchar la historia.",
+        );
+      }
+    }
+    const { frames, movie, digest, detailName } = await prepare(
       tmp,
       memo,
       photos,
       cuts,
       reviewFrames,
+      detail,
       signal,
     );
     const originalName = digest + extname(memo);
-    const files = [movie, ...photos];
+    const files = [movie, ...photos, ...(detail ? [detailName] : [])];
     const entries = [];
     for (const [i, name] of files.entries()) {
-      const path = join(tmp, name);
-      await link(path, join(stage, name));
+      // The staged batch must own these files before it becomes visible.
+      // Unlinking a second name in tmp would change ctime under a concurrent
+      // reader verifying the very same family selection.
+      const path = join(stage, name);
+      await rename(join(tmp, name), path);
       entries.push({
         sourceHash: await fingerprint(path, signal),
         size: (await stat(path)).size,
@@ -373,15 +430,41 @@ export async function receiveVoiceNote(request: Request) {
         context:
           i === 0
             ? "Grabación familiar autorizada para uso local. Película preparada con la voz completa y las fotos elegidas."
-            : "Foto " + i + " del relato.",
+            : name === detailName && detail
+              ? "Ampliación local de la foto " + detail.photo + " del relato."
+              : "Foto " + i + " del relato.",
       });
     }
-    const folder = await publishFamily(
+    let save: ReturnType<typeof reserveVoiceNote> | undefined;
+    const insert = detail && {
+      ...detail,
+      sourceHash: entries.at(-1)!.sourceHash,
+    };
+    await publishFamily(
       stage,
       imports,
       files,
       JSON.stringify({ ...familyFormat, entries }),
       signal,
+      (folder) => {
+        save = reserveVoiceNote(
+          {
+            action: "create",
+            commandId,
+            name: title,
+            folderId: hash(folder),
+            musicId: voiceSilence,
+            mode: "manual",
+            targetFrames: frames,
+          },
+          {
+            photos: photos.length,
+            original: originalName,
+            ...(insert && { detail: insert }),
+            ...(cuts && { cuts }),
+          },
+        );
+      },
     );
     // Retain the exact recording privately, outside the soundtrack library.
     const originals = join(imports, ".voice-originals");
@@ -397,29 +480,14 @@ export async function receiveVoiceNote(request: Request) {
       )
         throw error;
     }
-    return Response.json(
-      createVoiceNote(
-        {
-          action: "create",
-          commandId,
-          name: title,
-          folderId: hash(folder),
-          musicId: voiceSilence,
-          mode: "manual",
-          targetFrames: frames,
-        },
-        {
-          photos: photos.length,
-          original: originalName,
-          ...(cuts && { cuts }),
-        },
-      ),
-    );
+    if (!save) throw Error();
+    return Response.json(save());
   } catch (error) {
     if (error instanceof ChangedPhotoReview)
       return Response.json({ reviewFrames: error.frames }, { status: 409 });
     return new Response(
-      error instanceof VoiceNoteInputError
+      error instanceof VoiceNoteInputError ||
+        error instanceof PhotoOrientationError
         ? error.message
         : "No se pudo preparar la historia. Comprueba la duración, los formatos y que las fotos sean distintas.",
       { status: 400 },
