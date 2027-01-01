@@ -1,5 +1,6 @@
 import { beforeAll, afterAll, expect, test, vi } from "vitest";
 import {
+  appendFileSync,
   cpSync,
   existsSync,
   mkdirSync,
@@ -10,6 +11,7 @@ import {
   rmSync,
   statSync,
   symlinkSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
 import { execFileSync, spawnSync } from "node:child_process";
@@ -322,6 +324,75 @@ test("redaction preserves protection without carrying the words or accepting a d
         revisions: [{ ...revision, edl: { ...revision.edl, keptMoment } }],
       }),
     ).toThrow();
+});
+
+test.each([
+  "project.json",
+  "SHA256SUMS",
+  "RECUPERAR.txt",
+  "caption",
+  "film",
+  "original",
+  "linked media directory",
+  "EN-PROCESO.txt",
+])("project verification rejects a late change to %s", async (changed) => {
+  const dir = mkdtempSync(join(tmp, "verify-changing-"));
+  try {
+    cpSync(bundle, dir, { recursive: true });
+    const m = read(dir);
+    const film = filmPath(m.revisions.at(-1)!.output);
+    const names: Record<string, string> = {
+      caption: film.replace(/\.mp4$/, ".vtt"),
+      film,
+      original: "originals/" + m.originals![0],
+    };
+    const path = join(dir, names[changed] ?? changed);
+    const timestamp = new Date("2000-01-01T00:00:00Z");
+    if (changed === "film") utimesSync(path, timestamp, timestamp);
+    if (changed === "caption") expect(existsSync(path)).toBe(true);
+    let edited = false;
+    await expect(
+      verifyProject(dir, (_, completed, total) => {
+        // The last item is the second original. Every target has been read.
+        if (completed !== total - 1) return;
+        if (changed === "linked media directory") {
+          const media = join(dir, "media");
+          renameSync(media, media + "-moved");
+          symlinkSync(media + "-moved", media, "dir");
+        } else if (changed === "SHA256SUMS") {
+          cpSync(path, path + ".new", { preserveTimestamps: true });
+          renameSync(path + ".new", path);
+        } else if (changed === "film") {
+          const bytes = readFileSync(path);
+          bytes[0] ^= 1;
+          writeFileSync(path, bytes);
+          utimesSync(path, timestamp, timestamp);
+        } else {
+          appendFileSync(path, "\n");
+        }
+        edited = true;
+      }),
+    ).rejects.toThrow();
+    expect(edited).toBe(true);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("project verification follows the selected folder through completion", async () => {
+  const selected = join(tmp, "selected-folder");
+  symlinkSync(bundle, selected, "dir");
+  expect(await verifyProject(selected)).toMatchObject({ revisions: 2 });
+  let redirected = false;
+  await expect(
+    verifyProject(selected, (_, completed, total) => {
+      if (completed !== total - 1) return;
+      rmSync(selected);
+      symlinkSync(tmp, selected, "dir");
+      redirected = true;
+    }),
+  ).rejects.toThrow();
+  expect(redirected).toBe(true);
 });
 
 test("changed bytes, missing masters, incomplete indexes and insufficient space fail before installation", async () => {

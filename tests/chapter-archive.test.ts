@@ -526,6 +526,37 @@ test("reject altered metadata and mismatched editions even with regenerated chec
   await expect(verifyStory(bad)).rejects.toThrow(/datos privados/);
 });
 
+test.each([
+  "first chapter film",
+  "first chapter guide",
+  "first chapter index",
+  "story playlist",
+])("story verification rejects a late change to the %s", async (changed) => {
+  const { verifyStory } = await import("../src/server/chapters/backup");
+  const dir = mkdtempSync(join(temp, "verify-changing-"));
+  try {
+    cpSync(backup, dir, { recursive: true });
+    const first = chapters[0];
+    const files: Record<string, string> = {
+      "first chapter film": movie(first),
+      "first chapter guide": project(first) + "/RECUPERAR.txt",
+      "first chapter index": project(first) + "/SHA256SUMS",
+      "story playlist": "HISTORIA.m3u",
+    };
+    let edited = false;
+    await expect(
+      verifyStory(dir, (_, position) => {
+        if (position !== 2) return;
+        writeFileSync(join(dir, files[changed]), "cambió");
+        edited = true;
+      }),
+    ).rejects.toThrow();
+    expect(edited).toBe(true);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("a damaged last chapter leaves no partial library and never overwrites a destination", async () => {
   const { verifyStory } = await import("../src/server/chapters/backup");
   const dest = join(temp, "partial");
