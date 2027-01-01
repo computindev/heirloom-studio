@@ -37,23 +37,41 @@ function tiffOrientation(data: Buffer) {
   return 1;
 }
 
+export class PhotoOrientationError extends Error {
+  constructor() {
+    super(
+      "No se puede comprobar la orientación de esta foto. Vuelve a guardarla como PNG e inténtalo de nuevo.",
+    );
+  }
+}
+
 // Only IFD0 of the first eXIf block can orient the primary image.
 // Walk chunk offsets, never allocate for a claimed pixel payload or read
 // large ancillary chunks. Browser decoders establish geometry before IDAT.
 async function pngOrientation(path: string, signal: AbortSignal) {
   const file = await open(path, "r");
   try {
-    const header = Buffer.alloc(8);
-    let offset = 8;
-    for (let i = 0; i < 512; i++) {
+    // Editors can save hundreds of tiny text chunks before the picture.
+    // Read nearby headers together, with a separate bound for sparse files.
+    const page = Buffer.alloc(8192);
+    let offset = 8,
+      start = 0,
+      end = 0,
+      reads = 0;
+    for (let i = 0; i < 8192; i++) {
       signal.throwIfAborted();
-      if ((await file.read(header, 0, 8, offset)).bytesRead !== 8) return 1;
+      if (offset + 8 > end) {
+        if (++reads > 512) throw new PhotoOrientationError();
+        start = offset;
+        end = start + (await file.read(page, 0, page.length, start)).bytesRead;
+        if (end < offset + 8) return 1;
+      }
+      const header = page.subarray(offset - start, offset - start + 8);
       const size = header.readUInt32BE(0),
         tag = header.toString("latin1", 4);
       if (tag === "IDAT" || tag === "IEND") return 1;
       if (tag === "eXIf") {
-        if (size > 1024 * 1024)
-          throw Error("No se puede comprobar la orientación de esta foto.");
+        if (size > 1024 * 1024) throw new PhotoOrientationError();
         const data = Buffer.alloc(size + 4);
         if (
           (await file.read(data, 0, data.length, offset + 8)).bytesRead !==
@@ -67,7 +85,7 @@ async function pngOrientation(path: string, signal: AbortSignal) {
       }
       offset += size + 12;
     }
-    throw Error("No se puede comprobar la orientación de esta foto.");
+    throw new PhotoOrientationError();
   } finally {
     await file.close();
   }

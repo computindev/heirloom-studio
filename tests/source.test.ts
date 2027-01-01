@@ -2,6 +2,7 @@ import { test, expect, vi } from "vitest";
 import { fixture } from "./fixtures";
 import { dirname, join } from "node:path";
 import {
+  existsSync,
   mkdtempSync,
   mkdirSync,
   rmSync,
@@ -340,6 +341,60 @@ test("upright visible colors reach the album, discovery samples and picture mast
           return yield* (yield* MediaProbe).ingest(name);
         }).pipe(Effect.provide(live)),
       );
+      if (rotation === 6) {
+        // Repairing a missing still in an old edition must not replace its
+        // previews underneath the prepared movies and cached renders.
+        const { hash } = await import("../src/server/editorial/bounds");
+        const id = hash([digest, "norm-v1"]);
+        const legacy = artifact(p, id + ".mov");
+        const later = artifact(p, id + "-hold.mov");
+        writeFileSync(legacy, "approved");
+        writeFileSync(later, "longer");
+        const saved: typeof p = {
+          ...p,
+          catalog: {
+            version: 1 as const,
+            projectId: p.id,
+            fps: 30 as const,
+            targetFrames: 90,
+            clips: [
+              {
+                clipId: id,
+                sourceHash: digest,
+                frames: 120,
+                hasAudio: false,
+                photo: true,
+                proxyId: id + "-6.mp4",
+                keyframeIds: [
+                  id + "-6-1.jpg",
+                  id + "-6-2.jpg",
+                  id + "-6-3.jpg",
+                ],
+                description: name,
+                transcript: null,
+                voice: null,
+                laughter: null,
+                emotionScore: null,
+                visualQuality: null,
+              },
+            ],
+          },
+        };
+        const before = await fingerprint(legacy);
+        const hold = await fingerprint(later);
+        const repair = Effect.gen(function* () {
+          return yield* (yield* MediaProbe).ingest(name);
+        }).pipe(Effect.provide(MediaProbeLive(saved, album, temp)));
+        await expect(Effect.runPromise(repair)).rejects.toMatchObject({
+          _tag: "StorageError",
+          reason: expect.stringMatching(/nuevo proyecto/),
+        });
+        expect(existsSync(artifact(p, id + "-still.mkv"))).toBe(false);
+        expect(existsSync(artifact(p, id + "-6.mp4"))).toBe(false);
+        expect(await fingerprint(legacy)).toBe(before);
+        expect(await fingerprint(later)).toBe(hold);
+        expect(selected.clipId).not.toBe(id);
+      }
       expect.soft(selected.vertical, name).toBe(portrait);
       expect(await fingerprint(join(album, name))).toBe(digest);
       const pixels = Buffer.from(selected.photoRgb!, "base64");

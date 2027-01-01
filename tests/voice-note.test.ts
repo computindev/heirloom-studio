@@ -152,61 +152,100 @@ test("the owner can carry a locally credited, uninterrupted photo story into a s
   // Prepared movie and raw album thumbnails must agree with the reviewed
   // corner. Protect against disclosing a hidden transparent area.
   const oldPhotos = body.getAll("photo");
-  body.delete("photo");
-  for (const [tag, alpha] of [
-    [6, 255],
-    [1, 0],
-    [2, 128],
-  ]) {
-    body.append("photo", new File([colorGrid(tag, alpha)], "test.png"));
-  }
-  body.set("commandId", crypto.randomUUID());
-  body.set("detail", JSON.stringify({ photo: 1, cell: 0 }));
-  body.set("reviewFrames", "182");
-  const visible = await post();
-  expect(visible.status, await visible.clone().text()).toBe(200);
-  const story = db.get((await visible.json()).projectId);
-  const corner = ff(
-    "-i",
-    join(
-      db.sourceDirectory(story),
-      story.voiceNote!.detail!.sourceHash + ".png",
-    ),
-    "-frames:v",
-    "1",
-    "-vf",
-    "format=rgb24,crop=1:1:960:540",
-    "-f",
-    "rawvideo",
-    "pipe:1",
-  );
-  expect([...corner]).toEqual([255, 165, 0]);
-  body.delete("detail");
-  body.delete("reviewFrames");
-  const upright = join(
-    db.sourceDirectory(story),
-    story.familyFiles!.find((f) => f.endsWith(".mov"))!,
-  );
-  for (const [at, x, y, expected] of [
-    [1, 790, 180, [255, 165, 0]],
-    [3, 420, 180, [0, 0, 0]],
-    [5, 1500, 180, [128, 0, 0]],
-  ] as const) {
-    const sample = ff(
-      "-ss",
-      String(at),
+  for (const notes of [8192, 511]) {
+    body.delete("photo");
+    for (const [tag, alpha] of [
+      [6, 255],
+      [1, 0],
+      [2, 128],
+    ]) {
+      body.append(
+        "photo",
+        new File([colorGrid(tag, alpha, tag === 6 ? notes : 0)], "test.png"),
+      );
+    }
+    body.set("commandId", crypto.randomUUID());
+    body.set("detail", JSON.stringify({ photo: 1, cell: 0 }));
+    body.set("reviewFrames", "182");
+    const visible = await post();
+    if (notes === 8192) {
+      expect(visible.status).toBe(400);
+      expect(await visible.text()).toMatch(/orientación/);
+      continue;
+    }
+    expect(visible.status, await visible.clone().text()).toBe(200);
+    const story = db.get((await visible.json()).projectId);
+    const corner = ff(
       "-i",
-      upright,
+      join(
+        db.sourceDirectory(story),
+        story.voiceNote!.detail!.sourceHash + ".png",
+      ),
       "-frames:v",
       "1",
       "-vf",
-      `format=rgb24,crop=1:1:${x}:${y}`,
+      "format=rgb24,crop=1:1:960:540",
       "-f",
       "rawvideo",
       "pipe:1",
     );
-    for (const [i, component] of expected.entries())
-      expect(Math.abs(sample[i] - component)).toBeLessThan(14);
+    expect([...corner]).toEqual([255, 165, 0]);
+    body.delete("detail");
+    body.delete("reviewFrames");
+    // Sample the same corner in the decoded distribution file. The
+    // center is the enlarged orange tile, then the hidden red is black.
+    await processJob(db.claim(story.id)!);
+    const prepared = db.get(story.id);
+    expect(prepared.run.status, prepared.run.error).toBe("succeeded");
+    const exportFile = db.artifact(prepared, prepared.output!.id);
+    for (const [at, x, y, color] of [
+      [1, 960, 540, [255, 165, 0]],
+      [3, 420, 180, [0, 0, 0]],
+      [5, 1500, 180, [128, 0, 0]],
+    ] as const) {
+      const rgb = ff(
+        "-ss",
+        String(at),
+        "-i",
+        exportFile,
+        "-frames:v",
+        "1",
+        "-vf",
+        `format=rgb24,crop=1:1:${x}:${y}`,
+        "-f",
+        "rawvideo",
+        "pipe:1",
+      );
+      for (const [i, v] of color.entries())
+        expect(Math.abs(rgb[i] - v), "delivery at " + at + "s").toBeLessThan(
+          18,
+        );
+    }
+    const upright = join(
+      db.sourceDirectory(story),
+      story.familyFiles!.find((f) => f.endsWith(".mov"))!,
+    );
+    for (const [at, x, y, expected] of [
+      [1, 790, 180, [255, 165, 0]],
+      [3, 420, 180, [0, 0, 0]],
+      [5, 1500, 180, [128, 0, 0]],
+    ] as const) {
+      const sample = ff(
+        "-ss",
+        String(at),
+        "-i",
+        upright,
+        "-frames:v",
+        "1",
+        "-vf",
+        `format=rgb24,crop=1:1:${x}:${y}`,
+        "-f",
+        "rawvideo",
+        "pipe:1",
+      );
+      for (const [i, component] of expected.entries())
+        expect(Math.abs(sample[i] - component)).toBeLessThan(14);
+    }
   }
   body.delete("photo");
   for (const f of oldPhotos) body.append("photo", f);

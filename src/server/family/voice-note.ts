@@ -20,7 +20,7 @@ import {
 import { reserveVoiceNote, imports, inside } from "../jobs/db";
 import { hash } from "../editorial/bounds";
 import { fingerprint } from "../media/ingest";
-import { visiblePhoto } from "../media/visible-photo";
+import { PhotoOrientationError, visiblePhoto } from "../media/visible-photo";
 import { ff, probe } from "../media/process";
 import { publishFamily } from "./publish";
 
@@ -484,7 +484,8 @@ export async function receiveVoiceNote(request: Request) {
     if (error instanceof ChangedPhotoReview)
       return Response.json({ reviewFrames: error.frames }, { status: 409 });
     return new Response(
-      error instanceof VoiceNoteInputError
+      error instanceof VoiceNoteInputError ||
+        error instanceof PhotoOrientationError
         ? error.message
         : "No se pudo preparar la historia. Comprueba la duración, los formatos y que las fotos sean distintas.",
       { status: 400 },
