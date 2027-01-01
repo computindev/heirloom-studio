@@ -208,7 +208,7 @@ test("a shorter first cut and a return to the original still have a matched audi
   expect(veto.run.status).toBe("failed");
   expect(veto.run.error).toMatch(/Reducir viento/);
   expect(veto.catalog).toEqual(approved.catalog);
-  expect(veto.output).toEqual(approved.output);
+  expect(veto.output).toEqual(again.output);
   expect((await listen(approved.run.id, 1)).status).toBe(404);
   const replay = await listen(veto.run.id, 1);
   expect(replay.status).toBe(200);
