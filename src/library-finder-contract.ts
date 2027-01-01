@@ -8,10 +8,15 @@ export const finderLimits = {
   results: 12,
 };
 
-export type FinderClue = { query: string; includeYearNotes: boolean };
+export type FinderClue = {
+  query: string;
+  includeYearNotes: boolean;
+  compareYears?: true;
+};
 export type FinderInput = FinderClue & { projectId?: string };
 export type MemoryReason =
   | "transcript"
+  | "ownerVoice"
   | "description"
   | "voice"
   | "laughter"
@@ -34,8 +39,16 @@ export type MemoryMatch = MemoryCue & {
   photo: boolean;
   reasons: MemoryReason[];
 };
+// Some old catalogs use the original digest as the clip ID. Resolve a
+// comparison's source number against the catalog already on the owner page.
+export type YearPhraseMatch = Omit<MemoryMatch, "clipId"> & {
+  clipId?: never;
+  documentedYear: number;
+  yearReview?: string;
+  outFrame: number;
+};
 export type FinderResult = {
-  matches: MemoryMatch[];
+  matches: (MemoryMatch | YearPhraseMatch)[];
   scanLimit: boolean;
   resultLimit: boolean;
   suggestionsNeeded: boolean;
@@ -54,11 +67,15 @@ export function finderInput(input: unknown): FinderInput | undefined {
   if (
     Object.keys(input).some(
       (key) =>
-        key !== "query" && key !== "includeYearNotes" && key !== "projectId",
+        !["query", "includeYearNotes", "projectId", "compareYears"].includes(
+          key,
+        ),
     ) ||
     typeof input.query !== "string" ||
     input.query.length > finderLimits.query ||
-    typeof input.includeYearNotes !== "boolean"
+    typeof input.includeYearNotes !== "boolean" ||
+    ("compareYears" in input &&
+      (input.compareYears !== true || input.includeYearNotes))
   )
     return;
   const scope = "projectId" in input ? input.projectId : undefined;
@@ -72,6 +89,7 @@ export function finderInput(input: unknown): FinderInput | undefined {
     return {
       query,
       includeYearNotes: input.includeYearNotes,
+      ...("compareYears" in input && { compareYears: true as const }),
       ...(typeof scope === "string" && { projectId: scope }),
     };
 }

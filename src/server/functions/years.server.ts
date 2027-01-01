@@ -106,12 +106,22 @@ export function getYearNotes(input: unknown, withFollowups = false) {
       };
     },
   );
+  const marks = new Map(state.voiceMarks?.map((m) => [m.sourceHash, m]));
   return {
     revision,
     followups,
     canReuseCredit: Object.keys(folderCredits).length > 0,
     folderCredits,
     entries: state.entries,
+    voiceMarks: state.voiceMarks ?? [],
+    // A change to the selected note resets its editor, even across a
+    // same-revision restore. Keep private words out of React's element keys.
+    voiceKeys: Object.fromEntries(
+      state.entries.map((entry) => [
+        entry.sourceHash,
+        hash([entry, marks.get(entry.sourceHash)]),
+      ]),
+    ),
     contributions:
       state.contributions?.filter((entry) =>
         catalog.clips.some((clip) => clip.sourceHash === entry.sourceHash),
@@ -133,6 +143,21 @@ export function editYears(input: unknown) {
       throw new NoteError(
         "Las notas cambiaron en otra pestaña. Revisa la versión guardada antes de continuar.",
       );
+    if (action.kind === "markVoice") {
+      const project = get(projectId),
+        source = project.catalog?.clips.find(
+          (clip) => clip.sourceHash === action.mark.sourceHash,
+        );
+      if (
+        !source ||
+        project.mode === "fixture" ||
+        project.evidence?.[source.clipId]?.provider === "fixture" ||
+        Object.hasOwn(project.indexErrors ?? {}, source.clipId)
+      )
+        throw new NoteError(
+          "La grabación ya no está disponible en el catálogo.",
+        );
+    }
     if (action.kind === "dismissAlbumEvent")
       checkAlbumDismissal(db, projectId, action);
     const next =

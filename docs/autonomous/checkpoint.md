@@ -2,9 +2,9 @@
 
 Read the [job ledger](execution-ledger.md) for states, the [product inventory](../product/current-state.md) for boundaries and the [quality review](../validation/quality.md) for evidence and confidence. Keep this page short enough to resume after a lost session. Confirm the active branch and remote checks before starting another run.
 
-## Daily briefing · 23:18 UTC
+## Daily briefing · 23:38 UTC
 
-- Main reached d9b3879. PRs 23–94 passed both merge gates. Main passed after PR 92. Check [first start](../validation/first-start.md) if either runtime fails on a new library. The [editable cost model](../product/unit-economics.md) separates the streaming subscription from full-resolution storage.
+- Main reached 1621dbc. PRs 23–95 passed both merge gates. Main passed after PR 94. Check [first start](../validation/first-start.md) if either runtime fails on a new library. The [editable cost model](../product/unit-economics.md) separates the streaming subscription from full-resolution storage.
 - After the host changed, the [new showcase](../validation/rehearsal.md) produced five downloadable cuts, a stand-alone player, a verified editable project and a source kit. Use its hashes for the current downloads. No media or credentials belong in the repository.
 - Restoring the first five cuts enabled [scene protection](../validation/protected-shot.md). The following [two edits](../validation/laughter.md) moved a reaction and lowered the chord just before it. Compare the evening close and the returning laugh. Audience response remains unknown.
 - [The second collection](../validation/decade.md) covers museum photographs, recurring birthdays, readable dates, six recovered edits and two renderers. [A separate recording](../validation/hidden-voice.md) exercises a late voice in a long fictional scene.
@@ -53,6 +53,8 @@ Read the [job ledger](execution-ledger.md) for states, the [product inventory](.
 - [Three winters](../validation/another-year.md) in three family notebooks reached a chronological preview. A comparison requires a choice on every note. The source for a date remains visible and correctable.
 
 - [The three photographs](../validation/three-winters.md) became a new film at two lengths. Both editions came back from an offline project. The source projects stayed unchanged.
+
+- [Houston in two years](../validation/hear-the-years.md) took two manual marks after local transcription omitted a word twice. Changing either permission prevented new excerpt requests. Family preferences remain untested.
 
 ## Resume in order of dependency
 

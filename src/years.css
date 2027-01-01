@@ -491,6 +491,38 @@
   white-space: nowrap;
 }
 
+.voiceMark {
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  margin: 10px 0;
+  background: white;
+}
+.voiceMark form {
+  max-width: 36rem;
+  gap: 12px;
+  margin-top: 12px;
+}
+.voiceMark video {
+  width: 100%;
+  max-height: min(45vh, 22rem);
+  border-radius: 9px;
+  background: #171717;
+}
+.voiceMarkTime {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.voiceMark label,
+.voiceMark input,
+.voiceMark .yearFields > * {
+  min-width: 0;
+}
+.voiceMark .actions {
+  flex-wrap: wrap;
+}
+
 .threeYearFilm {
   margin-block: 12px 18px;
   padding: 12px 14px;

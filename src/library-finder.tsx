@@ -15,6 +15,7 @@ import {
   hasFinderCatalog,
   type FinderResult,
   type MemoryMatch,
+  type YearPhraseMatch,
   type MemoryReason,
 } from "./library-finder-contract";
 import {
@@ -35,6 +36,7 @@ import "./library-finder.css";
 
 const reasons: Record<MemoryReason, string> = {
   transcript: "Frase transcrita",
+  ownerVoice: "Frase marcada por ti",
   description: "Descripción del clip",
   voice: "Posible voz",
   laughter: "Risa detectada",
@@ -117,13 +119,14 @@ export function LibraryFinder({ projects }: LibraryProps) {
 
 type ListenProps = LibraryProps & { active: boolean; onListen: () => void };
 function FinderForm({ projects, active, onListen }: ListenProps) {
-  const [preview, setPreview] = useState<MemoryMatch>();
+  const [preview, setPreview] = useState<MemoryMatch | YearPhraseMatch>();
   useEffect(() => {
     if (!active) setPreview(undefined);
   }, [active]);
   const [query, setQuery] = useState("");
   const [projectId, setProjectId] = useState("");
   const [searchedCatalog, setSearchedCatalog] = useState<Project["catalog"]>();
+  const [compareYears, setCompareYears] = useState(false);
   const [includeYearNotes, setIncludeYearNotes] = useState(false);
   const [searchResult, setResult] = useState<FinderResult>();
   const [error, setError] = useState("");
@@ -136,7 +139,12 @@ function FinderForm({ projects, active, onListen }: ListenProps) {
   const scopeMissing = !!projectId && !catalog;
   const input = scopeMissing
     ? undefined
-    : finderInput({ query, includeYearNotes, ...(projectId && { projectId }) });
+    : finderInput({
+        query,
+        includeYearNotes,
+        ...(compareYears && { compareYears: true }),
+        ...(projectId && { projectId }),
+      });
   const current = !scopeMissing && catalog === searchedCatalog;
   const result = current ? searchResult : undefined;
 
@@ -144,6 +152,13 @@ function FinderForm({ projects, active, onListen }: ListenProps) {
   useEffect(() => {
     if (!current) resetResult();
   }, [catalog, current]);
+
+  useNotebookChanges(() => {
+    if (searchResult || request.current) {
+      resetResult();
+      setError("Han cambiado las notas de año. Vuelve a buscar la frase.");
+    }
+  }, compareYears);
 
   function resetResult() {
     request.current?.abort();
@@ -220,14 +235,20 @@ function FinderForm({ projects, active, onListen }: ListenProps) {
         onSubmit={(event) => void submit(event)}
       >
         <p id="memory-finder-hint">
-          Busca en los clips guardados, por ejemplo, «risas en el lago».
+          {compareYears
+            ? "Escribe las palabras que recuerdas, por ejemplo, «te quiero»."
+            : "Busca en los clips guardados, por ejemplo, «risas en el lago»."}
         </p>
         <div className="memoryFinderFields">
           <input
             type="search"
             aria-label="Pista del recuerdo"
             aria-describedby="memory-finder-hint"
-            placeholder="Una frase, un lugar o un momento"
+            placeholder={
+              compareYears
+                ? "Las palabras de la frase"
+                : "Una frase, un lugar o un momento"
+            }
             autoComplete="off"
             autoCapitalize="none"
             spellCheck={false}
@@ -266,17 +287,36 @@ function FinderForm({ projects, active, onListen }: ListenProps) {
             </select>
           </label>
         )}
+        {!compareYears && (
+          <label className="memoryFinderOptIn">
+            <input
+              type="checkbox"
+              checked={includeYearNotes}
+              onChange={(event) => {
+                setIncludeYearNotes(event.currentTarget.checked);
+                resetResult();
+              }}
+            />
+            Incluir notas privadas de año en esta búsqueda
+          </label>
+        )}
         <label className="memoryFinderOptIn">
           <input
             type="checkbox"
-            checked={includeYearNotes}
+            checked={compareYears}
+            aria-describedby="memory-finder-years"
             onChange={(event) => {
-              setIncludeYearNotes(event.currentTarget.checked);
+              setCompareYears(event.currentTarget.checked);
+              setIncludeYearNotes(false);
               resetResult();
             }}
           />
-          Incluir notas privadas de año en esta búsqueda
+          Escuchar la misma frase en distintos años
         </label>
+        <p id="memory-finder-years">
+          Esta opción consulta las transcripciones y las frases que marcaste en
+          tus notas privadas. Solo muestra el año confirmado de cada grabación.
+        </p>
       </form>
       <div role="status" aria-live="polite" aria-atomic="true">
         {current && busy && (
@@ -289,12 +329,23 @@ function FinderForm({ projects, active, onListen }: ListenProps) {
         {result && (
           <>
             <p>
-              {result.suggestionsNeeded
-                ? "Prueba con un lugar, una palabra de la frase o un momento, como «risas»."
-                : result.matches.length
-                  ? `${result.matches.length} ${result.matches.length === 1 ? "coincidencia" : "coincidencias"}${result.resultLimit ? " mostradas" : ""}`
-                  : "No encontramos coincidencias en los clips consultados. Prueba con otra palabra."}
+              {compareYears
+                ? result.matches.length
+                  ? `La frase aparece en ${result.matches.length} años${result.resultLimit ? " mostrados" : ""}. Elige un año para escucharla.`
+                  : "No encontramos la frase en grabaciones distintas de al menos dos años confirmados."
+                : result.suggestionsNeeded
+                  ? "Prueba con un lugar, una palabra de la frase o un momento, como «risas»."
+                  : result.matches.length
+                    ? `${result.matches.length} ${result.matches.length === 1 ? "coincidencia" : "coincidencias"}${result.resultLimit ? " mostradas" : ""}`
+                    : "No encontramos coincidencias en los clips consultados. Prueba con otra palabra."}
             </p>
+            {compareYears && !result.matches.length && (
+              <p>
+                Si falta una palabra en la transcripción, abre Clips y entra en
+                «Recuerdos entre años». Puedes marcar una frase junto a una nota
+                con fecha confirmada.
+              </p>
+            )}
             {result.scanLimit && (
               <p>
                 {projectId
@@ -303,7 +354,11 @@ function FinderForm({ projects, active, onListen }: ListenProps) {
               </p>
             )}
             {result.resultLimit && (
-              <p>Añade una pista para acotar los resultados.</p>
+              <p>
+                {compareYears
+                  ? "Se muestran los primeros años encontrados en orden cronológico."
+                  : "Añade una pista para acotar los resultados."}
+              </p>
             )}
             {result.notesUnavailable && (
               <p>No se pudieron consultar todas las notas privadas.</p>
@@ -325,6 +380,8 @@ function FinderForm({ projects, active, onListen }: ListenProps) {
             const projectLabel =
               choices.find(({ project }) => project.id === hit.projectId)
                 ?.label ?? hit.projectName;
+            const year =
+              "documentedYear" in hit ? hit.documentedYear : undefined;
             const source = `${hit.photo ? "Foto" : "Clip"} ${hit.clipNumber}`;
             const cue =
               hit.outFrame === undefined ? "" : ` · ${cueTime(hit.inFrame)}`;
@@ -334,10 +391,13 @@ function FinderForm({ projects, active, onListen }: ListenProps) {
                 : "Abrir en Clips";
             return (
               <li
-                key={`${hit.projectId}:${hit.clipId}:${hit.inFrame}:${hit.outFrame}`}
+                key={`${hit.projectId}:${hit.clipNumber}:${hit.inFrame}:${hit.outFrame}`}
               >
                 <div>
-                  <strong>{projectLabel}</strong>
+                  <strong>
+                    {year && `${year} · `}
+                    {projectLabel}
+                  </strong>
                   <p>
                     {source}
                     {cue}
@@ -362,16 +422,22 @@ function FinderForm({ projects, active, onListen }: ListenProps) {
                         setPreview(hit);
                       }}
                     >
-                      {hit.hasAudio ? "Escuchar aquí" : "Ver aquí"}
+                      {year
+                        ? `Escuchar ${year}`
+                        : hit.hasAudio
+                          ? "Escuchar aquí"
+                          : "Ver aquí"}
                     </button>
                   )}
-                  <button
-                    type="button"
-                    aria-label={`${action}: ${projectLabel}, ${source}${cue}`}
-                    onClick={() => openMatch(hit)}
-                  >
-                    <Play aria-hidden /> {action}
-                  </button>
+                  {!("documentedYear" in hit) && (
+                    <button
+                      type="button"
+                      aria-label={`${action}: ${projectLabel}, ${source}${cue}`}
+                      onClick={() => openMatch(hit)}
+                    >
+                      <Play aria-hidden /> {action}
+                    </button>
+                  )}
                 </div>
                 {active && preview === hit && (
                   <section
@@ -385,6 +451,16 @@ function FinderForm({ projects, active, onListen }: ListenProps) {
                     <InlinePreview
                       project={projects.find((p) => p.id === hit.projectId)}
                       hit={hit}
+                      onUnavailable={
+                        year
+                          ? () => {
+                              resetResult();
+                              setError(
+                                "La comparación ya no está disponible. Vuelve a buscar la frase.",
+                              );
+                            }
+                          : undefined
+                      }
                     />
                     <button type="button" onClick={() => setPreview(undefined)}>
                       Cerrar vista previa
@@ -404,13 +480,19 @@ function InlinePreview({
   project,
   hit,
   homeVoice,
+  onUnavailable,
 }: {
   project?: Project;
-  hit: MemoryCue;
+  hit: MemoryCue | YearPhraseMatch;
   homeVoice?: string;
+  onUnavailable?: () => void;
 }) {
-  const clip = clipForCue(project, hit);
-  if (!clip)
+  const clipId =
+    "documentedYear" in hit
+      ? project?.catalog?.clips[hit.clipNumber - 1]?.clipId
+      : hit.clipId;
+  const clip = clipId && clipForCue(project, { ...hit, clipId });
+  if (!clip || ("documentedYear" in hit && !hit.yearReview))
     return (
       <p role="alert">Este momento ya no está disponible. Vuelve a buscarlo.</p>
     );
@@ -429,6 +511,8 @@ function InlinePreview({
       outFrame={hit.outFrame}
       clipSnapshot={hit.clipSnapshot}
       homeVoice={homeVoice}
+      yearReview={"documentedYear" in hit ? hit.yearReview : undefined}
+      onUnavailable={onUnavailable}
       excerptOnly
     />
   );
