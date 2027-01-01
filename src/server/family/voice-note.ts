@@ -1,6 +1,6 @@
 import Busboy from "@fastify/busboy";
 import { createWriteStream, createReadStream } from "node:fs";
-import { link, mkdir, mkdtemp, rm, stat } from "node:fs/promises";
+import { link, mkdir, mkdtemp, rename, rm, stat } from "node:fs/promises";
 import { extname, join } from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
@@ -418,8 +418,11 @@ export async function receiveVoiceNote(request: Request) {
     const files = [movie, ...photos, ...(detail ? [detailName] : [])];
     const entries = [];
     for (const [i, name] of files.entries()) {
-      const path = join(tmp, name);
-      await link(path, join(stage, name));
+      // The staged batch must own these files before it becomes visible.
+      // Unlinking a second name in tmp would change ctime under a concurrent
+      // reader verifying the very same family selection.
+      const path = join(stage, name);
+      await rename(join(tmp, name), path);
       entries.push({
         sourceHash: await fingerprint(path, signal),
         size: (await stat(path)).size,

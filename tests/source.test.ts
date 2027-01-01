@@ -898,3 +898,31 @@ test("upright visible colors reach the album, discovery samples and picture mast
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test("archival silence rejects known motion-photo markers across buffer boundaries", async () => {
+  const { checkStill, motionPhotoNotice } =
+    await import("../src/server/media/motion-photo");
+  const root = mkdtempSync(join(tmpdir(), "heirloom-scan-"));
+  const file = join(root, "study.jpg");
+  const inspect = () => checkStill(file, new AbortController().signal);
+  try {
+    const prelude = Buffer.alloc(65531);
+    const marker = Buffer.from([0, 0, 0, 28, ...Buffer.from("ftypisom")]);
+    for (const payload of [
+      marker,
+      Buffer.from("MotionPhoto_Data"),
+      Buffer.from("<GCamera:MotionPhoto>1</GCamera:MotionPhoto>"),
+      Buffer.from('Camera:MotionPhoto="true"'),
+    ]) {
+      writeFileSync(file, Buffer.concat([prelude, payload]));
+      await expect(inspect()).rejects.toThrow(motionPhotoNotice);
+    }
+    writeFileSync(
+      file,
+      Buffer.concat([prelude, Buffer.from('Camera:MotionPhoto="0"')]),
+    );
+    await expect(inspect()).resolves.toBeUndefined();
+  } finally {
+    rmSync(root, { force: true, recursive: true });
+  }
+});

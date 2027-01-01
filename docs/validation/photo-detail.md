@@ -42,3 +42,15 @@ The editing decision remains a single centered, fixed crop in a narrated story. 
 The first two hosted browser jobs on Chrome 158 reached the right photograph and then stalled at different keyboard selections. Chrome 159 ran that same journey 12 times without error. On Chromium 156, 19 of 20 runs timed out. The failure trace and direct measurements showed a loaded image, an open selector and nine buttons in the DOM. Inside a 220 × 193 px photo frame, the image wrapper and all nine targets measured 0 × 0. Scrolling did not repair the geometry. The menu remained present.
 
 Replacing the size-query container with a measured frame keeps the same image rectangle for the picture, the guidance marks and keyboard targets. The original unmodified keyboard journey then passed 20 of 20 runs on Chromium 156. Six further runs checked every target and required the image and grid to coincide within one CSS pixel on a switch and two resizes (320 → 1024 → 320). The keypress and no-upload assertions remain in place.
+
+## Returning the same voice story to two tabs
+
+H98 · A main-branch run after the feature landed returned HTTP 400 on one of two concurrent submissions. A focused repetition reached the unchanged-file check in family publishing. The temporary and published paths shared an inode. Deleting the first request's workspace changed the inode's status-change time as the second request checked it, although the contents were identical.
+
+Private staging now owns each prepared movie, photo and detail before the batch becomes selectable. The original audio still goes to its separate private location. The unchanged-file check and full digest verification remain active. The regression observes the batch before cleanup, requires one name per file and still requires HTTP 200, the same project for both requests, rejection of a changed detail and successful restoration.
+
+```sh
+pnpm exec vitest run tests/voice-note.test.ts --maxWorkers=1
+```
+
+Before the fix the deterministic check saw five files with two links. Afterward it passed. Six additional pairs with different credits also passed locally. A separate rehearsal posted the five credited photographs and fictional Spanish recording for *Las flores en la pared* twice together, then once after export. All three returned the same project, revision and run. There was one album with eight single-link entries. The 845-frame FFmpeg render reproduced the approved movie, SHA-256 `84fda6abca44b971c45a8f3e6466a7c1c0940bef02c0af95aad04d6f00427551`. This was a local concurrent-request exercise. No user files or external provider were involved.

@@ -19,3 +19,7 @@ The updated verifier rejected all 13 mutations. All 17 selected tests passed, in
 ## What a receipt establishes
 
 Verification samples a live local filesystem. An edit that is fully reversed before a file is first observed can go undetected. A writer can also change a file after its final metadata check, including while the remaining entries are being checked. Detection of same-size edits relies on the timestamps the filesystem reports. Keep the folder still through verification and recheck if it changes afterward. A point-in-time guarantee requires a filesystem snapshot or exclusion of concurrent writers.
+
+## Narrated album rehearsal
+
+The private copy of the [six-photo story](photo-detail.md) contained 49 indexed files, with a 29,798-byte manifest and a 4,143,277-byte film. In separate trials the last progress callback launched a second process. It flipped a byte in the already-read manifest or movie and requested restoration of the original modification time. Both verifications refused the result. The intact copy passed again and restored as a separate manual project with all seven sources. The movie still had SHA-256 `84fda6abca44b971c45a8f3e6466a7c1c0940bef02c0af95aad04d6f00427551`.
