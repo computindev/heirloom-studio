@@ -4,7 +4,7 @@ A returning owner on a small screen should see what is available, choose photos 
 
 ## What changed in the browser
 
-A disposable local album of 1,000 synthetic photos and 150 short videos yielded two suggestions for a three-minute project. From a fresh browser, open **Nuevo proyecto** with Enter and select that folder before making a decision. Open the photo choice, check the selected counts and scroll to the final action. Leave with Escape or **Cerrar**. Use the real Studio UI in Chromium with external networking blocked.
+A disposable local album of 1,000 synthetic photos and 150 short videos yielded two suggestions for a three-minute project. From a fresh browser, open **Nuevo proyecto** with Enter and select that folder before making a decision. Select **Incluir fotos y vídeos**, switch to **Usar solo los vídeos**, check both counts and scroll to the final action. Leave with Escape or **Cerrar**. Use the real Studio UI in Chromium with external networking blocked.
 
 | Viewport | First line of folder counts before | After | After leaving the dialog |
 | --- | ---: | ---: | --- |
@@ -13,6 +13,8 @@ A disposable local album of 1,000 synthetic photos and 150 short videos yielded 
 | 1344 × 844 | 745 px | 429 px | Nuevo proyecto |
 
 Positions are rounded CSS pixels from the top of the viewport at zero scroll. Before the change, even the desktop hid part of the decision. The original keyboard sequence focused Close, then lost its target on exit. The file button now receives initial focus. Both decisions fit in the first view, and the title and close control stay visible at the end. A changed source still clears consent. Local music previews request metadata so owners can see sample duration before playback. They stay paused until the owner plays them.
+
+An independent visual check found the old unchecked box ambiguous in a mixed folder. An owner who had made no choice and an owner who explicitly wanted only videos saw the same box. For mixed folders, two radio buttons in **Qué incluir** now start with neither selected unless the browser recognizes a completed import. Arrow keys switch the choice and the counts in both directions. A photo-only folder still has a single **Incluir fotos en la selección** control. Video-only folders need no extra choice. The three widths were rerun with the same library after this change.
 
 The separate `Heirloom-Primer-paso.html` evidence file embeds the before and after captures of six steps at all three widths. An offline Chromium run opened the file at 320 and 1344 px, decoded all 36 captures at each width, checked their dimensions, enlarged a capture and returned with Escape. No external requests, horizontal page overflow or script errors were observed. Screens show the Spanish product. These are emulated dimensions on Linux. Test phone keyboards, native screen readers, real device zoom and household preferences separately.
 

@@ -61,12 +61,16 @@ test("al reabrir un álbum elijo qué fotos entran en este montaje", async ({
     await expect(photos).not.toBeChecked();
     await expect(create).toBeDisabled();
     await expect(summary).toContainText("1 foto · 1 vídeo");
-    await page.getByRole("button", { name: "Usar solo los vídeos" }).click();
+    const videos = page.getByRole("radio", { name: "Usar solo los vídeos" });
+    await expect(videos).not.toBeChecked();
+    await videos.check();
+    await expect(photos).not.toBeChecked();
     await expect(summary).toContainText("0 fotos · 1 vídeo");
     await mode.selectOption("manual");
     await folder.selectOption(id);
     await expect(photos).toBeChecked();
-    await photos.uncheck();
+    await videos.check();
+    await expect(videos).toBeChecked();
     await expect(summary).toContainText("0 fotos · 1 vídeo");
     await page.getByLabel("Nombre del proyecto").fill("Corte de vídeo");
     await page.getByLabel("Pista musical").selectOption("walzer-tender");
@@ -115,7 +119,7 @@ test("el álbum confirmado de 1150 archivos conserva sus 1000 fotos en Manual", 
     "Para este montaje · 1000 fotos · 150 vídeos",
   );
   const photos = page.getByLabel(/Incluir fotos/);
-  await photos.uncheck();
+  await page.getByRole("radio", { name: "Usar solo los vídeos" }).check();
   await expect(status).toContainText(
     "Para este montaje · 0 fotos · 150 vídeos",
   );
@@ -209,16 +213,30 @@ for (const [width, height] of [
         await expect(info).toContainText("1 foto · 1 vídeo");
         await dlg.evaluate((d) => (d.scrollTop = 0));
         await expect(info).toBeInViewport({ ratio: 1, timeout: 1800 });
-        const photos = dlg.getByLabel(/Incluir fotos/);
+        const choice = dlg.getByRole("group", { name: "Qué incluir" });
+        const photos = choice.getByRole("radio", { name: /Incluir fotos/ });
+        const videos = choice.getByRole("radio", {
+          name: "Usar solo los vídeos",
+        });
         await expect(photos).toBeInViewport({ ratio: 1 });
-        await expect(
-          dlg.getByRole("button", { name: "Usar solo los vídeos" }),
-        ).toBeInViewport({ ratio: 1 });
+        await expect(videos).toBeInViewport({ ratio: 1 });
+        await expect(videos).not.toBeChecked();
         await expect(dlg).toHaveAccessibleName("Nuevo proyecto", {
           timeout: 3000,
         });
         await expect(photos).not.toBeChecked();
         await photos.check();
+        await expect(photos).toBeChecked();
+        await expect(videos).not.toBeChecked();
+        await page.keyboard.press("ArrowDown");
+        await expect(videos).toBeChecked();
+        await expect(photos).not.toBeChecked();
+        await expect(info).toContainText(
+          "Para este montaje · 0 fotos · 1 vídeo",
+        );
+        await page.keyboard.press("ArrowUp");
+        await expect(photos).toBeChecked();
+        await expect(videos).not.toBeChecked();
         await expect(info).toContainText(
           "Para este montaje · 1 foto · 1 vídeo",
         );

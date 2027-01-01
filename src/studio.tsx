@@ -634,14 +634,41 @@ function Create({
                         )}
                     </div>
                   )}
-                  {selection.issue && <div>{selection.issue}</div>}
+                  {selection.issue &&
+                    (choice !== undefined ||
+                      !inventory.videos ||
+                      !inventory.photos) && <div>{selection.issue}</div>}
                   {!selection.issue && selection.empty > 0 && (
                     <div>
                       Archivos vacíos en la selección · {selection.empty}
                     </div>
                   )}
                 </div>
-                {inventory.photos > 0 && (
+                {inventory.photos > 0 && inventory.videos > 0 ? (
+                  <fieldset className="albumContents">
+                    <legend>Qué incluir</legend>
+                    <label className="consent">
+                      <input
+                        name="albumContents"
+                        type="radio"
+                        value="mixed"
+                        checked={choice === true}
+                        onChange={() => choosePhotos(true)}
+                      />
+                      Incluir fotos y vídeos
+                    </label>
+                    <label className="consent">
+                      <input
+                        name="albumContents"
+                        type="radio"
+                        value="videos"
+                        checked={choice === false}
+                        onChange={() => choosePhotos(false)}
+                      />
+                      Usar solo los vídeos
+                    </label>
+                  </fieldset>
+                ) : inventory.photos > 0 ? (
                   <label className="consent">
                     <input
                       type="checkbox"
@@ -650,12 +677,7 @@ function Create({
                     />
                     Incluir fotos en la selección
                   </label>
-                )}
-                {choice === undefined && inventory.videos > 0 && (
-                  <button type="button" onClick={() => choosePhotos(false)}>
-                    Usar solo los vídeos
-                  </button>
-                )}
+                ) : null}
               </>
             ) : !selectedFolder ? (
               <small>Elige una carpeta para ver sus fotos y vídeos.</small>
