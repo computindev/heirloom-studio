@@ -258,6 +258,7 @@ function Cinema({
         end={() => set("finished")}
         cc={cc}
         toggle={() => setCaptions(cc ? null : film.id)}
+        captionsReady={() => setCaptions(film.id)}
       />
     );
   if (screen === "forget")
@@ -484,6 +485,7 @@ function Receiver() {
       : undefined;
   const cc = !!ready?.films.some((film) => film.id === captionGrant);
   function setCaptions(grant: string | null) {
+    if (grant && grant === captionGrant) return;
     saveGrant(grant);
     try {
       if (grant && ready && !ready.guest)

@@ -24,6 +24,7 @@ export function Player({
   end,
   cc,
   toggle,
+  captionsReady,
 }: {
   film: Film;
   start: number;
@@ -33,6 +34,7 @@ export function Player({
   end: () => void;
   cc: boolean;
   toggle: () => void;
+  captionsReady: () => void;
 }) {
   const video = useRef<HTMLVideoElement>(null);
   const overlay = useRef<HTMLDivElement>(null);
@@ -65,6 +67,17 @@ export function Player({
     else v.pause();
     // A focused remote control stays available after selecting Play.
     if (!overlay.current?.contains(document.activeElement)) show(false);
+  }
+  // The first picture and the authorized track can finish loading in either order.
+  function confirmCaptionPlayback() {
+    const v = video.current;
+    if (
+      v &&
+      !v.error &&
+      v.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA &&
+      v.querySelector("track")?.readyState === HTMLTrackElement.LOADED
+    )
+      captionsReady();
   }
   function captions() {
     if (captionError) setCaptionError(false);
@@ -241,6 +254,7 @@ export function Player({
         disablePictureInPicture
         preload="auto"
         src={"/watch/" + film.id + "/film.mp4"}
+        onLoadedData={confirmCaptionPlayback}
         onWaiting={() => buffer(true)}
         onSeeking={() => buffer(true)}
         onSeeked={() => buffer(false)}
@@ -258,6 +272,7 @@ export function Player({
         {film.subtitles && cc && !captionError && (
           <track
             src={"/watch/" + film.id + "/captions.vtt"}
+            onLoadCapture={confirmCaptionPlayback}
             kind="captions"
             srcLang={film.captionLanguage}
             label={captionLabel(film.captionLanguage)}

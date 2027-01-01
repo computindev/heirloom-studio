@@ -989,6 +989,169 @@ test("return to the last unfinished film and its captions until withdrawal", asy
   expect(captions).toEqual([]);
 });
 
+async function captionedPair(tv: Page, name: string) {
+  const owner = await screening(tv, name);
+  await owner.getByLabel("Exportación de Studio").selectOption({
+    label: "Paseo al río · v3 · 0:15",
+  });
+  await owner.getByLabel(/Incluir los subtítulos/).check();
+  await button(owner, "Compartir con " + name).click();
+  await expect(button(tv, "Películas (2)")).toBeVisible();
+  const { grants } = (await dashboard(owner)).screens.find(
+    (screen) => screen.name === name,
+  )!;
+  return { owner, first: grants[1].film, second: grants[0].film };
+}
+
+const captionMarker = (tv: Page) =>
+  tv.evaluate(() => localStorage.getItem("heirloom.tv.captions"));
+
+const captionRequests = (tv: Page) => {
+  const requests: string[] = [];
+  tv.on("request", (req) => {
+    if (req.url().endsWith("/captions.vtt")) requests.push(req.url());
+  });
+  return requests;
+};
+
+test("keep subtitles on the playing film when an earlier film is withdrawn", async ({
+  page: tv,
+}) => {
+  const tracks = captionRequests(tv);
+  const { owner, first, second } = await captionedPair(
+    tv,
+    "Cine con subtítulos",
+  );
+  const track = (id: string) => receiver + "/watch/" + id + "/captions.vtt";
+  const pauseAtCue = async () => {
+    await select(tv);
+    await expect.poll(async () => (await state(tv)).frames).toBeGreaterThan(0);
+    await select(tv);
+    await tv.locator("video").evaluate((v: HTMLVideoElement) => {
+      v.currentTime = 6;
+    });
+  };
+  const cue = tv.locator(".subtitles");
+  await pauseAtCue();
+  expect(tracks).toEqual([]);
+  await tv.keyboard.press("ArrowUp");
+  await expect(cue).toHaveText("Volvemos al atardecer.");
+  expect(await captionMarker(tv)).toBe(first.id);
+
+  await tv.keyboard.press("Escape");
+  await button(tv, "Películas (2)").click();
+  await tv.getByRole("button", { name: /Paseo al río/ }).click();
+  await expect(tv.getByRole("heading")).toHaveText(second.title);
+  expect(await captionMarker(tv)).toBe(first.id);
+  expect(tracks).toEqual([track(first.id)]);
+  await tv.route(track(second.id), (route) => route.abort(), { times: 1 });
+  await pauseAtCue();
+  await expect(tv.getByRole("alert")).toContainText("subtítulos");
+  expect(await captionMarker(tv)).toBe(first.id);
+  await tv.keyboard.press("ArrowUp");
+  await expect(cue).toHaveText("See you by the river.");
+  expect(tracks).toEqual([track(first.id), track(second.id), track(second.id)]);
+
+  // Keep the fixture's short cue visible during session revalidation.
+  await tv.locator("video").evaluate((v: HTMLVideoElement) => {
+    v.playbackRate = 0.25;
+  });
+  await select(tv);
+  await expect.poll(async () => (await state(tv)).paused).toBe(false);
+  await owner
+    .locator(".grant")
+    .filter({ hasText: first.title })
+    .getByRole("button")
+    .click();
+  await expect(owner.locator(".grant")).toHaveCount(1);
+  await tv.waitForResponse(
+    async (res) =>
+      res.url() === receiver + "/watch/remote" &&
+      res.request().postDataJSON().action === "session" &&
+      (await res.json()).films?.length === 1,
+  );
+  await expect.poll(() => captionMarker(tv)).toBe(second.id);
+  await expect(cue).toHaveText("See you by the river.");
+  expect((await state(tv)).paused).toBe(false);
+  expect((await tv.request.get(track(first.id))).status()).toBe(404);
+  await tv.context().setOffline(true);
+  await expect(tv.getByText("Sin conexión")).toBeVisible();
+  await tv.context().setOffline(false);
+  await expect(button(tv, "Continuar")).toBeFocused();
+  await tv.reload();
+  await expect(button(tv, "Continuar")).toBeFocused();
+  expect(tracks).toHaveLength(3);
+  await pauseAtCue();
+  await expect(cue).toHaveText("See you by the river.");
+  expect(tracks.slice(3)).toEqual([track(second.id)]);
+  await tv.keyboard.press("ArrowUp");
+  await expect(cue).toHaveCount(0);
+  expect(await captionMarker(tv)).toBeNull();
+});
+
+test("withdraw a caption choice before the next film plays", async ({
+  page: tv,
+}) => {
+  const tracks = captionRequests(tv);
+  const { owner, first, second } = await captionedPair(tv, "Otra sesión");
+  // Restore the single ID saved by an earlier receiver.
+  await tv.evaluate(
+    (id) => localStorage.setItem("heirloom.tv.captions", id),
+    first.id,
+  );
+  await tv.reload();
+  await expect(tv.getByRole("heading")).toHaveText(second.title);
+  expect(await captionMarker(tv)).toBe(first.id);
+  await owner
+    .locator(".grant")
+    .filter({ hasText: first.title })
+    .getByRole("button")
+    .click();
+  await expect.poll(() => captionMarker(tv)).toBeNull();
+  await select(tv);
+  await expect.poll(async () => (await state(tv)).frames).toBeGreaterThan(0);
+  await expect(tv.locator("video track")).toHaveCount(0);
+  expect(tracks).toEqual([]);
+});
+
+for (const mode of ["guest", "storage disabled"] as const) {
+  test("remember captions in memory with " + mode, async ({ page: tv }) => {
+    if (mode === "storage disabled") {
+      await tv.addInitScript(() => {
+        Object.defineProperty(window, "localStorage", {
+          get() {
+            throw new DOMException("Storage unavailable", "SecurityError");
+          },
+        });
+      });
+    }
+    await screening(tv, "Cine de visita", mode === "guest");
+    const track = tv.locator("video track");
+    await select(tv);
+    await expect.poll(async () => (await state(tv)).frames).toBeGreaterThan(0);
+    await expect(track).toHaveCount(0);
+    await tv.keyboard.press("ArrowUp");
+    await expect(track).toHaveJSProperty("readyState", 2);
+    await tv.keyboard.press("Escape");
+    await select(tv);
+    await expect(track).toHaveJSProperty("readyState", 2);
+    if (mode === "guest") {
+      expect(await captionMarker(tv)).toBeNull();
+      await tv.keyboard.press("Escape");
+      await button(tv, "Salir").click();
+      await expect(tv.locator(".code")).toBeVisible();
+    } else {
+      await tv.reload();
+      await expect(tv.getByRole("heading")).toHaveText("Al caer la tarde");
+      await select(tv);
+      await expect
+        .poll(async () => (await state(tv)).frames)
+        .toBeGreaterThan(0);
+      await expect(track).toHaveCount(0);
+    }
+  });
+}
+
 test("explain a failed caption fetch and retry without interrupting the film", async ({
   page: tv,
 }) => {
