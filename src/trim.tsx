@@ -232,6 +232,12 @@ export function Trim({ p, acts, at, apply }: { at: number } & Editor) {
           </label>
         )}
       </div>
+      {clip.hasAudio && c.keepOriginalAudio && !!c.originalReduction && (
+        <small>
+          Baja toda la grabación de esta toma, incluidas las voces. Escucha la
+          entrada y la salida. Elige 0 dB para recuperar el nivel anterior.
+        </small>
+      )}
       {clip.hasAudio &&
         c.keepOriginalAudio &&
         lengthOf(c) >= 60 &&

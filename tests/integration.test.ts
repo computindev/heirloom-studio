@@ -339,6 +339,59 @@ test("el máster AAC conserva los 388 fotogramas de una versión ampliada", asyn
   }
 }, 30000);
 
+test("continuidad de una grabación partida con niveles distintos, en ambos canales", async () => {
+  const { recordingLevel } = await import("../src/server/render/ffmpeg");
+  const frames = 21;
+  const samples = frames * 1600;
+  const cuts = ([6, 9, undefined] as const).map((originalReduction, i) => ({
+    clipId: "one",
+    cutId: "cut" + i,
+    locked: false,
+    inFrame: frames * i,
+    outFrame: frames * (i + 1),
+    keepOriginalAudio: true,
+    ...(originalReduction && { originalReduction }),
+  }));
+  const level = recordingLevel(cuts, 1);
+  expect(recordingLevel(cuts, 0)).toMatch(/^,volume=/);
+  expect(recordingLevel(cuts, 2)).toBe("");
+  const output = execFileSync("ffmpeg", [
+    "-v",
+    "error",
+    "-f",
+    "lavfi",
+    "-i",
+    "aevalsrc=0.75|-0.2:s=48000:d=0.7",
+    "-af",
+    "anull" + level,
+    "-f",
+    "f32le",
+    "-",
+  ]);
+  expect(output.length).toBe(samples * 8);
+  // At the seam each side has its neighbour's gain. Inside the cut,
+  // the first and last 5 ms bridge to the selected level exactly once.
+  const gain = (db: number) => 10 ** (-db / 20);
+  for (const [frame, factor] of [
+    [0, gain(6)],
+    [120, (gain(6) + gain(9)) / 2],
+    [240, gain(9)],
+    [samples / 2, gain(9)],
+    [samples - 241, gain(9)],
+    [samples - 121, (gain(9) + 1) / 2],
+    [samples - 1, 1],
+  ]) {
+    expect(output.readFloatLE(frame * 8)).toBeCloseTo(0.75 * factor, 5);
+    expect(output.readFloatLE(frame * 8 + 4)).toBeCloseTo(-0.2 * factor, 5);
+  }
+  const detached = [
+    { ...cuts[0], keepOriginalAudio: false },
+    cuts[1],
+    { ...cuts[2], inFrame: frames * 2 + 1 },
+  ];
+  expect(recordingLevel(detached, 1)).toMatch(/^,volume=/);
+});
+
 test("el nivel de una sola toma sobrevive al AAC y no amplifica el resto para compensarlo", async () => {
   const { encodeMix } = await import("../src/server/render/ffmpeg");
   const temp = mkdtempSync(join(tmpdir(), "heirloom-relative-level-"));
