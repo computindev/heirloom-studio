@@ -57,6 +57,39 @@ El destino de cada exportación y recuperación debe ser una carpeta nueva con u
 
 Si falla la verificación, conserva la copia y busca los archivos dañados en otro respaldo. Comprueba que los originales recuperados tengan las huellas indicadas en `project.json`. Si la operación se interrumpió y quedó `EN-PROCESO.txt`, repítela en otra carpeta nueva. El trabajo temporal usa una carpeta oculta contigua cuyo nombre empieza por `.heirloom-`. Mantén la copia en almacenamiento privado. Para retirar una copia, elimina la carpeta de esa copia.
 
+## Una historia en capítulos
+
+1. Exporta las películas en proyectos distintos. En el proyecto de apertura entra en **Vista previa → Abrir capítulos**. Elige la versión inicial, aunque ya exista otra más reciente. Para el siguiente capítulo selecciona una película terminada de otro proyecto. Revisa los títulos y escribe los créditos que quieras conservar.
+2. Pulsa **Preparar vista previa**. Mira y escucha la propuesta. **Descartar propuesta** conserva el orden aprobado. **Aprobar capítulo** añade lo que acabas de revisar. Si la historia cambia en otra ventana, actualízala antes de decidir. La aprobación no autoriza ninguna pantalla.
+3. En **Ver historia aprobada**, usa **Versión de la historia** para volver al principio o ver los capítulos que ya has aceptado. Puedes descargar cada película por separado. Una copia descargada queda bajo el control de quien la recibe.
+4. En **Guardar historia aprobada**, guarda todos los capítulos, incluso si estás viendo una versión más corta. Guarda la carpeta completa en un disco privado. Puedes abrir `HISTORIA.m3u` con un reproductor de listas o consultar `RECUPERAR.txt` para ver los MP4 en orden. Para mostrar solo una película, comparte exclusivamente su MP4.
+5. En un equipo con una versión compatible de Heirloom, coloca la carpeta completa dentro de la ubicación de copias. En **Mis proyectos → Recuperar una copia** elige la historia. Revisa el número de capítulos y pulsa **Recuperar como historia nueva → Ver historia recuperada**. Se recuperan proyectos independientes con identificadores nuevos, en modo local y sin permisos de TV.
+
+**La carpeta es privada y no está cifrada.** Cada proyecto conserva sus ediciones terminadas, la música y el material de montaje, incluso tomas descartadas y voces sin usar. La historia sigue reproduciendo exactamente la versión aprobada. La última edición del proyecto puede ser distinta. Si la última edición se canceló o falló, se conserva la última terminada disponible.
+
+No se incluyen los archivos de cámara, las notas privadas, los subtítulos, las transcripciones, las propuestas pendientes ni los permisos de acceso. Conserva tus originales. Usa además **Guardar una copia privada** por proyecto para conservar sus elementos opcionales.
+
+### Recuperar una historia desde la Terminal
+
+Usa el identificador del proyecto de apertura y rutas nuevas para los destinos. No cierres el estudio mientras haya un trabajo en curso. Antes de iniciar otra biblioteca, ciérralo y mantén las dos variables de la biblioteca recuperada en la misma terminal.
+
+```sh
+pnpm chapters export ID_DEL_PROYECTO_DE_APERTURA "/ruta/disco/historia"
+pnpm chapters verify "/ruta/disco/historia"
+pnpm chapters restore "/ruta/disco/historia" "/ruta/disco/biblioteca-nueva"
+export WORKSPACE_ROOT="/ruta/disco/biblioteca-nueva/workspace"
+export IMPORT_ROOT="/ruta/disco/biblioteca-nueva/imports"
+pnpm dev
+```
+
+La recuperación muestra el identificador nuevo del proyecto de apertura. Para repetir la copia desde esa biblioteca usa el identificador nuevo, las mismas variables y una ruta de destino nueva.
+
+## Approved story format
+
+A version 1 `heirloom-story` pins an ordered list of verified project revisions, movie identifiers, hashes, titles and credits. The top-level `SHA256SUMS` binds the guide, playlist, story and nested indexes. Verify each project as well. The playlist uses only generated relative paths to the approved MP4s. The title and credit are owner-supplied descriptions. Checksums detect changes against a trusted copy of the index. They do not authenticate an author or grant permission to share a recording.
+
+Recovery checks the entire selection, stages independent projects, then registers the library and approved sequence in one database transaction. Existing projects keep their identifiers. The journal protects published files from cleanup if the process dies at the database boundary. When ownership or commit state cannot be proven, a retry can leave staged files on disk. Keep the verified backup, avoid removing files manually from active libraries and use a fresh destination if necessary. See the [two-film exercise](validation/chapters.md).
+
 ## Format and recovery decisions
 
 One local project is the unit of export. Version 1 is a directory of ordinary files. A SQLite read transaction captures the selected project and its revision rows. Completed revisions retain their cuts, frame ranges, locks, photo overlays, original-audio choices, beat grids, style, titles, credits, source checksums and verification receipts. The recorded project update time is carried as Unix milliseconds. Interrupted revisions pointing at another edit's output do not become approved versions.
