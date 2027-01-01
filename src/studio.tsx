@@ -247,6 +247,7 @@ function Create({
             ? {
                 color: "natural",
                 title: showTitle ? v.name.trim().slice(0, 44) : "",
+                ...(showTitle ? { lowerTitle: true } : {}),
                 credit: "",
                 dissolve: transition === "dip",
                 crossfade: transition === "cross",

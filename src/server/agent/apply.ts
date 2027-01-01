@@ -1,5 +1,10 @@
 import { setOriginalReduction } from "../../mix";
-import { creditLayout, creditTiming, finalImageFrames } from "../../credit";
+import {
+  creditLayout,
+  creditTiming,
+  finalImageFrames,
+  retitle,
+} from "../../credit";
 import { formats } from "../../schemas/formats";
 import { editableFrames } from "../../photo-time";
 import type { Project } from "../../schemas/commands";
@@ -115,6 +120,7 @@ function snapshot(acts: Sequence, finish: Look) {
     !!finish.quietReturn,
     !!finish.musicBridge,
     !!finish.largeCards,
+    !!finish.title && !!finish.lowerTitle,
   ]);
 }
 const sameWindow = (a: Piece, b: Piece) =>
@@ -508,7 +514,8 @@ export function applyPlan(
         const line = text.replace(/\s+/gu, " ").trim();
         if (line.length > 44)
           fail("Los títulos y créditos admiten hasta 44 caracteres.");
-        finish = { ...finish, [op]: line };
+        finish =
+          op === "title" ? retitle(finish, line) : { ...finish, [op]: line };
         changes.push(
           (op === "title" ? "Título" : "Crédito") +
             (line ? " · " + line : " eliminado"),

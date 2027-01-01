@@ -5,7 +5,14 @@ import {
   bridgeGain,
   bridgeCurves,
 } from "./music-bridge";
-import { creditLayout, creditTiming, finalImageFrames } from "./credit";
+import {
+  creditLayout,
+  creditTiming,
+  finalImageFrames,
+  openingTiming,
+  openingLayout,
+  retitle,
+} from "./credit";
 import { formats } from "./schemas/formats";
 import {
   RecordingSuggestion,
@@ -297,18 +304,28 @@ export function Preview({
       finish.quietReturn ? quietReturnGain(pauses, start + delta) : 1,
     ) *
     bedVolume(pauses, start + delta);
-  const activeTitle =
-    pos <
-    Math.min(86, Math.floor(total * 0.42), Math.max(50, lengthOf(cuts[0]) - 5))
-      ? finish.title
-      : "";
+  const titleTiming = useMemo(
+    () =>
+      openingTiming(
+        total,
+        draft.acts.flat(),
+        (id) => p.catalog!.clips.find((c) => c.clipId === id)?.frames,
+        finish.lowerTitle,
+      ),
+    [total, draft.acts, p.catalog, finish.lowerTitle],
+  );
+  const activeTitle = pos < titleTiming.length ? finish.title : "";
   const { width, height } = formats[p.format ?? "wide"];
   const titleCard = useMemo(
     () =>
-      finish.largeCards
-        ? creditLayout(activeTitle, width, height, "title")
-        : undefined,
-    [activeTitle, finish.largeCards, width, height],
+      openingLayout(
+        activeTitle,
+        width,
+        height,
+        finish.largeCards,
+        finish.lowerTitle,
+      ),
+    [activeTitle, finish.largeCards, finish.lowerTitle, width, height],
   );
   const credit = useMemo(
     () => creditLayout(finish.credit, width, height, finish.largeCards),
@@ -518,17 +535,18 @@ export function Preview({
             />
           )}
         {titleCard ? (
-          <div
-            className="filmCredit"
+          <strong
+            className="filmCredit openingTitle"
             style={{
-              top: "76%",
-              transform: "translate(-50%, -50%)",
+              ...(finish.lowerTitle
+                ? { bottom: `${(100 * titleCard.bottom) / height}%` }
+                : { top: "76%", transform: "translate(-50%, -50%)" }),
               fontSize: `${(100 * titleCard.size) / width}cqw`,
               padding: `${(100 * titleCard.padding) / width}cqw`,
             }}
           >
             {titleCard.text}
-          </div>
+          </strong>
         ) : (
           activeTitle && <strong>{activeTitle}</strong>
         )}
@@ -1414,7 +1432,7 @@ export function Workbench({
               maxLength={44}
               placeholder={p.name}
               value={finish.title}
-              onChange={(e) => finishWith({ title: e.target.value })}
+              onChange={(e) => finishWith(retitle(finish, e.target.value))}
             />
           </label>
           <label>
@@ -1426,6 +1444,27 @@ export function Workbench({
               onChange={(e) => finishWith({ credit: e.target.value })}
             />
           </label>
+          {finish.title.trim() && (
+            <label>
+              <input
+                type="checkbox"
+                checked={!!finish.lowerTitle}
+                onChange={(e) =>
+                  finishWith({ lowerTitle: e.currentTarget.checked })
+                }
+              />
+              Título abajo, con fondo oscuro
+            </label>
+          )}
+          {finish.title.trim() &&
+            finish.lowerTitle &&
+            openingTiming(total, cuts, (id) => byId.get(id)?.frames, true)
+              .length < 45 && (
+              <small>
+                El título dura menos de 1,5 s. Alarga la primera imagen o acorta
+                el texto para facilitar la lectura.
+              </small>
+            )}
           {(finish.title.trim() || finish.credit.trim()) && (
             <label>
               <input

@@ -372,6 +372,21 @@ test("distingue silencio de micrófono, música y atenuaciones globales", () => 
   );
 });
 
+test("el primer título usa la franja inferior y una corrección conserva el estilo aprobado", () => {
+  const p = project();
+  expect(propose(p, "Título: La tarde").candidate!.finish).not.toHaveProperty(
+    "lowerTitle",
+  );
+  p.finish = { ...p.finish!, title: "" };
+  const next = propose(p, "Título: La tarde").candidate!;
+  expect(next.finish).toMatchObject({ title: "La tarde", lowerTitle: true });
+  expect(
+    propose(p, "Título: Al fin", 1, next).candidate!.finish.lowerTitle,
+  ).toBe(true);
+  p.finish = { ...p.finish, lowerTitle: false };
+  expect(propose(p, "Título: Un día").candidate!.finish.lowerTitle).toBe(false);
+});
+
 test("respeta citas, tildes, cifras y puntuación de títulos y créditos", () => {
   const p = project();
   const answer = propose(
