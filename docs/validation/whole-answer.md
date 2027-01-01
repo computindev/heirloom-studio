@@ -15,6 +15,15 @@ An editor may want to keep the whole exchange while changing the picture. The ex
 
 Chromium subsequently requested source frames [60, 91) for a pause between two words. Our audio render used [35, 110). A silent reading could raise the music in the editor. After the correction Montaje and the two comparison sides requested [35, 110) at the original movie frame 70. The cursor and picture remain on the cut the editor selected. The microphone and score use the recording boundaries. The monitor still uses proxies. Its playback is an estimate before final mix and mastering.
 
+## Controlled trials
+
+- A synthetic Spanish question occupies source frames [50, 70) and its reply occupies [88, 145). Two takes meet at frame 98 with different original recording levels and music settings. A new photo, a shorter edit and new technical splits all retain the mark. Moving the mix transition a single frame, losing one source frame, muting part, changing source hash or dropping the entire exchange fails the check. Optional context extends this example to [20, 172).
+- A local-agent proposal changed a photo and shortened the second take. Its read-only project result reported the actual movie frames of the protected answer with no words or source digest. A simulated stale pending proposal silenced the first piece. Approval rejected it and retained the published version. A word-free archive round trip retained the mark and rejected a changed endpoint.
+- On a 375-pixel Chromium viewport, a local FFmpeg test synthesized two spoken lines and imported a red recording, two colored photos and a steady calibration tone. Deterministic Spanish timings identified the question at [60, 124) and the reply at [139, 183). The owner protected both turns across acts, used the pin to seek to the exact first frame with playback paused, changed the selected photo, shortened the second take by five frames, saw a conflict on the next five-frame trim, undid it, reloaded the draft and exported.
+- The export contained 240 decoded H.264 frames at 1920 × 1080 and 30 fps. Audio measured −14.5 LUFS and −2.1 dBTP. The original [60, 183) exchange starts at movie frame 50. All 49,200 mono samples at 12 kHz were compared at that position. Correlation with the stored recording was 0.9862 at zero lag. A decoded frame from the middle of the first take matched the replacement photo within ten levels per RGB channel. The previous exported file retained its bytes. The test uses synthetic voices and a phone-sized browser. Family listening and physical-device testing remain open.
+
+A cover requires two seconds of recorded picture and a suitable still. The per-shot decision leaves whole-film finishing levels editable. Test timings identify the interval, and the owner decides whether it includes the intended words.
+
 ## A real reply with two pictures
 
 I used edition J of the [restored 230-source project](keep-reply.md). Source 87 is National Park Service / Neal Herbert, [Old Faithful (initial eruption)](https://www.nps.gov/media/video/view.htm?id=C2A88982-A52B-4A64-8F23-68031E322E33). Source 89 is the same photographer’s [silhouette at Old Faithful](https://npgallery.nps.gov/AssetDetail/c61f8bf1-abc7-4d1c-81a5-dee0733b8fa3) from 17 June 2016. Both records indicate public domain. The film combines visits from different years. The identity of the speaker and their relationship to the photographer in the picture are unknown.
@@ -42,7 +51,7 @@ pnpm exec vitest run tests/answer-sound.test.ts tests/kept-moment.test.ts tests/
 env -u WHISPER_PATH -u WHISPER_MODEL pnpm exec playwright test tests/whole-answer.spec.ts tests/kept-moment.spec.ts tests/continue-tomorrow.spec.ts tests/quiet-return.spec.ts tests/music-bridge.spec.ts tests/proposal-review.spec.ts --workers=1
 ```
 
-The [mobile export check](../../tests/whole-answer.spec.ts) uses synthetic speech with Spanish test lines split across acts. It changes the photograph, attempts a second five-frame trim, restores the valid draft at 375 px and checks the resulting image and waveform. This exercises boundaries rather than natural Spanish pronunciation.
+The [mobile export check](../../tests/whole-answer.spec.ts) uses a synthetic voice with Spanish test lines. It measures boundaries. Natural Spanish pronunciation requires a listening trial.
 
 For the owner demonstration, open `Quien-mira.html` or extract `Quien-mira-Edicion.zip` (SHA-256 `89797c410ece497961c0dff07a0507a2c0f6d165369ffb27fc79642c5c9450ee`) and open `Yellowstone/Ver.html`. The pack includes the five MP4s, records, Spanish caption files for I through K, audition evidence and checksums. To edit, run `python3 Preparar.py K /path/to/Distintos-anos-Proyecto.zip /path/to/new-folder` in the extracted folder and follow `RECUPERAR.txt`. The version 4 draft belongs to J. Restore the full project for revision 5. The K MP4 has SHA-256 `b20d669248e441604545ded11e3322fd8555738158b2f0aa5f842b5b9a544729`.
 
