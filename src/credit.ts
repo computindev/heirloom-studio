@@ -202,13 +202,12 @@ export function retitle<T extends { title: string; lowerTitle?: boolean }>(
   look: T,
   title: string,
 ) {
-  return {
-    ...look,
-    title,
-    ...(!look.title.trim() && look.lowerTitle === undefined && title.trim()
-      ? { lowerTitle: true }
-      : {}),
-  };
+  const next = { ...look, title };
+  if (look.lowerTitle !== undefined) return next;
+  if (!look.title.trim() && title.trim()) return { ...next, lowerTitle: true };
+  // Clearing a legacy heading is also the first step of typing a new one.
+  if (look.title.trim() && !title.trim()) return { ...next, lowerTitle: false };
+  return next;
 }
 
 export function creditTiming(total: number, lastShot: number) {

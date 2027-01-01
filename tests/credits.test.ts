@@ -487,6 +487,8 @@ test("opening holds through a continuous take and leaves before the photographic
   expect(
     retitle({ ...look, title: "Anterior" }, "Otra tarde"),
   ).not.toHaveProperty("lowerTitle");
+  const blank = retitle({ ...look, title: "Título aprobado" }, "");
+  expect(retitle(blank, "Revisado")).toMatchObject({ lowerTitle: false });
   expect(retitle({ ...look, lowerTitle: false }, "Tarde")).toMatchObject({
     lowerTitle: false,
   });

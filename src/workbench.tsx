@@ -315,6 +315,15 @@ export function Preview({
     [total, draft.acts, p.catalog, finish.lowerTitle],
   );
   const activeTitle = pos < titleTiming.length ? finish.title : "";
+  // Hold an editable heading at the opening when the family pauses to
+  // change the words. Match drawtext's fade during actual playback.
+  const titleAlpha = playing
+    ? Math.min(
+        1,
+        pos / titleTiming.fade,
+        (titleTiming.length - pos) / titleTiming.fade,
+      )
+    : 1;
   const { width, height } = formats[p.format ?? "wide"];
   const titleCard = useMemo(
     () =>
@@ -538,6 +547,7 @@ export function Preview({
           <strong
             className="filmCredit openingTitle"
             style={{
+              opacity: titleAlpha,
               ...(finish.lowerTitle
                 ? { bottom: `${(100 * titleCard.bottom) / height}%` }
                 : { top: "76%", transform: "translate(-50%, -50%)" }),
@@ -548,7 +558,9 @@ export function Preview({
             {titleCard.text}
           </strong>
         ) : (
-          activeTitle && <strong>{activeTitle}</strong>
+          activeTitle && (
+            <strong style={{ opacity: titleAlpha }}>{activeTitle}</strong>
+          )
         )}
         {credit && pos > onset && (
           <div
