@@ -144,18 +144,20 @@ test("entrust one edition, shut Studio down, restart the receiving house and add
     );
     await expect(sender.getByLabel(/Quiero entregar/)).not.toBeChecked();
     await expect(sender.getByLabel("Incluir capítulos")).not.toBeChecked();
+    await button(sender, "Preparar copia permanente").click();
+    await expect(sender.getByLabel(/Quiero entregar/)).not.toBeChecked();
+    await expect(
+      sender.getByRole("region", { name: "Copia preparada" }),
+    ).toHaveCount(0);
     await sender.getByLabel("Título en la TV").fill("De paseo");
     await sender.getByLabel("Incluir capítulos").check();
     await sender.getByLabel("Capítulo 2").fill("Orilla");
     await sender.getByLabel("Portada 3").check();
     await sender.getByLabel(/Incluir los subtítulos/).check();
     await expect(sender.locator(".chapter img")).toHaveCount(3);
-    await button(sender, "Preparar copia permanente").click();
-    await expect(sender.getByLabel(/Quiero entregar/)).not.toBeChecked();
-    await expect(
-      sender.getByRole("region", { name: "Copia preparada" }),
-    ).toHaveCount(0);
     await sender.getByLabel(/Quiero entregar/).check();
+    const consentBox = await sender.getByLabel(/Quiero entregar/).boundingBox();
+    expect(consentBox!.width).toBeGreaterThanOrEqual(16);
     await capture(sender, "prepare");
     await button(sender, "Preparar copia permanente").click();
     const result = sender.getByRole("region", { name: "Copia preparada" });
