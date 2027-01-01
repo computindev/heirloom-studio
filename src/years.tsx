@@ -1615,7 +1615,11 @@ export function ProjectYears({ p }: { p: Project }) {
       setPlacesOnly(places);
       choose(bookmark);
       if (bookmark || places || location.hash === "#recuerdos") toggle(true);
-      if (places) document.getElementById("recuerdos")?.scrollIntoView();
+      if (places) {
+        const notebook = document.getElementById("recuerdos");
+        notebook?.scrollIntoView();
+        notebook?.querySelector("summary")?.focus({ preventScroll: true });
+      }
     }
     followBookmark();
     window.addEventListener("hashchange", followBookmark);

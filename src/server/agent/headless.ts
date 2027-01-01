@@ -6,6 +6,10 @@ import { setTimeout as delay } from "node:timers/promises";
 import { isDeepStrictEqual } from "node:util";
 import { Array as Arr, Schema as S } from "effect";
 import { plainLook } from "../../agent/types";
+import {
+  placeHistoryLanguage,
+  placeHistoryStep,
+} from "../../agent/place-history";
 import { audioRequest, laughterRequest } from "../../arrange";
 import { readyForAssembly } from "../../assembly";
 import { captionFile, captionsFor, searchCaptions } from "../../captions";
@@ -125,7 +129,7 @@ export const descriptions: Record<Method, string> = {
   captions:
     "Extrae subtítulos audibles de la exportación actual verificada en JSON, SRT o WebVTT. Los tiempos corresponden a la película.",
   director:
-    "Prepara sin conexión una orden propose y deja intacto el proyecto. Usa la revisión y catalogHash de project. Numera las tomas desde 1. Pide confirmación antes de enviar la orden.",
+    "Prepara sin conexión una orden propose o un enlace al cuaderno de lugares. Usa la revisión y catalogHash de project. Numera las tomas desde 1. La persona confirma el siguiente paso.",
   wait: "Espera un cambio de estado con after igual al stateToken anterior. Máximo 30 segundos.",
   command:
     "Ejecuta una orden local. Repite el mismo commandId solo para la misma orden. Comprueba la revisión, el trabajo y la propuesta antes de confirmar.",
@@ -525,6 +529,10 @@ function director(
     shot = 1,
   } = query;
   const p = checkedProject(query);
+  if (placeHistoryLanguage(message) && p.catalog) {
+    checkCatalog(p, expectedCatalogHash);
+    return { nextStep: placeHistoryStep(p.id) };
+  }
   if (pending(p)) throw Error("Ya hay un trabajo en curso.");
   if (p.proposal) throw Error("Revisa o descarta la propuesta pendiente.");
   if (!p.edl || !p.catalog) throw Error("Falta el montaje.");

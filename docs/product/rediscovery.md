@@ -120,3 +120,13 @@ The camera-date addition passed the type check, production build, formatting che
 Open **Clips → Recuerdos entre años → Comparar un lugar entre años**. **Añadir nota** or **Revisar notas** lets you enter a place and explain what confirms both the location and the date. When two years qualify, compare the first and last dated images together, select an individual source for a closer look, or play the sequence. Correcting or clearing a place recomputes the comparison immediately. The other fields on that original remain editable. Approximate dates, shared subjects, similar images and GPS do not establish a place connection.
 
 The local bookmark is `/projects/<projectId>/catalog#lugares`. It contains no label, source attribution or location data. The **Ver todas las ideas** link returns to events and subjects alongside places. Local Home search can match a place name only when the owner includes private notes (a matching public description can surface independently).
+
+### Director shortcut acceptance contract
+
+- “Show how this place has changed over the years.” and “Muéstrame cómo ha cambiado este lugar con los años.” offer a local link to compare dates, images and sources. The answer leaves the question of physical change to the viewer.
+- Submitting the question reads no private notes, sends nothing to the selected provider and creates no editing proposal. Selecting the clearly labeled link opens the place notebook in a new tab so the current draft and conversation remain available.
+- CLI and MCP return a structured local Studio link in read-only mode. The response carries only the project route and user confirmation metadata.
+
+In the Director, submit either question and select **Comparar lugares entre años (abre en otra pestaña)** or its English equivalent. Focus moves to **Recuerdos entre años** in the new tab. If a confirmed place is available, its dated comparison appears there. Otherwise the notebook explains how to add the supporting notes. Return to the original tab to continue editing.
+
+For CLI and MCP, use the project's current revision and catalog hash with the `director` request. A match returns a `nextStep` of kind `open_place_history` with a relative `href`, `requiresConfirmation: true` and `readOnly: true`. Show the link to the person for confirmation in their local Studio. Following it opens the existing notebook. Any edits to notes still require the notebook's save controls.
