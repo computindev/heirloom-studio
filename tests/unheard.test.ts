@@ -274,7 +274,7 @@ test("keep continuous and gapped dialogue together including at the closing pict
   // The first recording appears later in the source. Try its opening
   // boundary instead of rewinding after the continuous run.
   expect(placeReply(p, passage)).toMatchObject({ after: 1 });
-  p.edl.acts[0] = [cut(560, 600)];
+  p.edl.acts[0] = [cut(580, 620)];
   expect(placeReply(p, passage)).toMatchObject({ after: 5 });
   p.edl = {
     ...p.edl,
