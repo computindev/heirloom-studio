@@ -48,11 +48,12 @@ export async function fingerprint(file: string, signal?: AbortSignal) {
 
 class OriginalReadError extends Error {}
 
-async function snapshotOriginal(
+export async function snapshotOriginal(
   path: string,
   destination: string,
   sourceHash: string,
   signal: AbortSignal,
+  purpose: "original" | "score" = "original",
 ) {
   try {
     let copiedHash: string | undefined;
@@ -71,11 +72,7 @@ async function snapshotOriginal(
         !["ENOTSUP", "EOPNOTSUPP", "EXDEV", "ENOSYS", "EINVAL"].includes(code)
       )
         throw error;
-      await checkSpace(
-        dirname(destination),
-        (await stat(path)).size,
-        "original",
-      );
+      await checkSpace(dirname(destination), (await stat(path)).size, purpose);
       const digest = createHash("sha256");
       await pipeline(
         createReadStream(path),

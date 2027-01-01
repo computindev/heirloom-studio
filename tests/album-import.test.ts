@@ -854,6 +854,30 @@ test("una carpeta incompatible con el montaje no se envía ni sustituye los recu
   }
 });
 
+function filmTransport() {
+  const shot = (inFrame: number) => [
+    { clipId: "c1", inFrame, outFrame: inFrame + 30, keepOriginalAudio: false },
+  ];
+  return vi.fn(async (_url: unknown, init: RequestInit) => {
+    const prompt = JSON.parse(String(init.body)).contents[0].parts[0].text;
+    const response = prompt.startsWith("Describe")
+      ? { description: "Patrón", visualQuality: 0.8, emotionScore: 0.4 }
+      : { opening: shot(0), middle: shot(30), closing: shot(60) };
+    return Response.json({
+      candidates: [
+        {
+          content: {
+            role: "model",
+            parts: [{ text: JSON.stringify(response) }],
+          },
+          finishReason: "STOP",
+        },
+      ],
+      usageMetadata: { promptTokenCount: 1, candidatesTokenCount: 1 },
+    });
+  });
+}
+
 test("el primer álbum se detiene antes de preparar medios y explica en qué disco liberar espacio", async () => {
   const db = await import("../src/server/jobs/db");
   const { processJob } = await import("../src/server/effect/pipeline/run");
@@ -882,27 +906,7 @@ test("el primer álbum se detiene antes de preparar medios y explica en qué dis
   } as fs.BigIntStatsFs);
   syncBuiltinESMExports();
   const write = vi.spyOn(score, "writeScore");
-  const shot = (inFrame: number) => [
-    { clipId: "c1", inFrame, outFrame: inFrame + 30, keepOriginalAudio: false },
-  ];
-  const send = vi.fn(async (_url: unknown, init: RequestInit) => {
-    const prompt = JSON.parse(String(init.body)).contents[0].parts[0].text;
-    const response = prompt.startsWith("Describe")
-      ? { description: "Patrón", visualQuality: 0.8, emotionScore: 0.4 }
-      : { opening: shot(0), middle: shot(30), closing: shot(60) };
-    return Response.json({
-      candidates: [
-        {
-          content: {
-            role: "model",
-            parts: [{ text: JSON.stringify(response) }],
-          },
-          finishReason: "STOP",
-        },
-      ],
-      usageMetadata: { promptTokenCount: 1, candidatesTokenCount: 1 },
-    });
-  });
+  const send = filmTransport();
   vi.stubGlobal("fetch", send);
   try {
     await processJob(db.claim(projectId)!);
@@ -941,6 +945,43 @@ test("el primer álbum se detiene antes de preparar medios y explica en qué dis
     expect(recovered.run.status, recovered.run.error).toBe("succeeded");
     expect(recovered.output?.frames).toBe(90);
     expect(recovered.run.space).toBeUndefined();
+    expect(send).toHaveBeenCalledTimes(2);
+
+    // A missing publication receipt forces a new mix without deleting the approved film.
+    const receipt = db.artifact(
+      recovered,
+      recovered.run.renderKey + ".export.json",
+    );
+    const held = join(sandbox, "published-export.json");
+    const render = async () => {
+      db.command({
+        action: "render",
+        commandId: crypto.randomUUID(),
+        projectId,
+        expectedRevision: 1,
+      });
+      await processJob(db.claim(projectId)!);
+      return db.get(projectId);
+    };
+    free.mockResolvedValue({
+      bsize: 4096n,
+      blocks: 10000n,
+      bavail: 0n,
+    } as fs.BigIntStatsFs);
+    fs.renameSync(receipt, held);
+    const fresh = await render();
+    expect(fresh.run.status).toBe("failed");
+    expect(fresh.run.space).toEqual({
+      purpose: "mix",
+      neededBytes: 1152000,
+      availableBytes: 0,
+    });
+    expect(fresh.output).toEqual(recovered.output);
+    fs.renameSync(held, receipt);
+    const reused = await render();
+    expect(reused.run.status, reused.run.error).toBe("succeeded");
+    expect(reused.run.reuse).toBe(true);
+    expect(reused.output?.id).toBe(recovered.output?.id);
     expect(send).toHaveBeenCalledTimes(2);
   } finally {
     vi.unstubAllGlobals();
@@ -1004,6 +1045,100 @@ test("una copia entre discos mide solo la copia pendiente y deja pasar un clon e
     expect(await ingest()).toMatchObject({ photo: true, frames: 120 });
     expect(free).toHaveBeenCalledTimes(1);
   } finally {
+    vi.restoreAllMocks();
+    syncBuiltinESMExports();
+  }
+});
+
+test("una pista importada que supera la mezcla solo exige una copia completa si no se puede clonar", async () => {
+  const db = await import("../src/server/jobs/db");
+  const { processJob } = await import("../src/server/effect/pipeline/run");
+  const { execFileSync } = await import("node:child_process");
+  const dir = join(root, "Con pista");
+  mkdirSync(dir);
+  writeFileSync(join(dir, "01.png"), png);
+  const trackName = "Audio de prueba.wav";
+  const track = join(root, trackName);
+  execFileSync("ffmpeg", [
+    "-v",
+    "error",
+    "-f",
+    "lavfi",
+    "-i",
+    "sine=f=240:r=48000:d=7",
+    "-ac",
+    "2",
+    "-c:a",
+    "pcm_s16le",
+    track,
+  ]);
+  const original = readFileSync(track);
+  const freeBytes = original.length - 1;
+  expect(freeBytes).toBeGreaterThan(1152000);
+  const { folders, music } = db.sources();
+  vi.stubEnv("GOOGLE_GENERATIVE_AI_API_KEY", "fixture-only");
+  const { projectId } = db.command({
+    action: "create",
+    commandId: "track-shortfall",
+    name: "Con pista",
+    photos: true,
+    mode: "automatic",
+    consent: true,
+    folderId: folders.find((f) => f.label === "Con pista")!.id,
+    musicId: music.find((m) => m.label === trackName)!.id,
+    targetFrames: 90,
+  });
+  const copy = vi
+    .spyOn(fs.promises, "copyFile")
+    .mockRejectedValueOnce(
+      Object.assign(Error("cross volume"), { code: "EXDEV" }),
+    );
+  vi.spyOn(fs.promises, "statfs").mockResolvedValue({
+    bsize: 1n,
+    blocks: 3000000n,
+    bavail: BigInt(freeBytes),
+  } as fs.BigIntStatsFs);
+  const stream = vi.spyOn(fs, "createWriteStream");
+  syncBuiltinESMExports();
+  const send = filmTransport();
+  vi.stubGlobal("fetch", send);
+  try {
+    await processJob(db.claim(projectId)!);
+    const failed = db.get(projectId);
+    expect(failed.run.status).toBe("failed");
+    expect(failed.run.space).toEqual({
+      purpose: "score",
+      neededBytes: original.length,
+      availableBytes: freeBytes,
+    });
+    expect(stream).not.toHaveBeenCalled();
+    expect(send).not.toHaveBeenCalled();
+    expect(readdirSync(db.artifact(failed, ""))).toEqual([]);
+    expect(readFileSync(track).equals(original)).toBe(true);
+
+    // The same reported space can carry the project if the volume clones the track.
+    copy.mockImplementationOnce(async (source, destination) =>
+      fs.copyFileSync(source, destination),
+    );
+    db.command({
+      action: "retry",
+      projectId,
+      commandId: "track-clone",
+      runId: failed.run.id,
+      expectedRevision: 1,
+    });
+    await processJob(db.claim(projectId)!);
+    const recovered = db.get(projectId);
+    expect(recovered.run.status, recovered.run.error).toBe("succeeded");
+    expect(recovered.output?.frames).toBe(90);
+    expect(
+      readFileSync(db.artifact(recovered, recovered.grid!.musicHash)).equals(
+        original,
+      ),
+    ).toBe(true);
+    expect(send).toHaveBeenCalledTimes(2);
+  } finally {
+    vi.unstubAllGlobals();
     vi.restoreAllMocks();
     syncBuiltinESMExports();
   }
