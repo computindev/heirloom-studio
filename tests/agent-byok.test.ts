@@ -298,6 +298,8 @@ for (const provider of ["gemini", "openai"] as const) {
     ["Restaura el nivel original de la toma 1", "gain", 1, 0],
     ["Baja la música en 6 dB", "shotGain", 1, 6],
     ["Remove the repetitive shots.", "shorterFilm", 1, 0],
+    ["Empieza la grabación en 1:09,40", "slip", 1, 30],
+    ["Desplaza la toma 1 en 1 segundo", "passage", 1, 0],
     [
       "Make a shorter version without losing the important moments.",
       "shorten",

@@ -15,6 +15,7 @@ import {
   placeHistoryLanguage,
   placeHistoryStep,
 } from "../../agent/place-history";
+import { recordingWindow } from "../../cutting";
 import { audioRequest, laughterRequest } from "../../arrange";
 import { recordingCheck } from "../../recording-check";
 import {
@@ -452,6 +453,13 @@ function project(p: Project, permissions: Permissions) {
         locked: c.locked,
       })),
     );
+  const clip = p.catalog?.clips.find(
+    (c) => c.clipId === p.edl?.acts[0]?.[0]?.clipId,
+  );
+  const range =
+    clip && p.edl && !p.proposal && !pending(p)
+      ? recordingWindow(p.edl.acts, clip, p.edl.keptMoment)
+      : undefined;
   const listen = recordingCheck(p);
   return {
     ...summary(p, permissions),
@@ -468,6 +476,7 @@ function project(p: Project, permissions: Permissions) {
     ),
     finish: mix(p.finish, permissions),
     acts: p.edl && cuts(p.edl),
+    ...(range ? { recordingWindow: range } : {}),
     recordingCheck:
       listen && p.output && exportFilePresent(p, p.output.id)
         ? listen
