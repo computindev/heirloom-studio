@@ -2097,9 +2097,15 @@ export function ProjectView({
               <Usage p={p} />
             </details>
             <Portable
-              key={[p.id, p.output.id, p.revision, p.run.id, p.run.status].join(
-                "-",
-              )}
+              key={[
+                p.id,
+                p.revision,
+                p.run.id,
+                p.run.status,
+                p.output.revision,
+                p.output.id,
+                p.output.receipt?.final.sha256,
+              ].join("-")}
               p={p}
             />
           </div>

@@ -2,20 +2,39 @@
 
 **H74 · JTBD-09 · Preserve memories for future generations**
 
-An owner changes the soundtrack, the export fails, and the preview still plays the previous film. The owner can now open **Vista previa → Guardar una copia privada → Guardar copia de la versión 1** to rescue the displayed version, including the timeline and media needed to edit it again. The button names the actual film version. The ordinary project export still requires a finished current project.
+After a soundtrack change fails or an export is cancelled, open **Vista previa → Guardar una copia privada**. The panel identifies the project film by its version and ten-character **Copia** code. When comparing two exports, A is the project film. B and the chapter player have their own download actions. The button in the backup panel keeps targeting the named project film.
 
 ## What goes into the copy
 
-The local server compares the live run ID and revision with the owner's selection. It checks the displayed film's revision, output ID and SHA-256 against both the stopped project and the latest complete saved revision. A failed re-export or cancelled catalog refresh can reuse the same revision number. The inclusive lookup retrieves the successful checkpoint for that number. Missing or conflicting evidence stops the copy.
+- **Con el historial de ediciones** is the default. It needs the saved complete edits through the indicated version, their retained exports and all their editing materials. A missing historical file stops this request.
+- **Solo esta exportación y su montaje** saves the named film and its complete edit. It includes the soundtrack and the entire catalog for that edit, including unused takes and voices. Other timelines, other exports of the same or an earlier version, and material used only by those timelines are omitted. The family can choose this option after a history backup fails.
 
-The normal portable archive contains the successful timeline, earlier complete edits, retained exports, music and editing masters, including unused takes and voices. The rescue uses edits-only settings. Imported originals, private notes, family contribution text and credits, captions, transcripts, pending edits, provider logs and TV permissions stay outside the backup. The local folder is unencrypted. Recovery under **Mis proyectos → Recuperar una copia** creates an independent project.
+At the start of each rescue the local server checks the live stopped run ID and revision, then matches the selected version, output ID and SHA-256 against the latest successful editing checkpoint. A re-export can replace that checkpoint within a single revision. The single-edition option additionally requires the film's matching publication ledger entry. A missing or conflicting record blocks this option. Older libraries with incomplete ledgers can still use the history workflow when their saved checkpoints and files support it.
+
+Both choices create unencrypted local folders. Imported originals, private notes, family contribution text and credits, captions, transcripts, pending edits, provider logs and TV permissions stay outside these copies. Recovery under **Mis proyectos → Recuperar una copia** creates an independent project.
 
 ## Reproduce
 
 - Run `pnpm exec vitest run tests/chapter-archive.test.ts -t 'attempt can only rescue' --maxWorkers=1`. An interrupted reimport with a missing edit and a cancelled same-revision catalog refresh each recover two complete revisions and a historical alternate film. The cases exercise stale requests, conflicting or missing saved receipts, absent or damaged current and historical MP4s, and absent or damaged editing masters. They inspect the archive and compare the source project before and after recovery.
-- Run `pnpm exec playwright test tests/last-good-copy.spec.ts --workers=1`. The test drives Studio with the generated Prueba fixture. It creates a six-second project, chooses an unreadable test soundtrack for its next revision, opens the rescue panel at a 390-pixel viewport, and saves the displayed film. It recovers a fresh project from that folder, plays its MP4 in Chrome, moves a shot in Montaje, and exports a new revision from the restored materials. The failed project's database record stays identical. The screenshot in the test output shows the displayed version, inclusion notice and explicit backup action.
+- Run `pnpm exec vitest run tests/chapter-archive.test.ts -t 'rescue only the latest' --maxWorkers=1`. The archive exercise reimports two generated photos in place of the original photo, publishes a second MP4 of the same revision, then cancels the next export. It removes the earlier film, the earlier photo master and the alternate MP4 from the latest revision. The full copy fails. The single-edition manifest retains both photos and just the last film. The recovered project exports an edited timeline.
+- Run `pnpm exec playwright test tests/last-good-copy.spec.ts --workers=1`. The generated six-second Prueba project gets an unreadable soundtrack. The two journeys use the full-history and single-edition controls at a 390-pixel viewport. The latter starts the older film in player B, removes its MP4 and confirms that the failed history action leaves the history option selected. Each restored project plays in Chromium and exports an edited timeline. The single-edition journey trims a shot, then checks the new frame count and film digest. Both scenarios compare the stopped project's database record before and after recovery.
+- Run `pnpm exec playwright test tests/compare-exports.spec.ts -g 'same-version comparison keeps' --workers=1`. A and B have different bytes at the same version number. The visible B download names B's copy code. The rescue panel names A's code. Its submitted request carries A's full output ID and SHA-256. This comparison fixture lacks an editing checkpoint, so the server refuses the copy.
 
-The two archive suites passed all 36 tests. The focused failure and cancellation cases passed again after adding the conflicting-saved-receipt check. The browser journey passed in 49.4 seconds using one worker on a single CPU. An earlier parallel trial lost its Chrome tab under shared host memory pressure. Type checking and the production build passed.
+In the original full-history rehearsal, the two archive suites passed all 36 tests. The focused failure and cancellation cases passed again after adding the conflicting-saved-receipt check. The browser journey passed in 49.4 seconds using one worker on a single CPU. An earlier parallel trial lost its Chrome tab under shared host memory pressure. Type checking and the production build passed.
+
+## Single-edition recovery with a missing older MP4
+
+Before the change, a request for just the latest edition failed when historical material was missing. The full-history request still refused the incomplete set in the new trial. Choosing the single-edition action produced a folder with one timeline and one film. The recovery guide and review named its scope and edition.
+
+In the six-second browser fixture the older export played in B before its file was removed. A had a shorter cut and a different checksum. The latest-only backup contained A's 1,401,513-byte MP4. Its SHA-256 matched the completed checkpoint and the MP4 in the recovered project. These checksums identify this run.
+
+| Film                                   | Frames | SHA-256                                                            |
+| -------------------------------------- | -----: | ------------------------------------------------------------------ |
+| Earlier export removed from the source |    180 | `9b7be4e5245aa72512b9ba4441ef922d6a9dcaa5318248f7025a6bf0dcc6b73d` |
+| Rescued version 2, copy `d0966d1d0e`   |    165 | `a5867ad58545dc4c3993f1441c32f04448e03e1b1b81d34406a83b7c627f51bf` |
+| New edit from the recovered project    |    150 | `60cc23dc947b7d67d76e27e8e27db9e318e62c734fc92ab71ea37c02c0c0ebde` |
+
+The four focused archive cases passed together in 30.67 seconds. Five one-worker browser cases covering recovery, comparisons and chapter selection passed together in 1.4 minutes. Type checking passed.
 
 ## Earlier exports after recovery
 

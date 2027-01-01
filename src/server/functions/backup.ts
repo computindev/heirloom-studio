@@ -1,6 +1,7 @@
 import { createServerFn } from "@tanstack/react-start";
 
 export type LastVerified = {
+  scope?: "history" | "edition";
   runId: string;
   liveRevision: number;
   outputRevision: number;
@@ -46,6 +47,9 @@ export const backupFilm = createServerFn({ method: "POST" })
       if (
         typeof v.projectId !== "string" ||
         typeof pin?.runId !== "string" ||
+        (pin.scope !== undefined &&
+          pin.scope !== "history" &&
+          pin.scope !== "edition") ||
         !pin.runId.length ||
         pin.runId.length > 100 ||
         !Number.isSafeInteger(pin.liveRevision) ||
@@ -58,10 +62,18 @@ export const backupFilm = createServerFn({ method: "POST" })
         !/^[a-f0-9]{64}$/.test(pin.sha256)
       )
         throw Error("Revisa la última película verificada.");
-      const { runId, liveRevision, outputRevision, outputId, sha256 } = pin;
+      const { scope, runId, liveRevision, outputRevision, outputId, sha256 } =
+        pin;
       return {
         projectId: v.projectId,
-        lastVerified: { runId, liveRevision, outputRevision, outputId, sha256 },
+        lastVerified: {
+          scope,
+          runId,
+          liveRevision,
+          outputRevision,
+          outputId,
+          sha256,
+        },
       };
     }
     if (

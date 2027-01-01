@@ -33,6 +33,15 @@ import {
   textHash,
 } from "./files";
 
+function recordedFilm(row: Record<string, unknown>) {
+  const film = portableOutput(JSON.parse(String(row.data)));
+  requireArchive(
+    film.revision === row.rev && film.id === row.movie,
+    "El registro de la publicación no corresponde a la película.",
+  );
+  return film;
+}
+
 function snapshots(
   path: string,
   id: string,
@@ -96,6 +105,31 @@ function snapshots(
       current.id === id && current.run?.status === "succeeded",
       "Elige un proyecto con una exportación terminada.",
     );
+    const hasLedger = db
+      .prepare(
+        "SELECT 1 FROM sqlite_schema WHERE type='table' AND name='published_films'",
+      )
+      .get();
+    if (lastVerified?.scope === "edition") {
+      // Validate just this publication against the successful checkpoint.
+      // A different render of the same edit has a different ledger key.
+      const row =
+        hasLedger &&
+        db
+          .prepare(
+            "SELECT rev,movie,data FROM published_films WHERE project=? AND rev=? AND movie=?",
+          )
+          .get(id, lastVerified.outputRevision, lastVerified.outputId);
+      requireArchive(
+        row,
+        "Falta el registro de la publicación de esta película. Conserva el MP4 y comprueba las copias anteriores.",
+      );
+      requireArchive(
+        recordedFilm(row).receipt.final.sha256 === lastVerified.sha256,
+        changed,
+      );
+      return { data: [current], history: [] };
+    }
     // Older databases have no publication table. Recover additional
     // renders retained in the historical snapshots where possible.
     const key = (o: NonNullable<Project["output"]>) => o.revision + "-" + o.id;
@@ -104,24 +138,13 @@ function snapshots(
       if (o?.receipt && o.revision <= through && !films.has(key(o)))
         films.set(key(o), o);
     }
-    if (
-      db
-        .prepare(
-          "SELECT 1 FROM sqlite_schema WHERE type='table' AND name='published_films'",
-        )
-        .get()
-    ) {
+    if (hasLedger) {
       for (const row of db
         .prepare(
           "SELECT rev,movie,data FROM published_films WHERE project=? AND rev<=? ORDER BY rev DESC, movie",
         )
         .iterate(id, current.revision)) {
-        const film = portableOutput(JSON.parse(String(row.data)));
-        requireArchive(
-          film.revision === row.rev && film.id === row.movie,
-          "El registro de la publicación no corresponde a la película.",
-        );
-        collect(film);
+        collect(recordedFilm(row));
       }
     }
     // A ledger entry wins over every older representation of this identity.
@@ -250,7 +273,12 @@ export async function exportProject(
   },
 ) {
   projectId(id);
-  if (options.lastVerified)
+  if (options.lastVerified) {
+    const { scope } = options.lastVerified;
+    requireArchive(
+      scope === undefined || scope === "history" || scope === "edition",
+      "Revisa qué ediciones quieres guardar.",
+    );
     requireArchive(
       !options.chapterOutput &&
         !options.expected &&
@@ -260,6 +288,7 @@ export async function exportProject(
         !options.transcripts,
       "La copia de la última película verificada incluye solo el material de edición.",
     );
+  }
   const work = await realpath(options.work);
   const { data, history } = snapshots(
     await regular(work, "jobs.sqlite"),

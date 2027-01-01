@@ -124,6 +124,7 @@ export async function saveBackup(choice: BackupChoice) {
     if (
       message.includes("edición cambió") ||
       message.startsWith("Falta una edición terminada") ||
+      message.startsWith("Falta el registro de la publicación") ||
       message.startsWith("Las notas cambiaron")
     )
       return { error: message };
@@ -131,6 +132,11 @@ export async function saveBackup(choice: BackupChoice) {
       return {
         error:
           "Faltan originales o cambiaron. Conecta el disco o desmarca los archivos importados.",
+      };
+    if ("lastVerified" in choice && choice.lastVerified.scope !== "edition")
+      return {
+        error:
+          "No se completó la copia con historial. Comprueba el destino y los archivos de todas las ediciones. Para intentar guardar solo la película indicada, elige «Solo esta exportación y su montaje».",
       };
     return {
       error:
@@ -261,12 +267,14 @@ export async function backupSummary(folder: string) {
     return { kind: "story" as const, folder, ...(await inspectStory(dir)) };
   const json = await boundedText(dir, "project.json", 128 * 1024 * 1024);
   const m = parseManifest(json);
+  const latest = m.revisions.at(-1)!.output;
   return {
     folder,
     kind: "project" as const,
     digest: textHash(json),
     name: m.name,
-    revision: m.revisions.at(-1)!.edl.revision,
+    revision: latest.revision,
+    outputId: latest.id,
     revisions: m.revisions.length,
     originals: (m.originals?.length ?? 0) + (m.voiceNote?.original ? 1 : 0),
     transcripts: m.includeTranscripts,

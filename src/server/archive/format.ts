@@ -448,7 +448,9 @@ export function texts(m: Manifest) {
     [
       "Heirloom · Copia privada del proyecto",
       "Abre " + filmPath(latest.output) + " con un reproductor de MP4.",
-      "Las películas anteriores están en films/. Los subtítulos disponibles están junto al MP4.",
+      m.revisions.length === 1 && !m.playbackHistory.length
+        ? "Esta carpeta contiene solo esta exportación y su montaje. Los subtítulos disponibles están junto al MP4."
+        : "Las películas anteriores están en films/. Los subtítulos disponibles están junto al MP4.",
       "project.json contiene los montajes a 30 fotogramas por segundo, los créditos, el catálogo y las referencias SHA-256 de las fuentes y de la música.",
       m.originals
         ? "originals/ contiene los archivos que Heirloom importó por su huella SHA-256. Fotos o Google Fotos pueden haber entregado una conversión."

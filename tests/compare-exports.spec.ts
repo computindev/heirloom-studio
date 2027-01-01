@@ -10,6 +10,7 @@ import { captionProject } from "./caption-project";
 async function pair(
   page: Page,
   missing?: "current" | "older" | "delayed" | "rerender",
+  stopped = false,
 ) {
   const { WORKSPACE_ROOT: root, IMPORT_ROOT } = JSON.parse(
     process.env.HS_TEST_ENV!,
@@ -18,6 +19,7 @@ async function pair(
   const p = captionProject();
   p.id = randomUUID();
   p.catalog = { ...p.catalog!, projectId: p.id };
+  if (stopped) p.run.status = "cancelled";
   const main = p.output!;
   const previous = {
     ...main,
@@ -376,6 +378,46 @@ test("two renders of a single revision keep distinct download names and their ow
     .poll(() => detached!.evaluate((v) => (v as HTMLVideoElement).paused))
     .toBe(true);
 });
+test("a same-version comparison keeps the rescue target on film A while B plays", async ({
+  page,
+}) => {
+  const { other, b, p } = await pair(page, "rerender", true);
+  await other.click();
+  await b.evaluate(async (v) => {
+    const player = v as HTMLVideoElement;
+    player.muted = true;
+    await player.play();
+  });
+  const actual = "Versión 3 · Copia " + p.output!.id.slice(0, 10);
+  const historical = "Versión 3 · Copia " + p.history![0].id.slice(0, 10);
+  await expect(
+    page.getByRole("link", { name: "Descargar B · " + historical }),
+  ).toBeVisible({ timeout: 6000 });
+  await page.getByText("Guardar una copia privada").click();
+  const backup = page.getByRole("region", { name: "Copia privada" });
+  await expect(backup).toContainText("Última película verificada · " + actual);
+  await expect(backup).toContainText(/película A del proyecto.*viendo B/);
+  await expect(backup).not.toContainText(historical);
+  await backup.getByLabel("Solo esta exportación y su montaje").check();
+  const [request] = await Promise.all([
+    page.waitForRequest(
+      (req) =>
+        req.method() === "POST" && !!req.postData()?.includes("lastVerified"),
+    ),
+    backup
+      .getByRole("button", { name: "Guardar sin historial · " + actual })
+      .click(),
+  ]);
+  const body = request.postData()!;
+  expect(body).toContain(p.output!.id);
+  expect(body).toContain(p.output!.receipt!.final.sha256);
+  expect(body).not.toContain(p.history![0].id);
+  // This comparison fixture has real movies and no complete editing checkpoint.
+  await expect(backup.getByRole("alert")).toContainText(
+    "Falta una edición terminada",
+  );
+});
+
 test("a missing copy leaves the available export playable", async ({
   page,
 }) => {

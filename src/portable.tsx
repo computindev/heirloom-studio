@@ -12,6 +12,7 @@ import {
 } from "./server/functions/backup";
 import type { BackupProgress } from "./backup-progress";
 import type { Project } from "./schemas/commands";
+import { editionLabel } from "./export-state";
 import "./portable.css";
 
 const noteCount = (n: number) =>
@@ -21,12 +22,14 @@ export function Portable({ p }: { p: Project }) {
   const [originals, includeSources] = useState(false);
   const [transcripts, includeSpeech] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [scope, chooseScope] = useState<"history" | "edition">("history");
   const ready =
     p.output?.revision === p.revision && p.run.status === "succeeded";
   const lastVerified =
     (p.run.status === "failed" || p.run.status === "cancelled") &&
     p.output?.receipt?.final.passed
       ? {
+          scope,
           runId: p.run.id,
           liveRevision: p.revision,
           outputRevision: p.output.revision,
@@ -34,6 +37,7 @@ export function Portable({ p }: { p: Project }) {
           sha256: p.output.receipt.final.sha256,
         }
       : undefined;
+  const edition = p.output && editionLabel(p.output.revision, p.output.id);
   const [opened, setOpened] = useState(false);
   const [approvedRevision, includeNotes] = useState<number>();
   const [familyRevision, includeFamily] = useState<number>();
@@ -96,20 +100,67 @@ export function Portable({ p }: { p: Project }) {
       {ready || lastVerified ? (
         <section aria-label="Copia privada">
           {lastVerified ? (
-            <p>
-              Última película verificada · Versión {lastVerified.outputRevision}
-              . La copia conserva ese montaje y omite los cambios del intento
-              interrumpido.
-            </p>
+            <>
+              <p>
+                Última película verificada · {edition}. Se omiten los cambios
+                del intento interrumpido.
+              </p>
+              <small>
+                Esta es la película A del proyecto, incluso si estás viendo B en
+                la comparación u otra película en Capítulos.
+              </small>
+              <fieldset
+                disabled={isPending}
+                onChange={() => {
+                  action.reset();
+                  setCopied(false);
+                }}
+              >
+                <legend>Qué quieres guardar</legend>
+                <label className="consent">
+                  <input
+                    type="radio"
+                    name={"rescue-" + p.id}
+                    aria-describedby={"backup-history-" + p.id}
+                    checked={scope === "history"}
+                    onChange={() => chooseScope("history")}
+                  />
+                  Con el historial de ediciones
+                </label>
+                <small id={"backup-history-" + p.id}>
+                  Incluye los montajes y las exportaciones guardados hasta esta
+                  versión. Se necesitan sus películas y sus materiales de
+                  edición.
+                </small>
+                <label className="consent">
+                  <input
+                    type="radio"
+                    name={"rescue-" + p.id}
+                    aria-describedby={"backup-edition-" + p.id}
+                    checked={scope === "edition"}
+                    onChange={() => chooseScope("edition")}
+                  />
+                  Solo esta exportación y su montaje
+                </label>
+                <small id={"backup-edition-" + p.id}>
+                  Omite los otros montajes, los materiales exclusivos de ellos y
+                  todas las demás exportaciones, incluso las de la misma
+                  versión.
+                </small>
+              </fieldset>
+            </>
           ) : (
             <small>
-              Solo este proyecto. Para copiar una historia con varios capítulos,
-              abre Capítulos y elige «Guardar historia aprobada».
+              Película del proyecto · {edition}. En una comparación, el montaje
+              actual corresponde a A. Para copiar una historia con varios
+              capítulos, abre Capítulos y elige «Guardar historia aprobada».
             </small>
           )}
           <small>
-            Incluye las películas, el montaje y todo el material de edición,
-            incluso voces y tomas que no aparecen en la película. La carpeta se
+            {lastVerified && scope === "edition"
+              ? "Incluye esta película, su montaje y todo su material de edición."
+              : "Incluye las películas, los montajes y todo su material de edición."}{" "}
+            Se guardan también las voces y las tomas sin usar. La carpeta se
             guarda sin cifrar en este equipo.
           </small>
           {lastVerified ? (
@@ -205,6 +256,14 @@ export function Portable({ p }: { p: Project }) {
               <strong role="status">
                 <Check aria-hidden="true" /> Copia verificada
               </strong>
+              {lastVerified && (
+                <small>
+                  {scope === "edition"
+                    ? "Solo esta exportación y su montaje"
+                    : "Con el historial de ediciones"}{" "}
+                  · {edition}
+                </small>
+              )}
               <small>
                 {data.revisions === 1
                   ? "1 versión"
@@ -251,7 +310,9 @@ export function Portable({ p }: { p: Project }) {
               {isPending
                 ? "Guardando y verificando…"
                 : lastVerified
-                  ? "Guardar copia de la versión " + lastVerified.outputRevision
+                  ? (scope === "edition"
+                      ? "Guardar sin historial · "
+                      : "Guardar con historial · ") + edition
                   : "Crear copia en este equipo"}
             </button>
           )}
@@ -568,7 +629,7 @@ function RecoveryPanel() {
           ) : (
             <>
               <strong>
-                {info.name} · Versión {info.revision}
+                {info.name} · {editionLabel(info.revision, info.outputId)}
               </strong>
               <small>
                 {info.revisions === 1

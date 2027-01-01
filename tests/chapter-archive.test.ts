@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, expect, test, vi } from "vitest";
 import { execFileSync, spawnSync } from "node:child_process";
 import {
+  copyFileSync,
   cpSync,
   existsSync,
   mkdirSync,
@@ -984,6 +985,221 @@ test.each(["failed", "cancelled"] as const)(
     }
   },
 );
+
+test("rescue only the latest verified edition when earlier films and masters are offline", async () => {
+  const { db } = await activeLibrary("one-edition");
+  const { processJob } = await import("../src/server/effect/pipeline/run");
+  const { saveBackup, backupSummary, recoverBackup } =
+    await import("../src/server/functions/backup.server");
+  const { exportProject } = await import("../src/server/archive/export");
+  const drive = join(temp, "edition-backups");
+  mkdirSync(drive);
+  vi.stubEnv("HEIRLOOM_BACKUP_ROOT", drive);
+
+  // Reimport different photos. The previous edit has a real master that the
+  // latest catalog (including its unused takes) no longer needs.
+  const before = db.get(current.id);
+  for (const color of ["maroon", "navy"]) {
+    copyFileSync(
+      join(db.imports, color, "PRIVATE-photo.png"),
+      join(
+        db.imports,
+        "teal",
+        color === "maroon" ? "PRIVATE-photo.png" : "extra.png",
+      ),
+    );
+  }
+  db.command({
+    action: "ingest",
+    projectId: before.id,
+    expectedRevision: before.revision,
+    commandId: "replace-photos",
+  });
+  await processJob(db.claim(before.id)!);
+  const first = db.get(before.id);
+  expect(first.run.status, first.run.error).toBe("succeeded");
+  const revision = first.revision;
+  expect(revision).toBe(before.revision + 1);
+  expect(first.catalog!.clips).toHaveLength(2);
+  const oldMaster = masterId(before.catalog!.clips[0]);
+  expect(first.catalog!.clips.map(masterId)).not.toContain(oldMaster);
+
+  // Publish different bytes through the normal successful checkpoint boundary,
+  // without bumping the revision. A subsequent cancellation keeps this edit.
+  db.command({
+    action: "render",
+    projectId: first.id,
+    expectedRevision: revision,
+    commandId: "another-export",
+  });
+  const republished = db.claim(first.id)!;
+  const initialFilm = first.output!;
+  const receipt = initialFilm.receipt!;
+  const alternate = join(temp, "same-revision.mp4");
+  ff(
+    "-i",
+    db.artifact(first, initialFilm.id),
+    "-c",
+    "copy",
+    "-metadata",
+    "comment=otra exportación",
+    alternate,
+  );
+  const digest = await sha256(alternate);
+  const id = movieId(receipt.renderKey!, receipt.backend, digest);
+  expect(id).not.toBe(initialFilm.id);
+  renameSync(alternate, db.artifact(first, id));
+  republished.output = {
+    ...initialFilm,
+    id,
+    receipt: { ...receipt, final: { ...receipt.final, sha256: digest } },
+  };
+  republished.history = [initialFilm, ...(first.history ?? [])];
+  expect(db.update(republished, "succeeded")).toBe(true);
+  const complete = db.get(first.id);
+  const run = db.command({
+    action: "render",
+    projectId: first.id,
+    expectedRevision: revision,
+    commandId: "stopped-export",
+  });
+  db.command({
+    action: "cancel",
+    projectId: first.id,
+    expectedRevision: revision,
+    runId: run.runId,
+    commandId: "stop-export",
+  });
+  const stopped = db.get(first.id);
+  expect(stopped.run.status).toBe("cancelled");
+  const pin = {
+    runId: run.runId,
+    liveRevision: revision,
+    outputRevision: revision,
+    outputId: id,
+    sha256: digest,
+  };
+  const edition = { ...pin, scope: "edition" as const };
+  const target = join(temp, "unsealed-one-edition");
+  const attempt = (lastVerified = edition) =>
+    exportProject(first.id, target, {
+      lastVerified,
+      work: db.root,
+      inputs: db.imports,
+      originals: false,
+      transcripts: false,
+    });
+  for (const name of [before.output!.id, oldMaster, initialFilm.id])
+    rmSync(db.artifact(first, name));
+  const full = await saveBackup({ projectId: first.id, lastVerified: pin });
+  expect(full).toHaveProperty("error");
+  expect(readdirSync(drive)).toEqual([]);
+  const created = await saveBackup({
+    projectId: first.id,
+    lastVerified: edition,
+  });
+  if (!("folder" in created)) throw Error(created.error);
+  expect(created.revisions).toBe(1);
+  const path = join(drive, created.folder);
+  const manifest = parseManifest(text(path, "project.json"));
+  expect(manifest.revisions.map((r) => r.edl.revision)).toEqual([revision]);
+  expect(manifest.revisions[0].edl.acts).toEqual(complete.edl!.acts);
+  expect(manifest.revisions[0].catalog.clips.map(masterId)).toEqual(
+    first.catalog!.clips.map(masterId),
+  );
+  expect(manifest.revisions[0].output).toEqual(portableOutput(complete.output));
+  expect(manifest.playbackHistory).toEqual([]);
+  expect(readdirSync(join(path, "films"))).toEqual(["r" + revision + "-" + id]);
+  expect(await sha256(join(path, "films", "r" + revision + "-" + id))).toBe(
+    digest,
+  );
+  expect(text(path, "RECUPERAR.txt")).toContain("solo esta exportación");
+  expect(existsSync(join(path, "media", oldMaster))).toBe(false);
+
+  const fresh = await recoverBackup(
+    created.folder,
+    (await backupSummary(created.folder)).digest,
+  );
+  if (!("projectId" in fresh) || !fresh.projectId)
+    throw Error("Recovery failed");
+  const restored = db.get(fresh.projectId);
+  expect(restored.id).not.toBe(first.id);
+  expect(publishedChoices(db.root, restored.id)).toEqual([
+    { projectId: restored.id, revision, movieId: id, sha256: digest },
+  ]);
+  expect(await sha256(db.artifact(restored, id))).toBe(digest);
+  expect(restored.grid).toEqual(complete.grid);
+  expect(restored.edl!.acts).toEqual(complete.edl!.acts);
+  db.command({
+    action: "edit",
+    projectId: restored.id,
+    expectedRevision: revision,
+    commandId: "shorten-rescued-edition",
+    cutId: restored.edl!.acts[0][0].cutId,
+    change: { op: "shorten", frames: 1 },
+  });
+  await processJob(db.claim(restored.id)!);
+  const edited = db.get(restored.id);
+  expect(edited.run.status, edited.run.error).toBe("succeeded");
+  expect(edited.output!.revision).toBe(revision + 1);
+  expect(edited.edl!.acts).not.toEqual(complete.edl!.acts);
+  expect(db.get(first.id)).toEqual(stopped);
+
+  // Each requested pin and every editing asset in the *selected* catalog
+  // remains mandatory. Missing older assets must never mask these failures.
+  await expect(attempt({ ...edition, runId: complete.run.id })).rejects.toThrow(
+    /edición cambió/,
+  );
+  // @ts-expect-error Unknown scope from a runtime caller must fail closed.
+  await expect(attempt({ ...edition, scope: "partial" })).rejects.toThrow(
+    /ediciones quieres guardar/,
+  );
+  for (const name of [
+    id,
+    first.grid!.musicHash,
+    ...first.catalog!.clips.map(masterId),
+  ]) {
+    const file = db.artifact(first, name);
+    renameSync(file, file + ".hold");
+    await expect(attempt()).rejects.toThrow();
+    expect(existsSync(target)).toBe(false);
+    writeFileSync(file, "damaged");
+    await expect(attempt()).rejects.toThrow();
+    expect(existsSync(target)).toBe(false);
+    renameSync(file + ".hold", file);
+  }
+  const sql = new DatabaseSync(join(db.root, "jobs.sqlite"));
+  try {
+    const setCheckpoint = sql.prepare(
+      "UPDATE revisions SET data=? WHERE project=? AND rev=?",
+    );
+    setCheckpoint.run(JSON.stringify(first), first.id, revision);
+    await expect(attempt()).rejects.toThrow(/edición cambió/);
+    setCheckpoint.run(JSON.stringify(complete), first.id, revision);
+    const ledger = sql.prepare(
+      "UPDATE published_films SET data=? WHERE project=? AND rev=? AND movie=?",
+    );
+    ledger.run(JSON.stringify(initialFilm), first.id, revision, id);
+    await expect(attempt()).rejects.toThrow(/registro de la publicación/);
+    const conflicting = structuredClone(complete.output!);
+    delete conflicting.receipt!.renderKey;
+    conflicting.receipt!.final = {
+      ...conflicting.receipt!.final,
+      sha256: "b".repeat(64),
+    };
+    ledger.run(JSON.stringify(conflicting), first.id, revision, id);
+    await expect(attempt()).rejects.toThrow(/edición cambió/);
+    sql
+      .prepare(
+        "DELETE FROM published_films WHERE project=? AND rev=? AND movie=?",
+      )
+      .run(first.id, revision, id);
+    await expect(attempt()).rejects.toThrow(/registro de la publicación/);
+    expect(existsSync(target)).toBe(false);
+  } finally {
+    sql.close();
+  }
+});
 
 test("an older continuation retained only in a legacy receipt survives an isolated restore", async () => {
   const { db, api } = await activeLibrary("earlier-continuation");
