@@ -18,6 +18,7 @@ export async function indexPhoto(
   temp: (id: string) => string,
   portrait: boolean,
   signal: AbortSignal,
+  prefix = "",
 ) {
   const master = clipId + "-still.mkv",
     proxyId = clipId + "-6.mp4",
@@ -25,13 +26,15 @@ export async function indexPhoto(
   const keyframeIds = [1, 2, 3].map((n) => clipId + "-6-" + n + ".jpg");
   const graph =
     "[0:v:0]" +
+    prefix +
+    "split[view][sample];[view]" +
     filter +
     ",split=3[full][preview][image];" +
     "[preview]scale=-2:480,tpad=stop_mode=clone:stop=119,fps=1[proxy];" +
     "[image]scale=" +
     (portrait ? "540:960" : "960:540") +
     "[poster];" +
-    "[0:v:0]scale=32:18:flags=area,format=rgb24,tpad=stop_mode=clone:stop=15[rgb]";
+    "[sample]scale=32:18:flags=area,format=rgb24,tpad=stop_mode=clone:stop=15[rgb]";
   await ff(
     [
       ...input,

@@ -1,3 +1,4 @@
+import { colorGrid } from "./still-grid";
 import { afterAll, expect, test, vi } from "vitest";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -145,6 +146,58 @@ test("the owner can carry a locally credited, uninterrupted photo story into a s
     expect(valid.status, codec).toBe(200);
     expect(db.get((await valid.json()).projectId).targetFrames).toBe(182);
   }
+  // Prepared movie and raw album thumbnails must agree with the reviewed
+  // corner. Protect against disclosing a hidden transparent area.
+  const oldPhotos = body.getAll("photo");
+  for (const notes of [8192, 511]) {
+    body.delete("photo");
+    for (const [tag, alpha] of [
+      [6, 255],
+      [1, 0],
+      [2, 128],
+    ]) {
+      body.append(
+        "photo",
+        new File([colorGrid(tag, alpha, tag === 6 ? notes : 0)], "test.png"),
+      );
+    }
+    body.set("commandId", crypto.randomUUID());
+    const visible = await post();
+    if (notes === 8192) {
+      expect(visible.status).toBe(400);
+      expect(await visible.text()).toMatch(/orientación/);
+      continue;
+    }
+    expect(visible.status, await visible.clone().text()).toBe(200);
+    const story = db.get((await visible.json()).projectId);
+    const upright = join(
+      db.sourceDirectory(story),
+      story.familyFiles!.find((f) => f.endsWith(".mov"))!,
+    );
+    for (const [at, x, y, expected] of [
+      [1, 790, 180, [255, 165, 0]],
+      [3, 420, 180, [0, 0, 0]],
+      [5, 1500, 180, [128, 0, 0]],
+    ] as const) {
+      const sample = ff(
+        "-ss",
+        String(at),
+        "-i",
+        upright,
+        "-frames:v",
+        "1",
+        "-vf",
+        `format=rgb24,crop=1:1:${x}:${y}`,
+        "-f",
+        "rawvideo",
+        "pipe:1",
+      );
+      for (const [i, component] of expected.entries())
+        expect(Math.abs(sample[i] - component)).toBeLessThan(14);
+    }
+  }
+  body.delete("photo");
+  for (const f of oldPhotos) body.append("photo", f);
   const audio = join(base, "relato.wav");
   ff(
     "-f",

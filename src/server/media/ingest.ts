@@ -1,6 +1,7 @@
 import { archivalSilence } from "../../archival-silence";
 import { checkStill } from "./motion-photo";
 import { envelope } from "./envelope";
+import { visiblePhoto } from "./visible-photo";
 import { indexPhoto } from "./photo";
 import { formats } from "../../schemas/formats";
 import { colorFilter, cpu, normalize, framing } from "./normalize";
@@ -184,6 +185,11 @@ export function MediaProbeLive(p: Project, dir: string, tmp: string) {
     if (p.musicId === archivalSilence && hasAudioStream)
       throw Error("Contiene una pista de audio.");
     if (p.musicId === archivalSilence && photo) await checkStill(path, signal);
+    const picture =
+      photo && video ? await visiblePhoto(path, video, signal) : undefined;
+    // Fresh imports must not revive an unfinished job's older, incorrectly
+    // framed master. Existing catalogs retain their last approved identity.
+    if (picture?.prefix) identity.push("visible-v1");
     const legacy = chooseAudio(streams, "legacy");
     const legacyId = hash(identity);
     const pin = p.refreshAudio?.[sourceHash];
@@ -240,13 +246,22 @@ export function MediaProbeLive(p: Project, dir: string, tmp: string) {
           throw error;
       }
     }
+    // A saved edit can pin a pre-visibility clip ID during an explicit
+    // catalog refresh. An in-place repair would silently mix new previews
+    // with existing movies, segments and render keys. Keep the edition
+    // intact and require a fresh import before changing those pixels.
+    if (picture?.prefix && clipId !== legacyId)
+      throw new StorageError({
+        reason:
+          "Esta foto necesita una orientación o transparencia distinta. Crea un nuevo proyecto con los originales y revisa las fotos antes de compartir.",
+      });
     if (!video || (!photo && (!Number.isFinite(seconds) || seconds < 1.5)))
       throw Error("Corto o ilegible");
     const tone = colorFilter(video);
     const rotation =
       video.side_data_list?.find((x) => x.rotation != null)?.rotation ?? 0;
     const vertical =
-      Math.abs(rotation) % 180 === 90
+      (picture?.turned ?? Math.abs(rotation) % 180 === 90)
         ? video.width > video.height
         : video.height > video.width;
     if (hasAudioStream && !audio)
@@ -260,6 +275,7 @@ export function MediaProbeLive(p: Project, dir: string, tmp: string) {
       "-protocol_whitelist",
       "file,pipe",
       "-xerror",
+      ...(picture?.input ?? []),
       ...(photo
         ? ["-f", "image2", "-pattern_type", "none", "-framerate", "30"]
         : []),
@@ -283,6 +299,7 @@ export function MediaProbeLive(p: Project, dir: string, tmp: string) {
           temp,
           height > width,
           signal,
+          picture?.prefix,
         )),
         clipId,
         sourceHash,
@@ -421,14 +438,16 @@ export function MediaProbeLive(p: Project, dir: string, tmp: string) {
       Effect.tryPromise({
         try: (signal) => ingest(name, signal),
         catch: (e) =>
-          isStorageFailure(e)
-            ? new StorageError({
-                reason:
-                  "No se pudo guardar el álbum. Revisa el espacio y los permisos de almacenamiento y vuelve a intentarlo.",
-              })
-            : new IngestError({
-                reason: e instanceof Error ? e.message : "Error de lectura",
-              }),
+          e instanceof StorageError
+            ? e
+            : isStorageFailure(e)
+              ? new StorageError({
+                  reason:
+                    "No se pudo guardar el álbum. Revisa el espacio y los permisos de almacenamiento y vuelve a intentarlo.",
+                })
+              : new IngestError({
+                  reason: e instanceof Error ? e.message : "Error de lectura",
+                }),
       }),
     analyzeMusic: (musicId) =>
       Effect.succeed({

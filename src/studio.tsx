@@ -45,6 +45,7 @@ import { takeMemoryCue } from "./library-finder-handoff";
 import { formats, type Format } from "./schemas/formats";
 import {
   useState,
+  useId,
   useRef,
   useEffect,
   useLayoutEffect,
@@ -263,6 +264,8 @@ function Create({
   const [measurement, setAlbum] = useState<
     Awaited<ReturnType<typeof measureAlbum>> & { version?: string }
   >();
+  const photoDecision = useRef<HTMLInputElement>(null);
+  const photoReminder = useId();
   const durationEdited = useRef(false);
   const durationFocused = useRef(false);
   const [showTitle, toggleTitle] = useState(false);
@@ -393,6 +396,10 @@ function Create({
       : defaultChoice;
   const photos = choice === true;
   const selection = inventory && projectAlbum(inventory, choice);
+  const needsPhotos =
+    inventory &&
+    inventory.photos > 0 &&
+    (choice === undefined || (!inventory.videos && !photos));
   useEffect(resetConsent, [version]);
   function choosePhotos(include: boolean) {
     if (version) setPhotoChoice({ version, include });
@@ -659,6 +666,7 @@ function Create({
                     <legend>Qué incluir</legend>
                     <label className="consent">
                       <input
+                        ref={photoDecision}
                         name="albumContents"
                         type="radio"
                         value="mixed"
@@ -681,6 +689,7 @@ function Create({
                 ) : inventory.photos > 0 ? (
                   <label className="consent">
                     <input
+                      ref={photoDecision}
                       type="checkbox"
                       checked={photos}
                       onChange={(e) => choosePhotos(e.target.checked)}
@@ -1166,7 +1175,25 @@ function Create({
           </label>
         )}
         {error && <p role="alert">{error}</p>}
+        {needsPhotos && (
+          <button
+            id={photoReminder}
+            type="button"
+            onClick={() => {
+              const input = photoDecision.current;
+              if (!input) return;
+              input.focus({ preventScroll: true });
+              input.scrollIntoView({ block: "center" });
+            }}
+          >
+            <ArrowUp aria-hidden="true" />
+            {inventory.videos
+              ? "Decidir si incluir las fotos"
+              : "Revisar la selección de fotos"}
+          </button>
+        )}
         <button
+          aria-describedby={needsPhotos ? photoReminder : undefined}
           disabled={
             unavailable ||
             reviewing ||
