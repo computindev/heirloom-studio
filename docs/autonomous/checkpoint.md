@@ -2,15 +2,15 @@
 
 Read the [job ledger](execution-ledger.md) for states, the [product inventory](../product/current-state.md) for boundaries and the [quality review](../validation/quality.md) for evidence and confidence. Keep this page short enough to resume after a lost session. Confirm the active branch and remote checks before starting another run.
 
-## Daily briefing · 06:06 UTC
+## Daily briefing · 06:26 UTC
 
-- Main reached 5ed1f77. PRs 23–52 passed both merge gates. The run on main for PR 51 was cancelled when PR 52 merged. Recheck the latest main. Check [first start](../validation/first-start.md) if either runtime fails on a new library. The [editable cost model](../product/unit-economics.md) separates the streaming subscription from full-resolution storage.
+- Main reached d5e0fb1. PRs 23–53 passed both merge gates. Main passed after PR 52. Check [first start](../validation/first-start.md) if either runtime fails on a new library. The [editable cost model](../product/unit-economics.md) separates the streaming subscription from full-resolution storage.
 - After the host changed, the [new showcase](../validation/rehearsal.md) produced five downloadable cuts, a stand-alone player, a verified editable project and a source kit. Use its hashes for the current downloads. No media or credentials belong in the repository.
 - Restoring the first five cuts enabled [scene protection](../validation/protected-shot.md). The following [two edits](../validation/laughter.md) moved a reaction and lowered the chord just before it. Compare the evening close and the returning laugh. Audience response remains unknown.
 - [The second collection](../validation/decade.md) covers museum photographs, recurring birthdays, readable dates, six recovered edits and two renderers. [A separate recording](../validation/hidden-voice.md) exercises a late voice in a long fictional scene.
 - Browser TV played the whole 720p copy with the same AAC. Client display drops persisted under load. Two separate grants could be withdrawn independently. No receiver hardware, real home network or distance trial has been completed.
 
-- In the separate 230-source trial, the [quiet entrance](../validation/quiet-return.md) and [piano across photos](../validation/music-bridge.md) survived a full listen and offline download. A [second listen](../validation/outdoor-voice.md) recovered a question and reply. The microphone with the loudest crowd also carries speech. Compare the revised levels before accepting. Preserve both lineages.
+- In the separate 230-source trial, the [quiet entrance](../validation/quiet-return.md) and [piano across photos](../validation/music-bridge.md) survived a full listen and offline download. A [second listen](../validation/outdoor-voice.md) recovered a question and reply. The microphone with the loudest crowd also carries speech. Compare the revised levels before accepting. Both editable lineages reopened. A compact backup deliberately leaves speech text out. Keep that privacy choice when designing caption corrections. See H56–58 for the larger album, the follow-up chapter and accessible playback.
 
 ## Resume in order of dependency
 
