@@ -38,6 +38,7 @@ export function PhotoAccountsPanel({
   projectId,
   sourceHash,
   number,
+  historical = false,
   records,
   revision,
   hasOriginals,
@@ -47,6 +48,7 @@ export function PhotoAccountsPanel({
   projectId: string;
   sourceHash: string;
   number: number;
+  historical?: boolean;
   records: readonly PhotoAccountRecord[];
   revision: number;
   hasOriginals: boolean;
@@ -145,9 +147,15 @@ export function PhotoAccountsPanel({
   return (
     <section
       className="photoAccounts"
-      aria-label={`Relatos privados de la foto ${number}`}
+      aria-label={
+        historical
+          ? `Relatos de la foto anterior ${number}`
+          : `Relatos privados de la foto ${number}`
+      }
     >
-      <h4>Relatos sobre esta foto</h4>
+      <h4>
+        {historical ? "Foto anterior " + number : "Relatos sobre esta foto"}
+      </h4>
       {records.length > 0 && accounts.length === 0 && (
         <p>Los relatos de esta foto se retiraron de este proyecto.</p>
       )}

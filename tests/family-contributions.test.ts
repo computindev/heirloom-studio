@@ -945,3 +945,219 @@ test("two photo accounts keep separate consent through withdrawal and opt-in off
     { sourceHash, credit: rights.credit, context: "" },
   ]);
 });
+
+test.each(["cancelled reimport", "historical edits-only restore"] as const)(
+  "withdraws an account after %s without affecting the other narrator",
+  async (scenario) => {
+    const { randomUUID } = await import("node:crypto");
+    const { photoAccountPermission } = await import("../src/photo-accounts");
+    const { getYearNotes, editYears } =
+      await import("../src/server/functions/years.server");
+    const { exportProject } = await import("../src/server/archive/export");
+    const { duplicateProject } = await import("../src/server/archive/restore");
+    const { processJob } = await import("../src/server/effect/pipeline/run");
+    const { hash } = await import("../src/server/editorial/bounds");
+    const nextPhoto = join(base, scenario + ".png");
+    execFileSync("ffmpeg", [
+      "-loglevel",
+      "error",
+      "-f",
+      "lavfi",
+      "-i",
+      "color=c=teal:s=96x64",
+      "-frames:v",
+      "1",
+      "-threads",
+      "1",
+      nextPhoto,
+    ]);
+    const otherFile = new File([readFileSync(nextPhoto)], "segunda.png");
+    const other = await describe(otherFile, "Archivo", "");
+    const response = await copy([photo, otherFile], json([first, other]));
+    const { folderId } = await response.json();
+    const tone = scenario + ".wav";
+    execFileSync("ffmpeg", [
+      "-loglevel",
+      "error",
+      "-f",
+      "lavfi",
+      "-i",
+      "sine=frequency=250:d=4",
+      join(inputs, tone),
+    ]);
+    const owner = db.command({
+      action: "create",
+      commandId: randomUUID(),
+      name: scenario,
+      folderId,
+      familySelection: [first.sourceHash],
+      musicId: hash(tone),
+      targetFrames: 90,
+      photos: true,
+    }).projectId;
+    await processJob(db.claim(owner)!);
+    expect(db.get(owner).catalog!.clips.map((c) => c.sourceHash)).toEqual([
+      first.sourceHash,
+    ]);
+    const sourceHash = first.sourceHash;
+    const narrators = ["Lola", "Teo"].map((author, i) => {
+      const key = randomUUID();
+      const id = createHash("sha256").update(key).digest("hex");
+      const account = {
+        sourceHash,
+        id,
+        permission: photoAccountPermission,
+        author,
+        text: i ? "Ya habíamos llegado." : "Aún estábamos de camino.",
+      };
+      editYears({
+        projectId: owner,
+        expectedRevision: getYearNotes(owner).revision,
+        action: {
+          kind: "photo-slip",
+          slip: {
+            format: "heirloom-photo-account",
+            version: 1,
+            projectId: owner,
+            ...account,
+          },
+        },
+      });
+      return { key, account };
+    });
+    const [firstNarrator, otherNarrator] = narrators;
+    const options = {
+      work,
+      inputs,
+      originals: false,
+      transcripts: false,
+      photoAccounts: true,
+    };
+    const backup = join(base, scenario + "-backup");
+    db.command({
+      action: "ingest",
+      commandId: randomUUID(),
+      projectId: owner,
+      expectedRevision: 1,
+    });
+    let target = owner;
+    if (scenario === "cancelled reimport") {
+      const queued = db.get(owner);
+      db.command({
+        action: "cancel",
+        commandId: randomUUID(),
+        projectId: owner,
+        expectedRevision: queued.revision,
+        runId: queued.run.id,
+      });
+      expect(db.get(owner).catalog).toBeUndefined();
+    } else {
+      const rebuild = db.claim(owner)!;
+      // A supported archive with two genuine rendered editions. The controlled
+      // second selection uses a different accepted original from the same batch.
+      rebuild.familyFiles = [other.sourceHash + ".png"];
+      await processJob(rebuild);
+      expect(db.get(owner).catalog!.clips.map((c) => c.sourceHash)).toEqual([
+        other.sourceHash,
+      ]);
+      await exportProject(owner, backup, options);
+      const manifest = readFileSync(join(backup, "project.json"), "utf8");
+      const parsed = JSON.parse(manifest);
+      expect(parsed.revisions).toHaveLength(2);
+      expect(parsed.originals).toBeNull();
+      expect(parsed.photoAccounts).toEqual(narrators.map((n) => n.account));
+      target = await duplicateProject(
+        backup,
+        createHash("sha256").update(manifest).digest("hex"),
+      );
+    }
+    expect(getYearNotes(target).photoAccounts).toEqual(
+      narrators.map((n) => n.account),
+    );
+    const revision = getYearNotes(target).revision;
+    expect(() =>
+      editYears({
+        projectId: target,
+        expectedRevision: revision,
+        action: {
+          kind: "photo-slip",
+          slip: {
+            format: "heirloom-photo-account",
+            version: 1,
+            projectId: target,
+            ...firstNarrator.account,
+            id: hash("new-words"),
+          },
+        },
+      }),
+    ).toThrow(/otra foto/);
+    const removal =
+      scenario === "cancelled reimport"
+        ? {
+            kind: "withdraw-photo-account",
+            sourceHash,
+            id: firstNarrator.account.id,
+          }
+        : {
+            kind: "photo-slip",
+            slip: {
+              format: "heirloom-photo-withdrawal",
+              version: 1,
+              sourceHash,
+              key: firstNarrator.key,
+            },
+          };
+    expect(() =>
+      editYears({
+        projectId: target,
+        expectedRevision: revision - 1,
+        action: removal,
+      }),
+    ).toThrow(/otra pestaña/);
+    expect(() =>
+      editYears({
+        projectId: target,
+        expectedRevision: revision,
+        action: {
+          kind: "withdraw-photo-account",
+          id: firstNarrator.account.id,
+          sourceHash: other.sourceHash,
+        },
+      }),
+    ).toThrow(/no corresponde/);
+    editYears({
+      projectId: target,
+      expectedRevision: revision,
+      action: removal,
+    });
+    const expected = [
+      { sourceHash, id: firstNarrator.account.id, withdrawn: true },
+      otherNarrator.account,
+    ];
+    expect(getYearNotes(target).photoAccounts).toEqual(expected);
+    if (scenario === "cancelled reimport") {
+      const cancelled = db.get(owner);
+      db.command({
+        action: "retry",
+        commandId: randomUUID(),
+        projectId: owner,
+        expectedRevision: cancelled.revision,
+        runId: cancelled.run.id,
+      });
+      await processJob(db.claim(owner)!);
+    }
+    const finalBackup = join(base, scenario + "-after-withdrawal");
+    const published = db.get(target);
+    await exportProject(target, finalBackup, {
+      ...options,
+      expected: {
+        revision: published.revision,
+        outputId: published.output!.id,
+        accountsRevision: getYearNotes(target).revision,
+      },
+    });
+    const serialized = readFileSync(join(finalBackup, "project.json"), "utf8");
+    expect(JSON.parse(serialized).photoAccounts).toEqual(expected);
+    expect(serialized).not.toContain(firstNarrator.account.text);
+  },
+);

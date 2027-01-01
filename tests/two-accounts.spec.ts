@@ -286,4 +286,39 @@ test("dos familiares cuentan lo que recuerdan y retiran su relato por separado",
         2,
       ) + "\n",
     );
+
+  await page.goto("/projects/" + originalId);
+  page.once("dialog", (dialog) => dialog.accept());
+  await page.getByRole("button", { name: "Reimportar", exact: true }).click();
+  await page.getByRole("button", { name: "Cancelar", exact: true }).click();
+  await expect(
+    page.getByText("Trabajo cancelado", { exact: true }),
+  ).toBeVisible();
+  await page.getByRole("link", { name: "Clips", exact: true }).click();
+  await page.getByText("Aportes familiares", { exact: true }).click();
+  const previous = page.getByRole("region", {
+    name: "Relatos de la foto anterior 1",
+  });
+  await expect(previous.locator("blockquote")).toContainText(
+    storytellers[0].text,
+  );
+  await expect(
+    previous.getByRole("button", {
+      name: "Descargar invitación para esta foto",
+    }),
+  ).toHaveCount(0);
+  await screenshot(previous, "05-catalogo-cancelado.png");
+  await previous
+    .getByLabel("Ficha de relato o retirada")
+    .setInputFiles(returns[0].withdrawal);
+  await previous.getByRole("checkbox").check();
+  await previous.getByRole("button", { name: "Confirmar la retirada" }).click();
+  await expect(previous.locator("blockquote")).toHaveCount(0);
+  await page.reload();
+  await page.getByText("Aportes familiares", { exact: true }).click();
+  await expect(
+    previous.getByText(
+      "Los relatos de esta foto se retiraron de este proyecto.",
+    ),
+  ).toBeVisible();
 });

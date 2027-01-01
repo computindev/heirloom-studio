@@ -62,15 +62,23 @@ export function familyPlayback(input: {
 }
 export function getYearNotes(input: unknown) {
   const id = S.decodeUnknownSync(ProjectId)(input);
-  const catalog = currentCatalog(id);
+  const project = get(id);
+  const catalog = project.catalog;
+  if (
+    project.id !== id ||
+    (catalog && catalog.projectId !== id) ||
+    (!catalog && !project.familyLocal)
+  )
+    throw new NoteError("El catálogo no está disponible.");
+  const clips = catalog?.clips ?? [];
   const { revision, state, folderCredits } = readStore(root, (db) => {
     const row = readRow(id, db);
     const folder = row.state.contributions?.length
-      ? acceptedFamilyFolder(get(id))
+      ? acceptedFamilyFolder(project)
       : undefined;
     const selected =
       row.state.contributions?.filter((entry) =>
-        catalog.clips.some((c) => c.sourceHash === entry.sourceHash),
+        clips.some((c) => c.sourceHash === entry.sourceHash),
       ) ?? [];
     return {
       ...row,
@@ -86,17 +94,16 @@ export function getYearNotes(input: unknown) {
     entries: state.entries,
     contributions:
       state.contributions?.filter((entry) =>
-        catalog.clips.some((clip) => clip.sourceHash === entry.sourceHash),
+        clips.some((clip) => clip.sourceHash === entry.sourceHash),
       ) ?? [],
-    photoAccounts:
-      state.photoAccounts?.filter((r) =>
-        catalog.clips.some((c) => c.photo && c.sourceHash === r.sourceHash),
-      ) ?? [],
+    photoAccounts: project.familyLocal ? (state.photoAccounts ?? []) : [],
     home: state.home,
     discarded: state.dismissed.length,
-    ideas: matchingIdeas(state.entries, catalog).filter(
-      (i) => !state.dismissed.includes(i.id),
-    ),
+    ideas: catalog
+      ? matchingIdeas(state.entries, catalog).filter(
+          (i) => !state.dismissed.includes(i.id),
+        )
+      : [],
   };
 }
 
@@ -108,12 +115,17 @@ export function editYears(input: unknown) {
       throw new NoteError(
         "Las notas cambiaron en otra pestaña. Revisa la versión guardada antes de continuar.",
       );
-    const catalog = currentCatalog(projectId);
+    const project = get(projectId);
+    const catalog = project.catalog;
+    if (
+      project.id !== projectId ||
+      (catalog && catalog.projectId !== projectId)
+    )
+      throw new NoteError("El catálogo no está disponible.");
     if (
       action.kind === "photo-slip" ||
       action.kind === "withdraw-photo-account"
     ) {
-      const project = get(projectId);
       if (!project.familyLocal)
         throw new NoteError(
           "Elige un proyecto con fotos familiares aceptadas.",
@@ -126,7 +138,7 @@ export function editYears(input: unknown) {
       ) {
         if (
           action.slip.projectId !== projectId ||
-          !catalog.clips.some(
+          !catalog?.clips.some(
             (c) => c.photo && c.sourceHash === action.slip.sourceHash,
           )
         )

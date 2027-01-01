@@ -24,7 +24,7 @@ A version 1 project archive may contain a `photoAccounts` array. The reader requ
 ## Repeat the checks
 
 - `pnpm exec vitest run tests/family-contributions.test.ts tests/years.test.ts --maxWorkers=1` exercises the contracts for original rights, story consent, verified bytes, duplicate and changed returns, stale edits, private export, independent withdrawal and offline recovery.
-- `pnpm exec playwright test tests/two-accounts.spec.ts --workers=1` exercises the offline invitation, declined and accepted stories, default and opted-in backups, recovery, a narrator’s withdrawal slip and the owner’s direct withdrawal. Set `HEIRLOOM_ACCOUNT_PROOF` to save four screenshots and a machine-readable result.
+- `pnpm exec playwright test tests/two-accounts.spec.ts --workers=1` exercises the offline invitation, declined and accepted stories, default and opted-in backups, recovery, a narrator’s withdrawal slip and the owner’s direct withdrawal. Set `HEIRLOOM_ACCOUNT_PROOF` to save the invitation, owner review, backup, recovery and cancelled-reimport screenshots with a machine-readable result.
 
 ## Controlled rehearsal
 
@@ -37,3 +37,12 @@ The ordinary backup omitted the accounts. A separately approved private backup r
 The phone-width invitation showed the whole portrait without cropping. The owner’s photo panel kept both short accounts legible at 390 pixels. Visual review led to clearing an obsolete consent prompt, toning down the withdrawal buttons and identifying each narrator beside their words. Automated checks also covered a changed original, disputed source rights, text-free withdrawals, a backup racing a withdrawal and recovery into a fresh offline workspace.
 
 This rehearsal used one Linux host and generated calibration audio. Family comprehension, native phone attachment viewers and physical transfers remain open for a willing household.
+
+
+## Withdrawal when a photo leaves the current catalog
+
+An earlier approved edition may be the only place a photo appears. Reimport can also leave the catalog empty if the organizer cancels. In both situations **Clips → Aportes familiares** lists the previously accepted accounts under **Foto anterior**. The organizer can review a withdrawal slip or remove the named account directly. An invitation for new words still requires a current, verifiable photo.
+
+Two regression cases reproduced the original failure before the fix. In the first, cancelling a real reimport left the notebook inaccessible. In the second, a valid edits-only archive restored two accounts of photo A from its first edition, while the current edition contained only photo B. The owner panel previously returned neither account.
+
+The regression runs remove one account under the current notebook revision and reject a stale revision, a mismatched photo reference and an attempt to add new words to a missing photo. The cancelled project finishes its retry. The restored project stays edits-only throughout. A separately approved archive of each contains one text-free withdrawal reference and the second narrator’s original words. The browser exercise also cancels reimport and withdraws the remaining account from **Foto anterior** using the narrator’s own slip.

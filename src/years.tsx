@@ -1393,6 +1393,7 @@ function DraftCount({ drafts }: { drafts: Drafts }) {
 }
 
 export function FamilyCredits({ p }: { p: Project }) {
+  const clips = p.catalog?.clips ?? [];
   const [open, toggle] = useState(false);
   const [draft, setDraft] = useState<{
     hash: string;
@@ -1404,11 +1405,14 @@ export function FamilyCredits({ p }: { p: Project }) {
   }>();
   const query = useQuery({
     ...privateQuery,
-    queryKey: ["privateNotes", p.id, p.catalog!.clips.map((c) => c.sourceHash)],
+    queryKey: ["privateNotes", p.id, clips.map((c) => c.sourceHash)],
     enabled: open,
     queryFn: () => projectYears({ data: p.id }),
   });
   const data = query.data?.ok ? query.data.value : undefined;
+  const previousPhotos = [
+    ...new Set(data?.photoAccounts.map((r) => r.sourceHash)),
+  ].filter((sum) => !clips.some((c) => c.photo && c.sourceHash === sum));
   const editing = useNotes(p.id, draft?.revision ?? 0, query.refetch);
   return (
     <details
@@ -1430,8 +1434,9 @@ export function FamilyCredits({ p }: { p: Project }) {
             </p>
           ) : !data ? (
             <small role="status">Consultando los aportes…</small>
-          ) : data.contributions.length === 0 &&
-            !(p.familyLocal && p.catalog!.clips.some((c) => c.photo)) ? (
+          ) : previousPhotos.length === 0 &&
+            data.contributions.length === 0 &&
+            !(p.familyLocal && clips.some((c) => c.photo)) ? (
             <p>
               Este proyecto no tiene créditos familiares guardados para los
               clips disponibles.
@@ -1444,15 +1449,14 @@ export function FamilyCredits({ p }: { p: Project }) {
                   del original.
                 </p>
               )}
-              {p.catalog!.clips.some((c) => c.photo) &&
-                p.archive?.originals !== false && (
-                  <p>
-                    Para reunir otros recuerdos, envía la invitación de la foto
-                    a quien tenga una copia del original. Cada persona podrá
-                    devolverte su relato.
-                  </p>
-                )}
-              {p.catalog!.clips.map((clip, index) => {
+              {clips.some((c) => c.photo) && p.archive?.originals !== false && (
+                <p>
+                  Para reunir otros recuerdos, envía la invitación de la foto a
+                  quien tenga una copia del original. Cada persona podrá
+                  devolverte su relato.
+                </p>
+              )}
+              {clips.map((clip, index) => {
                 const entry = data.contributions.find(
                   (r) => r.sourceHash === clip.sourceHash,
                 );
@@ -1627,6 +1631,30 @@ export function FamilyCredits({ p }: { p: Project }) {
                   </div>
                 );
               })}
+              {previousPhotos.length > 0 && (
+                <>
+                  <p>
+                    Estas fotos están fuera del catálogo actual. Puedes leer sus
+                    relatos y atender una petición de retirada.
+                  </p>
+                  {previousPhotos.map((sourceHash, index) => (
+                    <PhotoAccountsPanel
+                      key={sourceHash}
+                      projectId={p.id}
+                      sourceHash={sourceHash}
+                      number={index + 1}
+                      historical
+                      records={data.photoAccounts.filter(
+                        (r) => r.sourceHash === sourceHash,
+                      )}
+                      revision={data.revision}
+                      hasOriginals={false}
+                      busy={editing.busy}
+                      edit={editing.edit}
+                    />
+                  ))}
+                </>
+              )}
               {editing.status}
             </>
           )}

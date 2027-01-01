@@ -224,17 +224,36 @@ const withDefaults = (note: YearNote) => ({
 
 export function applyYearChange(
   state: YearState,
-  catalog: Catalog,
+  catalog: Catalog | undefined,
   action: YearUpdate["action"],
 ): YearState {
-  function revised(entries: readonly YearNote[]) {
+  // Removal belongs to the verified notebook record. Its original can be
+  // offline, absent from the newest edition, or awaiting a fresh catalog.
+  if (action.kind === "withdraw-photo-account")
+    return withdrawPhotoAccount(state, action.sourceHash, action.id);
+  if (action.kind === "photo-slip") {
+    const slip = action.slip;
+    if (slip.format === "heirloom-photo-withdrawal")
+      return withdrawPhotoAccount(
+        state,
+        slip.sourceHash,
+        createHash("sha256").update(slip.key, "utf8").digest("hex"),
+      );
+    if (
+      !catalog?.clips.some((c) => c.photo && c.sourceHash === slip.sourceHash)
+    )
+      throw new NoteError("Elige una foto del catálogo de este proyecto.");
+    return savePhotoSlip(state, catalog.projectId, slip);
+  }
+  if (!catalog) throw new NoteError("El catálogo no está disponible.");
+  const revised = (entries: readonly YearNote[]) => {
     const editions = new Set(matchingIdeas(entries, catalog).map(edition));
     return {
       ...state,
       entries,
       opened: state.opened.filter((id) => editions.has(id)),
     };
-  }
+  };
   switch (action.kind) {
     case "clear":
       if (!state.contributions && !state.photoAccounts) return emptyNotes;
@@ -243,18 +262,6 @@ export function applyYearChange(
         ...(state.contributions && { contributions: state.contributions }),
         ...(state.photoAccounts && { photoAccounts: state.photoAccounts }),
       };
-    case "photo-slip":
-    case "withdraw-photo-account": {
-      const sourceHash =
-        action.kind === "photo-slip"
-          ? action.slip.sourceHash
-          : action.sourceHash;
-      if (!catalog.clips.some((c) => c.photo && c.sourceHash === sourceHash))
-        throw new NoteError("Elige una foto del catálogo de este proyecto.");
-      return action.kind === "photo-slip"
-        ? savePhotoSlip(state, catalog.projectId, action.slip)
-        : withdrawPhotoAccount(state, sourceHash, action.id);
-    }
     case "clarify": {
       if (
         !state.contributions?.some((c) => c.sourceHash === action.sourceHash) ||
@@ -335,12 +342,8 @@ export function applyYearChange(
 function savePhotoSlip(
   state: YearState,
   projectId: string,
-  slip: PhotoSlip,
+  slip: Extract<PhotoSlip, { format: "heirloom-photo-account" }>,
 ): YearState {
-  if (slip.format === "heirloom-photo-withdrawal") {
-    const id = createHash("sha256").update(slip.key, "utf8").digest("hex");
-    return withdrawPhotoAccount(state, slip.sourceHash, id);
-  }
   if (slip.projectId !== projectId)
     throw new NoteError(
       "Este relato corresponde a la invitación de otro proyecto.",

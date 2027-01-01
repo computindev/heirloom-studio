@@ -1899,6 +1899,9 @@ export function ProjectView({
           </div>
         </section>
       )}
+      {view === "catalog" && p.familyLocal && (
+        <FamilyCredits key={p.id + "-aportes"} p={p} />
+      )}
       {view === "catalog" && p.catalog && (
         <ClipTable key={id + String(listen)} p={p} listen={listen} />
       )}
@@ -2179,9 +2182,6 @@ function ClipTable({ p, listen }: { p: Project; listen: boolean }) {
   }, [p]);
   return (
     <>
-      {p.familyLocal && p.catalog && (
-        <FamilyCredits key={p.id + "-aportes"} p={p} />
-      )}
       <ProjectYears key={p.id} p={p} />
       {unavailableCue && (
         <p className="notice" role="status">
