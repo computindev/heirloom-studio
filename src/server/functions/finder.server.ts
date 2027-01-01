@@ -33,7 +33,7 @@ export function searchOwnerLibrary(raw: unknown) {
         return false;
       }
     });
-  if (!input.includeYearNotes) return search();
+  if (!input.includeYearNotes && !input.compareYears) return search();
   try {
     return readStore(root, (db) =>
       search((id) => readRow(id, db).state.entries),

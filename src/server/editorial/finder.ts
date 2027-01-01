@@ -1,6 +1,7 @@
 import {
   foldClipText,
   previewNeedsReview,
+  previewRange,
   searchClips,
 } from "../../clip-search";
 import {
@@ -11,12 +12,13 @@ import {
   type FinderResult,
   type MemoryMatch,
   type MemoryReason,
+  type YearPhraseMatch,
 } from "../../library-finder-contract";
 import { hash } from "./bounds";
-import { exchangePauseFrames } from "../../dialogue";
+import { exchangePauseFrames, exchanges, sensitiveAudio } from "../../dialogue";
 import type { Project } from "../../schemas/commands";
 import type { Catalog } from "../../schemas/contracts";
-import { isConfirmedNote } from "../../year-date";
+import { isConfirmedNote, type ConfirmedNote } from "../../year-date";
 import type { YearNote } from "./years";
 
 type Clip = Catalog["clips"][number];
@@ -107,7 +109,7 @@ function searchable(clip: Clip): Clip {
 
 // A transcription boundary is often just a breath. Require the exact
 // word sequence and return only the lines it actually touches.
-function spokenPhrase(clip: Clip, phrase: string) {
+function spokenPhrase(clip: Clip, phrase: string, spokenOnly = false) {
   const matches: { kind: "transcript"; inFrame: number; outFrame: number }[] =
     [];
   if (!clip.hasAudio || !clip.transcript?.length) return matches;
@@ -120,6 +122,7 @@ function spokenPhrase(clip: Clip, phrase: string) {
     const text = foldClipText(line.text);
     if (
       !text ||
+      (spokenOnly && /[()[\]♪♫]/u.test(line.text)) ||
       !Number.isSafeInteger(inFrame) ||
       !Number.isSafeInteger(outFrame) ||
       inFrame < 0 ||
@@ -157,6 +160,29 @@ function spokenPhrase(clip: Clip, phrase: string) {
     if (line.omissionAfter) window.length = 0;
   }
   return matches;
+}
+
+function comparablePhrase(clip: Clip, phrase: string) {
+  if (clip.photo || !clip.hasAudio || clip.reservedVoice?.length) return;
+  const hits = spokenPhrase(clip, phrase, true);
+  if (!hits.length) return;
+  // Check the complete exchange, including a privacy request in a nearby
+  // reply. Compare only the actual matching lines, without gesture padding.
+  const privateExchanges = exchanges(clip).filter((e) =>
+    sensitiveAudio(clip, e),
+  );
+  return hits.find(({ inFrame, outFrame }) => {
+    const preview = previewRange(clip, inFrame, outFrame);
+    return (
+      preview.inFrame === inFrame &&
+      preview.outFrame === outFrame &&
+      outFrame - inFrame <= 18000 &&
+      !privateExchanges.some(
+        (e) => e.inFrame < outFrame && inFrame < e.outFrame,
+      ) &&
+      !previewNeedsReview(clip, inFrame, outFrame)
+    );
+  });
 }
 
 export function findMemories<A extends SavedProject>(
@@ -204,6 +230,8 @@ export function findMemories<A extends SavedProject>(
     (speechOnly || (folded.includes(" ") && (hasTopic || year))
       ? folded
       : undefined);
+  const seenOriginals = new Set<string>();
+  const dated = new Map<string, { match: YearPhraseMatch; clip: Clip }>();
   let scanned = 0;
   for (const project of projects.slice(0, finderLimits.projects)) {
     if (!hasFinderCatalog(project)) continue;
@@ -211,8 +239,11 @@ export function findMemories<A extends SavedProject>(
     const remaining = finderLimits.clips - scanned;
     if (catalog.clips.length > remaining) response.scanLimit = true;
     if (!remaining) break;
-    const notes = new Map<string, YearNote>();
-    if (!speechOnly && input.includeYearNotes && loadNotes) {
+    const notes = new Map<string, ConfirmedNote>();
+    if (
+      (input.compareYears || (!speechOnly && input.includeYearNotes)) &&
+      loadNotes
+    ) {
       try {
         for (const note of loadNotes(id))
           if (isConfirmedNote(note)) notes.set(note.sourceHash, note);
@@ -223,11 +254,45 @@ export function findMemories<A extends SavedProject>(
     const sourcesPerTier = [0, 0, 0, 0];
     for (const [index, saved] of catalog.clips.slice(0, remaining).entries()) {
       scanned++;
+      if (input.compareYears) {
+        // Copies can carry different dates or privacy decisions. A repeat
+        // disqualifies even an earlier candidate from this bounded search.
+        if (seenOriginals.has(saved.sourceHash)) {
+          dated.delete(saved.sourceHash);
+          continue;
+        }
+        seenOriginals.add(saved.sourceHash);
+      }
       if (
         Object.hasOwn(project.indexErrors ?? {}, saved.clipId) ||
         project.evidence?.[saved.clipId]?.provider === "fixture"
       )
         continue;
+      if (input.compareYears) {
+        const note = notes.get(saved.sourceHash);
+        if (!note) continue;
+        const hit = comparablePhrase(saved, folded);
+        if (!hit) continue;
+        if (canOpen && !canOpen(project, saved)) {
+          response.mediaUnavailable = true;
+          continue;
+        }
+        dated.set(saved.sourceHash, {
+          clip: saved,
+          match: {
+            documentedYear: note.year,
+            projectId: id,
+            projectName: project.name,
+            clipNumber: index + 1,
+            photo: false,
+            hasAudio: true,
+            inFrame: hit.inFrame,
+            outFrame: hit.outFrame,
+            reasons: ["transcript"],
+          },
+        });
+        continue;
+      }
       const clip = searchable(saved);
       const source = {
         catalog: { ...catalog, clips: [clip] as const },
@@ -320,6 +385,19 @@ export function findMemories<A extends SavedProject>(
         page.sort(priority);
       }
     }
+  }
+  if (input.compareYears) {
+    const byYear = new Map<number, { match: YearPhraseMatch; clip: Clip }>();
+    for (const entry of dated.values())
+      if (!byYear.has(entry.match.documentedYear))
+        byYear.set(entry.match.documentedYear, entry);
+    if (byYear.size >= 2)
+      response.matches = [...byYear.values()]
+        .sort((a, b) => a.match.documentedYear - b.match.documentedYear)
+        .slice(0, finderLimits.results)
+        .map(({ match, clip }) => ({ ...match, clipSnapshot: hash(clip) }));
+    response.resultLimit = byYear.size > finderLimits.results;
+    return response;
   }
   response.matches = page
     .sort(order)

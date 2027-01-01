@@ -15,7 +15,7 @@ import type { Project } from "../src/schemas/commands";
 import { momentUrl } from "../src/clip-search";
 import { capturePassage } from "./passage-capture";
 import { hash } from "../src/server/editorial/bounds";
-import { writeStore } from "../src/server/editorial/year-store";
+import { readStore, writeStore } from "../src/server/editorial/year-store";
 import { emptyNotes } from "../src/server/editorial/years";
 
 const privateWords =
@@ -206,7 +206,10 @@ async function searchFor(page: Page, clue: string, notes = false) {
     name: "Buscar en la biblioteca local",
   });
   await form.getByRole("searchbox").fill(clue);
-  if (notes) await form.getByRole("checkbox").check();
+  if (notes)
+    await form
+      .getByRole("checkbox", { name: /Incluir notas privadas/ })
+      .check();
   await form.getByRole("button", { name: "Buscar", exact: true }).click();
   return page.getByRole("list", { name: "Recuerdos encontrados" });
 }
@@ -223,7 +226,9 @@ test("buscar un recuerdo en privado y escuchar su instante en Clips", async ({
   });
   const query = search.getByRole("searchbox");
   const submit = search.getByRole("button", { name: "Buscar", exact: true });
-  const optIn = search.getByRole("checkbox");
+  const optIn = search.getByRole("checkbox", {
+    name: /Incluir notas privadas/,
+  });
   const found = page.getByRole("list", { name: "Recuerdos encontrados" });
   await expect(search).toHaveCount(0);
   await toggle.click();
@@ -668,7 +673,9 @@ test("busca una frase entre dos líneas en un proyecto fuera del límite", async
     expect(new Set(await options.allTextContents()).size).toBe(5);
     await scope.selectOption(id);
     await expect(search.getByRole("searchbox")).toHaveValue(sentence);
-    await expect(search.getByRole("checkbox")).not.toBeChecked();
+    await expect(
+      search.getByRole("checkbox", { name: /Incluir notas privadas/ }),
+    ).not.toBeChecked();
     const reply = page.waitForResponse(
       (response) =>
         response.request().method() === "POST" &&
@@ -1346,6 +1353,167 @@ test("solo devuelve imágenes para una foto de 1 fps o un clip sin pista declara
     }
   } finally {
     db.prepare("DELETE FROM projects WHERE id=?").run(id);
+    db.close();
+  }
+});
+
+test("la misma frase en distintos años se escucha por separado y caduca al cambiar el cuaderno", async ({
+  page,
+}) => {
+  const { WORKSPACE_ROOT: root } = JSON.parse(process.env.HS_TEST_ENV!);
+  const id = "20200000-0000-4000-8000-000000000002";
+  const db = new DatabaseSync(join(root, "jobs.sqlite"), { timeout: 5000 });
+  const readProject = db.prepare("SELECT data FROM projects WHERE id=?");
+  const setProject = db.prepare("UPDATE projects SET data=? WHERE id=?");
+  const previous = String(readProject.get(id)!.data);
+  const readNote = () =>
+    readStore(root, (notes) =>
+      notes!
+        .prepare("SELECT data,revision FROM memories WHERE project=?")
+        .get(id)!,
+    );
+  const savedNote = readNote();
+  const setYear = (data: string) =>
+    writeStore(root, (notes) =>
+      notes
+        .prepare("UPDATE memories SET data=?,revision=? WHERE project=?")
+        .run(data, savedNote.revision, id),
+    );
+  const second: Project = JSON.parse(previous);
+  const clip = second.catalog!.clips[0];
+  const notebook = JSON.parse(String(savedNote.data));
+  try {
+    // Give the synthetic second original a separate, safe occurrence and a
+    // different documented year. The ordinary protected fixtures stay intact.
+    second.catalog = {
+      ...second.catalog!,
+      clips: [
+        {
+          ...clip,
+          reservedVoice: null,
+          transcript: [
+            { text: "Te", inFrame: 44, outFrame: 54 },
+            { text: "quiero", inFrame: 55, outFrame: 88 },
+          ],
+        },
+      ],
+    };
+    setProject.run(JSON.stringify(second), id);
+    notebook.entries[0].year = 2007;
+    setYear(JSON.stringify(notebook));
+    await page.setViewportSize({ width: 375, height: 814 });
+    await page.goto("/");
+    const toggle = page.getByRole("button", {
+      name: "Buscar recuerdos en mis proyectos",
+    });
+    await toggle.click();
+    const form = page.getByRole("search", {
+      name: "Buscar en la biblioteca local",
+    });
+    const optIn = form.getByRole("checkbox", {
+      name: "Escuchar la misma frase en distintos años",
+    });
+    const query = form.getByRole("searchbox");
+    await expect(optIn).not.toBeChecked();
+    const submissions: string[] = [];
+    page.on("request", (r) => {
+      if (r.method() === "POST" && r.postData()?.includes("compareYears"))
+        submissions.push(r.url());
+    });
+    await query.fill("Te quiero");
+    await optIn.focus();
+    await optIn.press("Space");
+    await expect(form.getByText(/muestra el año confirmado/)).toBeVisible();
+    expect(submissions).toHaveLength(0);
+    const reply = page.waitForResponse(
+      (r) => !!r.request().postData()?.includes("compareYears"),
+    );
+    await query.press("Enter");
+    const response = await reply;
+    expect(response.headers()["cache-control"]).toContain("no-store");
+    expect(await response.text()).not.toMatch(
+      new RegExp(
+        [privateNote, privateWords, "quiero", clip.sourceHash, lakeClip].join(
+          "|",
+        ),
+        "i",
+      ),
+    );
+    const list = page.getByRole("list", { name: "Recuerdos encontrados" });
+    await expect(list.getByRole("listitem")).toHaveCount(2);
+    await expect(list.getByRole("listitem").first()).toContainText("1998");
+    await expect(list.getByRole("listitem").last()).toContainText("2007");
+    expect(await page.locator("video").count()).toBe(0);
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth),
+    ).toBe(375);
+    const listen = async (year: number, count: number) => {
+      const button = list.getByRole("button", { name: "Escuchar " + year });
+      const media = page.waitForResponse(
+        (r) =>
+          r.url().includes("/api/media/") &&
+          new URL(r.url()).searchParams.has("from"),
+      );
+      await button.focus();
+      await button.press("Enter");
+      const body = await (await media).body();
+      expect(streamFrames(body)).toEqual(
+        expect.arrayContaining([
+          { codec_type: "video", nb_read_frames: String(count) },
+          expect.objectContaining({ codec_type: "audio" }),
+        ]),
+      );
+      await expect(list.locator("video")).toHaveCount(1);
+      await expect(list.locator("video")).toHaveAttribute("src", /^blob:/);
+      await expect(button).toBeFocused();
+    };
+    await listen(1998, 25);
+    const first = await list.locator("video").elementHandle();
+    await listen(2007, 44);
+    expect(
+      await first!.evaluate(
+        (el) => el instanceof HTMLVideoElement && el.paused && !el.isConnected,
+      ),
+    ).toBe(true);
+    expect(readProject.get(id)!.data).toBe(JSON.stringify(second));
+    expect(readNote()).toEqual({
+      ...savedNote,
+      data: JSON.stringify(notebook),
+    });
+    const editor = await page.context().newPage();
+    await editor.route("**/*", (route) =>
+      new URL(route.request().url()).origin === new URL(page.url()).origin
+        ? route.continue()
+        : route.abort(),
+    );
+    await editor.goto("/projects/" + id + "/catalog");
+    await editor.getByText("Recuerdos entre años", { exact: true }).click();
+    await editor
+      .getByRole("button", { name: "Revisar notas", exact: true })
+      .click();
+    await editor
+      .getByRole("combobox", { name: "Original", exact: true })
+      .selectOption(clip.sourceHash);
+    await editor.getByLabel(/Excluir esta nota de las ideas/).check();
+    await editor.getByRole("button", { name: "Guardar cambios" }).click();
+    await expect(
+      editor.getByText("Nota guardada.", { exact: true }),
+    ).toBeVisible();
+    await editor.close();
+    await expect(list).toHaveCount(0);
+    await expect(page.locator("video")).toHaveCount(0);
+    await expect(page.getByText(/Han cambiado las notas/)).toBeVisible();
+    expect(submissions).toHaveLength(1);
+    await query.press("Enter");
+    await expect(page.getByText(/al menos dos años confirmados/)).toBeVisible();
+    await expect(list).toHaveCount(0);
+    await toggle.click();
+    await toggle.click();
+    await expect(optIn).not.toBeChecked();
+    await expect(query).toHaveValue("");
+  } finally {
+    setProject.run(previous, id);
+    setYear(String(savedNote.data));
     db.close();
   }
 });
