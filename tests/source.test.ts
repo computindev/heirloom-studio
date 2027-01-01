@@ -365,7 +365,8 @@ test("archival silence stays local through edits, full and compact copies, and r
       await import("../src/server/archive/restore");
     const { readManifest } = await import("../src/server/archive/format");
     const { sha256 } = await import("../src/server/archive/files");
-    const { candidates } = await import("../src/tv/library");
+    const { candidates, writeViewingCopy } = await import("../src/tv/library");
+    const { verify } = await import("../src/server/render/ffmpeg");
     const { hash } = await import("../src/server/editorial/bounds");
     const { folders, music } = db.sources();
     expect(music.some((m) => m.id === archivalSilence)).toBe(false);
@@ -487,6 +488,33 @@ test("archival silence stays local through edits, full and compact copies, and r
         .map((c) => c.revision)
         .sort(),
     ).toEqual([1, 2]);
+    // TV remuxes must retain the exact 48 kHz endpoint across a fractional second.
+    const tvFilm = candidates().find(
+      (c) => c.project === projectId && c.revision === 1,
+    )!;
+    const tvWork = join(root, "tv");
+    mkdirSync(tvWork);
+    for (const quality of ["original", "light"] as const) {
+      const copy = join(root, "view-" + quality);
+      const exported = await writeViewingCopy(
+        tvWork,
+        { ...tvFilm, quality, cover: 0, chapters: [], subtitles: false },
+        copy,
+        new AbortController().signal,
+        { kind: "screen", id: crypto.randomUUID(), notify() {} },
+      );
+      expect(exported.frames).toBe(59);
+      const size =
+        quality === "original"
+          ? { width: 1920, height: 1080 }
+          : { width: 1280, height: 720 };
+      expect(
+        await verify(join(copy, "film.mp4"), 59, undefined, {
+          ...size,
+          archivalSilence: true,
+        }),
+      ).toMatchObject({ passed: true, archivalSilence: { digitalZero: true } });
+    }
     for (const originals of [false, true]) {
       const dest = join(root, originals ? "full" : "compact");
       await exportProject(projectId, dest, {

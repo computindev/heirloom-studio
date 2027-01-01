@@ -41,7 +41,7 @@ import type {
   Publish,
   ReviewedCaptions,
 } from "./contract";
-import { lightCopy } from "./rendition";
+import { audioEditClock, lightCopy } from "./rendition";
 import {
   index,
   localDirectory,
@@ -568,6 +568,7 @@ export async function writeViewingCopy(
           "-1",
           "-c",
           "copy",
+          ...audioEditClock(original.audio),
           "-movflags",
           "+faststart",
           dest,
