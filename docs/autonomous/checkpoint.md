@@ -2,9 +2,9 @@
 
 Read the [job ledger](execution-ledger.md) for states, the [product inventory](../product/current-state.md) for boundaries and the [quality review](../validation/quality.md) for evidence and confidence. Keep this page short enough to resume after a lost session. Confirm the active branch and remote checks before starting another run.
 
-## Daily briefing · 09:25 UTC
+## Daily briefing · 09:45 UTC
 
-- Main reached 2d71328. PRs 23–60 passed both merge gates. Main passed after PR 59. Check [first start](../validation/first-start.md) if either runtime fails on a new library. The [editable cost model](../product/unit-economics.md) separates the streaming subscription from full-resolution storage.
+- Main reached b6019c1. PRs 23–61 passed both merge gates. Main passed after PR 60. Check [first start](../validation/first-start.md) if either runtime fails on a new library. The [editable cost model](../product/unit-economics.md) separates the streaming subscription from full-resolution storage.
 - After the host changed, the [new showcase](../validation/rehearsal.md) produced five downloadable cuts, a stand-alone player, a verified editable project and a source kit. Use its hashes for the current downloads. No media or credentials belong in the repository.
 - Restoring the first five cuts enabled [scene protection](../validation/protected-shot.md). The following [two edits](../validation/laughter.md) moved a reaction and lowered the chord just before it. Compare the evening close and the returning laugh. Audience response remains unknown.
 - [The second collection](../validation/decade.md) covers museum photographs, recurring birthdays, readable dates, six recovered edits and two renderers. [A separate recording](../validation/hidden-voice.md) exercises a late voice in a long fictional scene.
@@ -13,7 +13,8 @@ Read the [job ledger](execution-ledger.md) for states, the [product inventory](.
 
 - [Local caption editing](../validation/owner-captions.md) now survives a second job and keeps draft words off a replacement film. A [translation grant](../validation/caption-grant.md) adds a separate, explicit decision for each TV. The complete 42 s film played in a receiving browser with all 14 lines, while a second grant carried none.
 - [The viewing copy](../validation/chapter-viewing.md) played for 3:42 on a phone-sized browser with Studio offline. The receiving service resumed with the source disk absent. The four delivered files matched the ZIP. Reviews identified a misleading host instruction and a permission ambiguity. Both changed and passed a second focused trial. No living-room hardware has been verified.
-- Search, album import and proposals are in local verification. A bounded excerpt fixed adjacent sound during a stall. The album count now fits at 320 px. The first two alternatives in H69 now differ. Review them for timing and a satisfying ending. [An offline viewing copy](../validation/chapter-viewing.md) plays both complete chapters. See the per-branch evidence in H67–H71 before integrating.
+- [Two local album trials](../validation/large-local.md) covered 1,150 uploads apiece. Three defects found during review now have failing and passing controls, including a disk-full case that still reached automatic analysis. No real credentials used.
+- Local verification continues on H65, H68, H69 and H75. The more restrained openings in H69 retained every audio sample and closing shot. On a 340 px frame, large lettering covered a smile. Check the lower title treatment in H80.
 
 ## Resume in order of dependency
 

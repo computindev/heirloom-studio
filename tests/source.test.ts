@@ -261,6 +261,45 @@ test("el audio principal del MOV se oye en el proxy y en la película", async ()
     expect(clip.clipId).not.toBe(legacyId);
     expect(frequency(oldWav)).toBe(990);
     expect(await fingerprint(oldWav)).toBe(oldWavHash);
+    // An explicit refresh before the first usable cut must keep the
+    // microphone that was already heard on an older import.
+    const previous = db.command({
+      action: "create",
+      commandId: "legacy-refresh",
+      name: "Anterior",
+      folderId: folders[0].id,
+      musicId: music[0].id,
+      targetFrames: 45,
+      mode: "fixture",
+    });
+    const old = db.claim(previous.projectId)!;
+    old.catalog = {
+      ...first.catalog!,
+      projectId: old.id,
+      clips: [
+        {
+          ...clip,
+          clipId: legacyId,
+          proxyId: legacy.proxyId,
+          keyframeIds: legacy.keyframeIds,
+        },
+      ],
+    };
+    old.run.error = "No llegó la primera propuesta.";
+    expect(db.update(old, "failed")).toBe(true);
+    db.command({
+      action: "index",
+      commandId: "actualizar-anterior",
+      projectId: old.id,
+      expectedRevision: 1,
+    });
+    await processJob(db.claim(old.id)!);
+    const refreshed = db.get(old.id);
+    expect(refreshed.catalog?.clips[0].clipId, refreshed.run.error).toBe(
+      legacyId,
+    );
+    expect(refreshed.evidence?.[legacyId].audioStream).toBe(2);
+    expect(frequency(db.artifact(refreshed, legacyId + ".wav"))).toBe(990);
     expect(await fingerprint(path)).toBe(original);
   } finally {
     vi.unstubAllEnvs();

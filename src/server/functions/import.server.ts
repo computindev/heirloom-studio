@@ -1,4 +1,4 @@
-import { albumLimit, mixedAlbumLimit } from "../../album";
+import { localAlbumLimit, localMixedAlbumLimit } from "../../album";
 import {
   familyFileBytes,
   familyLimit,
@@ -41,9 +41,10 @@ export async function receive(request: Request) {
   let media = 0,
     music = "",
     photos = false,
-    invalid = false,
     linked = false;
-  const writes: Promise<void>[] = [];
+  // Multipart can emit hundreds of tiny files in a single chunk. Open the
+  // next destination only after the preceding stream has closed.
+  let writing = Promise.resolve();
   const controller = new AbortController();
   const signal = AbortSignal.any([controller.signal, request.signal]);
   try {
@@ -52,13 +53,11 @@ export async function receive(request: Request) {
       limits: {
         fields: family ? 1 : 0,
         fieldSize: familyManifestBytes,
-        files: family ? familyLimit : mixedAlbumLimit + 1,
-        fileSize: family ? familyFileBytes + 1 : 8 * 1024 ** 3,
+        files: family ? familyLimit : localMixedAlbumLimit + 1,
+        fileSize: family ? familyFileBytes + 1 : 8 * 1024 ** 3 - 1,
       },
     });
-    const reject = () => {
-      invalid = true;
-    };
+    const reject = () => controller.abort();
     parser.on("filesLimit", reject).on("fieldsLimit", reject);
     parser.on("field", (name, value, keyTruncated, truncated) => {
       if (
@@ -72,15 +71,18 @@ export async function receive(request: Request) {
       else manifest = value;
     });
     parser.on("file", (name, file, filename) => {
+      file.on("error", reject);
       const ext = extname(filename || "").toLowerCase();
       const track = [".wav", ".mp3"].includes(ext);
       const photo = [".jpg", ".jpeg", ".png", ".webp"].includes(ext);
       if (
+        signal.aborted ||
+        !filename ||
         name !== "media" ||
         (family && track) ||
         (track
           ? !!music
-          : media >= mixedAlbumLimit ||
+          : media >= localMixedAlbumLimit ||
             (!photo &&
               ![".mov", ".mp4", ".m4v", ".mkv", ".webm"].includes(ext)))
       ) {
@@ -92,23 +94,24 @@ export async function receive(request: Request) {
       if (track) music = label + ext;
       const out = track
         ? "track"
-        : String(++media).padStart(3, "0") +
+        : String(++media).padStart(family ? 3 : 4, "0") +
           "-" +
           (family
             ? "original" + ext
             : filename.replace(/[^\p{L}\p{N} _.-]/gu, "_").slice(-60));
       if (family) familyFiles.push(out);
       file.on("limit", reject);
-      writes.push(
-        pipeline(
-          file,
-          createWriteStream(join(tmp, out), { flags: "wx", mode: 0o600 }),
-          { signal },
-        ).catch(() => {
-          reject();
-          controller.abort();
-        }),
-      );
+      writing = writing
+        .then(async () => {
+          if (signal.aborted) return;
+          await pipeline(
+            file,
+            createWriteStream(join(tmp, out), { flags: "wx", mode: 0o600 }),
+            { signal },
+          );
+          if (!family && !file.bytesRead) reject();
+        })
+        .catch(reject);
     });
     await pipeline(
       Readable.fromWeb(
@@ -117,14 +120,15 @@ export async function receive(request: Request) {
       parser,
       { signal },
     );
-    await Promise.all(writes);
-    if (invalid || (!music && !media) || media > albumLimit(photos))
-      throw Error();
+    await writing;
+    signal.throwIfAborted();
+    if ((!music && !media) || media > localAlbumLimit(photos)) throw Error();
     if (music) {
       await link(join(tmp, "track"), join(imports, music));
       linked = true;
       await unlink(join(tmp, "track"));
     }
+    signal.throwIfAborted();
     if (family)
       label = await publishFamily(tmp, imports, familyFiles, manifest, signal);
     else if (media) await rename(tmp, join(imports, label));
@@ -143,7 +147,7 @@ export async function receive(request: Request) {
     );
   } finally {
     controller.abort();
-    await Promise.allSettled(writes);
+    await writing;
     await rm(tmp, { recursive: true, force: true });
   }
 }

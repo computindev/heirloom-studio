@@ -4,7 +4,7 @@ import { GoogleConnections } from "./google-connections";
 import { DirectorChat } from "./agent/director-chat";
 import { projectSignal } from "./agent/project-signal";
 import { editSignal } from "./server/functions/assistant";
-import { readyForAssembly } from "./assembly";
+import { readyForAssembly, shorterTarget } from "./assembly";
 import { recoveryKey } from "./draft";
 import { momentAt, sameMoment } from "./kept-moment";
 import { configured, type GoogleAction } from "./schemas/google";
@@ -850,7 +850,9 @@ function Create({
             <span>
               Autorizo enviar muestras, audio de clips, transcripciones y
               catálogo a Google Gemini para analizar y seleccionar cortes. Puede
-              generar costes. La música permanece local.
+              generar costes. El análisis visual se solicita por clip distinto y
+              el audio puede requerir otra solicitud por vídeo. Un álbum grande
+              puede consumir más cuota. La música permanece local.
               <small>
                 El nivel gratuito puede usar tus datos para mejorar modelos.
                 Para contenido privado, revisa las condiciones de tu cuenta o
@@ -1207,10 +1209,8 @@ export function ProjectView({
   const legacyQa = sameRevision && p.qa?.final?.passed ? p.qa : undefined;
   const canRecover = readyForAssembly(p);
   const final = receipt?.final ?? legacyQa?.final;
-  const available = Math.min(
-    p.musicFrames ?? p.targetFrames,
-    p.catalog?.clips.reduce((n, c) => n + c.frames, 0) ?? p.targetFrames,
-  );
+  const available = shorterTarget(p);
+  const counts = p.selectionSummary;
   const run = (
     action:
       | "ingest"
@@ -1395,26 +1395,32 @@ export function ProjectView({
             </a>
           </div>
         )}
-      {p.run.status === "failed" &&
-        !p.edl &&
-        available >= 45 &&
-        available < p.targetFrames &&
-        !Object.keys(p.indexErrors ?? {}).length && (
-          <button
-            disabled={busy}
-            onClick={() =>
-              submit({
-                action: "shorterTarget",
-                targetFrames: available,
-                expectedRevision: p.revision,
-                commandId: crypto.randomUUID(),
-                projectId: id,
-              })
-            }
-          >
-            Ajustar a {(available / 30).toFixed(2)} s y continuar
-          </button>
+      {counts &&
+        counts.duplicates > 0 &&
+        !pending(p) &&
+        (view === "index" || view === "catalog") && (
+          <p className="notice">
+            Agrupamos {counts.duplicates}{" "}
+            {counts.duplicates === 1 ? "copia idéntica" : "copias idénticas"}{" "}
+            entre los {counts.files} archivos. Tus originales siguen intactos.
+          </p>
         )}
+      {available !== undefined && (
+        <button
+          disabled={busy}
+          onClick={() =>
+            submit({
+              action: "shorterTarget",
+              targetFrames: available,
+              expectedRevision: p.revision,
+              commandId: crypto.randomUUID(),
+              projectId: id,
+            })
+          }
+        >
+          Ajustar a {(available / 30).toFixed(2)} s y continuar
+        </button>
+      )}
       {error && <p role="alert">{error}</p>}
       {drafting && view !== "director" && (
         <p className="notice">
@@ -1445,7 +1451,9 @@ export function ProjectView({
           <div className="stack">
             <h2>{status(p)}</h2>
             <p>
-              {p.catalog?.clips.length ?? 0} clips ·{" "}
+              {(p.catalog || !pending(p)) && (
+                <>{p.catalog?.clips.length ?? 0} clips · </>
+              )}
               {time(p.edl?.durationFrames ?? p.targetFrames)} ·{" "}
               {receipt?.effective ??
                 legacyQa?.engine ??
@@ -1841,7 +1849,15 @@ function ClipTable({ p, listen }: { p: Project; listen: boolean }) {
       cell: ({ row: { original: c } }) => (
         <>
           <button className="clip" onClick={() => openClip(c)}>
-            <img src={media(p, c.keyframeIds[1])} alt="" />
+            <img
+              loading="lazy"
+              decoding="async"
+              src={media(p, c.keyframeIds[1])}
+              width={110}
+              height={62}
+              style={{ objectFit: "contain" }}
+              alt=""
+            />
             {c.description}
             <Play />
           </button>

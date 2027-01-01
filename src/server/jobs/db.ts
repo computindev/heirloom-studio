@@ -21,7 +21,8 @@ import {
 } from "../editorial/year-store";
 import type { YearNote } from "../editorial/years";
 import { matchesMovie } from "../render/identity";
-import { selectionFiles } from "./selection";
+import { fromGoogle, selectionFiles } from "./selection";
+export { fromGoogle, pickerMarker } from "./selection";
 import { scores, scoreFor } from "../../scores";
 import { readyForAssembly } from "../../assembly";
 import "dotenv/config";
@@ -41,7 +42,7 @@ import {
   linkSync,
   rmSync,
 } from "node:fs";
-import { basename, join, resolve, sep } from "node:path";
+import { join, resolve, sep } from "node:path";
 import { randomUUID } from "node:crypto";
 import { Schema as S } from "effect";
 import {
@@ -76,16 +77,8 @@ export function inside(base: string, path: string) {
     throw Error("Ruta no disponible.");
   return real;
 }
-export const pickerMarker = ".heirloom-google-photos";
 export const limitedUseNotice =
   "Para usar Gemini con Google Fotos, confirma el uso sin entrenamiento al crear el proyecto.";
-export function fromGoogle(dir: string) {
-  // Older batches have the generated name only. The marker survives renames.
-  return (
-    /^Google Fotos [\da-f]{8}-[\da-f]{3}$/.test(basename(dir)) ||
-    existsSync(join(dir, pickerMarker))
-  );
-}
 export function sources() {
   const registered = db.prepare("SELECT 1 FROM projects WHERE id=?");
   const familyFolders = new Set(
@@ -1014,11 +1007,40 @@ function runCommand(
                 "Faltan las fuentes de esta copia. Puedes seguir editando y exportando el montaje.",
               );
           }
+          if (
+            a.action === "index" &&
+            !p.edl &&
+            (p.mode === "automatic" || p.mode === "fixture")
+          ) {
+            // An explicit refresh replaces the first selection. A retry,
+            // shorter target or local assembly cannot use its previous catalog.
+            // A refresh still refers to the owner's existing recordings.
+            // Pin just the stream choice. No old words or timings are reusable.
+            if (p.catalog)
+              p.refreshAudio = Object.fromEntries(
+                p.catalog.clips
+                  .filter((c) => c.hasAudio)
+                  .map((c) => [
+                    c.sourceHash,
+                    {
+                      clipId: c.clipId,
+                      audioStream: p.evidence?.[c.clipId]?.audioStream,
+                    },
+                  ]),
+              );
+            p.catalog = undefined;
+            p.excluded = [];
+            p.selectionSummary = undefined;
+            p.indexErrors = undefined;
+            p.evidence = undefined;
+          }
         }
         if (a.action === "ingest" && !p.archive) {
           p.revision++;
           p.grid = undefined;
+          p.refreshAudio = undefined;
           p.catalog = undefined;
+          p.selectionSummary = undefined;
           p.stories = undefined;
           p.chosenStory = undefined;
           p.localAssembly = undefined;

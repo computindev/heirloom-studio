@@ -462,6 +462,61 @@ test("diez vídeos, eventos, tres actos, corrección y descarga del MP4 nuevo", 
   expect(manifest().usage).toEqual(first.usage);
 });
 
+test("la publicación de una copia local sigue visible si se pierde la respuesta", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await page.getByText("Nuevo proyecto").click();
+  // Pause the actual response after the server has finished publishing the album.
+  const session = await page.context().newCDPSession(page);
+  await session.send("Fetch.enable", {
+    patterns: [{ urlPattern: "*/api/import", requestStage: "Response" }],
+  });
+  const paused = new Promise<{
+    requestId: string;
+    responseStatusCode?: number;
+  }>((resolve) => session.once("Fetch.requestPaused", resolve));
+  const requests: string[] = [];
+  page.on("request", (r) => {
+    if (new URL(r.url()).pathname === "/api/import") requests.push(r.url());
+  });
+  const folder = page.getByLabel("Carpeta de vídeos");
+  const before = await folder.locator("option").allTextContents();
+  const picker = page.getByLabel("Seleccionar archivos");
+  const file = {
+    name: "detalle.jpg",
+    mimeType: "image/jpeg",
+    buffer: Buffer.from("fixture"),
+  };
+  await picker.setInputFiles(file);
+  const response = await paused;
+  expect(response.responseStatusCode).toBe(200);
+  await expect(page.getByText("Finalizando la importación…")).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Cancelar copia" }),
+  ).toHaveCount(0);
+  await expect(
+    page.getByRole("button", { name: "Crear montaje" }),
+  ).toBeDisabled();
+  await session.send("Fetch.failRequest", {
+    requestId: response.requestId,
+    errorReason: "ConnectionReset",
+  });
+  await expect(page.getByRole("alert")).toContainText(
+    "No se recibió la confirmación",
+  );
+  await expect(folder.locator("option")).toHaveCount(before.length + 1);
+  await picker.setInputFiles(file);
+  await expect(
+    page.getByRole("button", { name: /Arrastra archivos/ }),
+  ).toBeDisabled();
+  expect(requests).toHaveLength(1);
+  await page.getByRole("button", { name: "Ya revisé la biblioteca" }).click();
+  await expect(
+    page.getByRole("button", { name: /Arrastra archivos/ }),
+  ).toBeEnabled();
+});
+
 test("importación local, formato vertical, propuesta por escena y comparación", async ({
   page,
 }) => {
@@ -636,7 +691,9 @@ test("solo fotos · escuchar Walzer y exportar con título y encadenados", async
       "public/demo/1476514525535-07fb3b4ae5f1.jpg",
       "public/demo/1518837695005-2083093ee35b.jpg",
     ]);
-  await expect(page.getByText(/Copiando/)).toBeVisible();
+  await expect(
+    page.getByText(/Copiando|Finalizando la importación/),
+  ).toBeVisible();
   await page.getByLabel("Duración en segundos").fill("7");
   release();
   await expect(page.getByText(/Importación lista/)).toBeVisible();

@@ -69,6 +69,20 @@ export async function processJob(p: Project, stop = new AbortController()) {
     p.timings![p.run.stage] = (p.timings![p.run.stage] ?? 0) + t - previous;
     previous = t;
   }
+  function checkDuration(
+    clips: readonly { frames: number }[],
+    targetFrames: number,
+  ) {
+    const available = clips.reduce((n, c) => n + c.frames, 0);
+    if (available < targetFrames) {
+      p.run.availableFrames = available;
+      throw Error(
+        "Solo hay " +
+          (available / 30).toFixed(1) +
+          " s de vídeo. Reduce la duración.",
+      );
+    }
+  }
   const stage = (name: string, progress: number, checkpoint = false) => {
     measure();
     p.run.stage = name;
@@ -188,7 +202,6 @@ export async function processJob(p: Project, stop = new AbortController()) {
         ),
       );
     }
-    if (mood && p.edl) p.edl = { ...p.edl, beatsHash: hash(p.grid) };
     const retryIndex =
       !!p.catalog &&
       !!Object.keys(p.indexErrors ?? {}).length &&
@@ -200,6 +213,8 @@ export async function processJob(p: Project, stop = new AbortController()) {
       p.edl?.revision === p.revision;
     const willIndex =
       recoveredIngest || !p.catalog || operation === "index" || retryIndex;
+    if (mood && p.edl && !willIndex)
+      p.edl = { ...p.edl, beatsHash: hash(p.grid) };
     const dir = willIndex && !retryIndex ? sourceDirectory(p) : undefined;
     if (dir && isFamilyDirectory(dir) && !p.familyLocal)
       throw Error(familyLocalNotice);
@@ -215,14 +230,17 @@ export async function processJob(p: Project, stop = new AbortController()) {
     if (willIndex) {
       let clips: Catalog["clips"][number][] = [];
       let evidence: Project["evidence"] = {};
+      let selectionSummary: Project["selectionSummary"] = p.selectionSummary;
+      let excludedFiles = p.excluded;
       const retained = new Set<string>();
       if (!dir) {
         clips = [...p.catalog!.clips];
         evidence = p.evidence ?? {};
       } else {
+        selectionSummary = undefined;
         stage("Preparando clips", 5);
         let files = selectionFiles(dir, p.photos, p);
-        // Decode exactly the bytes we checked, even if the shared folder changes mid-run.
+        // Family receipts pin their originals before the worker starts decoding.
         const mediaDir = p.familyLocal
           ? stageFamilyOriginals(dir, tmp, files, stop.signal)
           : dir;
@@ -273,7 +291,7 @@ export async function processJob(p: Project, stop = new AbortController()) {
           }
           files = incoming;
         }
-        p.excluded = [];
+        excludedFiles = [];
         let done = 0;
         p.run.totalClips = files.length;
         p.run.completedClips = 0;
@@ -284,7 +302,7 @@ export async function processJob(p: Project, stop = new AbortController()) {
             (name) =>
               probeService.ingest(name).pipe(
                 Effect.catchTag("IngestError", (e) => {
-                  p.excluded.push(name + " · " + e.reason);
+                  excludedFiles.push(name + " · " + e.reason);
                   return Effect.succeed(null);
                 }),
                 Effect.tap(() =>
@@ -313,42 +331,73 @@ export async function processJob(p: Project, stop = new AbortController()) {
               audioOffsetSamples: a.audioOffsetSamples ?? 0,
               provider: "local",
             };
-        const added = assets.flatMap((a, i) =>
-          a &&
-          !retained.has(a.clipId) &&
-          assets.findIndex((b) => b?.clipId === a.clipId) === i
-            ? [
-                {
-                  motion: a.motion,
-                  focusFrame: a.focusFrame,
-                  signature: a.signature,
-                  ...(a.photoRgb ? { photoRgb: a.photoRgb } : {}),
-                  photo: a.photo,
-                  clipId: a.clipId,
-                  sourceHash: a.sourceHash,
-                  frames: a.frames,
-                  hasAudio: !!a.wavId,
-                  proxyId: a.proxyId,
-                  keyframeIds: a.keyframeIds,
-                  description: p.voiceNote
-                    ? a.photo
-                      ? "Fotografía " + i
-                      : "Grabación con el álbum completo"
-                    : automatic
-                      ? "Clip " + (i + 1)
-                      : files[i],
-                  transcript: null,
-                  voice: null,
-                  laughter: null,
-                  emotionScore: null,
-                  visualQuality: null,
-                },
-              ]
-            : [],
-        );
+        const knownClips = new Set(retained);
+        const added = assets.flatMap((a, i) => {
+          if (!a || knownClips.has(a.clipId)) return [];
+          knownClips.add(a.clipId);
+          return [
+            {
+              motion: a.motion,
+              focusFrame: a.focusFrame,
+              signature: a.signature,
+              ...(a.photoRgb ? { photoRgb: a.photoRgb } : {}),
+              photo: a.photo,
+              clipId: a.clipId,
+              sourceHash: a.sourceHash,
+              frames: a.frames,
+              hasAudio: !!a.wavId,
+              proxyId: a.proxyId,
+              keyframeIds: a.keyframeIds,
+              description: p.voiceNote
+                ? a.photo
+                  ? "Fotografía " + i
+                  : "Grabación con el álbum completo"
+                : automatic
+                  ? "Clip " + (i + 1)
+                  : files[i],
+              transcript: null,
+              voice: null,
+              laughter: null,
+              emotionScore: null,
+              visualQuality: null,
+            },
+          ];
+        });
         clips.push(...added);
+        // A recovered project can retain masters outside this batch. Its
+        // directory, a narration and a credited contribution have other rules.
+        if (!p.archive && !p.familyLocal && !p.voiceNote) {
+          const excluded = assets.filter((a) => !a).length;
+          selectionSummary = {
+            files: files.length,
+            distinct: added.length,
+            duplicates: files.length - added.length - excluded,
+            excluded,
+          };
+        }
+        // Before the first edit the owner needs attempted counts even on
+        // a short selection. Keep a published catalog and its counts together.
+        if (!p.catalog) {
+          p.selectionSummary = selectionSummary;
+          p.excluded = excludedFiles;
+        }
+        p.run.completedClips = p.run.totalClips = undefined;
         if (!clips.length)
           throw Error("No hay clips utilizables de al menos 1,5 s.");
+      }
+      const candidateCatalog = () =>
+        S.decodeUnknownSync(Catalog)({
+          version: 1,
+          projectId: p.id,
+          fps: 30,
+          targetFrames: p.targetFrames,
+          clips,
+        });
+      // Reject a missing source, cutaway or protected passage before any
+      // provider request. Revalidate the completed catalog before publication.
+      if (dir && p.edl && !recoveredIngest) {
+        const candidate = candidateCatalog();
+        validate({ ...p.edl, catalogHash: hash(candidate) }, candidate);
       }
       if (p.protectVoices && !automatic) {
         p.transcriptionWarnings = 0;
@@ -403,6 +452,10 @@ export async function processJob(p: Project, stop = new AbortController()) {
       }
       let errors: Record<string, string> = {};
       if (automatic) {
+        // Byte-identical selections contribute just one clip to the edit.
+        // Check new selections before paid analysis. A retry of a saved
+        // partial index must be able to clear its errors before shortening.
+        if (dir && !p.edl) checkDuration(clips, p.targetFrames);
         const result = yield* indexClips(
           { ...p, evidence },
           clips,
@@ -420,20 +473,18 @@ export async function processJob(p: Project, stop = new AbortController()) {
         errors = result.errors;
         evidence = result.evidence;
       }
-      const next = S.decodeUnknownSync(Catalog)({
-        version: 1,
-        projectId: p.id,
-        fps: 30,
-        targetFrames: p.targetFrames,
-        clips,
-      });
+      const next = candidateCatalog();
       if (p.edl && !recoveredIngest) {
         const edl = { ...p.edl, catalogHash: hash(next) };
         validate(edl, next);
         p.edl = edl;
         p.proposal = undefined;
       }
+      if (mood && p.edl) p.edl = { ...p.edl, beatsHash: hash(p.grid) };
       p.catalog = next;
+      p.refreshAudio = undefined;
+      p.excluded = excludedFiles;
+      p.selectionSummary = selectionSummary;
       p.evidence = evidence;
       p.indexErrors = errors;
       if (recoveredIngest) {
@@ -506,13 +557,7 @@ export async function processJob(p: Project, stop = new AbortController()) {
         return;
       }
 
-      const available = cat.clips.reduce((n, c) => n + c.frames, 0);
-      if (available < cat.targetFrames)
-        throw Error(
-          "Solo hay " +
-            (available / 30).toFixed(1) +
-            " s de vídeo. Reduce la duración.",
-        );
+      checkDuration(cat.clips, cat.targetFrames);
       if (p.discover && !p.edl && !automatic) {
         stage("Buscando historias", 43, true);
         p.stories = discoverStories(cat, p.grid, p.revision, !!p.protectVoices);
