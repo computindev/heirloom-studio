@@ -497,6 +497,53 @@ const select = (page: Page) =>
     ),
   );
 
+test("Select and Enter reconnect from the offline screen without starting playback", async ({
+  page: tv,
+}) => {
+  await screening(tv, "Sala sin conexión");
+  await select(tv);
+  await expect.poll(async () => (await state(tv)).frames).toBeGreaterThan(0);
+
+  let offline = true;
+  let reconnect = gate();
+  await tv.route("**/watch/remote", async (route) => {
+    if (route.request().postDataJSON().action === "session") {
+      if (offline) return route.abort();
+      await reconnect.wait;
+    }
+    await route.continue();
+  });
+
+  for (const key of ["Select", "Enter"]) {
+    await test.step(`Retry with ${key}`, async () => {
+      reconnect = gate();
+      offline = true;
+      await expect(
+        tv.getByRole("heading", { name: "Sin conexión" }),
+      ).toBeVisible();
+      await expect(tv.locator("video,img")).toHaveCount(0);
+      await expect(button(tv, "Reintentar")).toBeFocused();
+      offline = false;
+      try {
+        if (key === "Select") await select(tv);
+        else await tv.keyboard.press(key);
+        await expect(tv.getByText("Conectando…", { exact: true })).toBeVisible({
+          timeout: 3000,
+        });
+      } finally {
+        reconnect.release();
+      }
+      await expect(
+        tv.getByRole("heading", { name: "Al caer la tarde" }),
+      ).toBeVisible();
+      await expect(
+        tv.getByRole("button", { name: /^(Ver juntos|Continuar)$/ }),
+      ).toBeFocused();
+      await expect(tv.locator("video")).toHaveCount(0);
+    });
+  }
+});
+
 test("Tab reveals controls, focus stays visible and Select activates the focused control", async ({
   page: tv,
 }) => {
