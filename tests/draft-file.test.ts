@@ -185,3 +185,16 @@ test("a shortened reply retains its protection in tab recovery and the private f
   const reopened = readDraftFile(p, writeDraftFile(p, shorter, current));
   expect(reopened.current.edit.keptMoment).toEqual(answer);
 });
+
+test("a shorter copy retains its undo and respects the score limit on the same revision", () => {
+  const { p, current } = fixture();
+  p.musicFrames = 120;
+  const shorter = structuredClone(current);
+  shorter.edit.acts[2][0] = { ...shorter.edit.acts[2][0], outFrame: 105 };
+  const reopened = readDraftFile(p, writeDraftFile(p, shorter, current));
+  expect(reopened.current.edit.acts[2][0].outFrame).toBe(105);
+  expect(reopened.previous?.edit.acts[2][0].outFrame).toBe(110);
+  expect(() => writeDraftFile({ ...p, musicFrames: 114 }, shorter)).toThrow(
+    invalidDraftFile,
+  );
+});
