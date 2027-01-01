@@ -17,6 +17,41 @@ The same in-app action works from a development checkout. For playback independe
 
 To change ports, set `TV_OWNER_PORT` for Studio and the standalone service, and `TV_PORT` for the receiver. Studio forwards both to the service it starts. Use distinct ports from 1024 through 65535 and restart after configuration changes. A different library, an older service without library verification or an unrelated process on the owner port prevents automatic linking. If activation fails, check that the receiver port and this library's TV store are free and the workspace is writable.
 
+### Give an edition to another household
+
+**On the creator's computer.** In the TV manager choose **Copia para otra casa**. This works before pairing any screen. Choose the exact export, check the title that will appear on the TV and select a cover. Chapters and saved subtitles are optional. **Calidad original** preserves the encoded picture and sound. **Copia ligera** uses the existing up-to-720p rendition. Review the permanent-copy checkbox and choose **Preparar copia permanente**. Keep the manager tab open until it shows the completed folder.
+
+Each handoff creates a new folder under `WORKSPACE_ROOT/Para otra casa/`, named from the approved display title and a random suffix. Give just the completed film folder to the intended household, for example on a private USB drive. The manager shows the full path, including after a successful preparation with no source-side TV. If the connection was interrupted, check this folder before preparing another copy.
+
+**On the receiving computer.** From a Heirloom installation with Node 24 and the installed dependencies, start the TV service with a writable home. Open the manager address printed in the terminal. This mode only requires the TV service. It runs with Studio, FFmpeg and the creator's computer offline.
+
+```sh
+pnpm tv --household "$HOME/Cine en casa"
+```
+
+Copy the complete film folder into **Películas recibidas** inside that home. The manager shows the exact receiving path. The folder can be renamed or moved between deliveries. The random copy ID and the inventory inside `pelicula.json` travel with it. Leave the internal filenames as delivered.
+
+To read the packages straight from a USB drive, point `--shelf` at the directory **containing** the film folders. The service only reads that directory. Its permission store and per-screen playback copies go in the separate writable home.
+
+```sh
+pnpm tv --household "$HOME/Cine en casa" --shelf "/Volumes/Familia/Películas"
+```
+
+1. Open **Vincular una TV**, match the six digits shown on the receiving household's TV and name that screen. It starts empty.
+2. Choose **Añadir una película recibida** or **Películas recibidas**. Choose the TV and the duration of its permission, then **Mostrar en** the named screen. The service verifies the full delivery before it adds the film. After this step the TV can play with the USB unplugged. On the TV, press OK to play, OK to pause and Back to return to the cover.
+3. To receive another film, add its folder to the shelf and give the paired TV permission. Each edition keeps its own progress. Restart using the same home and the same TV browser profile to continue. Keep the receiving service running during playback.
+4. Use the TV's name in the manager to withdraw one film or unlink the screen. Each action controls only that household's screen copies. The entrusted package remains playable on an ordinary MP4 player. To remove an edition from the receiving home, withdraw its screen grants and remove its package from the shelf using the file manager. Other copies stay with the people who hold them.
+
+### Viewing-copy format and recovery
+
+A version 1 `heirloom-viewing-copy` has a bounded JSON manifest, one H.264/AAC MP4, the chosen JPEG cover, two additional JPEGs if three chapters were approved, and optional WebVTT. The manifest includes the new transfer ID, approved display title, edition number, frame count at 30 fps, rendition choice, cover, chapter labels and starts, and selected subtitle language when known. Each file has a byte count and SHA-256 of its delivered contents. Original-quality handoffs remux the two approved streams and discard container and stream tags, other tracks and embedded chapter tables. Captions or credits already visible in the approved picture remain visible.
+
+The creator prepares against the verified Studio export and its matching metadata. A staged directory becomes the finished handoff after all files are ready. Only explicitly selected display data is written into the manifest. The handoff contains no source folder references, project or artifact IDs, editing timeline, transcript documents, screen credentials, grants or viewing activity.
+
+The receiving manager inspects the bounded manifest, file list and sizes to show arrivals. Granting a film pins the exact manifest digest, copies only the declared viewing files into a new private screen directory, verifies hashes and file headers, and rechecks the selection before committing permission. It ignores regular filesystem bookkeeping files added in transit (`.DS_Store`, `Thumbs.db`, `desktop.ini` and AppleDouble `._` companions of the declared files). It never opens or copies their contents. Incomplete packages, other unexpected files, links, conflicting copy IDs and changed bytes are rejected. An incomplete directory can be replaced with the complete delivered folder. Each screen grant needs roughly one additional copy of the viewing assets in the writable home.
+
+A receiving home uses `.pantallas/` for its TV permissions, progress and authorized media. Studio never opens or creates a jobs database there. The receiving manager stays on loopback, has its own service identity and cannot act as a Studio manager. The TV browser sees only its own granted films. Existing grants work after removing the USB and after restarting without it. Keep the entrusted package to grant another screen, renew access or recover after losing the receiving home. Delivery uses a privately exchanged drive or folder. Its checksums establish file integrity. The households establish who handed over the copy.
+
 ### A TV with its own browser
 
 The in-app action always starts a receiver on this computer only. For a separate device, start a standalone service instead. The optional listener requires a specific RFC 1918 IPv4 address assigned to this computer and a certificate trusted by the intended TV and phone, with a matching IP subject alternative name. Set `TV_LAN_IPV4`, `TV_CERT` and `TV_KEY` to that address and the certificate and key file paths. Start `pnpm tv` and open the printed HTTPS URL on the TV. Keep the key private. Leave the receiver on loopback if trusted TLS is unavailable. Do not forward a port or publish the service on the internet.
@@ -73,6 +108,8 @@ WORKSPACE_ROOT="$recovery/workspace" IMPORT_ROOT="$recovery/imports" TV_LAN_IPV4
 Open `http://127.0.0.1:42550/` in the owner's browser and `http://localhost:42551/` in a separate browser profile. Confirm a newly paired screen is empty. Approve one older edition, check any saved subtitles against that edition, then play and resume. Approve a second edition separately and withdraw the first while it is playing. Confirm that only the second remains, then unlink the screen. Stop the terminal process with Ctrl+C. The Mac distribution includes the TV script and this guide. For a standalone recovery run from the extracted version, use `node --import tsx scripts/tv.ts` with the same explicit recovery paths and ports.
 
 ## Validation and remaining work
+
+The [second-household journey](../validation/second-household.md) covers an entrusted delivery, a restart with the USB and Studio offline, and a second edition on the same TV.
 
 Run `pnpm test:tv` for isolated Vitest and Playwright checks. The test host uses temporary Studio data and loopback ports 3240 and 3241. To isolate a second run, set `TV_TEST_OWNER_PORT` and `TV_TEST_PORT`. Set `TV_PROOF_DIR` to a private directory for screenshots and `TV_BENCHMARK=1` for 20 additional starts. These checks use generated 15-second, 480 × 270, 30 fps H.264/AAC clips with a test tone and a scripted cue. Each output passes Studio's technical verifier before use. The suite also modifies a copy after verification to exercise rejection.
 

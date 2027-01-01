@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
   QueryClient,
@@ -11,12 +11,22 @@ import {
 import {
   ArrowUpRight,
   Film,
+  FolderOpen,
+  Gift,
   LockKeyhole,
   Plus,
   ShieldCheck,
   Tv,
 } from "lucide-react";
-import type { Candidate, Dashboard, OwnerAction, Publish } from "./contract";
+import type {
+  Candidate,
+  Dashboard,
+  Edition,
+  Entrust,
+  OwnerAction,
+  Publish,
+} from "./contract";
+import { Arrivals, Folder, PermissionDays, type Admit } from "./arrivals";
 import { sameExport } from "./selection";
 import { Brand, clock, post } from "./client";
 import "./owner.css";
@@ -27,7 +37,8 @@ type Access = Extract<
   { action: "approve" | "withdraw" | "revoke" }
 >;
 type Send = (input: Access) => void;
-type ShareFilm = (input: Publish) => void;
+type Delivery = Publish | Entrust | Admit;
+type ShareFilm = (input: Edition, days: Publish["days"]) => void;
 const localDate = (t: number) =>
   new Date(t).toLocaleString("es", {
     year: "numeric",
@@ -138,8 +149,16 @@ function Pair({ data, send }: { data: Dashboard; send: Send }) {
   );
 }
 
-function Cover({ c, busy }: { c: Candidate; busy: boolean }) {
-  const [visible, open] = useState(false);
+function Cover({
+  c,
+  busy,
+  expanded,
+}: {
+  c: Candidate;
+  busy: boolean;
+  expanded: boolean;
+}) {
+  const [visible, open] = useState(expanded);
   const [chapters, includeChapters] = useState(false);
   const {
     data: images,
@@ -165,7 +184,7 @@ function Cover({ c, busy }: { c: Candidate; busy: boolean }) {
     retry: false,
   });
   return (
-    <details onToggle={(e) => open(e.currentTarget.open)}>
+    <details open={visible} onToggle={(e) => open(e.currentTarget.open)}>
       <summary>
         {c.playbackOnly ? "Vista previa de la portada" : "Portada y capítulos"}
       </summary>
@@ -229,7 +248,7 @@ function Share({
   publish,
 }: {
   publish: ShareFilm;
-  screen: Device;
+  screen?: Device;
   candidates: Candidate[];
   busy: boolean;
   initial?: Candidate;
@@ -249,31 +268,38 @@ function Share({
       onSubmit={(event) => {
         event.preventDefault();
         const fields = new FormData(event.currentTarget);
-        if (!c || pending || busy) return;
+        if (!c || pending || busy || (!screen && !fields.has("permanent")))
+          return;
+        const consent = event.currentTarget.elements.namedItem("permanent");
+        if (consent instanceof HTMLInputElement) consent.checked = false;
         const text = (key: string) => String(fields.get(key)).trim();
-        publish({
-          action: "publish",
-          screen: screen.id,
-          project: c.project,
-          artifactId: c.artifactId,
-          revision: c.revision,
-          sha256: c.sha256,
-          title: text("title"),
-          chapters: fields.has("chapters")
-            ? [text("part0"), text("part1"), text("part2")]
-            : [],
-          cover: Number(fields.get("cover")) as Publish["cover"],
-          subtitles: fields.has("cc"),
-          ...(fields.has("cc") && c.captionSha256
-            ? { captionSha256: c.captionSha256 }
-            : {}),
-          days: Number(fields.get("days") ?? 1) as Publish["days"],
-          quality: fields.get("quality") === "light" ? "light" : "original",
-        });
+        publish(
+          {
+            project: c.project,
+            artifactId: c.artifactId,
+            revision: c.revision,
+            sha256: c.sha256,
+            title: text("title"),
+            chapters: fields.has("chapters")
+              ? [text("part0"), text("part1"), text("part2")]
+              : [],
+            cover: Number(fields.get("cover")) as Publish["cover"],
+            subtitles: fields.has("cc"),
+            ...(fields.has("cc") && c.captionSha256
+              ? { captionSha256: c.captionSha256 }
+              : {}),
+            quality: fields.get("quality") === "light" ? "light" : "original",
+          },
+          Number(fields.get("days") ?? 1) as Publish["days"],
+        );
       }}
     >
       <fieldset disabled={busy}>
-        <h3>Mostrar en esta pantalla</h3>
+        <h3>
+          {screen
+            ? "Mostrar en esta pantalla"
+            : "Elige la edición que vas a entregar"}
+        </h3>
         <label>
           Exportación de Studio
           <select
@@ -293,8 +319,8 @@ function Share({
           </select>
         </label>
         {c && (
-          <>
-            <section key={key(c)}>
+          <Fragment key={key(c)}>
+            <section>
               <label>
                 Título en la TV
                 <input
@@ -304,7 +330,7 @@ function Share({
                   maxLength={64}
                 />
               </label>
-              <Cover c={c} busy={busy} />
+              <Cover c={c} busy={busy} expanded={!screen} />
               {c.captionSha256 && (
                 <label className="check">
                   <input type="checkbox" name="cc" /> Incluir los subtítulos de
@@ -312,34 +338,40 @@ function Share({
                 </label>
               )}
               <label>
-                Copia para la TV
+                {screen ? "Copia para la TV" : "Calidad de la copia"}
                 <select name="quality" defaultValue="original">
                   <option value="original">Calidad original</option>
                   <option value="light">Copia ligera · hasta 720p</option>
                 </select>
               </label>
             </section>
-            {!screen.guest && (
-              <label>
-                Permiso para esta versión
-                <select name="days" defaultValue="7">
-                  <option value="1">24 horas</option>
-                  <option value="7">7 días</option>
-                  <option value="30">30 días</option>
-                </select>
+            {screen && !screen.guest && <PermissionDays />}
+            {screen ? (
+              <p className="consent">
+                <strong>{screen.name} verá esta versión.</strong> Los cambios
+                futuros requieren tu aprobación. La copia local dejará de estar
+                disponible al vencer el permiso o al desvincular la TV. No
+                podrás retirar copias que guarden fuera de Heirloom.
+              </p>
+            ) : (
+              <label className="consent check">
+                <input type="checkbox" name="permanent" required />
+                Quiero entregar una copia permanente. La otra casa podrá
+                guardarla y decidir en qué pantallas se ve.
               </label>
             )}
-            <p className="consent">
-              <strong>{screen.name} verá esta versión.</strong> Los cambios
-              futuros requieren tu aprobación. La copia local dejará de estar
-              disponible al vencer el permiso o al desvincular la TV. No podrás
-              retirar copias que guarden fuera de Heirloom.
-            </p>
             <button className="primary" disabled={!!pending}>
-              <Tv />
-              Compartir con {screen.name}
+              {screen ? (
+                <>
+                  <Tv /> Compartir con {screen.name}
+                </>
+              ) : (
+                <>
+                  <Gift /> Preparar copia permanente
+                </>
+              )}
             </button>
-          </>
+          </Fragment>
         )}
       </fieldset>
     </form>
@@ -352,7 +384,9 @@ function Profile({
   data,
   send,
   publish,
+  arrivals,
 }: {
+  arrivals: () => void;
   publish: ShareFilm;
   screen: Device;
   busy: boolean;
@@ -404,13 +438,19 @@ function Profile({
         ))
       )}
       <hr />
-      <Share
-        publish={publish}
-        busy={busy}
-        screen={screen}
-        candidates={remaining}
-        initial={fromStudio(data.candidates)}
-      />
+      {data.shelf ? (
+        <button onClick={arrivals}>
+          <Film /> Añadir una película recibida
+        </button>
+      ) : (
+        <Share
+          publish={publish}
+          busy={busy}
+          screen={screen}
+          candidates={remaining}
+          initial={fromStudio(data.candidates)}
+        />
+      )}
       <hr />
       <p>
         Al retirar el permiso se eliminan la copia para esta pantalla y su
@@ -440,7 +480,7 @@ function Preparation({
   request,
 }: {
   data: Dashboard;
-  request: Publish | undefined;
+  request: Delivery | undefined;
 }) {
   const panel = useRef<HTMLDivElement>(null);
   // Bring feedback into view after the long share form. A poll in another
@@ -449,9 +489,10 @@ function Preparation({
     if (request) panel.current?.scrollIntoView({ block: "nearest" });
   }, [request]);
   const job = data.preparing ?? request;
-  const destination = data.screens.find((s) => s.id === job?.screen);
-  if (!destination || !job) return null;
-  const light = job.quality === "light";
+  if (!job) return null;
+  const screen = "screen" in job ? job.screen : undefined;
+  const destination = data.screens.find((s) => s.id === screen);
+  const light = "quality" in job && job.quality === "light";
   const encoding = data.preparing;
   const showProgress =
     light && encoding && encoding.frames > 0 && encoding.done < encoding.frames;
@@ -463,12 +504,14 @@ function Preparation({
         {light && !verifying
           ? "Preparando copia ligera"
           : "Verificando película y portada"}{" "}
-        para {destination.name}…
+        {destination ? "para " + destination.name : "para otra casa"}…
       </strong>
       {showProgress && (
         <div>
           <progress
-            aria-label={"Copia ligera para " + destination.name}
+            aria-label={
+              "Copia ligera para " + (destination?.name ?? "otra casa")
+            }
             max={encoding.frames}
             value={encoding.done}
           />
@@ -476,8 +519,10 @@ function Preparation({
         </div>
       )}
       <small>
-        La TV la recibirá al terminar. Mantén abierta la pestaña donde pulsaste
-        Compartir.
+        {destination
+          ? "La TV la recibirá al terminar."
+          : "Aquí aparecerá la carpeta lista para llevar."}{" "}
+        Mantén abierta la pestaña donde iniciaste la copia.
       </small>
     </div>
   );
@@ -485,12 +530,13 @@ function Preparation({
 
 function Manager() {
   const [selected, select] = useState<string>();
+  const [preferredScreen, prefer] = useState<string>();
   // Keep the initiating tab's result even when another screen is selected or
   // the original screen is revoked during a long copy.
   const client = useQueryClient();
   const publication = useMutation({
-    mutationFn: ({ input }: { input: Publish; destination: string }) =>
-      post(manage, input),
+    mutationFn: ({ input }: { input: Delivery; destination: string }) =>
+      post<{ folder?: string }>(manage, input),
     onSettled: () => client.invalidateQueries({ queryKey: ["house"] }),
   });
   const request = publication.isPending
@@ -512,9 +558,13 @@ function Manager() {
   });
   const screen =
     data?.screens.find((s) => s.id === selected) ??
-    (selected === undefined ? data?.screens[0] : undefined);
+    (selected === undefined && !data?.shelf ? data?.screens[0] : undefined);
+  const arrivals =
+    !!data?.shelf && (selected === "shelf" || selected === undefined);
+  const gift = selected === "gift" && !!data?.outbox;
   function change(id: string) {
     mutation.reset();
+    if (data?.screens.some((s) => s.id === id)) prefer(id);
     select(id);
   }
   const failedPair = mutation.variables?.action === "approve";
@@ -528,12 +578,13 @@ function Manager() {
         </span>
       </header>
       <main>
-        <h1>Gestionar pantallas</h1>
+        <h1>{data?.shelf ? "El cine de esta casa" : "Gestionar pantallas"}</h1>
         <p>
-          Elige qué puede ver cada TV. Mantén el equipo encendido y Heirloom TV
-          en marcha.
+          {data?.shelf
+            ? "Recibe las películas de tu familia y elige cuáles se ven en cada TV. Para verlas, mantén este equipo encendido."
+            : "Elige qué puede ver cada TV. Mantén el equipo encendido y Heirloom TV en marcha."}
         </p>
-        {project && data && (
+        {project && data?.outbox && (
           <p>
             {requested ? (
               <>
@@ -547,13 +598,18 @@ function Manager() {
         )}
         {isError && (
           <p role="alert">
-            Conexión interrumpida. Si has reiniciado Heirloom TV, vuelve a abrir
-            el gestor desde Studio.
+            Conexión interrumpida. Comprueba que Heirloom TV está en marcha y
+            vuelve a abrir el gestor.
           </p>
         )}
         {data && (
           <div className="layout">
             <nav aria-label="Pantallas">
+              {data.shelf && (
+                <button aria-pressed={arrivals} onClick={() => change("shelf")}>
+                  <FolderOpen /> Películas recibidas
+                </button>
+              )}
               {data.screens.map((s) => (
                 <button
                   key={s.id}
@@ -566,7 +622,7 @@ function Manager() {
                 </button>
               ))}
               <button
-                aria-pressed={!screen}
+                aria-pressed={!screen && !arrivals && !gift}
                 onClick={() => change("")}
                 disabled={mutation.isPending}
               >
@@ -574,20 +630,63 @@ function Manager() {
                 Vincular TV{" "}
                 {data.requests.length > 0 && "(" + data.requests.length + ")"}
               </button>
+              {data.outbox && (
+                <button aria-pressed={gift} onClick={() => change("gift")}>
+                  <Gift /> Copia para otra casa
+                </button>
+              )}
               <a href={data.address} target="_blank" rel="noreferrer">
                 Abrir Heirloom TV <ArrowUpRight />
               </a>
             </nav>
             <article>
               <Preparation data={data} request={request} />
+              {publication.isSuccess && publication.data.folder && (
+                <section
+                  className="delivery-result"
+                  aria-label="Copia preparada"
+                >
+                  <strong role="status">La copia está lista para llevar</strong>
+                  <Folder path={publication.data.folder} />
+                  <p>
+                    Entrega esta carpeta completa en un disco privado. Puedes
+                    moverla o cambiarle el nombre. En la otra casa, abre
+                    Películas recibidas en Heirloom TV.
+                  </p>
+                  <details className="handoff-help">
+                    <summary>Primer uso en la otra casa</summary>
+                    <p>
+                      En el equipo que guardará las películas, abre una terminal
+                      en la instalación de Heirloom y ejecuta este comando.
+                    </p>
+                    <code>pnpm tv --household "$HOME/Cine en casa"</code>
+                    <p>
+                      Abre la dirección del gestor que indica la terminal.
+                      Coloca la carpeta de la película en Películas recibidas,
+                      vincula la TV y elige qué podrá ver.
+                    </p>
+                  </details>
+                  <button onClick={() => publication.reset()}>Listo</button>
+                </section>
+              )}
               {publication.isError && (
                 <div role="alert">
                   <p>
-                    No se pudo confirmar la entrega a{" "}
-                    <strong>{publication.variables.destination}</strong>.
-                    Comprueba el permiso y las películas de esa pantalla antes
-                    de volver a intentarlo. Si falta la copia, revisa la
-                    versión, FFmpeg y el espacio en disco.
+                    {publication.variables.input.action === "entrust" ? (
+                      "No se pudo confirmar la copia. Comprueba si la carpeta ya está en Para otra casa. Revisa la edición, FFmpeg y el espacio disponible antes de repetir."
+                    ) : publication.variables.input.action === "admit" ? (
+                      "No se pudo verificar la película para " +
+                      publication.variables.destination +
+                      ". Comprueba si ya tiene permiso. Si falta, vuelve a copiar la carpeta completa desde el disco de entrega y revisa el espacio disponible."
+                    ) : (
+                      <>
+                        No se pudo confirmar la entrega a{" "}
+                        <strong>{publication.variables.destination}</strong>.
+                        Comprueba el permiso y las películas de esa pantalla
+                        antes de volver a intentarlo. Si falta la copia, revisa
+                        la versión, FFmpeg y el espacio en disco.
+                      </>
+                    )}
                   </p>
                   <button type="button" onClick={() => publication.reset()}>
                     Cerrar aviso
@@ -608,15 +707,66 @@ function Manager() {
                   if (mutation.isError) mutation.reset();
                 }}
               >
-                {screen ? (
+                {gift ? (
+                  <>
+                    <h2>Preparar copia para otra casa</h2>
+                    <p>
+                      Tu familia podrá ver esta edición aunque tu equipo esté
+                      apagado. La carpeta llevará la película, la portada y los
+                      capítulos o subtítulos que elijas. Una vez entregada, la
+                      otra casa conservará los archivos.
+                    </p>
+                    <small>Las copias listas se guardan aquí</small>
+                    <Folder path={data.outbox!} />
+                    <hr />
+                    <Share
+                      busy={!!(data.preparing || request)}
+                      candidates={data.candidates}
+                      initial={requested}
+                      publish={(edition) =>
+                        publication.mutate({
+                          input: {
+                            ...edition,
+                            action: "entrust",
+                            permanent: true,
+                          },
+                          destination: "otra casa",
+                        })
+                      }
+                    />
+                  </>
+                ) : arrivals && data.shelf ? (
+                  <Arrivals
+                    shelf={data.shelf}
+                    screens={data.screens}
+                    preferred={preferredScreen}
+                    busy={!!(data.preparing || request)}
+                    pair={() => change("")}
+                    admit={(input, destination) =>
+                      publication.mutate({ input, destination })
+                    }
+                  />
+                ) : screen ? (
                   <Profile
                     key={screen.id}
                     busy={!!(data.preparing || request)}
                     screen={screen}
                     data={data}
                     send={mutation.mutate}
-                    publish={(input) =>
-                      publication.mutate({ input, destination: screen.name })
+                    arrivals={() => {
+                      prefer(screen.id);
+                      change("shelf");
+                    }}
+                    publish={(edition, days) =>
+                      publication.mutate({
+                        input: {
+                          ...edition,
+                          days,
+                          screen: screen.id,
+                          action: "publish",
+                        },
+                        destination: screen.name,
+                      })
                     }
                   />
                 ) : (

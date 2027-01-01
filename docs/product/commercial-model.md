@@ -11,7 +11,7 @@ A family should be able to rediscover a voice, make a film and keep it for decad
 | Family | Private cross-household viewing, TV/device management, approved-film sync and collaboration, with recovery of hosted films. | Start with a capped $9.99 household plan for finished films. Separately consent to and meter any future hosted AI. |
 | Archive | Recoverable backup of selected full-resolution originals with inventory and verified restore. | Price per stored GB and copy, with transparent retention, restore and export terms. Select it explicitly. |
 
-Current Studio supports independent local MP4 export, captions, portable project bundles and browser TV playback on the same machine or a trusted LAN. The TV receiver pairs to an exact verified export. Its per-screen media copy is a local implementation detail. Managed Family, Archive and the gift flow below are proposals. [Current state](current-state.md) · [TV architecture](../architecture/television.md) · [Portable projects](../portability.md)
+Current Studio supports independent local MP4 export, captions, portable project bundles and browser TV playback on the same machine or a trusted LAN. The TV receiver pairs to an exact verified export. The sender can also entrust an [independent copy](../validation/second-household.md) to another home. That home can watch it without the creator’s computer. It keeps the copy even if a local screen loses access. This private handoff is available in Community. Managed delivery would simplify transport and device setup. Managed Family, Archive and the gift flow below are proposals. [Current state](current-state.md) · [TV architecture](../architecture/television.md) · [Portable projects](../portability.md)
 
 ## What Cap demonstrates
 
