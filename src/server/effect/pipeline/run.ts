@@ -292,6 +292,7 @@ export async function processJob(p: Project, stop = new AbortController()) {
       throw Error(limitedUseNotice);
     if (willIndex) {
       let clips: Catalog["clips"][number][] = [];
+      let receipts = p.editingDigests;
       let evidence: Project["evidence"] = {};
       let selectionSummary: Project["selectionSummary"] = p.selectionSummary;
       let excludedFiles = p.excluded;
@@ -432,6 +433,9 @@ export async function processJob(p: Project, stop = new AbortController()) {
               audioOffsetSamples: a.audioOffsetSamples ?? 0,
               provider: "local",
             };
+        receipts = { ...p.editingDigests };
+        for (const a of assets)
+          if (a?.editingDigest) receipts[a.clipId] = a.editingDigest;
         const knownClips = new Set(retained);
         const savedClips = p.localOnly
           ? new Map(p.catalog?.clips.map((clip) => [clip.clipId, clip]))
@@ -604,6 +608,7 @@ export async function processJob(p: Project, stop = new AbortController()) {
       if ((mood || archival) && p.edl)
         p.edl = { ...p.edl, beatsHash: hash(p.grid) };
       p.catalog = next;
+      p.editingDigests = receipts;
       if (!p.localOnly) p.refreshAudio = undefined;
       p.excluded = excludedFiles;
       p.selectionSummary = selectionSummary;

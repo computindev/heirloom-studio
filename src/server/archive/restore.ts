@@ -1,3 +1,4 @@
+import { copiedDigests } from "../media/editing-files";
 import { archivalSilence } from "../../archival-silence";
 import type { ArchiveProgress } from "../../backup-progress";
 import { voiceSilence } from "../../voice-note";
@@ -143,6 +144,7 @@ function assemble(
 ) {
   const versions = m.revisions.map((r) => {
     const original = recovered(m, r);
+    original.editingDigests = copiedDigests(r.catalog.clips, sums);
     if (!fork) return original;
     const catalog = { ...r.catalog, projectId: fork.id };
     const copy: Project = {

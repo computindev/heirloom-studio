@@ -395,6 +395,124 @@ test("project verification follows the selected folder through completion", asyn
   expect(redirected).toBe(true);
 });
 
+test("a missing photo index or poster keeps verified media, legacy caches gain no receipts", async () => {
+  const db = await import("../src/server/jobs/db");
+  const { MediaProbeLive } = await import("../src/server/media/ingest");
+  const { Effect } = await import("effect");
+  const { MediaProbe } = await import("../src/server/effect/services");
+  const c = approved.catalog!.clips.find((c) => c.photo)!;
+  const index = db.artifact(approved, c.clipId + "-5.json");
+  const still = db.artifact(approved, c.clipId + "-still.mkv");
+  const poster = db.artifact(approved, c.keyframeIds[0]);
+  const stamp = await sha256(still),
+    picture = await sha256(poster);
+  const temp = join(tmp, "rebuild");
+  mkdirSync(temp);
+  const ingest = (p: Project) =>
+    Effect.runPromise(
+      Effect.gen(function* () {
+        return yield* (yield* MediaProbe).ingest("B-privado.png");
+      }).pipe(Effect.provide(MediaProbeLive(p, album, temp))),
+    );
+  const saved = [index, still, poster].map(
+    (p) => [p, readFileSync(p)] as const,
+  );
+  try {
+    for (const path of [index, poster, still]) {
+      rmSync(path);
+      expect((await ingest(approved)).editingDigest).toBe(
+        approved.editingDigests![c.clipId],
+      );
+      expect(await sha256(still)).toBe(stamp);
+      expect(await sha256(poster)).toBe(picture);
+    }
+    writeFileSync(poster, "");
+    await expect(ingest(approved)).rejects.toMatchObject({
+      _tag: "StorageError",
+      reason: expect.stringContaining("huella"),
+    });
+    const cache = JSON.parse(readFileSync(index, "utf8"));
+    delete cache.editingDigest;
+    writeFileSync(index, JSON.stringify(cache));
+    writeFileSync(poster, saved[2][1]);
+    const legacy = { ...approved };
+    delete legacy.editingDigests;
+    expect((await ingest(legacy)).editingDigest).toBeUndefined();
+    expect(JSON.parse(readFileSync(index, "utf8"))).not.toHaveProperty(
+      "editingDigest",
+    );
+  } finally {
+    for (const [path, bytes] of saved) writeFileSync(path, bytes);
+  }
+}, 60000);
+
+test("a replacement recording of the same length cannot become a new backup, even after recovery", async () => {
+  const restored = join(tmp, "restored-swap");
+  const recovery = cli("restore", bundle, restored);
+  expect(recovery.status, recovery.stderr).toBe(0);
+  const sound = approved.catalog!.clips.find((c) => c.hasAudio)!;
+  const photo = approved.catalog!.clips.find((c) => c.photo)!;
+  const swaps = [
+    [
+      sound.clipId + ".wav",
+      [
+        "-f",
+        "lavfi",
+        "-i",
+        "sine=frequency=734:duration=2.5:sample_rate=48000",
+        "-ac",
+        "2",
+      ],
+    ],
+    [
+      photo.clipId + "-still.mkv",
+      [
+        "-f",
+        "lavfi",
+        "-i",
+        "color=red:s=1920x1080",
+        "-frames:v",
+        "1",
+        "-c:v",
+        "ffv1",
+      ],
+    ],
+    [
+      photo.keyframeIds[0],
+      ["-f", "lavfi", "-i", "color=red:s=960x540", "-frames:v", "1"],
+    ],
+  ] as const;
+  for (const scope of [join(tmp, "source"), restored]) {
+    const work = join(scope, "workspace"),
+      inputs = join(scope, "imports");
+    const dest = join(tmp, "swapped");
+    const copy = () =>
+      exportProject(id, dest, {
+        work,
+        inputs,
+        transcripts: false,
+        originals: false,
+      });
+    for (const [name, args] of swaps) {
+      const path = join(work, id, "artifacts", name);
+      renameSync(path, path + ".saved");
+      try {
+        ff([...args, "-threads", "1", path]);
+        await expect(copy()).rejects.toThrow(/huella/);
+        expect(existsSync(dest)).toBe(false);
+      } finally {
+        renameSync(path + ".saved", path);
+      }
+    }
+    await copy();
+    expect((await verifyProject(dest)).revisions).toBe(2);
+    expect(await sha256(join(dest, filmPath(approved.output!)))).toBe(
+      approved.output!.receipt!.final.sha256,
+    );
+    rmSync(dest, { recursive: true });
+  }
+}, 90000);
+
 test("changed bytes, missing masters, incomplete indexes and insufficient space fail before installation", async () => {
   const broken = join(tmp, "broken");
   cpSync(bundle, broken, { recursive: true });
