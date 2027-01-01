@@ -926,3 +926,153 @@ test("archival silence rejects known motion-photo markers across buffer boundari
     rmSync(root, { force: true, recursive: true });
   }
 });
+
+test("el inicio decodificado de Opus conserva el desfase real y las ediciones ya aprobadas", async () => {
+  const root = mkdtempSync(join(tmpdir(), "heirloom-opus-"));
+  const album = join(root, "inputs", "album");
+  const temp = join(root, "tmp");
+  mkdirSync(album, { recursive: true });
+  mkdirSync(temp);
+  vi.resetModules();
+  vi.stubEnv("WORKSPACE_ROOT", join(root, "work"));
+  vi.stubEnv("IMPORT_ROOT", dirname(album));
+  try {
+    const { fingerprint, MediaProbeLive } =
+      await import("../src/server/media/ingest");
+    const { MediaProbe } = await import("../src/server/effect/services");
+    const { artifact } = await import("../src/server/jobs/db");
+    const { hash } = await import("../src/server/editorial/bounds");
+    const p = {
+      id: crypto.randomUUID(),
+    } as import("../src/schemas/commands").Project;
+    mkdirSync(artifact(p, ""), { recursive: true });
+    function ingest(name: string, refreshAudio?: typeof p.refreshAudio) {
+      return Effect.runPromise(
+        Effect.gen(function* () {
+          return yield* (yield* MediaProbe).ingest(name);
+        }).pipe(
+          Effect.provide(MediaProbeLive({ ...p, refreshAudio }, album, temp)),
+        ),
+      );
+    }
+    function stereo(file: string) {
+      return execFileSync("ffmpeg", [
+        "-v",
+        "error",
+        "-i",
+        file,
+        "-map",
+        "0:a:0",
+        "-ac",
+        "2",
+        "-ar",
+        "48000",
+        "-f",
+        "s16le",
+        "-",
+      ]);
+    }
+    for (const delay of [0, 0.2, -0.188]) {
+      const name = "sonido" + delay + ".webm";
+      const path = join(album, name);
+      execFileSync("ffmpeg", [
+        "-v",
+        "error",
+        "-f",
+        "lavfi",
+        "-i",
+        "color=olive:s=160x90:r=30:d=2",
+        "-itsoffset",
+        String(delay),
+        "-f",
+        "lavfi",
+        "-i",
+        "anoisesrc=seed=33:r=48000:d=1.6",
+        "-c:v",
+        "libvpx-vp9",
+        "-speed",
+        "7",
+        "-threads",
+        "1",
+        "-c:a",
+        "libopus",
+        path,
+      ]);
+      const source = await fingerprint(path);
+      const original = stereo(path);
+      const { streams, frames } = JSON.parse(
+        execFileSync(
+          "ffprobe",
+          [
+            "-v",
+            "error",
+            "-read_intervals",
+            "%+#16",
+            "-show_entries",
+            "frame=media_type,pts_time:stream=start_time",
+            "-of",
+            "json",
+            path,
+          ],
+          { encoding: "utf8" },
+        ),
+      );
+      const audio = frames.find(
+        (f: { media_type: string }) => f.media_type === "audio",
+      );
+      // WebM rounds time to milliseconds. Measure the rendered fixture, not
+      // the nominal input delay or the packet start used by older FFmpeg.
+      const expected = Math.round(
+        (Number(audio.pts_time) - Number(streams[0].start_time)) * 48000,
+      );
+      expect(Math.abs(expected - delay * 48000)).toBeLessThanOrEqual(48);
+      const oldId = hash([source, "norm-v1"]);
+      if (delay === 0) {
+        const legacy = await ingest(name, {
+          [source]: { clipId: oldId, audioStream: 1 },
+        });
+        expect(legacy.clipId).toBe(oldId);
+        expect(legacy.audioOffsetSamples).toBe(
+          Math.round(
+            (Number(streams[1].start_time) - Number(streams[0].start_time)) *
+              48000,
+          ),
+        );
+      }
+      const oldDigest =
+        delay === 0 ? await fingerprint(artifact(p, oldId + ".wav")) : null;
+      const fresh = await ingest(name);
+      expect.soft(fresh.audioOffsetSamples, name).toBe(expected);
+      expect.soft(fresh.clipId, name).not.toBe(oldId);
+      const wav = stereo(artifact(p, fresh.wavId!));
+      if (expected > 0)
+        expect(wav.subarray(0, 4 * expected).every((b) => b === 0)).toBe(true);
+      const at = 24000;
+      expect
+        .soft(
+          wav
+            .subarray(at * 4, (at + 6000) * 4)
+            .equals(
+              original.subarray(
+                (at - expected) * 4,
+                (at - expected + 6000) * 4,
+              ),
+            ),
+          name,
+        )
+        .toBe(true);
+      if (oldDigest) {
+        expect(await fingerprint(artifact(p, oldId + ".wav"))).toBe(oldDigest);
+        const again = await ingest(name, {
+          [source]: { clipId: fresh.clipId, audioStream: 1 },
+        });
+        expect(again.editingDigest).toBe(fresh.editingDigest);
+      }
+      expect(await fingerprint(path)).toBe(source);
+    }
+  } finally {
+    vi.unstubAllEnvs();
+    vi.resetModules();
+    rmSync(root, { recursive: true, force: true });
+  }
+});

@@ -31,7 +31,7 @@ import {
 } from "../effect/services";
 import { hash } from "../editorial/bounds";
 import { representativeFrames, shotFeatures } from "./visual";
-import { chooseAudio, ff, isStorageFailure, probe } from "./process";
+import { chooseAudio, ff, isStorageFailure, opusStart, probe } from "./process";
 
 export async function fingerprint(file: string, signal?: AbortSignal) {
   const h = createHash("sha256");
@@ -209,8 +209,15 @@ export function MediaProbeLive(p: Project, dir: string, tmp: string) {
         : streams.find(
             (s) => s.codec_type === "audio" && s.index === savedStream,
           );
+    // A corrected start must never replace an approved WAV or reuse an
+    // abandoned job’s packet-aligned cache. Keep the old timing for old IDs.
+    const opusId =
+      audio?.codec_name === "opus"
+        ? hash([...identity, "opus-presentation-v1", audio.index])
+        : undefined;
     const clipId =
       saved?.clipId ??
+      opusId ??
       (audio && audio.index !== legacy?.index
         ? hash([...identity, "audio-stream", audio.index])
         : legacyId);
@@ -372,11 +379,12 @@ export function MediaProbeLive(p: Project, dir: string, tmp: string) {
     if (!Number.isInteger(frames) || frames < 45)
       throw Error("Vídeo incompleto");
     let offset = 0;
-    if (wavId) {
-      offset = Math.round(
-        (Number(audio?.start_time || 0) - Number(video.start_time || 0)) *
-          48000,
-      );
+    if (wavId && audio) {
+      const start =
+        clipId === opusId
+          ? await opusStart(path, audio.index, signal)
+          : Number(audio.start_time || 0);
+      offset = Math.round((start - Number(video.start_time || 0)) * 48000);
       const adjust =
         offset >= 0
           ? "adelay=" + offset + "S:all=1"
@@ -385,7 +393,7 @@ export function MediaProbeLive(p: Project, dir: string, tmp: string) {
         [
           ...input,
           "-map",
-          "0:" + audio!.index,
+          "0:" + audio.index,
           "-af",
           "aresample=48000," +
             adjust +
