@@ -22,18 +22,41 @@ function fileUrl(cues: readonly FilmCue[], format: "srt" | "vtt") {
   );
 }
 
+type CaptionSource = "studio" | "local" | "draft";
+export function downloadCaptions(
+  cues: readonly FilmCue[],
+  format: "srt" | "vtt",
+  revision: number,
+  language: "en" | "es" | undefined,
+  source: CaptionSource,
+) {
+  const link = document.createElement("a");
+  link.href = fileUrl(cues, format);
+  link.download = [
+    "heirloom-v" + revision,
+    source !== "studio" && "local",
+    source === "draft" && "borrador",
+    language,
+    format,
+  ]
+    .filter(Boolean)
+    .join(".");
+  link.click();
+  window.setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+}
+
 export function CaptionControls({
   video,
   cues,
   revision,
   language,
-  local = false,
+  source = "studio",
 }: {
   video: RefObject<HTMLVideoElement | null>;
   cues: readonly FilmCue[];
   revision: number;
   language?: "en" | "es";
-  local?: boolean;
+  source?: CaptionSource;
 }) {
   const panel = useId();
   const [enabled, enable] = useState(false);
@@ -95,23 +118,11 @@ export function CaptionControls({
     setFrame(cue.inFrame);
   }
 
-  function download(format: "vtt" | "srt") {
-    const link = document.createElement("a");
-    link.href = fileUrl(cues, format);
-    link.download = [
-      "heirloom-v" + revision,
-      local ? "local" : undefined,
-      language,
-      format,
-    ]
-      .filter(Boolean)
-      .join(".");
-    link.click();
-    window.setTimeout(() => URL.revokeObjectURL(link.href), 1000);
-  }
-
   return (
     <section className="captions" aria-label="Subtítulos y diálogo">
+      {source === "draft" && (
+        <small role="status">Vista previa del borrador sin guardar</small>
+      )}
       <div className="captionActions">
         <button
           aria-pressed={enabled}
@@ -141,7 +152,7 @@ export function CaptionControls({
         {open && (
           <div className="captionPanel">
             <small>
-              {local
+              {source !== "studio"
                 ? "Frases y sonidos escritos por ti para esta película."
                 : "Solo se incluyen frases completas del audio original. Se omiten las conversaciones detectadas como delicadas."}
             </small>
@@ -203,13 +214,25 @@ export function CaptionControls({
               completos y por separado del MP4.
             </small>
             <div className="captionActions">
-              <button onClick={() => download("vtt")}>
+              <button
+                onClick={() =>
+                  downloadCaptions(cues, "vtt", revision, language, source)
+                }
+              >
                 <Download aria-hidden />
-                Descargar WebVTT
+                {source === "draft"
+                  ? "Descargar borrador WebVTT"
+                  : "Descargar WebVTT"}
               </button>
-              <button onClick={() => download("srt")}>
+              <button
+                onClick={() =>
+                  downloadCaptions(cues, "srt", revision, language, source)
+                }
+              >
                 <Download aria-hidden />
-                Descargar SRT
+                {source === "draft"
+                  ? "Descargar borrador SRT"
+                  : "Descargar SRT"}
               </button>
             </div>
           </div>

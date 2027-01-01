@@ -179,17 +179,16 @@ test("recover a compact film, write a private caption, correct it and download i
   }
 });
 
-test("copy visible phrases explicitly, switch sources and refuse an older tab's deletion", async ({
-  page,
-  context,
-}) => {
+async function publishCaptionFilm(
+  lines?: Parameters<typeof captionProject>[0],
+) {
   const env = JSON.parse(process.env.HS_TEST_ENV!);
   Object.assign(process.env, {
     WORKSPACE_ROOT: env.WORKSPACE_ROOT,
     IMPORT_ROOT: env.IMPORT_ROOT,
   });
   const { verify } = await import("../src/server/render/ffmpeg");
-  const p = captionProject(undefined, {}, [
+  const p = captionProject(lines, {}, [
     { inFrame: 200, outFrame: 220, text: "Outside the film" },
   ]);
   p.id = randomUUID();
@@ -236,79 +235,252 @@ test("copy visible phrases explicitly, switch sources and refuse an older tab's 
     sql
       .prepare("INSERT INTO projects VALUES(?,?)")
       .run(p.id, JSON.stringify(p));
-    await page.goto("/projects/" + p.id + "/preview");
-    const opened = page.waitForResponse(
-      (r) =>
-        r.request().method() === "POST" &&
-        !!r.request().postData()?.includes(o.receipt!.final.sha256),
-    );
-    await page.getByText("Subtítulos locales", { exact: true }).click();
-    expect((await opened).headers()["cache-control"]).toContain("no-store");
-    await page.getByRole("button", { name: "Empezar en blanco" }).click();
-    await expect(
-      page.getByRole("button", { name: "Revisar pista" }),
-    ).toBeDisabled();
-    await page.getByRole("button", { name: "Cancelar edición" }).click();
-    const copy = page.getByRole("button", {
-      name: "Copiar subtítulos de Studio",
-    });
-    await expect(copy).toBeEnabled();
-    await copy.press("Enter");
-    const editor = page.getByRole("region", { name: "Editor de subtítulos" });
-    await expect(editor.getByRole("listitem")).toHaveCount(2);
-    await expect(editor).not.toContainText("Outside the film");
-    await editor.getByRole("button", { name: "Quitar frase 2" }).click();
-    await editor.getByRole("button", { name: "Editar frase 1" }).click();
-    await editor.getByLabel("Sonido o diálogo").fill("Wind in the trees");
-    await editor.getByRole("button", { name: "Aplicar cambios" }).click();
-    await editor.getByLabel("Idioma de la pista").selectOption("en");
-    await editor.getByRole("button", { name: "Revisar pista" }).click();
-    await page.getByRole("button", { name: "Guardar pista" }).click();
-    await expect(
-      page.getByRole("button", { name: "Editar pista local" }),
-    ).toBeVisible();
-    const cc = page.getByRole("region", { name: "Subtítulos y diálogo" });
-    await cc.getByRole("button", { name: /Diálogo · 1 frase/ }).click();
-    await cc.getByRole("button", { name: "Subtítulos", exact: true }).click();
-    const native = page.locator(".summary video track");
-    await expect(native).toHaveAttribute("srclang", "en");
-    await expect(cc.getByRole("list")).toContainText("Wind in the trees");
-    await page.getByLabel("Pista de subtítulos").selectOption("studio");
-    await expect(native).toHaveAttribute("srclang", "es");
-    await expect(cc.getByRole("listitem")).toHaveCount(2);
-    await expect(cc).not.toContainText("Wind in the trees");
-    await page.getByRole("button", { name: "Eliminar pista local" }).click();
-
-    const second = await context.newPage();
-    await second.goto(page.url());
-    await second.getByText("Subtítulos locales", { exact: true }).click();
-    await second.getByRole("button", { name: "Editar pista local" }).click();
-    await second.getByLabel("Idioma de la pista").selectOption("");
-    await second.getByRole("button", { name: "Revisar pista" }).click();
-    await second.getByRole("button", { name: "Guardar pista" }).click();
-    await expect(
-      second.getByRole("button", { name: "Editar pista local" }),
-    ).toBeVisible();
-    await second
-      .getByRole("button", { name: "Subtítulos", exact: true })
-      .click();
-    await expect(second.locator(".summary video track")).toHaveCount(1);
-    expect(
-      await second.locator(".summary video track").getAttribute("srclang"),
-    ).toBeNull();
-    await second.close();
-
-    await page.getByRole("button", { name: "Confirmar eliminación" }).click();
-    await expect(page.getByRole("alert")).toContainText("otra pestaña");
-    await page.getByRole("button", { name: "Cancelar", exact: true }).click();
-    await page.getByRole("button", { name: "Eliminar pista local" }).click();
-    await page.getByRole("button", { name: "Confirmar eliminación" }).click();
-    await expect(
-      page.getByRole("button", { name: "Empezar en blanco" }),
-    ).toBeVisible();
-    await expect(page.getByLabel("Pista de subtítulos")).toHaveCount(0);
-    await expect(cc.getByRole("listitem")).toHaveCount(2);
   } finally {
     sql.close();
   }
+  return p;
+}
+
+test("copy visible phrases explicitly, switch sources and refuse an older tab's deletion", async ({
+  page,
+  context,
+}) => {
+  const p = await publishCaptionFilm();
+  const o = p.output!;
+  await page.goto("/projects/" + p.id + "/preview");
+  const opened = page.waitForResponse(
+    (r) =>
+      r.request().method() === "POST" &&
+      !!r.request().postData()?.includes(o.receipt!.final.sha256),
+  );
+  await page.getByText("Subtítulos locales", { exact: true }).click();
+  expect((await opened).headers()["cache-control"]).toContain("no-store");
+  await page.getByRole("button", { name: "Empezar en blanco" }).click();
+  await expect(
+    page.getByRole("button", { name: "Revisar pista" }),
+  ).toBeDisabled();
+  await page.getByRole("button", { name: "Cancelar edición" }).click();
+  const copy = page.getByRole("button", {
+    name: "Copiar subtítulos de Studio",
+  });
+  await expect(copy).toBeEnabled();
+  await copy.press("Enter");
+  const editor = page.getByRole("region", { name: "Editor de subtítulos" });
+  await expect(editor.getByRole("listitem")).toHaveCount(2);
+  await expect(editor).not.toContainText("Outside the film");
+  await editor.getByRole("button", { name: "Quitar frase 2" }).click();
+  await editor.getByRole("button", { name: "Editar frase 1" }).click();
+  await editor.getByLabel("Sonido o diálogo").fill("Wind in the trees");
+  await editor.getByRole("button", { name: "Aplicar cambios" }).click();
+  await editor.getByLabel("Idioma de la pista").selectOption("en");
+  await editor.getByRole("button", { name: "Revisar pista" }).click();
+  await page.getByRole("button", { name: "Guardar pista" }).click();
+  await expect(
+    page.getByRole("button", { name: "Editar pista local" }),
+  ).toBeVisible();
+  const cc = page.getByRole("region", { name: "Subtítulos y diálogo" });
+  await cc.getByRole("button", { name: /Diálogo · 1 frase/ }).click();
+  await cc.getByRole("button", { name: "Subtítulos", exact: true }).click();
+  const native = page.locator(".summary video track");
+  await expect(native).toHaveAttribute("srclang", "en");
+  await expect(cc.getByRole("list")).toContainText("Wind in the trees");
+  await page.getByLabel("Pista de subtítulos").selectOption("studio");
+  await expect(native).toHaveAttribute("srclang", "es");
+  await expect(cc.getByRole("listitem")).toHaveCount(2);
+  await expect(cc).not.toContainText("Wind in the trees");
+  await page.getByRole("button", { name: "Eliminar pista local" }).click();
+
+  const second = await context.newPage();
+  await second.goto(page.url());
+  await second.getByText("Subtítulos locales", { exact: true }).click();
+  await second.getByRole("button", { name: "Editar pista local" }).click();
+  await second.getByLabel("Idioma de la pista").selectOption("");
+  await second.getByRole("button", { name: "Revisar pista" }).click();
+  await second.getByRole("button", { name: "Guardar pista" }).click();
+  await expect(
+    second.getByRole("button", { name: "Editar pista local" }),
+  ).toBeVisible();
+  await second.getByRole("button", { name: "Subtítulos", exact: true }).click();
+  await expect(second.locator(".summary video track")).toHaveCount(1);
+  expect(
+    await second.locator(".summary video track").getAttribute("srclang"),
+  ).toBeNull();
+  await second.close();
+
+  await page.getByRole("button", { name: "Confirmar eliminación" }).click();
+  await expect(page.getByRole("alert")).toContainText("otra pestaña");
+  await page.getByRole("button", { name: "Cancelar", exact: true }).click();
+  await page.getByRole("button", { name: "Eliminar pista local" }).click();
+  await page.getByRole("button", { name: "Confirmar eliminación" }).click();
+  await expect(
+    page.getByRole("button", { name: "Empezar en blanco" }),
+  ).toBeVisible();
+  await expect(page.getByLabel("Pista de subtítulos")).toHaveCount(0);
+  await expect(cc.getByRole("listitem")).toHaveCount(2);
+});
+
+test("repair copied lines independently and retain corrections across failed reads, navigation and a save conflict", async ({
+  page,
+}) => {
+  const first = "Primera ".repeat(48).trim(),
+    last = "Última ".repeat(52).trim();
+  const p = await publishCaptionFilm([
+    { inFrame: 40, outFrame: 86, text: first },
+    { inFrame: 80, outFrame: 105, text: last },
+  ]);
+  const o = p.output!;
+  const edition = {
+    projectId: p.id,
+    revision: p.revision,
+    artifactId: o.id,
+    sha256: o.receipt!.final.sha256,
+  };
+  const { writeOwnerCaptionTrack, readOwnerCaptionTrack } =
+    await import("../src/server/owner-captions");
+  await page.goto("/projects/" + p.id + "/preview");
+  const open = page.getByText("Subtítulos locales", { exact: true });
+  const reading = page.waitForResponse(
+    (r) =>
+      r.request().method() === "POST" &&
+      !!r.request().postData()?.includes(edition.sha256),
+  );
+  await open.click();
+  const readUrl = (await reading).url();
+  await page
+    .getByRole("button", { name: "Copiar subtítulos de Studio" })
+    .click();
+  const editor = page.getByRole("region", { name: "Editor de subtítulos" });
+  const text = editor.getByLabel("Sonido o diálogo");
+  await expect(text).toHaveValue(first);
+  await text.fill("Mi primera corrección");
+  await page.route(readUrl, (route) => route.abort());
+  await open.click();
+  await open.click();
+  await expect(
+    page.getByRole("alert").filter({ hasText: "borrador sigue abierto" }),
+  ).toBeVisible();
+  await expect(text).toHaveValue("Mi primera corrección");
+  const staying = page
+    .waitForEvent("dialog")
+    .then((dialog) => dialog.dismiss());
+  await page
+    .getByRole("link", { name: "Clips", exact: true })
+    .click({ noWaitAfter: true });
+  await staying;
+  await expect(text).toHaveValue("Mi primera corrección");
+  await page.unroute(readUrl);
+  await editor.getByRole("button", { name: "Aplicar cambios" }).click();
+  await editor.getByRole("button", { name: "Revisar pista" }).click();
+  await expect(text).toHaveValue(last);
+  await text.fill("Mi última corrección");
+  await editor.getByRole("button", { name: "Aplicar cambios" }).click();
+  await editor.getByRole("button", { name: "Revisar pista" }).click();
+  await expect(editor.getByRole("alert")).toContainText("solapen");
+  await editor.getByLabel("Inicio (fotograma)").fill("96");
+  await editor.getByRole("button", { name: "Aplicar cambios" }).click();
+  await editor.getByRole("button", { name: "Revisar pista" }).click();
+  await expect(
+    page.getByText("Vista previa del borrador sin guardar"),
+  ).toBeVisible();
+  const cc = page.getByRole("region", { name: "Subtítulos y diálogo" });
+  await cc.getByRole("button", { name: /Diálogo ·/ }).click();
+  const draft = page.waitForEvent("download");
+  await cc.getByRole("button", { name: "Descargar borrador WebVTT" }).click();
+  expect((await draft).suggestedFilename()).toContain(".local.borrador.");
+  const winner = {
+    cues: [{ inFrame: 10, outFrame: 30, text: "Desde otra pestaña" }],
+  };
+  await writeOwnerCaptionTrack({ edition, generation: 0, track: winner });
+  await page.getByRole("button", { name: "Guardar pista" }).click();
+  await expect(
+    page.getByRole("alert").filter({ hasText: "otra pestaña" }),
+  ).toBeVisible();
+  const salvage = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Conservar borrador en SRT" }).click();
+  const file = await salvage;
+  expect(file.suggestedFilename()).toContain(".local.borrador.");
+  expect(readFileSync(await file.path(), "utf8")).toContain(
+    "Mi última corrección",
+  );
+  page.once("dialog", (d) => d.accept());
+  await page.getByRole("button", { name: "Abrir pista guardada" }).click();
+  await expect(cc.getByRole("list")).toContainText("Desde otra pestaña");
+  expect((await readOwnerCaptionTrack(edition)).track).toEqual(winner);
+  await writeOwnerCaptionTrack({
+    edition,
+    generation: 1,
+    track: {
+      cues: [{ inFrame: 10, outFrame: 30, text: "Corrección al volver" }],
+    },
+  });
+  await page.evaluate(() =>
+    window.dispatchEvent(new Event("visibilitychange")),
+  );
+  await expect(cc.getByRole("list")).toContainText("Corrección al volver");
+  await writeOwnerCaptionTrack({ edition, generation: 2, track: null });
+  await open.click();
+  await open.click();
+  await expect(
+    page.getByRole("button", { name: "Empezar en blanco" }),
+  ).toBeVisible();
+  await expect(cc).not.toContainText("Desde otra pestaña");
+});
+
+test("explicitly load an older track from History and keep it on its exact publication", async ({
+  page,
+}) => {
+  const p = await publishCaptionFilm();
+  const old = p.output!;
+  const edition = {
+    projectId: p.id,
+    revision: p.revision,
+    artifactId: old.id,
+    sha256: old.receipt!.final.sha256,
+  };
+  const { writeOwnerCaptionTrack } =
+    await import("../src/server/owner-captions");
+  await writeOwnerCaptionTrack({
+    edition,
+    generation: 0,
+    track: { cues: [{ inFrame: 8, outFrame: 42, text: "Edición anterior" }] },
+  });
+  p.revision++;
+  p.edl = { ...p.edl!, revision: p.revision };
+  p.output = { ...old, revision: p.revision };
+  p.history = [old, { ...old, revision: 1 }];
+  const sql = new DatabaseSync(
+    join(process.env.WORKSPACE_ROOT!, "jobs.sqlite"),
+  );
+  try {
+    sql
+      .prepare("UPDATE projects SET data=? WHERE id=?")
+      .run(JSON.stringify(p), p.id);
+  } finally {
+    sql.close();
+  }
+  await page.goto("/projects/" + p.id + "/preview");
+  const picker = page.getByLabel("Comparar con otra exportación");
+  await picker.selectOption("r" + old.revision + "-" + old.id);
+  const summary = page.getByText(
+    "Subtítulos locales de la versión " + old.revision,
+    { exact: true },
+  );
+  const group = summary.locator("..");
+  await expect(group.getByRole("button")).toHaveCount(0);
+  await summary.click();
+  await group.getByRole("button", { name: /Diálogo ·/ }).click();
+  await expect(group.getByRole("list")).toContainText("Edición anterior");
+  await expect(
+    group.getByRole("button", { name: "Editar pista local" }),
+  ).toHaveCount(0);
+  await picker.selectOption("r1-" + old.id);
+  await page
+    .getByText("Subtítulos locales de la versión 1", { exact: true })
+    .click();
+  await expect(
+    page.getByText("Esta exportación no tiene pista local."),
+  ).toBeVisible();
+  await expect(page.getByText("Edición anterior", { exact: true })).toHaveCount(
+    0,
+  );
 });

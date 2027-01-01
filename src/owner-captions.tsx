@@ -1,9 +1,12 @@
 import { useId, useRef, useState, type RefObject } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { CaptionControls } from "./caption-controls";
+import { useBlocker } from "@tanstack/react-router";
+import { CaptionControls, downloadCaptions } from "./caption-controls";
 import { captionTimestamp, type FilmCue } from "./captions";
 import {
   captionProblem,
+  captionIssue,
+  publishedCaptionEdition,
   maxCaptionLines,
   maxCaptionText,
   type CaptionEdition,
@@ -15,12 +18,107 @@ import {
   saveOwnerCaptions,
 } from "./server/functions/owner-captions";
 
+import type { Project } from "./schemas/commands";
+
 type Player = RefObject<HTMLVideoElement | null>;
 function seek(video: Player, frame: number) {
   const player = video.current;
   if (!player) return;
   player.pause();
   player.currentTime = Math.ceil((frame * 1000) / 30) / 1000;
+}
+
+function useSavedCaptions(
+  edition: CaptionEdition | undefined,
+  enabled: boolean,
+  focus: boolean,
+) {
+  const queryKey = [
+    "owner-captions",
+    edition?.projectId,
+    edition?.revision,
+    edition?.artifactId,
+    edition?.sha256,
+  ];
+  const data = useQuery({
+    queryKey,
+    enabled: !!edition && enabled,
+    gcTime: 0,
+    retry: false,
+    refetchOnWindowFocus: focus,
+    queryFn: async ({ signal }) => {
+      if (!edition) throw Error("Falta una edición verificada.");
+      const response = await openOwnerCaptions({ data: edition, signal });
+      if (!response.ok) throw Error(response.error);
+      return response.value;
+    },
+  });
+  return { data, queryKey };
+}
+
+export function HistoricalCaptionPlayer({
+  projectId,
+  output,
+  src,
+  archivedTrack,
+}: {
+  projectId: string;
+  output: NonNullable<Project["output"]>;
+  src: string;
+  archivedTrack?: string;
+}) {
+  const edition = publishedCaptionEdition(projectId, output);
+  const [opened, setOpened] = useState(false);
+  const video = useRef<HTMLVideoElement>(null);
+  const { data } = useSavedCaptions(edition, opened, true);
+  const track = opened && !data.isError && data.data?.track;
+  return (
+    <>
+      <video ref={video} controls playsInline muted src={src}>
+        {archivedTrack && !track && (
+          <track
+            kind="captions"
+            src={archivedTrack}
+            label="Subtítulos guardados"
+          />
+        )}
+      </video>
+      {edition && (
+        <details
+          className="localCaptions"
+          open={opened}
+          onToggle={(e) => {
+            if (e.target === e.currentTarget) setOpened(e.currentTarget.open);
+          }}
+        >
+          <summary>Subtítulos locales de la versión {output.revision}</summary>
+          {opened &&
+            (data.isPending ? (
+              <small role="status">Abriendo pista…</small>
+            ) : data.isError ? (
+              <div>
+                <small role="alert">{data.error.message}</small>
+                <button onClick={() => void data.refetch()}>
+                  Volver a intentar
+                </button>
+              </div>
+            ) : track ? (
+              <CaptionControls
+                video={video}
+                revision={output.revision}
+                cues={track.cues}
+                language={track.language}
+                source="local"
+              />
+            ) : (
+              <small role="status">
+                Esta exportación no tiene pista local.
+              </small>
+            ))}
+        </details>
+      )}
+    </>
+  );
 }
 
 export function OwnerCaptions({
@@ -37,31 +135,22 @@ export function OwnerCaptions({
   video: Player;
 }) {
   const [opened, setOpened] = useState(false);
+  const [requested, request] = useState(false);
   const [source, setSource] = useState("local");
-  const [draft, setDraft] = useState<OwnerCaptionState | null>(null);
+  const [draft, setDraft] = useState<{
+    generation: number;
+    track: OwnerCaptionTrack;
+    newTrack: boolean;
+  } | null>(null);
   const [review, setReview] = useState<OwnerCaptionTrack | null>(null);
   const [deleting, setDeleting] = useState<number | null>(null);
   const [notice, setNotice] = useState("");
   const client = useQueryClient();
-  const key = [
-    "owner-captions",
-    edition.projectId,
-    edition.revision,
-    edition.artifactId,
-    edition.sha256,
-  ];
-  const data = useQuery({
-    queryKey: key,
-    queryFn: async ({ signal }) => {
-      const response = await openOwnerCaptions({ data: edition, signal });
-      if (!response.ok) throw Error(response.error);
-      return response.value;
-    },
-    enabled: opened,
-    gcTime: 0,
-    retry: false,
-    refetchOnWindowFocus: false,
-  });
+  const { data, queryKey: key } = useSavedCaptions(
+    edition,
+    requested,
+    !draft && deleting === null,
+  );
   const save = useMutation({
     onMutate: () => client.cancelQueries({ queryKey: key }),
     mutationFn: async (state: OwnerCaptionState) => {
@@ -85,17 +174,34 @@ export function OwnerCaptions({
     if (!data.data) return;
     save.reset();
     setNotice("");
-    setDraft({ generation: data.data.generation, track });
+    setDraft({
+      generation: data.data.generation,
+      track,
+      newTrack: !data.data.track,
+    });
   }
-  function cancel() {
+  function cancel(refresh = true) {
     setDraft(null);
     setReview(null);
     setDeleting(null);
     save.reset();
     setNotice("");
-    void data.refetch();
+    if (refresh) void data.refetch();
   }
-  const stored = data.data?.track;
+  async function openSaved() {
+    if (!window.confirm("¿Descartar este borrador y abrir la pista guardada?"))
+      return;
+    const latest = await data.refetch();
+    if (!latest.isSuccess) return;
+    cancel(false);
+    setSource("local");
+    setNotice(
+      latest.data.track
+        ? "Pista guardada abierta."
+        : "Esta edición ya no tiene pista local.",
+    );
+  }
+  const stored = data.isError ? null : data.data?.track;
   const local = review ?? (source === "local" ? stored : null);
   const cues = local?.cues ?? studioCues;
   return (
@@ -115,36 +221,38 @@ export function OwnerCaptions({
           video={video}
           revision={edition.revision}
           language={local ? local.language : studioLanguage}
-          local={!!local}
+          source={review ? "draft" : local ? "local" : "studio"}
         />
       )}
-      <details open={opened} onToggle={(e) => setOpened(e.currentTarget.open)}>
+      <details
+        open={opened}
+        onToggle={(e) => {
+          if (e.target !== e.currentTarget) return;
+          const open = e.currentTarget.open;
+          setOpened(open);
+          if (open && requested) void data.refetch();
+          if (open) request(true);
+        }}
+      >
         <summary>Subtítulos locales</summary>
         <div className="localCaptionBody">
           <small>
             Escribe el diálogo y los sonidos de esta versión. Para llevar la
             pista a otro equipo, selecciona la pista local si hay dos, abre
             Diálogo y descarga el SRT o WebVTT junto al MP4. La copia privada
-            del proyecto omite esta pista.
+            del proyecto omite esta pista. Guardar en Studio mantiene tus
+            permisos de TV.
           </small>
-          {data.isPending ? (
-            <small role="status">Abriendo pista…</small>
-          ) : data.isError ? (
-            <>
-              <small role="alert">{data.error.message}</small>
-              <button onClick={() => void data.refetch()}>
-                Volver a intentar
-              </button>
-            </>
-          ) : draft?.track ? (
+          {draft?.track ? (
             <TrackEditor
               video={video}
               frames={frames}
               initial={draft.track}
+              newTrack={draft.newTrack}
               review={review}
               setReview={setReview}
               busy={save.isPending}
-              cancel={cancel}
+              cancel={() => cancel()}
               requestDelete={
                 stored
                   ? () => {
@@ -158,11 +266,20 @@ export function OwnerCaptions({
                 save.mutate({ generation: draft.generation, track })
               }
             />
+          ) : data.isPending ? (
+            <small role="status">Abriendo pista…</small>
+          ) : data.isError ? (
+            <>
+              <small role="alert">{data.error.message}</small>
+              <button onClick={() => void data.refetch()}>
+                Volver a intentar
+              </button>
+            </>
           ) : deleting !== null ? (
             <div>
               <p>¿Eliminar todas las frases de la pista local?</p>
               <div className="captionActions">
-                <button disabled={save.isPending} onClick={cancel}>
+                <button disabled={save.isPending} onClick={() => cancel()}>
                   Cancelar
                 </button>
                 <button
@@ -218,6 +335,35 @@ export function OwnerCaptions({
               )}
             </div>
           )}
+          {data.isError && draft && (
+            <small role="alert">
+              No se pudo actualizar la pista guardada. Tu borrador sigue
+              abierto.
+            </small>
+          )}
+          {save.isError && review && (
+            <div className="captionActions">
+              <button
+                onClick={() =>
+                  downloadCaptions(
+                    review.cues,
+                    "srt",
+                    edition.revision,
+                    review.language,
+                    "draft",
+                  )
+                }
+              >
+                Conservar borrador en SRT
+              </button>
+              <button
+                disabled={data.isFetching}
+                onClick={() => void openSaved()}
+              >
+                Abrir pista guardada
+              </button>
+            </div>
+          )}
           {save.isError && <small role="alert">{save.error.message}</small>}
           {notice && <small role="status">{notice}</small>}
         </div>
@@ -231,6 +377,7 @@ function TrackEditor({
   video,
   frames,
   initial,
+  newTrack,
   review,
   setReview,
   busy,
@@ -241,6 +388,7 @@ function TrackEditor({
   video: Player;
   frames: number;
   initial: OwnerCaptionTrack;
+  newTrack: boolean;
   review: OwnerCaptionTrack | null;
   setReview: (value: OwnerCaptionTrack | null) => void;
   busy: boolean;
@@ -250,9 +398,20 @@ function TrackEditor({
 }) {
   const [cues, setCues] = useState(initial.cues);
   const [language, setLanguage] = useState(initial.language);
-  const [line, setLine] = useState(blank);
-  const [selected, setSelected] = useState<number | null>(null);
-  const [error, setError] = useState("");
+  const [firstIssue] = useState(() =>
+    initial.cues.length ? captionIssue(initial.cues, frames) : undefined,
+  );
+  const first = firstIssue?.index ?? null;
+  const fields = (c: FilmCue) => ({
+    start: String(c.inFrame),
+    end: String(c.outFrame),
+    text: c.text,
+  });
+  const [line, setLine] = useState(() =>
+    first === null ? blank : fields(initial.cues[first]),
+  );
+  const [selected, setSelected] = useState<number | null>(first);
+  const [error, setError] = useState(firstIssue?.message ?? "");
   const listId = useId();
   const textInput = useRef<HTMLInputElement>(null);
   const editing =
@@ -260,6 +419,27 @@ function TrackEditor({
     line.start !== "" ||
     line.end !== "" ||
     line.text !== "";
+  const dirty =
+    editing ||
+    cues !== initial.cues ||
+    language !== initial.language ||
+    (newTrack && cues.length > 0);
+  useBlocker({
+    disabled: !dirty,
+    enableBeforeUnload: dirty,
+    shouldBlockFn: ({ current, next }) =>
+      current.pathname !== next.pathname &&
+      !window.confirm(
+        "Tienes subtítulos sin guardar. ¿Salir y descartar el borrador?",
+      ),
+  });
+  function editLine(index: number) {
+    const c = cues[index];
+    setSelected(index);
+    setLine(fields(c));
+    seek(video, c.inFrame);
+    textInput.current?.focus();
+  }
   function clear() {
     setLine(blank);
     setSelected(null);
@@ -285,15 +465,25 @@ function TrackEditor({
       outFrame: line.end === "" ? NaN : Number(line.end),
       text: line.text.trim(),
     };
-    const next = [...cues.filter((_, i) => i !== selected), cue].sort(
-      (a, b) => a.inFrame - b.inFrame,
-    );
-    const problem = captionProblem(next, frames);
+    const remaining = cues.filter((_, i) => i !== selected);
+    const problem = captionProblem([cue], frames);
     if (problem) {
       setError(problem);
       return;
     }
-    setCues(next);
+    const prior = selected === null ? undefined : cues[selected];
+    const timingChanged =
+      cue.inFrame !== prior?.inFrame || cue.outFrame !== prior.outFrame;
+    if (
+      timingChanged &&
+      remaining.some(
+        (other) => other.inFrame < cue.outFrame && cue.inFrame < other.outFrame,
+      )
+    ) {
+      setError("Esta frase se solapa con otra. Ajusta el inicio o el fin.");
+      return;
+    }
+    setCues([...remaining, cue].sort((a, b) => a.inFrame - b.inFrame));
     clear();
   }
   const controls = (
@@ -321,9 +511,10 @@ function TrackEditor({
         <button
           disabled={!cues.length || editing}
           onClick={() => {
-            const problem = captionProblem(cues, frames);
+            const problem = captionIssue(cues, frames);
             if (problem) {
-              setError(problem);
+              if (problem.index !== null) editLine(problem.index);
+              setError(problem.message);
               return;
             }
             setReview({ cues, ...(language ? { language } : {}) });
@@ -369,6 +560,7 @@ function TrackEditor({
               apply();
             }}
           >
+            {selected !== null && <strong>Editar frase {selected + 1}</strong>}
             <small>
               Marca los tiempos mientras ves la película o escribe el fotograma
               (30 por segundo).
@@ -436,7 +628,7 @@ function TrackEditor({
           </small>
           <ol aria-labelledby={listId} className="localCaptionLines">
             {cues.map((c, i) => (
-              <li key={c.inFrame}>
+              <li key={i}>
                 <span>
                   {captionTimestamp(c.inFrame)} – {captionTimestamp(c.outFrame)}
                 </span>
@@ -451,15 +643,8 @@ function TrackEditor({
                       disabled={editing}
                       aria-label={"Editar frase " + (i + 1)}
                       onClick={() => {
-                        setSelected(i);
-                        setLine({
-                          start: String(c.inFrame),
-                          end: String(c.outFrame),
-                          text: c.text,
-                        });
                         setError("");
-                        seek(video, c.inFrame);
-                        textInput.current?.focus();
+                        editLine(i);
                       }}
                     >
                       Editar

@@ -39,7 +39,7 @@ export class CaptionError extends Error {}
 const changed =
   "La película cambió o dejó de estar verificada. Vuelve a la vista previa.";
 const conflict =
-  "La pista cambió en otra pestaña. Cancela la edición y vuelve a abrirla.";
+  "La pista cambió en otra pestaña. Vuelve a abrir la pista guardada para ver la última versión.";
 
 function coordinates(e: CaptionEdition) {
   return [e.projectId, e.revision, e.artifactId, e.sha256] as const;
