@@ -1,4 +1,10 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import type { RemoteAction, Session } from "./contract";
 import { Progress } from "./progress";
 import { post } from "./client";
@@ -18,6 +24,8 @@ export const progress = new Progress((film, position, order, signal) =>
 export function useSession(enabled: boolean) {
   const [session, set] = useState<Session | "waiting" | "offline">("waiting");
   const [attempt, refresh] = useState(0);
+  const loadNow = useRef<() => Promise<Session | undefined>>(undefined);
+  const revalidate = useCallback(async () => loadNow.current?.(), []);
   useEffect(() => {
     if (!enabled) {
       set("waiting");
@@ -46,6 +54,7 @@ export function useSession(enabled: boolean) {
         guest = data.state === "ready" && data.guest;
         progress.sync(data);
         set(data);
+        return data;
       } catch {
         if (pending === active) set("offline");
       } finally {
@@ -79,8 +88,10 @@ export function useSession(enabled: boolean) {
     window.addEventListener("pagehide", hide);
     window.addEventListener("pageshow", restore);
     document.addEventListener("visibilitychange", visibility);
+    loadNow.current = load;
     void load();
     return () => {
+      loadNow.current = undefined;
       window.removeEventListener("offline", offline);
       window.removeEventListener("online", load);
       window.removeEventListener("pagehide", hide);
@@ -93,6 +104,7 @@ export function useSession(enabled: boolean) {
   }, [attempt, enabled]);
   return {
     session,
+    revalidate,
     retry: () => {
       set("waiting");
       refresh((n) => n + 1);

@@ -1,0 +1,32 @@
+# Noche en familia on a paired TV
+
+JTBD 06 and 07 · Canonical journey steps 19–22 · [Living-room roadmap](../roadmap-tv.md)
+
+From **Películas en casa**, choose **Noche en familia** with the remote. Press OK on two or more approved shorts in the desired order. Press OK on a chosen film to remove it. The running time includes every frame from the start of each chosen edition. **Revisar programa** shows the numbered running order and total duration. **Empezar la noche** begins the screening. Back from the review returns to the selection.
+
+During a screening, OK pauses or plays. Back or Down opens **¿Salir de la noche en familia?**. **Seguir con el programa** restores the frame and play or pause state. **Salir del programa** clears the selection and returns to the collection. The final film ends on a still screen with **Terminar** focused.
+
+## Browser rehearsal
+
+The baseline at `228da79` showed two approved shorts on **Películas en casa**. The remote walkthrough reached the collection and failed at the missing **Noche en familia** button.
+
+The Chromium rehearsal used a temporary library, loopback services and generated 15-second H.264/AAC shorts. The receiver and local manager exercised the same pairing and publication paths used for Studio exports.
+
+| Check                 | Observation                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| --------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Choose the order      | The viewer removed and re-added a selection using the D-pad and OK. The review listed the two chosen films in the new order with a 0:30 total. A 64-character Spanish title and the start control fit inside the 5% safe area at 1280 × 720 and 1920 × 1080.                                                                                                                                                                                                                |
+| Start and finish      | Both grants had an eight-second checkpoint. The first decoded picture on each film came within the opening two seconds. The request log contained only the two chosen MP4s. An unselected film on the shelf and an edition published during playback stayed out of the screening. The player loaded each chosen film’s approved caption language and cleared its completion checkpoint. After the last frame, the final screen stayed silent through another session check. |
+| Back and retry        | Back opened an exit choice. Continuing a paused film restored its position within half a second. Leaving returned to the shelf and the next selection began empty. A failed MP4 request offered a remote retry for that same grant. A delayed successful permission response arrived after the viewer chose to leave. The TV stayed on the shelf and issued zero playback requests.                                                                                         |
+| Withdraw              | The test held the permission check between two films, withdrew the upcoming grant and released the check. The TV showed a stopped program and issued zero playback requests for that film. Separate runs withdrew the playing film and the opener during the second film in a three-short program. Both removed the player and artwork on the next check.                                                                                                                   |
+| Interrupt the session | Hiding the tab cleared the draft and private artwork. Disconnecting during playback cleared the program. Returning from either interruption required a new viewer choice. Unlinking during review returned to pairing. Browser storage contained no program data.                                                                                                                                                                                                           |
+| Check ten minutes     | A separate selection-only case supplied exact frame counts through the session response. At 30 fps, 18,000 frames enabled review and 18,001 frames prevented adding the second film.                                                                                                                                                                                                                                                                                        |
+
+## Repeat locally
+
+Use Node 24, FFmpeg, FFprobe and a Chromium build with H.264/AAC. Set `TV_PROOF_DIR` to an existing private directory to capture the shelf, selection, review at both sizes, exit, withdrawal and ending. The ordinary TV and Linux browser suites discover these cases in `tests/tv.spec.ts`.
+
+```sh
+pnpm exec playwright test --config tests/tv.config.ts tests/tv.spec.ts -g "family night" --workers=1
+```
+
+The rehearsal used a simulated remote on Linux. Physical TV viewing distance, remote hardware and family usability remain open for a household trial.
