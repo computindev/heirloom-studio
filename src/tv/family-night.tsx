@@ -12,7 +12,6 @@ import { Brand, clock } from "./client";
 import type { Film } from "./contract";
 
 const frameLimit = 10 * 60 * 30;
-const duration = (frames: number) => clock(Math.ceil(frames / 30));
 
 export function FamilyNight({
   films,
@@ -72,7 +71,7 @@ export function FamilyNight({
                 <span className="program-title-block">
                   <strong>{film.title}</strong>
                   <small>
-                    Versión {film.revision} · {duration(film.frames)}
+                    Versión {film.revision} · {clock(film.frames / 30)}
                     {tooLong && " · El programa superaría los 10 min"}
                   </small>
                 </span>
@@ -102,7 +101,7 @@ export function FamilyNight({
           <ListOrdered aria-hidden />
           <span>
             {program.length} {program.length === 1 ? "corto" : "cortos"} ·{" "}
-            <b>{duration(total)}</b> en total
+            <b>{clock(Math.ceil(total / 30))}</b> en total
           </span>
         </div>
         <div data-row>

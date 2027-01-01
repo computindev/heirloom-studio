@@ -1815,7 +1815,7 @@ test("family night forgets the selection on leaving, tab changes, disconnect and
   ).toEqual([0, 0]);
 });
 
-test("family night enforces ten minutes at the frame boundary", async ({
+test("family night keeps fractional shelf durations and enforces ten minutes at the frame boundary", async ({
   page: tv,
 }) => {
   const room = "El reloj";
@@ -1824,7 +1824,7 @@ test("family night enforces ten minutes at the frame boundary", async ({
     owner,
     room,
     "Solo en Studio · v3 · 0:15",
-    "La mañana más larga",
+    "Una mañana en el patio",
   );
   await tv.route("**/watch/remote", async (route) => {
     const response = await route.fetch();
@@ -1833,12 +1833,22 @@ test("family night enforces ten minutes at the frame boundary", async ({
     const session = await response.json();
     for (const film of session.films)
       film.frames =
-        film.id === first.id ? 9000 : film.id === second.id ? 9001 : 9000;
+        film.id === first.id ? 17784 : film.id === second.id ? 17785 : 216;
     await route.fulfill({ response, json: session });
   });
   await tv.reload();
   await expect(button(tv, "Ver juntos")).toBeFocused();
+  await tv.keyboard.press("ArrowRight");
+  await expect(button(tv, "Películas (3)")).toBeFocused();
+  await select(tv);
+  const stamp = "Versión 3 · 0:07";
+  const short = tv.getByRole("button", { name: /Una mañana en el patio/ });
+  await expect(short.getByText(stamp, { exact: true })).toBeVisible();
+  await tv.keyboard.press("Escape");
   await openFamilyNight(tv);
+  await expect(short.getByText(stamp, { exact: true })).toBeVisible({
+    timeout: 3000,
+  });
   await select(tv);
   await tv.keyboard.press("ArrowDown");
   const over = tv.getByRole("button", { name: /Paseo al río/ });
@@ -1846,7 +1856,7 @@ test("family night enforces ten minutes at the frame boundary", async ({
   await expect(over).toBeDisabled();
   await expect(over).toContainText("El programa superaría los 10 min");
   await select(tv);
-  await expect(tv.getByRole("status")).toHaveText("1 corto · 5:00 en total");
+  await expect(tv.getByRole("status")).toHaveText("1 corto · 0:08 en total");
   await expect(button(tv, "Revisar programa")).toBeDisabled();
   await tv.keyboard.press("ArrowDown");
   await select(tv);
@@ -1855,7 +1865,8 @@ test("family night enforces ten minutes at the frame boundary", async ({
   await select(tv);
   await expect(
     tv.getByRole("list", { name: "Orden de reproducción" }).locator("strong"),
-  ).toHaveText(["La mañana más larga", first.title]);
+  ).toHaveText(["Una mañana en el patio", first.title]);
+  await expect(short.getByText(stamp, { exact: true })).toBeVisible();
   await expect(button(tv, "Empezar la noche")).toBeFocused();
   await tv.keyboard.press("Escape");
   await expect(
