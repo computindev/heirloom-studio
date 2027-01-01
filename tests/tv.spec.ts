@@ -2094,3 +2094,93 @@ test("the owner offers one screen a bounded voice replay and withdraws it during
   await secondOwner.close();
   await secondContext.close();
 });
+
+test("a delayed owner offer cannot undo another tab's completed offer and withdrawal", async ({ page: tv }) => {
+  const owner = await screening(tv, "Voz en el salón");
+  const stale = await owner.context().newPage();
+  await stale.goto(manager);
+  await button(stale, "Voz en el salón").click();
+  const held = gate(), release = gate();
+  await stale.route("**/manage", async route => {
+    if (route.request().postDataJSON().action !== "voice-replay") return route.continue();
+    held.release();
+    await release.wait;
+    await route.continue();
+  });
+  const settled = stale.waitForResponse(r => r.url().endsWith("/manage") && r.request().postDataJSON().action === "voice-replay");
+  try {
+    await button(stale, "Ofrecer Volver a la voz").click();
+    await held.wait;
+    await button(owner, "Ofrecer Volver a la voz").click();
+    await expect(button(tv, "Volver a la voz")).toBeVisible();
+    await button(owner, "Retirar Volver a la voz").click();
+    await expect(button(tv, "Volver a la voz")).toHaveCount(0);
+  } finally {
+    release.release();
+  }
+  expect((await settled).status()).toBe(409);
+  await expect(stale.getByRole("alert")).toBeVisible();
+  const screen = (await dashboard(owner)).screens.find(s => s.name === "Voz en el salón")!;
+  expect(screen.grants[0].film).not.toHaveProperty("voiceReplay");
+});
+
+test("concurrent pending offers remain disabled on their own screens and revocation wins", async ({ page: tv, browser }) => {
+  const owner = await screening(tv, "Oferta A");
+  const other = await browser.newPage();
+  const secondOwner = await screening(other, "Oferta B");
+  const [a, b] = ["Oferta A", "Oferta B"].map(name => ({ name, held: gate(), release: gate() }));
+  const data = await dashboard(owner);
+  const byFilm = new Map([a,b].map(entry => [data.screens.find(s => s.name === entry.name)!.grants[0].film.id, entry]));
+  await owner.route("**/manage", async route => {
+    const input = route.request().postDataJSON();
+    if (input.action !== "voice-replay") return route.continue();
+    const entry = byFilm.get(input.film)!;
+    entry.held.release();
+    await entry.release.wait;
+    await route.continue();
+  });
+  const offer = button(owner, "Ofrecer Volver a la voz");
+  try {
+    await offer.click();
+    await a.held.wait;
+    await button(owner, b.name).click();
+    await offer.click();
+    await b.held.wait;
+    await button(owner, a.name).click();
+    await expect(offer).toBeDisabled({ timeout: 1700 });
+    await button(owner, "Retirar").click();
+    await expect(tv.getByText(/Todo listo/)).toBeVisible();
+    await button(owner, b.name).click();
+    await expect(offer).toBeDisabled();
+    await button(owner, "Desvincular pantalla").click();
+    await button(owner, "Confirmar desvinculación").click();
+    await expect(other.locator(".code")).toBeVisible();
+  } finally {
+    a.release.release();
+    b.release.release();
+  }
+  expect((await dashboard(owner)).screens.find(s => s.name === a.name)?.grants).toHaveLength(0);
+  await expect(tv.getByText(/Todo listo/)).toBeVisible();
+  await secondOwner.close();
+  await other.close();
+});
+
+test("withdrawing a focused TV shortcut returns remote focus to the film action", async ({ page: tv }) => {
+  const owner = await screening(tv, "Mando en casa");
+  const replay = button(tv, "Volver a la voz");
+  await button(owner, "Ofrecer Volver a la voz").click();
+  await expect(replay).toBeVisible();
+  await tv.keyboard.press("ArrowRight");
+  await expect(replay).toBeFocused();
+  await button(owner, "Retirar Volver a la voz").click();
+  await expect(replay).toHaveCount(0);
+  await expect(button(tv, "Ver juntos")).toBeFocused({timeout:1500});
+  await button(owner, "Ofrecer Volver a la voz").click();
+  await expect(replay).toBeVisible();
+  await tv.keyboard.press("ArrowUp");
+  const device = button(tv,"Mando en casa");
+  await expect(device).toBeFocused();
+  await button(owner, "Retirar Volver a la voz").click();
+  await expect(replay).toHaveCount(0);
+  await expect(device).toBeFocused();
+});

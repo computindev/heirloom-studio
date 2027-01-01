@@ -158,6 +158,25 @@ test("a voice replay survives restart only on its exact grant and can be removed
   expect(() => s.house.voiceReplay(first.id, id, replay)).toThrow();
 });
 
+test("shortcut revisions survive restart and bind both a stale offer and a stale withdrawal to one grant", () => {
+  const s = studio(), screen = s.pair();
+  const grant = { ...s.prepare(), artifactId: secret() + ".mp4" };
+  const other = { ...s.prepare(), artifactId: secret() + ".mp4" };
+  s.house.publish(screen.id, grant);
+  s.house.publish(screen.id, other);
+  const id = grant.film.id, replay = { start: 0, end: 45 };
+  s.house.voiceReplay(screen.id, id, replay, 0);
+  s.house.voiceReplay(screen.id, id, null, 1);
+  s.restart();
+  expect(() => s.house.voiceReplay(screen.id, id, replay, 0)).toThrow();
+  s.house.voiceReplay(screen.id, other.film.id, replay, 0);
+  s.house.progress(screen.id, id, 32, 1);
+  s.house.voiceReplay(screen.id, id, replay, 2);
+  expect(() => s.house.voiceReplay(screen.id, id, null, 1)).toThrow();
+  expect(s.house.screen(screen.id).grants.find(g => g.film.id === id)).toMatchObject({replayRevision: 3, film: {voiceReplay: replay, position: 32}});
+  expect(JSON.stringify(s.house.session(screen.token))).not.toContain("replayRevision");
+});
+
 test("a hidden HDMI guest can be prepared but cannot read media until returning to the TV", () => {
   const s = studio();
   const a = s.pair(true);
