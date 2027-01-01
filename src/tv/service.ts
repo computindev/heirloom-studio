@@ -6,14 +6,13 @@ import {
 } from "node:http";
 import { createServer as createTLS } from "node:https";
 import { isIPv4 } from "node:net";
-import { join } from "node:path";
+import { join, resolve, sep } from "node:path";
 import { once } from "node:events";
 import { Schema as S } from "effect";
-import { root } from "../server/jobs/db";
 import { bundle } from "./assets";
 import { ownerAction, remoteAction, type Dashboard } from "./contract";
 import { day, guestSetupSeconds, House, secret } from "./house";
-import { candidates, prepare, preview } from "./library";
+import { localDirectory, receivingShelf, receive } from "./viewing-copy";
 import { libraryProof, ownerAddress, port, studioPath } from "./ports";
 import { Streams } from "./stream";
 
@@ -48,10 +47,39 @@ function json(res: ServerResponse, data: unknown) {
     .end(JSON.stringify(data));
 }
 
-export async function start() {
+export async function start(receiving?: { home: string; shelf?: string }) {
+  // Studio's library module opens jobs.sqlite as soon as it is evaluated.
+  // A viewing-only household must never initialize that library.
+  const studio = receiving ? undefined : await import("./library");
+  const home =
+    studio?.studioRoot ?? (await localDirectory(resolve(receiving!.home)));
+  let shelf: string | undefined;
+  if (receiving) {
+    const path = receiving.shelf
+      ? resolve(receiving.shelf)
+      : join(home, "Películas recibidas");
+    try {
+      shelf = await localDirectory(path, !receiving.shelf);
+    } catch (error) {
+      if (
+        !receiving.shelf ||
+        (error as NodeJS.ErrnoException).code !== "ENOENT"
+      )
+        throw error;
+      // Already granted films also work after restarting with the USB unplugged.
+      shelf = path;
+    }
+    const state = join(home, ".pantallas");
+    if (
+      shelf === state ||
+      state.startsWith(join(shelf, sep)) ||
+      shelf.startsWith(join(state, sep))
+    )
+      throw Error();
+  }
   const session = secret(),
-    path = studioPath(session),
-    proof = libraryProof(root, session);
+    path = studioPath(session);
+  const proof = studio && libraryProof(home, session);
   let ready = false;
   const manager = ownerAddress(),
     ownerPort = Number(new URL(manager).port),
@@ -68,15 +96,19 @@ export async function start() {
     (lan ? "https://" + lan : "http://localhost") + ":" + receiverPort;
   const owner = await bundle("owner"),
     receiver = await bundle("receiver");
-  const house = new House(join(root, ".television")),
+  const house = new House(join(home, receiving ? ".pantallas" : ".television")),
     streams = new Streams(house);
   let publishing:
-    | { controller: AbortController; preparing?: Dashboard["preparing"] }
+    | {
+        controller: AbortController;
+        finished: Promise<void>;
+        preparing?: Dashboard["preparing"];
+      }
     | undefined;
 
   function interrupt() {
     streams.interrupt();
-    if (!publishing?.preparing) return;
+    if (!publishing?.preparing?.screen) return;
     try {
       house.screen(publishing.preparing.screen);
     } catch {
@@ -91,7 +123,16 @@ export async function start() {
         const data: Dashboard = {
           address,
           ...house.dashboard(),
-          candidates: candidates(),
+          candidates: studio?.candidates() ?? [],
+          ...(studio ? { outbox: studio.outbox } : {}),
+          ...(shelf
+            ? {
+                shelf: {
+                  ...(await receivingShelf(shelf)).summary,
+                  ...(receiving?.shelf ? { external: true as const } : {}),
+                },
+              }
+            : {}),
           ...(publishing?.preparing ? { preparing: publishing.preparing } : {}),
         };
         return json(res, data);
@@ -106,42 +147,92 @@ export async function start() {
       case "withdraw":
         house.withdraw(input.screen, input.film);
         break;
+      case "entrust":
+      case "admit":
       case "preview":
       case "publish": {
-        if (publishing) throw Error();
         const controller = new AbortController();
-        publishing = { controller };
         res.once("close", () => controller.abort());
+        // Switching editions cancels the old thumbnail request in the browser.
+        // Wait for its FFmpeg cleanup before starting the newly selected one.
+        while (publishing && !publishing.preparing) {
+          await publishing.finished;
+          controller.signal.throwIfAborted();
+        }
+        if (publishing) throw Error();
+        let finish!: () => void;
+        const finished = new Promise<void>((resolve) => {
+          finish = resolve;
+        });
+        publishing = { controller, finished };
         try {
+          if (input.action === "admit") {
+            if (!shelf) throw Error();
+            const screen = house.screen(input.screen);
+            if (screen.grants.some((g) => g.project === input.copy))
+              throw Error();
+            publishing.preparing = {
+              screen: screen.id,
+              quality: "original",
+              done: 0,
+              frames: 0,
+            };
+            const item = (await receivingShelf(shelf)).packages.get(input.copy);
+            if (!item || item.manifest !== input.manifest) throw Error();
+            const expires = Math.min(
+              screen.expires,
+              Date.now() + input.days * day,
+            );
+            const grant = await receive(
+              house.root,
+              item,
+              expires,
+              controller.signal,
+            );
+            house.publish(input.screen, grant);
+            break;
+          }
+          if (!studio) throw Error();
           if (input.action === "preview")
             return json(
               res,
-              await preview(house.root, input, controller.signal),
+              await studio.preview(house.root, input, controller.signal),
+            );
+          const job = (publishing.preparing = {
+            screen: input.action === "publish" ? input.screen : undefined,
+            quality: input.quality ?? "original",
+            done: 0,
+            frames: 0,
+          });
+          const notify = (done: number, frames: number) => {
+            job.done = done;
+            job.frames = frames;
+          };
+          if (input.action === "entrust")
+            return json(
+              res,
+              await studio.entrust(
+                house.root,
+                input,
+                controller.signal,
+                notify,
+              ),
             );
           const expires = Math.min(
             house.canPublish(input.screen, input).expires,
             Date.now() + input.days * day,
           );
-          // Progress is ephemeral and visible only in the local manager.
-          const job = (publishing.preparing = {
-            screen: input.screen,
-            quality: input.quality ?? "original",
-            done: 0,
-            frames: 0,
-          });
-          const grant = await prepare(
+          const grant = await studio.prepare(
             house.root,
             input,
             expires,
             controller.signal,
-            (done, frames) => {
-              job.done = done;
-              job.frames = frames;
-            },
+            notify,
           );
           house.publish(input.screen, grant);
         } finally {
           publishing = undefined;
+          finish();
         }
         break;
       }
@@ -224,9 +315,10 @@ export async function start() {
         if (local && req.method === "HEAD" && req.url === "/")
           return res
             .writeHead(204, {
-              "X-Heirloom-TV": "owner",
-              "X-Heirloom-Session": session,
-              "X-Heirloom-Library": proof,
+              "X-Heirloom-TV": studio ? "owner" : "household",
+              ...(proof
+                ? { "X-Heirloom-Session": session, "X-Heirloom-Library": proof }
+                : {}),
             })
             .end();
         // A link or tab from Studio belongs to one verified service run.
@@ -235,14 +327,16 @@ export async function start() {
           local &&
           req.method === "GET" &&
           req.url.startsWith("/studio/") &&
-          req.url !== path
+          (!studio || req.url !== path)
         )
           return res
             .writeHead(409, { "Content-Type": "text/plain; charset=utf-8" })
             .end(
               "Heirloom TV ha cambiado. Vuelve a abrir Gestionar pantallas desde Studio.",
             );
-        const asset = assets.get(local && req.url === path ? "/" : req.url);
+        const asset = assets.get(
+          local && studio && req.url === path ? "/" : req.url,
+        );
         if (req.method === "GET" && asset)
           return res
             .writeHead(200, { "Content-Type": asset.type })
@@ -253,7 +347,10 @@ export async function start() {
         )
           throw Error();
         if (req.headers.origin && req.headers.origin !== origin) throw Error();
-        if (local && (req.url === "/manage" || req.url === path + "manage"))
+        if (
+          local &&
+          (req.url === "/manage" || (studio && req.url === path + "manage"))
+        )
           await manage(req, res);
         else if (!local && req.url.startsWith("/watch/")) await watch(req, res);
         else throw Error();

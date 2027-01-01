@@ -9,12 +9,17 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { copyFile, readFile } from "node:fs/promises";
+import { copyFile, readFile, writeFile, chmod } from "node:fs/promises";
 import { join } from "node:path";
 import { captionFile, captionsFor } from "../captions";
 import type { Project } from "../schemas/commands";
 import { portableOutput } from "../server/archive/format";
-import { textHash } from "../server/archive/files";
+import {
+  enoughSpace,
+  newDirectory,
+  sha256 as fileDigest,
+  textHash,
+} from "../server/archive/files";
 import {
   artifact,
   get,
@@ -25,9 +30,15 @@ import {
 } from "../server/jobs/db";
 import { hash } from "../server/editorial/bounds";
 import { fingerprint } from "../server/media/ingest";
-import { ff } from "../server/media/process";
-import type { Candidate, Publication, Publish } from "./contract";
+import { ff, probe } from "../server/media/process";
+import type { Candidate, Edition, Publication, Publish } from "./contract";
 import { lightCopy } from "./rendition";
+import {
+  index,
+  localDirectory,
+  payloadNames,
+  type ViewingCopy,
+} from "./viewing-copy";
 
 type Output = NonNullable<Project["output"]>;
 type Retained = { output: Output; origin: "studio" | "ledger" | "archive" };
@@ -225,8 +236,16 @@ async function thumbnails(
         "1",
         "-i",
         video,
+        "-map",
+        "0:V:0",
         "-frames:v",
         "1",
+        "-map_metadata",
+        "-1",
+        "-map_metadata:s",
+        "-1",
+        "-map_chapters",
+        "-1",
         "-vf",
         "scale=" +
           size +
@@ -275,9 +294,9 @@ export async function preview(
 
 // Generate only from the approved MP4, including when chapters straddle source edits.
 // Nothing is addressable until the caller commits the grant.
-export async function prepare(
+export async function prepare<T extends Edition>(
   root: string,
-  input: Publish,
+  input: T,
   expires: number,
   signal: AbortSignal,
   notify?: (frame: number, frames: number) => void,
@@ -377,5 +396,125 @@ export async function prepare(
   } catch (error) {
     rmSync(dir, { recursive: true, force: true });
     throw error;
+  }
+}
+
+export { root as studioRoot };
+export const outbox = join(root, "Para otra casa");
+
+// Prepare against the same verified Studio checkpoint as an ordinary TV grant.
+// The private working copy, including rendition inputs, stays in the TV store.
+export async function entrust(
+  work: string,
+  input: Edition,
+  signal: AbortSignal,
+  notify: (frame: number, frames: number) => void,
+) {
+  const folder = await localDirectory(outbox);
+  if (!input.title.trim() || input.chapters.some((title) => !title.trim()))
+    throw Error();
+  const grant = await prepare(work, input, 0, signal, notify);
+  const dir = join(work, grant.film.id);
+  const id = randomUUID();
+  const name =
+    input.title
+      .normalize("NFKD")
+      .replace(/\p{M}/gu, "")
+      .replace(/[^\p{L}\p{N}]+/gu, "-")
+      .replace(/^-|-$/g, "")
+      .slice(0, 40) || "Pelicula";
+  const target = join(folder, name + "-" + id.slice(0, 8));
+  try {
+    await newDirectory(target, async (stage) => {
+      const video = join(dir, "film.mp4");
+      await enoughSpace(stage, statSync(video).size);
+      const original = await probe(video, signal);
+      if (!original.video || original.audio?.codec_name !== "aac")
+        throw Error();
+      // Preserve encoded picture and sound, omit other tracks, container tags
+      // and chapter metadata. Only the separately chosen labels travel.
+      const dest = join(stage, "film.mp4");
+      await ff(
+        [
+          "-xerror",
+          "-protocol_whitelist",
+          "file,pipe",
+          "-i",
+          video,
+          "-map",
+          "0:" + original.video.index,
+          "-map",
+          "0:" + original.audio.index,
+          "-map_metadata",
+          "-1",
+          "-map_metadata:s",
+          "-1",
+          "-map_chapters",
+          "-1",
+          "-c",
+          "copy",
+          "-movflags",
+          "+faststart",
+          dest,
+        ],
+        signal,
+      );
+      await chmod(dest, 0o600);
+      const delivered = await probe(dest, signal);
+      if (
+        delivered.streams.length !== 2 ||
+        delivered.fps !== 30 ||
+        delivered.video?.codec_name !== "h264" ||
+        delivered.audio?.codec_name !== "aac" ||
+        delivered.video.nb_frames !== original.video.nb_frames ||
+        Math.abs(delivered.seconds - original.seconds) > 1 / 30
+      )
+        throw Error();
+      const files = [];
+      for (const name of payloadNames(grant.film)) {
+        const path = join(stage, name);
+        if (name !== "film.mp4") {
+          const src = join(dir, name === "captions.vtt" ? "es.vtt" : name);
+          await copyFile(src, path, constants.COPYFILE_EXCL);
+          await chmod(path, 0o600);
+        }
+        const sha256 = await fileDigest(path, signal);
+        if (name === "captions.vtt" && sha256 !== grant.captionSha256)
+          throw Error();
+        files.push({ name, bytes: statSync(path).size, sha256 });
+      }
+      const {
+        title,
+        revision,
+        frames,
+        cover,
+        chapters,
+        subtitles,
+        captionLanguage,
+      } = grant.film;
+      const manifest: ViewingCopy = {
+        format: "heirloom-viewing-copy",
+        version: 1,
+        id,
+        title,
+        revision,
+        frames,
+        quality: input.quality ?? "original",
+        cover,
+        chapters,
+        subtitles,
+        ...(captionLanguage ? { captionLanguage } : {}),
+        files,
+      };
+      await writeFile(
+        join(stage, index),
+        JSON.stringify(manifest, null, 2) + "\n",
+        { mode: 0o600, flag: "wx" },
+      );
+      signal.throwIfAborted();
+    });
+    return { folder: target };
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
   }
 }

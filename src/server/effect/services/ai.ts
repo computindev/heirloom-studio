@@ -355,7 +355,10 @@ export function AiServiceLive(
             fps: cat.fps,
             targetFrames: cat.targetFrames,
             clips: cat.clips.map(
-              ({ keyframeIds, proxyId, sourceHash, signature, ...c }, i) => ({
+              (
+                { keyframeIds, proxyId, sourceHash, signature, photoRgb, ...c },
+                i,
+              ) => ({
                 ...c,
                 clipId: plan.refs[i],
               }),

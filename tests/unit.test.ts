@@ -550,7 +550,40 @@ test("la envolvente ignora silencio y picos aislados sin atribuir voz al ambient
   expect(acts[1][0].keepOriginalAudio).toBe(false);
 });
 
-import { mixPasses, mixTrim } from "../src/server/render/ffmpeg";
+import {
+  mixPasses,
+  mixTrim,
+  nextRecordingTrim,
+} from "../src/server/render/ffmpeg";
+test("un ajuste de la voz puede pasar el pico de AAC con menos ganancia en el mismo máster", () => {
+  expect(nextRecordingTrim({ level: -15.14, peak: -1.32 })).toBe(0.23);
+  expect(nextRecordingTrim({ level: -14.8, peak: -0.91 })).toBeCloseTo(
+    -0.145,
+    1,
+  );
+  const first = { level: -15.17, peak: -1.87 };
+  const raised = nextRecordingTrim(first);
+  expect(raised).toBe(0.37);
+  expect(
+    nextRecordingTrim(first, { trim: raised!, level: -14.81, peak: -0.91 }),
+  ).toBe(0.27);
+  expect(
+    nextRecordingTrim(first, { trim: raised!, level: -14.81, peak: -1.05 }),
+  ).toBeUndefined();
+  expect(
+    nextRecordingTrim(first, { trim: raised!, level: -15.02, peak: -1.44 }),
+  ).toBeUndefined();
+  expect(nextRecordingTrim({ level: -15.61, peak: -10 })).toBeUndefined();
+  expect(nextRecordingTrim({ level: -14.5, peak: -Infinity })).toBeUndefined();
+  expect(
+    nextRecordingTrim(
+      { level: -14.6, peak: -0.85 },
+      { trim: -0.4, level: -15.05, peak: -1.37 },
+    ),
+  ).toBeCloseTo(-0.275, 1);
+  expect(nextRecordingTrim({ level: -14.99, peak: -0.88 })).toBeUndefined();
+  expect(nextRecordingTrim({ level: -14.6, peak: -1.4 })).toBeUndefined();
+});
 test("el ajuste de ganancia usa el margen real de AAC y conserva la dinámica", () => {
   // A dynamic 180 s mix with a sharp field recording and soft score. Changing
   // the target a second time drove its true peak back up to -0.17 dBTP.

@@ -44,14 +44,20 @@ export function unchangedFile(path: string) {
   };
 }
 
-export async function sha256(path: string) {
+export async function sha256(path: string, signal?: AbortSignal) {
   const h = createHash("sha256");
-  for await (const data of createReadStream(path)) h.update(data);
+  for await (const data of createReadStream(path, { signal })) h.update(data);
   return h.digest("hex");
 }
 export const textHash = (value: string) =>
   createHash("sha256").update(value).digest("hex");
-export async function copy(source: string, dest: string, expected?: string) {
+export async function copy(
+  source: string,
+  dest: string,
+  expected?: string,
+  signal?: AbortSignal,
+) {
+  signal?.throwIfAborted();
   requireArchive(
     (await lstat(source)).size > 0,
     "Un archivo necesario está vacío.",
@@ -59,8 +65,10 @@ export async function copy(source: string, dest: string, expected?: string) {
   await mkdir(dirname(dest), { recursive: true, mode: 0o700 });
   const handle = await open(dest, "wx", 0o600);
   try {
-    await pipeline(createReadStream(source), handle.createWriteStream());
-    const sum = await sha256(dest);
+    await pipeline(createReadStream(source), handle.createWriteStream(), {
+      signal,
+    });
+    const sum = await sha256(dest, signal);
     requireArchive(
       !expected || expected === sum,
       "La huella SHA-256 de un archivo necesario cambió.",

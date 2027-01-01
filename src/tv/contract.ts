@@ -3,9 +3,9 @@ import { Schema as S } from "effect";
 export const uuid = S.String.check(
   S.isPattern(/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/),
 );
-const digest = S.String.check(S.isPattern(/^[a-f0-9]{64}$/));
+export const digest = S.String.check(S.isPattern(/^[a-f0-9]{64}$/));
 const code = S.String.check(S.isPattern(/^\d{6}$/));
-const label = S.NonEmptyString.check(S.isMaxLength(100));
+export const label = S.NonEmptyString.check(S.isMaxLength(100));
 const artifactId = S.String.check(S.isPattern(/^[a-f0-9]{64}\.mp4$/));
 const selection = {
   artifactId,
@@ -14,8 +14,8 @@ const selection = {
   sha256: digest,
 };
 
-const chapter = S.Struct({ title: label, start: S.Natural });
-const quality = S.Literals(["original", "light"]);
+export const chapter = S.Struct({ title: label, start: S.Natural });
+export const quality = S.Literals(["original", "light"]);
 const film = S.Struct({
   id: uuid,
   title: label,
@@ -52,6 +52,16 @@ export const household = S.Struct({
   version: S.Literal(1),
   screens: S.Array(screen),
 });
+const edition = {
+  ...selection,
+  title: label,
+  captionSha256: S.optionalKey(digest),
+  chapters: S.Union([S.Tuple([]), S.Tuple([label, label, label])]),
+  cover: film.fields.cover,
+  subtitles: S.Boolean,
+  quality: S.optionalKey(quality),
+};
+const days = S.Literals([1, 7, 30]);
 export const ownerAction = S.Union([
   S.Struct({ action: S.Literal("list") }),
   S.Struct({ action: S.Literal("preview"), ...selection }),
@@ -66,14 +76,20 @@ export const ownerAction = S.Union([
   S.Struct({
     action: S.Literal("publish"),
     screen: uuid,
-    ...selection,
-    title: label,
-    captionSha256: S.optionalKey(digest),
-    chapters: S.Union([S.Tuple([]), S.Tuple([label, label, label])]),
-    cover: film.fields.cover,
-    subtitles: S.Boolean,
-    days: S.Literals([1, 7, 30]),
-    quality: S.optionalKey(quality),
+    ...edition,
+    days,
+  }),
+  S.Struct({
+    action: S.Literal("entrust"),
+    ...edition,
+    permanent: S.Literal(true),
+  }),
+  S.Struct({
+    action: S.Literal("admit"),
+    screen: uuid,
+    copy: uuid,
+    manifest: digest,
+    days,
   }),
 ]);
 export const remoteAction = S.Union([
@@ -90,6 +106,8 @@ export const remoteAction = S.Union([
 
 export type OwnerAction = typeof ownerAction.Type;
 export type Publish = Extract<OwnerAction, { action: "publish" }>;
+export type Entrust = Extract<OwnerAction, { action: "entrust" }>;
+export type Edition = Omit<Publish, "action" | "screen" | "days">;
 export type RemoteAction = typeof remoteAction.Type;
 export type Film = typeof film.Type;
 export type Screen = typeof screen.Type;
@@ -99,13 +117,34 @@ export type Candidate = Pick<
   Publish,
   "project" | "artifactId" | "revision" | "sha256" | "title" | "captionSha256"
 > & { frames: number; playbackOnly: boolean };
+export type Arrival = {
+  id: string;
+  manifest: string;
+  title: string;
+  revision: number;
+  frames: number;
+  quality: "light" | "original";
+  bytes: number;
+  chapters: number;
+  subtitles: boolean;
+  captionLanguage?: "en" | "es";
+};
+export type ReceivingShelf = {
+  offline?: true;
+  external?: true;
+  folder: string;
+  editions: Arrival[];
+  unavailable: string[];
+};
 export type Dashboard = {
   address: string;
   requests: string[];
   screens: (Omit<Screen, "digest"> & { awaitingGuest?: true })[];
   candidates: Candidate[];
+  outbox?: string;
+  shelf?: ReceivingShelf;
   preparing?: {
-    screen: string;
+    screen?: string;
     quality: "original" | "light";
     done: number;
     frames: number;

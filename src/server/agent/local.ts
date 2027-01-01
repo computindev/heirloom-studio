@@ -141,6 +141,12 @@ function actionFor(
   }
   const s = normalize(input).replace(/[¿¡]/g, "").replace(/\s+/g, " ").trim();
   if (
+    /^(?:(?:make |prepare )?a version for (?:the|my|our) grandparents|(?:haz |prepara )?una version para (?:los|mis|nuestros) abuelos)$/.test(
+      s,
+    )
+  )
+    return a("grandparents");
+  if (
     /^(?:quita|borra|elimina|sin|remove|clear) (?:el |los |the )?(?:titulo|creditos?|title|credits?)$/.test(
       s,
     )
@@ -170,6 +176,18 @@ function actionFor(
     )
   )
     return a("ending", "", 0);
+  if (
+    /^(?:remove (?:the )?(?:repetitive|repeated|duplicate) shots|(?:quita|elimina|retira) (?:las (?:tomas|escenas)|los planos) (?:repetitiv[ao]s|repetid[ao]s|duplicad[ao]s|que se repiten))$/.test(
+      s,
+    )
+  )
+    return a("deduplicate");
+  if (
+    /^(?:make (?:a shorter version|the film shorter)|(?:haz|crea|prepara) una version mas (?:corta|breve)|hazla mas (?:corta|breve)|acorta (?:la pelicula|el montaje))(?: without losing (?:the )?important moments| sin perder (?:los )?momentos importantes)?$/.test(
+      s,
+    )
+  )
+    return a("shorterFilm");
   const fix = s.match(
     /^(?:mejora|corrige|aplica (?:la )?sugerencia|fix|apply suggestion)(?: #?(\d+))?$/,
   );
@@ -182,6 +200,12 @@ function actionFor(
     .replace(/\s+/g, " ")
     .trim()
     .replace(/^:\s*/, "");
+  if (
+    /^(?:(?:keep|preserve) the original voice while showing (?:the )?(?:photos|photographs)|(?:conserva|manten) la voz original mientras (?:muestras|se muestran|se ven) (?:las )?(?:fotos|fotografias))$/.test(
+      text,
+    )
+  )
+    return a("cutaway", "voz");
   const selected =
     /(?:\b(?:de |en )?(?:esta|la) toma seleccionada|\bde esta toma|\b(?:of |in )?(?:the selected shot|this shot))\b/;
   const levelText = text.replace(selected, "").replace(/\s+/g, " ").trim();
@@ -250,19 +274,20 @@ function actionFor(
     )
   )
     return a("photos", "serie");
+  if (target && text === "hold") return a("hold");
   const destination = text.match(
     /^(?:mueve|pasa|move) (?:al? |to )?(?:la |the )?(?:(?:posicion|position|toma|shot) )?(inicio|principio|final|start|end|first|last|uno|dos|tres|one|two|three|#?\d+)$/,
   );
   if (destination && target)
     return a("move", "", position(destination[1], count));
   if (
-    /^(?:deja respirar(?: a)?(?: (?:la|esta) (?:escena|toma))?|dale (?:aire|tiempo)(?: a)?(?: (?:la|esta) (?:escena|toma))?|let(?: (?:it|this shot|the scene))? breathe|hold (?:this|the) shot)$/.test(
+    /^(?:deja respirar(?: a)?(?: (?:la|esta) (?:escena|toma))?|dale (?:aire|tiempo)(?: a)?(?: (?:la|esta) (?:escena|toma))?|let(?: (?:it|(?:this|the) (?:shot|scene)))? breathe|hold (?:this|the) shot)$/.test(
       text,
     )
   )
     return a("hold");
   const trim = text.match(
-    /^(acorta|recorta|shorten|trim|desplaza|slip|roll|alarga|extend) (?:by |en )?([+-]?(?:\d+(?:[.,]\d+)?|[.,]\d+))\s*(s(?:egundos?|econds?|ecs?)?|f(?:rames?|otogramas?)?)$/,
+    /^(acorta|recorta|shorten|trim|desplaza|slip|roll|alarga|extiende|extend) (?:by |en )?([+-]?(?:\d+(?:[.,]\d+)?|[.,]\d+))\s*(s(?:egundos?|econds?|ecs?)?|f(?:rames?|otogramas?)?)$/,
   );
   if (trim) {
     const value = Number(trim[2].replace(",", "."));
@@ -279,7 +304,7 @@ function actionFor(
     return a(
       /desplaza|slip/.test(trim[1])
         ? "slip"
-        : /alarga|extend/.test(trim[1])
+        : /alarga|extiende|extend/.test(trim[1])
           ? "hold"
           : /roll/.test(trim[1])
             ? "roll"
@@ -295,6 +320,12 @@ function actionFor(
   );
   if (event) return a("scene", events[event[1]]);
   if (target) return; // No global operation can silently ignore a shot number.
+  if (
+    /^(?:(?:give me|show me|propose) a completely different interpretation|(?:dame|muestrame|propon(?:me)?|quiero) una interpretacion completamente (?:distinta|diferente))$/.test(
+      s,
+    )
+  )
+    return a("alternate");
 
   const db = s.match(
     /^(?:(?:baja|reduce|atenua|lower|duck) )?(?:el |la |the )?(voz|audio original|sonido original|microfono|voice|original audio|original sound|music|musica) (?:by |en )?[-−]?(\d+)\s*db(?: bajo la voz| under (?:the )?voice)?$/,
@@ -350,11 +381,42 @@ function actionFor(
     return a("arrange", "", 3);
 }
 
+export const shotOps: readonly Operation[] = [
+  "shotGain",
+  "scene",
+  "move",
+  "shorten",
+  "slip",
+  "roll",
+  "hold",
+  "photos",
+  "cutaway",
+];
+export const reviewMovement =
+  "Pide primero el movimiento. Después elige una toma en el nuevo orden.";
+
 export function localPlan(raw: string, focus: number, count: number): Plan {
+  if (
+    /^(?:make (?:a|the) shorter,? (?:and )?less repetitive (?:version|film)|(?:haz|crea|prepara) una version mas (?:corta|breve) y menos repetitiva)[.!]?$/.test(
+      normalize(raw),
+    )
+  )
+    return {
+      reply: "",
+      actions: [
+        { op: "deduplicate", shot: focus, amount: 0, text: "" },
+        { op: "shorterFilm", shot: focus, amount: 0, text: "" },
+      ],
+    };
   const actions: Action[] = [];
   let selected = focus;
+  let linked = false,
+    moved = false;
   for (const { input, reset } of clauses(raw.trim())) {
-    if (reset) selected = focus;
+    if (reset) {
+      selected = focus;
+      linked = false;
+    }
     const action = actionFor(input, selected, count);
     if (!action || actions.length === 8)
       return {
@@ -362,8 +424,19 @@ export function localPlan(raw: string, focus: number, count: number): Plan {
           "No pude interpretar toda la petición. Prueba «Revisa el montaje», «Toma 2 sin música» o «Título: La primavera». Puedes separar hasta ocho cambios con punto y coma.",
         actions: [],
       };
+    // A recording named earlier in this sentence remains the target.
+    // Standalone gain requests still apply to the full soundtrack.
+    if (linked && action.op === "gain") action.op = "shotGain";
+    if (shotOps.includes(action.op)) {
+      if (moved && !linked && !shotRef.test(normalize(input)))
+        return { reply: reviewMovement, actions: [] };
+      // Adding photographs uses the focus as a preference for placement.
+      // It does not select a recording or change the scope of the mix.
+      if (action.op !== "photos") linked = true;
+      if (action.op === "move") moved = true;
+    }
     if (action.op === "move") selected = action.amount;
-    else if (action.op === "scene") selected = action.shot;
+    else selected = action.shot;
     actions.push(action);
   }
   // The recording a person explicitly names is the first one to illustrate.
@@ -374,6 +447,9 @@ export function localPlan(raw: string, focus: number, count: number): Plan {
       (a) =>
         a.op === "photos" ||
         a.op === "intimate" ||
+        a.op === "gain" ||
+        a.op === "duck" ||
+        a.op === "shotGain" ||
         (a.op === "scene" && a.text === "con audio"),
     )
   ) {
