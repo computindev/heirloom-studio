@@ -1,4 +1,5 @@
 import { ff, frameProgress, probe, type Track } from "../server/media/process";
+import { privateTags } from "../server/media/metadata";
 
 const frame = 1 / 30;
 const near = (a: number, b: number) => Math.abs(a - b) <= frame + 0.000001;
@@ -77,10 +78,7 @@ export async function lightCopy(
       `0:${video.index}`,
       "-map",
       `0:${audio.index}`,
-      "-map_metadata",
-      "-1",
-      "-map_chapters",
-      "-1",
+      ...privateTags,
       "-vf",
       scale,
       "-fps_mode",
