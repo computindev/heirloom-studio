@@ -40,3 +40,26 @@ The file-level tests exercise duplicate identities, unsupported formats, invalid
 **Visual inspection.** The source manager showed all three candidate frames beside their chapter names, the selected quality and a separate permanent-delivery confirmation. The receiving manager showed the film title, edition, duration, size, caption language and a pairing action before the first screen was authorized. The TV used the existing cover and player after authorization. The complete journey also passed at a 390 × 844 browser viewport. A narrow-screen inspection identified an opt-in checkbox that shrank beside its long label. The checkbox and cover radios now retain their width.
 
 **Pending field validation.** Separate physical hosts, a living-room TV and remote, a physically removable drive, and a family member completing first-time setup unaided. This browser trial used a renamed directory to disconnect the shelf. The initial receiving installation and the private handoff remain hands-on steps.
+
+## Two complete public-domain films · 1 January 2027
+
+REAL_MEDIA_VERIFIED · VISUALLY_INSPECTED · AUDIO_VERIFIED · EMULATOR_VERIFIED · HUMAN_VALIDATION_PENDING
+
+The [approved story](chapters.md) supplied both films. Use the first restored Yellowstone screening, choose version 5 and the last cover for **La espera**, select three chapter images, leave captions off and choose the light version. Confirm and prepare the package. Choose **Listo**, switch to the approved **Al otro lado del río** edition, use its original quality and one cover without chapter navigation. Confirm again.
+
+An earlier pass left two title fields after switching films because two sibling groups shared a key. A new browser run through both deliveries in one session showed one form and a fresh consent on the second film. Both reruns produced identical movie hashes. These local timings include the sender's preparation work on the development computer.
+
+| Delivered edition | Preparation | Picture, sound and size | Movie SHA-256 |
+| --- | --- | --- | --- |
+| La espera · 180 s | 36.46 s | 5,400 frames at 1280 × 720, unchanged AAC packets, 22,081,617 bytes | `61f3f5d4982e291fa960da7cd77cb96321a3299de5fcf8e7310ac1e08eea0799` |
+| Al otro lado del río · 42 s | 1.82 s | 1,260 frames at 1920 × 1080, unchanged H.264 and AAC packets, 13,322,182 bytes | `257aa8cbc1d11f180dc48bcce5ffb4a1526d5a76dd5464ff47ffe9b4ec5fa765` |
+
+The sender shut down and its original library moved away. The receiver ran from its own home on the same Linux host. Separate Chromium contexts represented the manager, TV and unpaired viewer. Only the two loopback origins were allowed. An unpaired request received 404. Verified files on the shelf matched their inventory and carried neither the Studio project nor artifact identifiers.
+
+1. The receiver paused at 9.002711 seconds. After stopping the service and detaching the incoming folder, the TV displayed **Sin conexión** with **Reintentar** focused. Restarting with the same private home allowed **Continuar**. The first playing sample was 9.000 s, 128 ms after selecting Play. The shelf was still absent.
+2. The second delivery appeared during the first film. The first clock continued at 12.53 seconds and the second received position zero. The TV played to 180 seconds, selected the second film with the remote keys and played to 42 seconds. Both ran at normal speed with sound enabled. During this run Chromium reported 125 dropped display frames in the resumed element and 92 for the second film.
+3. On replay, withdrawal removed the second player within 1.39 seconds. A later HEAD for its stream returned 404, the earlier one 200. Both handoff files survived. No Studio database, script error or off-device request appeared.
+
+An extracted two-film kit passed its SHA-256 inventory. Running its documented `pnpm tv --household … --shelf …` command from a fresh destination played both films again in one sequence, 180 and 42 seconds. The second grant arrived while the first played. With concurrent work, the browser reported 158 dropped frames out of 5,400 and 116 out of 1,260. Withdrawal took 852 ms in that run. Decoder and hardware smoothness need further measurement. The kit also includes the standalone MP4s, source credits and verification screenshots outside the receiving folder.
+
+The receiving family can keep the delivered files. Removing a screen grant does not remove the gift. No remote cloud service, internet transfer, physical television, Mac or actual second household took part in these measurements.
