@@ -215,3 +215,69 @@ test("al restaurar un proyecto incompleto siguen disponibles los demás trabajos
   expect(readFileSync(saved("output/final.mp4"), "utf8")).toBe("video");
   expect(db.claim()!.id).toBe(p.id);
 });
+
+test("los archivos de prueba parten de una biblioteca privada temporal", () => {
+  for (const name of [
+    "WORKSPACE_ROOT",
+    "IMPORT_ROOT",
+    "HEIRLOOM_BACKUP_ROOT",
+  ]) {
+    expect(process.env[name]).toMatch(
+      /heirloom-test-library-[^/\\]+[/\\](workspace|imports|backups)$/,
+    );
+  }
+});
+
+test("abrir la misma biblioteca al iniciar conserva el contenido y el tiempo de espera", async () => {
+  const { DatabaseSync } = await import("node:sqlite");
+  const { initializeJobs } = await import("../src/server/jobs/initialize");
+  const dir = mkdtempSync(join(tmpdir(), "hs-start-"));
+  const path = join(dir, "jobs.sqlite");
+  const first = new DatabaseSync(path);
+  const next = new DatabaseSync(path);
+  onTestFinished(() => {
+    next.close();
+    first.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+  // Simulate SQLITE_BUSY on lock upgrade deterministically. Both handles
+  // still perform the full SQLite initialization on the same real file.
+  const exec = next.exec.bind(next);
+  let switches = 0;
+  vi.spyOn(next, "exec").mockImplementation((sql) => {
+    if (sql.includes("journal_mode") && ++switches === 1) {
+      initializeJobs(first);
+      first.exec("INSERT INTO projects(id,data) VALUES ('previous', '{}')");
+      throw Object.assign(new Error("busy"), { errcode: 5 });
+    }
+    exec(sql);
+  });
+  initializeJobs(next);
+  expect(switches).toBe(2);
+  expect(next.prepare("PRAGMA journal_mode").get()).toMatchObject({
+    journal_mode: "wal",
+  });
+  expect(next.prepare("PRAGMA busy_timeout").get()).toMatchObject({
+    timeout: 5000,
+  });
+  expect(next.prepare("SELECT id FROM projects").all()).toEqual([
+    { id: "previous" },
+  ]);
+  next.exec("INSERT INTO commands(id) VALUES ('new')");
+  expect(first.prepare("SELECT id FROM commands").get()).toMatchObject({
+    id: "new",
+  });
+});
+
+test("no reintentar un fallo de disco durante la apertura", async () => {
+  const { DatabaseSync } = await import("node:sqlite");
+  const { initializeJobs } = await import("../src/server/jobs/initialize");
+  const db = new DatabaseSync(":memory:");
+  onTestFinished(() => db.close());
+  const e = Object.assign(new Error("fallo de disco"), { errcode: 10 });
+  const run = vi.spyOn(db, "exec").mockImplementation(() => {
+    throw e;
+  });
+  expect(() => initializeJobs(db)).toThrow(e);
+  expect(run).toHaveBeenCalledTimes(1);
+});

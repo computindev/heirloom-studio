@@ -67,8 +67,19 @@ function voicesOverPhoto(
   );
 }
 
-function fail(message: string): never {
-  throw Error(message);
+export class DirectorEditError extends Error {
+  constructor(
+    message: string,
+    readonly next: "clarify_request" | "revise_request",
+  ) {
+    super(message);
+  }
+}
+function fail(
+  message: string,
+  next: DirectorEditError["next"] = "revise_request",
+): never {
+  throw new DirectorEditError(message, next);
 }
 function choice<T extends string>(input: string, choices: readonly T[]) {
   const selected = choices.find((x) => x === input);
@@ -334,6 +345,7 @@ export function applyPlan(
   )
     fail(
       "Pide primero la versión más breve o la revisión de repeticiones. Después elige las tomas en ese montaje.",
+      "clarify_request",
     );
   const reorder = plan.actions.findIndex(({ op }) =>
     ["alternate", "arrange", "fix"].includes(op),
@@ -344,6 +356,7 @@ export function applyPlan(
   )
     fail(
       "Pide primero el nuevo orden. Después elige la toma que quieres editar en esa versión.",
+      "clarify_request",
     );
   let edl = previous ? proposedEdit(p, previous) : p.edl;
   let acts = clean(edl),
@@ -393,6 +406,7 @@ export function applyPlan(
         "La toma " +
           shot +
           " cambió de lugar. Para evitar editar otra grabación en su posición anterior, pide primero el movimiento y después elige la toma en el nuevo orden.",
+        "clarify_request",
       );
     const i = shot - 1;
     const cuts = acts.flat(),
@@ -404,6 +418,7 @@ export function applyPlan(
           ". Este montaje tiene " +
           cuts.length +
           ".",
+        "clarify_request",
       );
     if (/[\x00-\x08\x0b\x0c\x0e-\x1F]/.test(text))
       fail("Hay caracteres no válidos en la petición.");
@@ -414,7 +429,10 @@ export function applyPlan(
         local.length > 1 ||
         (local.length && (local[0].op !== "scene" || local[0].shot !== shot))
       )
-        fail("Separa los cambios e indica una sola toma en cada instrucción.");
+        fail(
+          "Separa los cambios e indica una sola toma en cada instrucción.",
+          "clarify_request",
+        );
       request = local[0]?.text ?? text;
       const mix = mixEdits.get(request);
       if (mix) {

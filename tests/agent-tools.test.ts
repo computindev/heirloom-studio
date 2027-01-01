@@ -943,3 +943,186 @@ test("MCP prepares both locally verified pacing operations with scoped access an
   }
   expect(db.get(projectId).edl).toEqual(p.edl);
 });
+
+test("CLI and MCP explain an ambiguous local request and retain the verified export", async () => {
+  const { db, p, env, projectId, publish } = await workspace();
+  publish();
+  const before = db.get(projectId);
+  const { call } = await connect(env);
+  const request = {
+    projectId,
+    expectedRevision: p.revision,
+    expectedCatalogHash: p.edl!.catalogHash,
+    message: "Hazlo como aquella vez",
+  };
+  const clarification = await call("director", request);
+  expect(clarification).toEqual(cli(env, ["director"], request));
+  expect(clarification).toMatchObject({
+    ...rejected("no_change"),
+    recovery: {
+      effect: "unchanged",
+      next: { kind: "clarify_request", readProject: false, askHuman: true },
+      project: {
+        projectId,
+        revision: p.revision,
+        proposalId: null,
+        output: {
+          revision: p.revision,
+          current: true,
+          verified: true,
+          filePresent: true,
+        },
+      },
+    },
+  });
+  expect(JSON.stringify(clarification)).not.toMatch(privateData);
+  expect(db.get(projectId)).toEqual(before);
+  expect(await call("capabilities")).toMatchObject({ recoveryVersion: 1 });
+
+  const followUp = { ...request, message: "Acorta la toma 1 en 3 fotogramas" };
+  const draft = await call("director", followUp);
+  expect(draft).toMatchObject({
+    ok: true,
+    recovery: { next: { kind: "review_draft", askHuman: true } },
+    command: { action: "propose", expectedRevision: p.revision },
+  });
+  expect(db.get(projectId)).toEqual(before);
+
+  rmSync(db.artifact(p, p.output!.id));
+  expect(await call("director", request)).toMatchObject({
+    recovery: { project: { output: { filePresent: false, verified: true } } },
+  });
+}, 30000);
+
+test("Director distinguishes clarification, impossible changes and drafts with unconfirmed requests", async () => {
+  const { db, p, env, projectId, publish } = await workspace();
+  publish();
+  const before = db.get(projectId);
+  const { call } = await connect(env, "--transcripts");
+  const base = {
+    projectId,
+    expectedRevision: p.revision,
+    expectedCatalogHash: p.edl!.catalogHash,
+  };
+  const direct = (message: string) => call("director", { ...base, message });
+  const ambiguousOrder =
+    "Give me a completely different interpretation; Acorta la toma 1 en 3 fotogramas";
+  expect(await direct(ambiguousOrder)).toMatchObject({
+    ...rejected("rejected"),
+    recovery: { next: { kind: "clarify_request", askHuman: true } },
+  });
+  const impossible = "Acorta la toma 1 en 90 fotogramas";
+  expect(await direct(impossible)).toMatchObject({
+    ...rejected("rejected"),
+    recovery: { next: { kind: "revise_request", askHuman: false } },
+  });
+  const photo = "Keep the original voice while showing the photographs";
+  expect(await direct(photo)).toMatchObject({
+    ...rejected("no_change"),
+    recovery: { next: { kind: "revise_request", askHuman: false } },
+  });
+  const partial = await direct("Acorta la toma 1 en 3 fotogramas; " + photo);
+  expect(partial).toMatchObject({
+    ok: true,
+    command: { action: "propose" },
+    hasUnconfirmedRequests: true,
+    recovery: {
+      effect: "unchanged",
+      next: {
+        kind: "review_partial_draft",
+        readProject: false,
+        askHuman: true,
+      },
+    },
+  });
+  expect(JSON.stringify(partial)).not.toMatch(privateData);
+  expect(db.get(projectId)).toEqual(before);
+}, 30000);
+
+test("a concurrent proposal remains available and stale orders require a fresh read", async () => {
+  const { db, p, env, projectId, publish } = await workspace();
+  publish();
+  const reviewer = await connect(env, "--write");
+  const proposer = await connect(env, "--propose-only");
+  const request = {
+    projectId,
+    expectedRevision: p.revision,
+    expectedCatalogHash: p.edl!.catalogHash,
+    message: "Acorta la toma 1 en 3 fotogramas",
+  };
+  const { command: draft } = await proposer.call("director", request);
+  const oldCatalog = {
+    ...(draft as Record<string, unknown>),
+    expectedCatalogHash: "old-catalog",
+  };
+  const catalogConflict = await proposer.send(oldCatalog);
+  expect(catalogConflict).toEqual(await reviewer.send(oldCatalog));
+  expect(catalogConflict).toMatchObject({
+    ...rejected("catalog_changed"),
+    recovery: {
+      effect: "unchanged",
+      next: { kind: "read_project", readProject: true },
+      project: { revision: p.revision, proposalId: null },
+    },
+  });
+  const different = {
+    ...(draft as Record<string, unknown>),
+    commandId: "another-proposal",
+  };
+  expect(await proposer.send(draft)).toMatchObject({ ok: true });
+  const before = db.get(projectId);
+  const conflict = await proposer.send(different);
+  expect(conflict).toEqual(await reviewer.send(different));
+  expect(conflict).toEqual(cli(env, ["command", "--propose-only"], different));
+  expect(conflict).toMatchObject({
+    ...rejected("pending_proposal"),
+    recovery: {
+      effect: "unchanged",
+      next: { kind: "review_proposal", readProject: true, askHuman: true },
+      project: {
+        revision: p.revision,
+        proposalId: before.proposalId,
+        output: { current: true, verified: true, filePresent: true },
+      },
+    },
+  });
+  expect(await proposer.call("director", request)).toMatchObject({
+    recovery: (conflict as { recovery: unknown }).recovery,
+  });
+  const review = {
+    action: "accept",
+    projectId,
+    expectedRevision: p.revision,
+    proposalId: before.proposalId,
+    commandId: "review",
+  };
+  expect(await reviewer.send({ ...review, proposalId: "other" })).toMatchObject(
+    {
+      ...rejected("stale_proposal"),
+      recovery: {
+        effect: "unchanged",
+        next: { kind: "read_project" },
+        project: { proposalId: before.proposalId },
+      },
+    },
+  );
+  expect(db.get(projectId)).toEqual(before);
+  expect(await reviewer.send(review)).toMatchObject({ ok: true });
+  expect(await proposer.send(different)).toMatchObject({
+    ...rejected("stale_revision"),
+    recovery: {
+      effect: "unchanged",
+      next: { kind: "read_project", readProject: true, askHuman: false },
+      project: {
+        revision: p.revision + 1,
+        proposalId: null,
+        output: {
+          revision: p.revision,
+          current: false,
+          verified: true,
+          filePresent: true,
+        },
+      },
+    },
+  });
+}, 30000);
