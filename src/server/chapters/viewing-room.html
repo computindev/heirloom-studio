@@ -142,7 +142,8 @@
         background: var(--clay);
         border-color: var(--clay);
       }
-      #cc[aria-pressed="true"] {
+      #cc[aria-pressed="true"],
+      #raise[aria-pressed="true"] {
         color: var(--clay);
         border-color: currentColor;
       }
@@ -361,6 +362,9 @@
           <button id="cc" type="button" hidden aria-pressed="true">
             Subtítulos
           </button>
+          <button id="raise" type="button" hidden aria-pressed="false">
+            <span aria-hidden="true" id="mark">↑</span> Subtítulos arriba
+          </button>
         </div>
         <div aria-live="polite">
           <p id="number"></p>
@@ -400,6 +404,7 @@
       const film = byId("film"),
         state = byId("state"),
         cc = byId("cc"),
+        raise = byId("raise"),
         primary = byId("play"),
         restart = byId("start");
       const link = (file, label) => {
@@ -447,8 +452,26 @@
               ? "Continuar"
               : "Reproducir historia";
       }
+      function positionCues() {
+        const top = raise.getAttribute("aria-pressed") === "true";
+        for (const cue of Array.from(track?.cues ?? []))
+          if ("line" in cue) cue.line = top ? 1 : "auto";
+      }
+      raise.onclick = () => {
+        raise.setAttribute(
+          "aria-pressed",
+          String(raise.getAttribute("aria-pressed") !== "true"),
+        );
+        byId("mark").textContent =
+          raise.getAttribute("aria-pressed") === "true" ? "✓" : "↑";
+        positionCues();
+      };
       function renderCC() {
+        const active = document.activeElement;
         cc.hidden = !track;
+        raise.hidden = !track || track.mode !== "showing";
+        if ((active === raise && raise.hidden) || (active === cc && cc.hidden))
+          (cc.hidden ? primary : cc).focus();
         cc.setAttribute(
           "aria-pressed",
           String(!!track && track.mode === "showing"),
@@ -495,6 +518,7 @@
           track.mode = "disabled";
           const old = film.querySelector("track");
           if (old) {
+            old.onload = null;
             old.onerror = null;
             old.remove();
             URL.revokeObjectURL(old.src);
@@ -542,6 +566,7 @@
             new Blob([item.vtt], { type: "text/vtt;charset=utf-8" }),
           );
           el.default = show;
+          el.onload = positionCues;
           el.onerror = () => {
             if (track === el.track)
               state.textContent =
@@ -593,7 +618,7 @@
         )
           return;
         const i = buttons.indexOf(e.target);
-        const nav = [primary, restart, cc].filter((b) => !b.hidden);
+        const nav = [primary, restart, cc, raise].filter((b) => !b.hidden);
         const pos = nav.indexOf(e.target);
         const here = buttons[selected];
         let focus;

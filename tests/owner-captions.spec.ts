@@ -154,6 +154,32 @@ test("recover a compact film, write a private caption, correct it and download i
         video.evaluate((v: HTMLVideoElement) => v.textTracks[0]?.cues?.length),
       )
       .toBe(1);
+    const place = cc.getByRole("button", { name: "Subtítulos arriba" });
+    const cueLine = () =>
+      video.evaluate(
+        (v: HTMLVideoElement) => (v.textTracks[0]?.cues?.[0] as VTTCue)?.line,
+      );
+    await expect(place).toHaveAttribute("aria-pressed", "false");
+    await video.evaluate((v: HTMLVideoElement) => {
+      v.pause();
+      v.currentTime = 0.82;
+    });
+    await expect.poll(cueLine).toBe("auto");
+    await place.click();
+    await expect.poll(cueLine).toBe(1);
+    await expect(place).toHaveAttribute("aria-pressed", "true");
+    const pending = page.waitForEvent("download");
+    await cc.getByRole("button", { name: "Descargar WebVTT" }).click();
+    expect(readFileSync(await (await pending).path(), "utf8")).not.toContain(
+      "line:",
+    );
+    await place.click();
+    await expect.poll(cueLine).toBe("auto");
+    const playerState = await video.evaluate((v: HTMLVideoElement) => [
+      v.currentTime,
+      v.paused,
+    ]);
+    expect(playerState).toEqual([0.82, true]);
     await page.setViewportSize({ width: 360, height: 780 });
     await expect
       .poll(() => page.evaluate(() => document.documentElement.scrollWidth))
