@@ -1227,8 +1227,13 @@ export function applyPlan(
       const next = acts.flat();
       for (const [index, old] of cuts.entries()) {
         const updated = next[index];
-        if (!old.cutawayPhotoId || !updated || sameWindow(old, updated))
-          continue;
+        if (!updated || sameWindow(old, updated)) continue;
+        // Retiming keeps the shot in the same slot, even when a slip
+        // shares no source frames with the previous selection. A roll
+        // can change both sides of the join. Follow either named mic.
+        if (updated.clipId === old.clipId && mixed.has(windowKey(old)))
+          mixed.add(windowKey(updated));
+        if (!old.cutawayPhotoId) continue;
         const source = catalog.clips.find(
           (clip) => clip.clipId === old.clipId,
         )!;

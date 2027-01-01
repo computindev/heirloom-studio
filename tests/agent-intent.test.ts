@@ -913,6 +913,68 @@ test("automatic illustration skips an abrupt jump and respects an explicitly fea
   expect(featured.candidate?.acts).toEqual([[opening], [later], [shot("end")]]);
 });
 
+test.each([
+  [
+    "Keep the original voice in the second scene, shorten shot 2 by 6 frames",
+    0,
+    174,
+  ],
+  [
+    "Lower the original sound in shot 2 by 6 dB, extend shot 2 by 6 frames",
+    0,
+    186,
+  ],
+  [
+    "Keep the original voice in the second scene, slip shot 2 by 6 frames",
+    6,
+    186,
+  ],
+  [
+    "Keep the original voice in the second scene, slip shot 2 by 180 frames",
+    180,
+    360,
+  ],
+  [
+    "Keep the original voice in the second scene, roll shot 1 by 6 frames",
+    6,
+    180,
+  ],
+])(
+  "retiming a featured recording keeps the reaction visible · %s",
+  (request, start, end) => {
+    const p = project(
+      { frames: 240, voice: [] },
+      { frames: 420, hasAudio: true, moments: [], voice: [] },
+      [clip("still", { photo: true })],
+    );
+    p.edl = compile(
+      {
+        acts: [
+          [shot("talk", false, 0, 100)],
+          [shot("middle", true, 0, 180)],
+          [shot("end")],
+        ],
+      },
+      p.catalog!,
+      7,
+    );
+    const before = structuredClone(p);
+    expect(
+      propose(p, "More photographs").candidate?.acts[1][0].cutawayPhotoId,
+    ).toBe("still");
+    const result = propose(p, request + ", and include more photographs.");
+    expect(result.candidate?.acts[1][0]).toMatchObject({
+      clipId: "middle",
+      inFrame: start,
+      outFrame: end,
+      keepOriginalAudio: true,
+    });
+    expect(result.candidate?.acts[1][0].cutawayPhotoId).toBeUndefined();
+    expect(result.hasUnconfirmedRequests).toBe(true);
+    expect(p).toEqual(before);
+  },
+);
+
 test("una sugerencia de fotos no abre otro micrófono ni esconde un abrazo", () => {
   const p = project({}, { hasAudio: true }, [clip("photo", { photo: true })]);
   expect(propose(p, "More photos").candidate).toBeUndefined();
@@ -1350,6 +1412,9 @@ test("una decisión de dejar visible al hablante sobrevive a más fotos, incluso
     7,
   );
   const request = "Quita la foto de la toma 1";
+  expect(propose(p, "Remove the photo from shot 1")).toEqual(
+    propose(p, request),
+  );
   const cleared = propose(p, request).candidate;
   expect(cleared).toBeDefined();
   for (const reply of [
