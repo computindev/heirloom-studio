@@ -1668,15 +1668,15 @@ test("dos grabaciones marcadas salen con una pausa y dejan de ofrecerse tras ret
     expect(reviewed.headers()["cache-control"]).toContain("no-store");
     expect(reviewed.url()).not.toMatch(/tren|1998|2007/);
     await expect
-      .poll(() => player.evaluate((v) => v.readyState))
+      .poll(() => player.evaluate((v: HTMLVideoElement) => v.readyState))
       .toBeGreaterThan(0);
-    await player.evaluate((v) => {
+    await player.evaluate((v: HTMLVideoElement) => {
       v.currentTime = v.duration - 0.4;
       return v.play();
     });
     await expect(screen.getByText(/Quedó una parte sin ver/)).toBeVisible();
     await expect(saveMovie).toHaveCount(0);
-    await player.evaluate((v) => {
+    await player.evaluate((v: HTMLVideoElement) => {
       v.currentTime = 0;
       return v.play();
     });
