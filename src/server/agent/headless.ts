@@ -16,7 +16,11 @@ import {
 } from "../../agent/place-history";
 import { audioRequest, laughterRequest } from "../../arrange";
 import { recordingCheck } from "../../recording-check";
-import { readyForAssembly } from "../../assembly";
+import {
+  localOtherCut,
+  otherCutNotices,
+  readyForAssembly,
+} from "../../assembly";
 import { captionFile, captionsFor, searchCaptions } from "../../captions";
 import { searchClips } from "../../clip-search";
 import { Command, ProposalCommand, type Project } from "../../schemas/commands";
@@ -318,6 +322,7 @@ function summary(p: Project, permissions: Permissions) {
     chosenStory: p.chosenStory,
     proposalId: p.proposalId,
     proposalSource: p.proposalSource,
+    otherCutNotice: run.otherCutNotice && otherCutNotices[run.otherCutNotice],
     proposalFromRevision: p.proposalFromRevision,
     output: p.output && {
       artifactId: p.output.id,
@@ -769,6 +774,7 @@ function needsProvider(p: Project, action: string) {
     if (p.run.operation === "localAssembly") return false;
     action = p.run.operation ?? "create";
   }
+  if (action === "direct" && localOtherCut(p)) return false;
   return !(
     p.catalog &&
     p.edl &&

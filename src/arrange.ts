@@ -170,7 +170,10 @@ export function move(acts: Sequence, from: number, to: number) {
 // Open and close on different shots by rotating at a source boundary.
 // Treat adjacent source ranges as one passage, even across act boundaries
 // or where the editor changed music, attenuation or microphone settings.
-export function alternateOrder(acts: Sequence, savedOpening: Piece) {
+export function* alternateOrders(
+  acts: Sequence,
+  savedOpening: Piece,
+): Generator<Sequence> {
   const cuts = acts.flat();
   const groups: Piece[][] = [];
   for (const cut of cuts) {
@@ -179,7 +182,7 @@ export function alternateOrder(acts: Sequence, savedOpening: Piece) {
       groups.at(-1)!.push(cut);
     else groups.push([cut]);
   }
-  if (groups.length < 3) return;
+  if (groups.length < 2) return;
 
   const duration = (group: Piece[]) =>
     group.reduce((frames, cut) => frames + lengthOf(cut), 0);
@@ -191,8 +194,7 @@ export function alternateOrder(acts: Sequence, savedOpening: Piece) {
   });
   let elapsed = 0;
   let lastEarlierLive = 0;
-  let split = 0;
-  let best = Infinity;
+  const splits: { at: number; distance: number }[] = [];
   for (let i = 1; i < groups.length; i++) {
     const left = groups[i - 1];
     elapsed += duration(left);
@@ -210,14 +212,40 @@ export function alternateOrder(acts: Sequence, savedOpening: Piece) {
       left.at(-1)!.clipId === cuts.at(-1)!.clipId
     )
       continue;
-    const distance = Math.abs(total - 2 * elapsed);
-    if (distance < best) {
-      split = i;
-      best = distance;
-    }
+    splits.push({ at: i, distance: Math.abs(total - 2 * elapsed) });
   }
-  let order = [...groups.slice(split), ...groups.slice(0, split)];
-  if (!split) {
+  // Compare whole passages, starting with the opening nearest the midpoint.
+  // A two-source film can have three technical acts within those passages.
+  function inActs(order: Piece[][]) {
+    if (order.length === 2) {
+      const pieces = order.flat();
+      return acts.map((act) => pieces.splice(0, act.length));
+    }
+    const target = [duration(acts[0]), duration(acts[0]) + duration(acts[1])];
+    let start = 0;
+    let elapsed = 0;
+    const ends = target.map((frame, i) => {
+      let end = start + 1;
+      elapsed += duration(order[start]);
+      const lastEnd = order.length - (target.length - i);
+      while (end < lastEnd) {
+        const next = elapsed + duration(order[end]);
+        if (Math.abs(next - frame) >= Math.abs(elapsed - frame)) break;
+        elapsed = next;
+        end++;
+      }
+      start = end;
+      return end;
+    });
+    return [
+      order.slice(0, ends[0]).flat(),
+      order.slice(ends[0], ends[1]).flat(),
+      order.slice(ends[1]).flat(),
+    ];
+  }
+  for (const { at } of splits.sort((a, b) => a.distance - b.distance))
+    yield inActs([...groups.slice(at), ...groups.slice(0, at)]);
+  if (!splits.length) {
     // A source may appear on both sides of every viable split. Move two
     // self-contained passages to the edges and keep all other ranges ordered.
     const counts = new Map<string, number>();
@@ -235,31 +263,12 @@ export function alternateOrder(acts: Sequence, savedOpening: Piece) {
     );
     const last = closers.findLast((group) => group !== first);
     if (!first || !last) return;
-    order = [first, ...groups.filter((g) => g !== first && g !== last), last];
+    yield inActs([
+      first,
+      ...groups.filter((g) => g !== first && g !== last),
+      last,
+    ]);
   }
-  // Place the two act transitions near their previous positions, only
-  // between complete passages and with at least one passage in each act.
-  const target = [duration(acts[0]), duration(acts[0]) + duration(acts[1])];
-  let start = 0;
-  elapsed = 0;
-  const ends = target.map((frame, i) => {
-    let end = start + 1;
-    elapsed += duration(order[start]);
-    const lastEnd = order.length - (target.length - i);
-    while (end < lastEnd) {
-      const next = elapsed + duration(order[end]);
-      if (Math.abs(next - frame) >= Math.abs(elapsed - frame)) break;
-      elapsed = next;
-      end++;
-    }
-    start = end;
-    return end;
-  });
-  return [
-    order.slice(0, ends[0]).flat(),
-    order.slice(ends[0], ends[1]).flat(),
-    order.slice(ends[1]).flat(),
-  ];
 }
 // The RGB signature contains three 36-bin samples. Reject near copies without
 // equating different files just because their names or dates are similar.

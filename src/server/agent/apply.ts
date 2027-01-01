@@ -6,7 +6,7 @@ import type { Project } from "../../schemas/commands";
 import { Finish } from "../../schemas/commands";
 import {
   clean,
-  alternateOrder,
+  alternateOrders,
   ideas,
   lengthOf,
   move,
@@ -592,7 +592,7 @@ export function applyPlan(
           );
           continue;
         }
-        const next = alternateOrder(acts, saved[0]);
+        const next = alternateOrders(acts, saved[0]).next().value;
         if (
           !next ||
           (edl.keptMoment && momentAt(next.flat(), edl.keptMoment) < 0)

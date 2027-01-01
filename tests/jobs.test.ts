@@ -281,3 +281,91 @@ test("no reintentar un fallo de disco durante la apertura", async () => {
   expect(() => initializeJobs(db)).toThrow(e);
   expect(run).toHaveBeenCalledTimes(1);
 });
+
+test("another montage recovers a lease and validates the soundtrack before offering the edit", async () => {
+  const { db, p, base } = await openProject();
+  seedAssembly(p);
+  const first = p.catalog!.clips[0];
+  p.catalog = {
+    ...p.catalog!,
+    clips: [
+      first,
+      {
+        ...first,
+        clipId: "photo",
+        sourceHash: "photo",
+        photo: true,
+        hasAudio: false,
+      },
+    ],
+  };
+  p.edl = compile(assemble(p.catalog), p.catalog, p.revision);
+  p.output = { id: "saved.mp4", frames: 90, revision: 1 };
+  p.mode = "fixture";
+  p.localAssembly = undefined;
+  p.musicId = "local-track";
+  p.musicFrames = 60;
+  db.update(p, "succeeded");
+  const direct = { ...base, commandId: "other", action: "direct" };
+  const { processJob } = await import("../src/server/effect/pipeline/run");
+  const receipt = db.command(direct);
+  await processJob(db.claim(p.id)!);
+  const failed = db.get(p.id);
+  expect(failed.run.status).toBe("failed");
+  expect(failed.run.error).toMatch(/duración de la pista/);
+  expect(failed.output).toEqual(p.output);
+  expect(failed.otherCuts).toBeUndefined();
+  db.command({
+    ...base,
+    action: "retry",
+    commandId: "retry",
+    runId: receipt.runId,
+  });
+  const abandoned = db.claim(p.id)!;
+  const clock = vi.spyOn(Date, "now").mockReturnValue(abandoned.run.lease! + 1);
+  try {
+    const recovered = db.claim(p.id)!;
+    await processJob(abandoned);
+    recovered.musicFrames = p.edl.durationFrames;
+    await processJob(recovered);
+    const review = db.get(p.id);
+    expect(review.run.status, review.run.error).toBe("succeeded");
+    expect(review.proposal?.durationFrames).toBe(90);
+    expect(review.otherCuts?.seen).toHaveLength(2);
+    expect(review.output).toEqual(p.output);
+    expect(review.edl).toEqual(p.edl);
+    expect(db.command(direct)).toEqual(receipt);
+    expect(() => db.command({ ...direct, commandId: "replace" })).toThrow(
+      /propuesta pendiente/,
+    );
+    expect(db.get(p.id).proposalId).toBe(review.proposalId);
+  } finally {
+    clock.mockRestore();
+  }
+});
+
+test("a single continuous voice across acts gets an explanation and keeps its entire mix", async () => {
+  const { db, p, base } = await openProject();
+  seedAssembly(p);
+  p.edl = compile(
+    {
+      acts: p.edl!.acts.map((act) =>
+        act.map((c) => ({ ...c, keepOriginalAudio: true, muteMusic: true })),
+      ),
+    },
+    p.catalog!,
+    p.revision,
+  );
+  db.update(p, "succeeded");
+  db.command({ ...base, action: "direct", commandId: "voice" });
+  const { processJob } = await import("../src/server/effect/pipeline/run");
+  await processJob(db.claim(p.id)!);
+  const result = db.get(p.id);
+  expect(result.run).toMatchObject({
+    status: "succeeded",
+    otherCutNotice: "continuous",
+  });
+  expect(result.edl).toEqual(p.edl);
+  expect(result.proposalId).toBeUndefined();
+  expect(result.proposal).toBeUndefined();
+});

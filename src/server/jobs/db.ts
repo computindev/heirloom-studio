@@ -843,7 +843,7 @@ function runCommand(
       // Check in the same transaction as the write, *after* receipt replay.
       // A second client may have proposed an edit at the same revision.
       if (
-        context?.preserveProposal &&
+        (context?.preserveProposal || a.action === "direct") &&
         p.proposal &&
         a.action !== "accept" &&
         a.action !== "discard" &&
@@ -1045,8 +1045,14 @@ function runCommand(
           }
           if (!p.edl || !p.catalog) throw Error("Falta el montaje.");
           p.edl = withMoment(p.proposal, p.catalog, p.edl.keptMoment);
-          if (p.proposalSource === "director") p.localAssembly = undefined;
           p.changes = p.proposalChanges;
+          // A request after accepting an alternate continues this comparison.
+          // A separate manual edit starts a new revision with new choices.
+          if (
+            p.proposalSource === "director" &&
+            p.otherCuts?.revision === p.revision
+          )
+            p.otherCuts.revision++;
           p.revision++;
           p.proposal = undefined;
           p.qa = undefined;
