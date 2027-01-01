@@ -172,6 +172,15 @@ function actionFor(
   )
     return a("ending", "", 1);
   if (
+    /^(?:manten|mantener|deja) (?:la musica baja|el piano bajo) (?:al pasar a las fotos|en la (?:ultima foto|foto final))$/.test(
+      s,
+    ) ||
+    /^keep (?:the )?(?:music|piano) (?:low|quiet) (?:on|over|for|during) (?:the )?(?:last|final) photos?$/.test(
+      s,
+    )
+  )
+    return a("ending", "foto", 1);
+  if (
     /^(?:(?:recupera|restaura) la musica del final|restore (?:the )?ending music)$/.test(
       s,
     )

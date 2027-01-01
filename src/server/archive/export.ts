@@ -1,3 +1,4 @@
+import type { LastVerified } from "../functions/backup";
 import {
   changedRecording,
   copiedDigests,
@@ -36,21 +37,48 @@ import {
   textHash,
 } from "./files";
 
-function snapshots(path: string, id: string, chapterRevision?: number) {
+function recordedFilm(row: Record<string, unknown>) {
+  const film = portableOutput(JSON.parse(String(row.data)));
+  requireArchive(
+    film.revision === row.rev && film.id === row.movie,
+    "El registro de la publicación no corresponde a la película.",
+  );
+  return film;
+}
+
+function snapshots(
+  path: string,
+  id: string,
+  chapterOutput?: Project["output"],
+  lastVerified?: LastVerified,
+) {
   const db = new DatabaseSync(path, { readOnly: true });
   try {
     db.exec("BEGIN");
     const row = db.prepare("SELECT data FROM projects WHERE id=?").get(id);
     requireArchive(row, "No se encontró el proyecto.");
     let current = JSON.parse(String(row.data)) as Project;
-    // Only the story command can request an earlier finished project. A
-    // failed edit often carries the previous MP4 alongside unapproved cuts.
-    // Recover the whole saved snapshot, never the failed edit's metadata.
-    if (
-      chapterRevision !== undefined &&
-      current.id === id &&
-      (current.run?.status === "failed" || current.run?.status === "cancelled")
-    ) {
+    const stopped =
+      current.run?.status === "failed" || current.run?.status === "cancelled";
+    const changed =
+      "La edición cambió. Revisa la película y vuelve a intentarlo.";
+    const matchesDisplay = (p: Project, pin: LastVerified) =>
+      p.output?.revision === pin.outputRevision &&
+      p.output.id === pin.outputId &&
+      p.output.receipt?.final.passed === true &&
+      p.output.receipt.final.sha256 === pin.sha256;
+    if (lastVerified)
+      requireArchive(
+        stopped &&
+          current.id === id &&
+          current.revision === lastVerified.liveRevision &&
+          current.run.id === lastVerified.runId &&
+          matchesDisplay(current, lastVerified),
+        changed,
+      );
+    // A stopped edit can carry the last MP4 alongside incomplete settings.
+    // Both explicit recovery paths use the entire successful checkpoint.
+    if ((chapterOutput || lastVerified) && current.id === id && stopped) {
       const prior = db
         .prepare(
           `SELECT rev,data FROM revisions
@@ -60,12 +88,18 @@ function snapshots(path: string, id: string, chapterRevision?: number) {
         AND json_extract(data,'$.output.revision')=rev
         ORDER BY rev DESC LIMIT 1`,
         )
-        .get(id, chapterRevision, current.revision);
+        .get(
+          id,
+          lastVerified?.outputRevision ?? chapterOutput!.revision,
+          current.revision,
+        );
       requireArchive(
         prior,
-        "Falta una edición terminada para recuperar el capítulo. Conserva el MP4 aprobado y recupera el proyecto desde otra copia.",
+        "Falta una edición terminada para la copia. Conserva el MP4 y recupera el proyecto desde otra copia.",
       );
       current = JSON.parse(String(prior.data)) as Project;
+      if (lastVerified)
+        requireArchive(matchesDisplay(current, lastVerified), changed);
       requireArchive(
         current.revision === prior.rev,
         "La edición guardada no corresponde a la revisión.",
@@ -75,27 +109,59 @@ function snapshots(path: string, id: string, chapterRevision?: number) {
       current.id === id && current.run?.status === "succeeded",
       "Elige un proyecto con una exportación terminada.",
     );
+    const hasLedger = db
+      .prepare(
+        "SELECT 1 FROM sqlite_schema WHERE type='table' AND name='published_films'",
+      )
+      .get();
+    if (lastVerified?.scope === "edition") {
+      // Validate just this publication against the successful checkpoint.
+      // A different render of the same edit has a different ledger key.
+      const row =
+        hasLedger &&
+        db
+          .prepare(
+            "SELECT rev,movie,data FROM published_films WHERE project=? AND rev=? AND movie=?",
+          )
+          .get(id, lastVerified.outputRevision, lastVerified.outputId);
+      requireArchive(
+        row,
+        "Falta el registro de la publicación de esta película. Conserva el MP4 y comprueba las copias anteriores.",
+      );
+      requireArchive(
+        recordedFilm(row).receipt.final.sha256 === lastVerified.sha256,
+        changed,
+      );
+      return { data: [current], history: [] };
+    }
     // Older databases have no publication table. Recover additional
     // renders retained in the historical snapshots where possible.
     const key = (o: NonNullable<Project["output"]>) => o.revision + "-" + o.id;
     const films = new Map<string, NonNullable<Project["output"]>>();
-    function collect(o: Project["output"]) {
-      if (o && o.receipt && o.revision <= current.revision)
+    function collect(o: Project["output"], through = current.revision) {
+      if (o?.receipt && o.revision <= through && !films.has(key(o)))
         films.set(key(o), o);
     }
-    if (
-      db
-        .prepare(
-          "SELECT 1 FROM sqlite_schema WHERE type='table' AND name='published_films'",
-        )
-        .get()
-    ) {
+    if (hasLedger) {
       for (const row of db
         .prepare(
-          "SELECT data FROM published_films WHERE project=? ORDER BY rev DESC, movie",
+          "SELECT rev,movie,data FROM published_films WHERE project=? AND rev<=? ORDER BY rev DESC, movie",
         )
-        .iterate(id))
-        collect(JSON.parse(String(row.data)));
+        .iterate(id, current.revision)) {
+        collect(recordedFilm(row));
+      }
+    }
+    // A ledger entry wins over every older representation of this identity.
+    // An explicit pin or the editable checkpoint must agree with that entry.
+    for (const output of [current.output, chapterOutput]) {
+      if (!output) continue;
+      const recorded = films.get(key(output));
+      requireArchive(
+        !recorded ||
+          recorded.receipt?.final.sha256 === output.receipt?.final.sha256,
+        changed,
+      );
+      collect(output);
     }
     const previous: Project[] = [];
     for (const row of db
@@ -108,10 +174,17 @@ function snapshots(path: string, id: string, chapterRevision?: number) {
         saved.id === id && saved.revision === row.rev,
         "Una revisión guardada no corresponde al proyecto.",
       );
-      if (chapterRevision !== undefined && saved.run?.status !== "succeeded")
+      if ((chapterOutput || lastVerified) && saved.run?.status !== "succeeded")
         continue;
-      for (const o of saved.history ?? []) collect(o);
-      collect(saved.output);
+      collect(saved.output, saved.revision);
+      for (const o of saved.history ?? []) collect(o, saved.revision);
+      // Pre-ledger libraries could keep an alternate only in the archive
+      // inventory of the successful checkpoint that first retained it.
+      if (
+        saved.run?.status === "succeeded" &&
+        saved.edl?.revision === saved.revision
+      )
+        for (const o of saved.archive?.films ?? []) collect(o, saved.revision);
       // Interrupted and queued checkpoints can refer to an older movie.
       if (
         saved.edl?.revision === saved.revision &&
@@ -192,7 +265,8 @@ export async function exportProject(
     originals: boolean;
     notes?: boolean;
     contributions?: boolean;
-    chapterRevision?: number;
+    chapterOutput?: Project["output"];
+    lastVerified?: LastVerified;
     expected?: {
       revision: number;
       outputId: string;
@@ -203,11 +277,28 @@ export async function exportProject(
   },
 ) {
   projectId(id);
+  if (options.lastVerified) {
+    const { scope } = options.lastVerified;
+    requireArchive(
+      scope === undefined || scope === "history" || scope === "edition",
+      "Revisa qué ediciones quieres guardar.",
+    );
+    requireArchive(
+      !options.chapterOutput &&
+        !options.expected &&
+        !options.notes &&
+        !options.contributions &&
+        !options.originals &&
+        !options.transcripts,
+      "La copia de la última película verificada incluye solo el material de edición.",
+    );
+  }
   const work = await realpath(options.work);
   const { data, history } = snapshots(
     await regular(work, "jobs.sqlite"),
     id,
-    options.chapterRevision,
+    options.chapterOutput,
+    options.lastVerified,
   );
   const current = data.at(-1)!;
   if (options.expected)

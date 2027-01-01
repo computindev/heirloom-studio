@@ -102,7 +102,7 @@ export function photoFilm(
   if (frames < 30)
     return {
       error:
-        "No cabe un segundo por foto con la pista y los originales actuales. Elige una pista más larga para incluirlas todas.",
+        "No cabe un segundo por foto con la pista y los originales actuales. Reduce la selección de fotos o elige una pista más larga.",
     };
   const shots = clips.map((c) => ({
     clipId: c!.clipId,

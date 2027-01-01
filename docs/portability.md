@@ -67,7 +67,7 @@ Si falla la verificación, conserva la copia y busca los archivos dañados en ot
 
 ## Una historia en capítulos
 
-1. Exporta las películas en proyectos distintos. En el proyecto de apertura entra en **Vista previa → Abrir capítulos**. Elige la versión inicial, aunque ya exista otra más reciente. Para el siguiente capítulo selecciona una película terminada de otro proyecto. Revisa los títulos y escribe los créditos que quieras conservar.
+1. Exporta las películas en proyectos distintos. En el proyecto de apertura entra en **Vista previa → Abrir capítulos**. Elige la exportación de apertura. Para el siguiente capítulo selecciona el proyecto y su exportación. Puedes elegir una versión anterior en ambos casos. El código de copia distingue dos exportaciones de una misma versión y aparece también en la vista previa. Revisa los títulos y escribe los créditos que quieras conservar.
 2. Pulsa **Preparar vista previa**. Mira y escucha la propuesta. **Descartar propuesta** conserva el orden aprobado. **Aprobar capítulo** añade lo que acabas de revisar. Si la historia cambia en otra ventana, actualízala antes de decidir. La aprobación no autoriza ninguna pantalla.
 3. En **Ver historia aprobada**, usa **Versión de la historia** para volver al principio o ver los capítulos que ya has aceptado. Puedes descargar cada película por separado. Una copia descargada queda bajo el control de quien la recibe.
 4. En **Guardar historia aprobada**, guarda todos los capítulos, incluso si estás viendo una versión más corta. Guarda la carpeta completa en un disco privado. Puedes abrir `HISTORIA.m3u` con un reproductor de listas o consultar `RECUPERAR.txt` para ver los MP4 en orden. Para mostrar solo una película, comparte exclusivamente su MP4.

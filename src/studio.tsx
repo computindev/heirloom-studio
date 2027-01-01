@@ -3,8 +3,7 @@ import { voiceSilence } from "./voice-note";
 import { VoiceNoteForm } from "./voice-note-form";
 import { GoogleConnections } from "./google-connections";
 import { DirectorChat } from "./agent/director-chat";
-import { projectSignal } from "./agent/project-signal";
-import { editSignal } from "./server/functions/assistant";
+import { useProjectUpdates } from "./use-project-updates";
 import { frameClock as time, exportStatus } from "./export-state";
 import {
   canFinishHere,
@@ -27,6 +26,8 @@ import {
   type measureAlbum,
 } from "./album";
 import { scoreFor } from "./scores";
+import { OneDayReview } from "./one-day-review";
+import { FollowupCard, FollowupBookmark } from "./notebook-followup";
 import { FamilyCredits, ProjectYears, ReturnIdea } from "./years";
 import { StoryPicker } from "./story-picker";
 import { StoryChapters } from "./story-chapters";
@@ -137,22 +138,6 @@ function ImportNotice({
   );
 }
 
-function useProjectUpdates(p?: Project) {
-  const client = useQueryClient();
-  const current = p && projectSignal(p);
-  const signal = useQuery({
-    queryKey: ["editSignal", p?.id, current],
-    queryFn: () => editSignal({ data: p!.id }),
-    enabled: !!p && !pending(p),
-    refetchInterval: 5000,
-    retry: false,
-    gcTime: 0,
-  });
-  useEffect(() => {
-    if (current && signal.data && current !== signal.data)
-      void client.invalidateQueries({ queryKey: ["library"] });
-  }, [current, signal.data, client]);
-}
 function useCommand() {
   const q = useQueryClient();
   const [error, setError] = useState(""),
@@ -1290,6 +1275,7 @@ export function Home() {
       {data.importsUnavailable && (
         <ImportNotice disabled={isFetching} check={() => void refetch()} />
       )}
+      {p && <FollowupCard projects={data.projects} />}
       {p && <LibraryFinder projects={data.projects} />}
       {p ? (
         <section className="hero">
@@ -1814,7 +1800,7 @@ export function ProjectView({
           key={p.run.id}
           p={p}
           busy={busy}
-          onChoose={(storyId) =>
+          onChoose={(storyId, photoChoices) =>
             submit({
               action: "chooseStory",
               commandId: crypto.randomUUID(),
@@ -1822,6 +1808,7 @@ export function ProjectView({
               runId: p.run.id,
               projectId: p.id,
               storyId,
+              ...(photoChoices.length ? { photoChoices } : {}),
             })
           }
         />
@@ -2161,15 +2148,27 @@ export function ProjectView({
               ))}
               <Usage p={p} />
             </details>
-            <Portable key={p.id + "-" + p.output.id + "-" + p.revision} p={p} />
+            <Portable
+              key={[
+                p.id,
+                p.revision,
+                p.run.id,
+                p.run.status,
+                p.output.revision,
+                p.output.id,
+                p.output.receipt?.final.sha256,
+              ].join("-")}
+              p={p}
+            />
           </div>
         </section>
       )}
       {view === "preview" && p.output && (
         <StoryChapters
-          key={p.id + p.output.id}
+          key={p.id}
           projectId={p.id}
           title={p.name}
+          projects={data.projects}
         />
       )}
       {view === "preview" && !choosing && !p.output && (
@@ -2344,8 +2343,12 @@ function ClipTable({ p, listen }: { p: Project; listen: boolean }) {
   }, [p]);
   return (
     <>
+      <FollowupBookmark key={p.id + "-followup"} p={p} />
       {p.familyLocal && p.catalog && (
         <FamilyCredits key={p.id + "-aportes"} p={p} />
+      )}
+      {p.catalog!.clips.filter((c) => c.photo && !c.hasAudio).length >= 2 && (
+        <OneDayReview p={p} key={p.id + "-day"} />
       )}
       <ProjectYears key={p.id} p={p} />
       {unavailableCue && (

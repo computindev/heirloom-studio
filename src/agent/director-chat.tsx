@@ -19,7 +19,7 @@ import type { ReviewSide } from "../comparison";
 import { CompareEdits } from "../compare";
 import { albumPhotos, canIllustrate } from "../cutaway";
 import { clean } from "../arrange";
-import { photoRuns } from "../music-bridge";
+import { closingPhotos, photoRuns } from "../music-bridge";
 import { firstReturnShot } from "../mix";
 import { review } from "../cutting";
 import type { Project } from "../schemas/commands";
@@ -91,6 +91,7 @@ export function DirectorChat({
   const outdated = log.some((entry) => entry.base !== edit);
   const candidateIndex = log.findLastIndex((entry) => entry.candidate);
   const candidate = outdated ? undefined : log[candidateIndex]?.candidate;
+  const mix = candidate?.finish ?? p.finish;
   const cuts = (candidate?.acts ?? p.edl!.acts).flat();
   const selected = Math.min(shot, cuts.length);
   const clip = p.catalog!.clips.find(
@@ -403,17 +404,29 @@ export function DirectorChat({
                       ? []
                       : [
                           "Quita la música",
-                          ...(p.finish?.quietEnding
-                            ? ["Recupera la música del final"]
+                          ...(mix?.quietEnding
+                            ? [
+                                ...(!mix.photoEnding &&
+                                closingPhotos(
+                                  cuts,
+                                  p.catalog!.clips,
+                                  mix.duckDb,
+                                )
+                                  ? [
+                                      "Mantener la música baja al pasar a las fotos",
+                                    ]
+                                  : []),
+                                "Recupera la música del final",
+                              ]
                             : ["Un final más tranquilo"]),
-                          ...(p.finish?.quietReturn
+                          ...(mix?.quietReturn
                             ? ["Recupera la entrada habitual de la música"]
                             : firstReturnShot(cuts) >= 0
                               ? ["Suaviza la vuelta de la música"]
                               : []),
-                          ...((candidate?.finish ?? p.finish)?.musicBridge
+                          ...(mix?.musicBridge
                             ? ["Recupera la música habitual entre las tomas"]
-                            : (candidate?.finish ?? p.finish)?.duckDb !== 0 &&
+                            : mix?.duckDb !== 0 &&
                                 photoRuns(cuts, p.catalog!.clips).length
                               ? ["Suaviza la música entre las tomas"]
                               : []),
