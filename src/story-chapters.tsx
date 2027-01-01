@@ -12,6 +12,7 @@ import {
   prepareChapter,
   reviewChapter,
 } from "./server/functions/chapters";
+import { ViewingCopyPanel } from "./story-viewing";
 import { CopyApprovedStory } from "./portable";
 import "./story-chapters.css";
 
@@ -417,6 +418,11 @@ function ApprovedVersions({ story }: { story: Story }) {
         key={count}
         projectId={story.projectId}
         entries={story.chapters.slice(0, count)}
+      />
+      <ViewingCopyPanel
+        key={story.version + "-" + count}
+        story={story}
+        count={count}
       />
     </>
   );
