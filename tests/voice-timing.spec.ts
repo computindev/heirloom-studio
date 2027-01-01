@@ -287,3 +287,101 @@ test("el último instante posible se puede marcar con el teclado sin acertar el 
     page.getByRole("checkbox", { name: /Tengo permiso/ }),
   ).toBeEnabled();
 });
+
+test("acercar un detalle deja oír la voz y vuelve a la foto completa sin enviar nada", async ({
+  page,
+}, info) => {
+  const loads: string[] = [];
+  page.on("request", (r) => {
+    if (new URL(r.url()).pathname === "/api/import") loads.push(r.url());
+  });
+  await openReview(page, info, 10);
+  await page.setViewportSize({ width: 320, height: 568 });
+  const player = page.getByLabel("Escuchar la grabación");
+  const consent = page.getByRole("checkbox", { name: /Tengo permiso/ });
+  const picture = page.locator(".voiceScreen img:visible");
+  const button = (name: string) =>
+    page.getByRole("button", { name, exact: true });
+  await consent.check();
+  await player.evaluate((el: HTMLAudioElement) => {
+    el.currentTime = 4.6;
+  });
+  await expect(page.locator(".voiceCaption")).toContainText("green.png");
+  await page.getByText("Acercar un detalle de una foto").press("Enter");
+  const which = page.getByLabel("Foto para explorar");
+  await expect(which).toHaveValue("1");
+  const choice = button("Arriba a la izquierda");
+  await choice.press("Enter");
+  await expect(consent).not.toBeChecked();
+  await expect(choice).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator(".voiceDetail [role=status]")).toContainText(
+    "4,17 s – 5,83 s",
+  );
+  await expect(page.locator(".voiceCaption")).toContainText("Detalle");
+  await expect(picture).toHaveCSS("transform-origin", "0px 0px");
+  await expect(picture).toHaveCSS("transform", "matrix(2.5, 0, 0, 2.5, 0, 0)");
+  await expect
+    .poll(() =>
+      page
+        .locator(".voiceStory")
+        .evaluate((el) => el.scrollWidth - el.clientWidth),
+    )
+    .toBeLessThanOrEqual(1);
+  await consent.check();
+  const menu = page.getByLabel("Zona que quieres ampliar");
+  await expect(menu).toHaveValue("0");
+  await menu.selectOption({ label: "Abajo a la derecha" });
+  await expect(button("Abajo a la derecha")).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  await expect(consent).not.toBeChecked();
+  await expect(choice).toHaveAttribute("aria-pressed", "false");
+  await button("Probar con la voz").click();
+  await expect(player).toBeInViewport({ ratio: 0.98 });
+  await expect(page.locator(".voiceScreen")).toBeInViewport({ ratio: 0.98 });
+  await expect
+    .poll(() =>
+      player.evaluate(
+        (el: HTMLAudioElement) =>
+          !el.paused && !el.muted && el.currentTime > 3.15,
+      ),
+    )
+    .toBe(true);
+  await player.evaluate((el: HTMLAudioElement) => {
+    el.pause();
+    el.currentTime = 5.94;
+  });
+  await expect(page.locator(".voiceCaption")).toContainText("green.png");
+  await expect(picture).toHaveCSS("transform", "none");
+  await consent.check();
+  await button("Quitar el detalle").click();
+  await expect(consent).not.toBeChecked();
+  await expect(button("Probar con la voz")).toHaveCount(0);
+  await which.selectOption("2");
+  await choice.press("Enter");
+  await consent.check();
+  await button("Elegir cuándo cambia cada foto").click();
+  await expect(consent).not.toBeChecked();
+  await button("Volver al reparto por igual").click();
+  await expect(page.locator(".voiceDetail summary")).toHaveText(
+    "Acercar un detalle de una foto",
+  );
+  expect(loads).toEqual([]);
+});
+test("una foto ilegible no deja un área activa ni se puede aprobar", async ({
+  page,
+}, info) => {
+  const review = await openReview(page, info);
+  await page.getByRole("button", { name: "Volver a la selección" }).click();
+  await page.getByLabel("Fotografías · JPG").setInputFiles({
+    name: "incompleta.png",
+    mimeType: "image/png",
+    buffer: Buffer.from("sin imagen"),
+  });
+  await expect(page.getByRole("alert")).toContainText("incompleta.png");
+  await expect(review).toBeDisabled();
+  await page.getByRole("button", { name: "Quitar incompleta.png" }).click();
+  await expect(review).toBeEnabled();
+  await expect(page.getByRole("alert")).toHaveCount(0);
+});

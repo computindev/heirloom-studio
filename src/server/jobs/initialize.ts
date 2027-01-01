@@ -29,6 +29,7 @@ export function initializeJobs(db: DatabaseSync) {
   db.exec(`PRAGMA busy_timeout=5000;
 CREATE TABLE IF NOT EXISTS projects(id TEXT PRIMARY KEY,data TEXT);
 CREATE TABLE IF NOT EXISTS commands(id TEXT PRIMARY KEY,signature TEXT,receipt TEXT);
+CREATE TABLE IF NOT EXISTS voice_intake(id TEXT PRIMARY KEY,signature TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS revisions(project TEXT,rev INTEGER,data TEXT,PRIMARY KEY(project,rev));
 CREATE TABLE IF NOT EXISTS published_films(
   project TEXT,rev INTEGER,movie TEXT,data TEXT,

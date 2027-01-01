@@ -1,3 +1,4 @@
+import type { PhotoDetail } from "../voice-note";
 import { familyLimit } from "../family-contribution";
 import { Schema as S } from "effect";
 import {
@@ -196,7 +197,12 @@ export type StoryOption = {
   };
 };
 export type Project = {
-  voiceNote?: { photos: number; original?: string; cuts?: readonly number[] };
+  voiceNote?: {
+    detail?: PhotoDetail & { sourceHash: string };
+    photos: number;
+    original?: string;
+    cuts?: readonly number[];
+  };
   familyLocal?: boolean;
   familyFiles?: readonly string[];
   discover?: boolean;
