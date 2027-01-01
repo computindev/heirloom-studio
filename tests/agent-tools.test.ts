@@ -431,6 +431,44 @@ test("CLI JSON consume stdin, no eleva permisos y aplica órdenes idempotentes",
   expect(db.get(projectId).edl?.acts[0][0].keepOriginalAudio).toBe(true);
 });
 
+test("CLI y MCP ofrecen el cuaderno en solo lectura sin exponer datos", async () => {
+  const { db, p, env, projectId } = await workspace();
+  db.update(p, "succeeded");
+  const before = db.get(projectId);
+  const target = {
+    projectId,
+    expectedRevision: p.revision,
+    expectedCatalogHash: p.edl!.catalogHash,
+  };
+  const expected = {
+    ok: true,
+    recovery: {
+      effect: "unchanged",
+      next: { kind: "open_place_history", askHuman: true, readProject: false },
+    },
+    nextStep: {
+      kind: "open_place_history",
+      href: "/projects/" + projectId + "/catalog#lugares",
+      requiresConfirmation: true,
+      readOnly: true,
+    },
+  };
+  expect(
+    cli(env, ["director"], {
+      ...target,
+      message: "Show how this place has changed over the years.",
+    }),
+  ).toEqual(expected);
+  const { call } = await connect(env);
+  expect(
+    await call("director", {
+      ...target,
+      message: "Muéstrame cómo ha cambiado este lugar con los años.",
+    }),
+  ).toEqual(expected);
+  expect(db.get(projectId)).toEqual(before);
+});
+
 test("la búsqueda maneja un catálogo vacío recuperado sin exponer datos", async () => {
   const { p, projectId, db } = await workspace();
   // Existing snapshots are loaded from SQLite before full catalog validation.
@@ -942,4 +980,374 @@ test("MCP prepares both locally verified pacing operations with scoped access an
     expect(JSON.stringify(result)).not.toMatch(privateData);
   }
   expect(db.get(projectId).edl).toEqual(p.edl);
+});
+
+test("CLI and MCP explain an ambiguous local request and retain the verified export", async () => {
+  const { db, p, env, projectId, publish } = await workspace();
+  publish();
+  const before = db.get(projectId);
+  const { call } = await connect(env);
+  const request = {
+    projectId,
+    expectedRevision: p.revision,
+    expectedCatalogHash: p.edl!.catalogHash,
+    message: "Hazlo como aquella vez",
+  };
+  const clarification = await call("director", request);
+  expect(clarification).toEqual(cli(env, ["director"], request));
+  expect(clarification).toMatchObject({
+    ...rejected("no_change"),
+    recovery: {
+      effect: "unchanged",
+      next: { kind: "clarify_request", readProject: false, askHuman: true },
+      project: {
+        projectId,
+        revision: p.revision,
+        proposalId: null,
+        output: {
+          revision: p.revision,
+          current: true,
+          verified: true,
+          filePresent: true,
+        },
+      },
+    },
+  });
+  expect(JSON.stringify(clarification)).not.toMatch(privateData);
+  expect(db.get(projectId)).toEqual(before);
+  expect(await call("capabilities")).toMatchObject({ recoveryVersion: 1 });
+
+  const followUp = { ...request, message: "Acorta la toma 1 en 3 fotogramas" };
+  const draft = await call("director", followUp);
+  expect(draft).toMatchObject({
+    ok: true,
+    recovery: { next: { kind: "review_draft", askHuman: true } },
+    command: { action: "propose", expectedRevision: p.revision },
+  });
+  expect(db.get(projectId)).toEqual(before);
+
+  rmSync(db.artifact(p, p.output!.id));
+  expect(await call("director", request)).toMatchObject({
+    recovery: { project: { output: { filePresent: false, verified: true } } },
+  });
+}, 30000);
+
+test("Director distinguishes clarification, impossible changes and drafts with unconfirmed requests", async () => {
+  const { db, p, env, projectId, publish } = await workspace();
+  publish();
+  const before = db.get(projectId);
+  const { call } = await connect(env, "--transcripts");
+  const base = {
+    projectId,
+    expectedRevision: p.revision,
+    expectedCatalogHash: p.edl!.catalogHash,
+  };
+  const direct = (message: string) => call("director", { ...base, message });
+  const ambiguousOrder =
+    "Give me a completely different interpretation; Acorta la toma 1 en 3 fotogramas";
+  expect(await direct(ambiguousOrder)).toMatchObject({
+    ...rejected("rejected"),
+    recovery: { next: { kind: "clarify_request", askHuman: true } },
+  });
+  const impossible = "Acorta la toma 1 en 90 fotogramas";
+  expect(await direct(impossible)).toMatchObject({
+    ...rejected("rejected"),
+    recovery: { next: { kind: "revise_request", askHuman: false } },
+  });
+  const photo = "Keep the original voice while showing the photographs";
+  expect(await direct(photo)).toMatchObject({
+    ...rejected("no_change"),
+    recovery: { next: { kind: "revise_request", askHuman: false } },
+  });
+  const partial = await direct("Acorta la toma 1 en 3 fotogramas; " + photo);
+  expect(partial).toMatchObject({
+    ok: true,
+    command: { action: "propose" },
+    hasUnconfirmedRequests: true,
+    recovery: {
+      effect: "unchanged",
+      next: {
+        kind: "review_partial_draft",
+        readProject: false,
+        askHuman: true,
+      },
+    },
+  });
+  expect(JSON.stringify(partial)).not.toMatch(privateData);
+  expect(db.get(projectId)).toEqual(before);
+}, 30000);
+
+test("an invalid request gets an actionable next step on both agent transports", async () => {
+  const { db, p, env, projectId, publish } = await workspace();
+  publish();
+  const before = db.get(projectId);
+  const { call, send } = await connect(env, "--write");
+  const base = { projectId, expectedRevision: p.revision };
+  const scene = {
+    ...base,
+    action: "scene",
+    commandId: "vague",
+    instruction: "Hazlo como aquella vez",
+    cutId: "0-0",
+  };
+  const result = await send(scene);
+  expect(result).toEqual(cli(env, ["command", "--write"], scene));
+  expect(result).toMatchObject({
+    ...rejected("rejected"),
+    recovery: {
+      effect: "unchanged",
+      next: { kind: "clarify_request", askHuman: true },
+    },
+  });
+  for (const [message, expected] of [
+    ["Baja el sonido original de la toma 1 en 4 dB", "0, 6 o 9 dB"],
+    ["Pon la foto c99 en la toma 1", "esa foto"],
+    ["Acorta la toma 1201 en 3 fotogramas", "1200"],
+    ["Acorta la toma 1 en 18001 fotogramas", "18000"],
+  ]) {
+    const query = { ...base, expectedCatalogHash: p.edl!.catalogHash, message };
+    const reply = await call("director", query);
+    if (message.includes("4 dB"))
+      expect(reply).toEqual(cli(env, ["director"], query));
+    expect(reply).toMatchObject({
+      ...rejected("rejected"),
+      error: { message: expect.stringContaining(expected) },
+      recovery: {
+        effect: "unchanged",
+        next: { kind: "revise_request", askHuman: false },
+      },
+    });
+    expect(JSON.stringify(reply)).not.toMatch(privateData);
+  }
+  expect(db.get(projectId)).toEqual(before);
+}, 30000);
+
+test("a concurrent proposal remains available and stale orders require a fresh read", async () => {
+  const { db, p, env, projectId, publish } = await workspace();
+  publish();
+  const reviewer = await connect(env, "--write");
+  const proposer = await connect(env, "--propose-only");
+  const request = {
+    projectId,
+    expectedRevision: p.revision,
+    expectedCatalogHash: p.edl!.catalogHash,
+    message: "Acorta la toma 1 en 3 fotogramas",
+  };
+  const { command: draft } = await proposer.call("director", request);
+  const oldCatalog = {
+    ...(draft as Record<string, unknown>),
+    expectedCatalogHash: "old-catalog",
+  };
+  const catalogConflict = await proposer.send(oldCatalog);
+  expect(catalogConflict).toEqual(await reviewer.send(oldCatalog));
+  expect(catalogConflict).toMatchObject({
+    ...rejected("catalog_changed"),
+    recovery: {
+      effect: "unchanged",
+      next: { kind: "read_project", readProject: true },
+      project: { revision: p.revision, proposalId: null },
+    },
+  });
+  const different = {
+    ...(draft as Record<string, unknown>),
+    commandId: "another-proposal",
+  };
+  expect(await proposer.send(draft)).toMatchObject({ ok: true });
+  const before = db.get(projectId);
+  const conflict = await proposer.send(different);
+  expect(conflict).toEqual(await reviewer.send(different));
+  expect(conflict).toEqual(cli(env, ["command", "--propose-only"], different));
+  expect(conflict).toMatchObject({
+    ...rejected("pending_proposal"),
+    recovery: {
+      effect: "unchanged",
+      next: { kind: "review_proposal", readProject: true, askHuman: true },
+      project: {
+        revision: p.revision,
+        proposalId: before.proposalId,
+        output: { current: true, verified: true, filePresent: true },
+      },
+    },
+  });
+  expect(await proposer.call("director", request)).toMatchObject({
+    recovery: (conflict as { recovery: unknown }).recovery,
+  });
+  const base = { projectId, expectedRevision: p.revision };
+  const scene = {
+    ...base,
+    commandId: "replace",
+    action: "scene",
+    instruction: "sin música",
+    cutId: "0-0",
+  };
+  expect(await reviewer.send(scene)).toEqual(conflict);
+  expect(cli(env, ["command", "--write"], scene)).toEqual(conflict);
+  for (const change of [
+    { action: "edit", cutId: "0-0", change: { op: "shorten", frames: 2 } },
+    { action: "music", musicId: "walzer-tender" },
+    { action: "direct" },
+    { action: "ingest" },
+  ]) {
+    expect(
+      await reviewer.send({ ...base, commandId: change.action, ...change }),
+    ).toMatchObject(rejected("pending_proposal"));
+  }
+  // The original ID is still valid for a lost response.
+  expect(await reviewer.send(draft)).toMatchObject({ ok: true });
+  expect(db.get(projectId)).toEqual(before);
+  const review = {
+    action: "accept",
+    projectId,
+    expectedRevision: p.revision,
+    proposalId: before.proposalId,
+    commandId: "review",
+  };
+  expect(await reviewer.send({ ...review, proposalId: "other" })).toMatchObject(
+    {
+      ...rejected("stale_proposal"),
+      recovery: {
+        effect: "unchanged",
+        next: { kind: "read_project" },
+        project: { proposalId: before.proposalId },
+      },
+    },
+  );
+  expect(db.get(projectId)).toEqual(before);
+  expect(await reviewer.send(review)).toMatchObject({ ok: true });
+  expect(await proposer.send(different)).toMatchObject({
+    ...rejected("stale_revision"),
+    recovery: {
+      effect: "unchanged",
+      next: { kind: "read_project", readProject: true, askHuman: false },
+      project: {
+        revision: p.revision + 1,
+        proposalId: null,
+        output: {
+          revision: p.revision,
+          current: false,
+          verified: true,
+          filePresent: true,
+        },
+      },
+    },
+  });
+}, 30000);
+
+test("MCP proposes and reports quiet return using the existing finish contract", async () => {
+  const { p, env, projectId, db } = await workspace();
+  p.finish = { ...p.finish!, title: "", credit: "" };
+  db.update(p, "succeeded");
+  const { call, send } = await connect(env, "--propose-only");
+  const request = (message: string) =>
+    call("director", {
+      projectId,
+      expectedRevision: p.revision,
+      expectedCatalogHash: p.edl!.catalogHash,
+      message,
+    });
+  const scoped = await request(
+    "Let the piano come back gently after the laugh",
+  );
+  expect(scoped.ok).toBe(false);
+  expect(JSON.stringify(scoped)).toContain("todas las pausas");
+  const partial = await request(
+    "Suaviza la vuelta de la música; blanco y negro",
+  );
+  expect(partial).toMatchObject({
+    ok: true,
+    hasUnconfirmedRequests: true,
+    recovery: { next: { kind: "review_partial_draft" } },
+  });
+  const response = await request(
+    "Suaviza la vuelta de la música; toma 1 sin música",
+  );
+  expect(response).toMatchObject({
+    ok: true,
+    operations: ["quietReturn", "scene"],
+    command: { action: "propose", finish: { quietReturn: true } },
+  });
+  expect(await send(response.command)).toMatchObject({ ok: true });
+  const state = await call("project", { projectId });
+  expect(state).toHaveProperty("proposal.finish.quietReturn", true);
+  expect(state).not.toHaveProperty("finish.quietReturn");
+  expect(db.get(projectId).revision).toBe(p.revision);
+});
+
+test("MCP proposes the music bridge without changing the approved revision", async () => {
+  const { p, env, projectId, db } = await workspace();
+  const field = { ...clip("field"), transcript: null, voice: [], moments: [] };
+  p.catalog = {
+    ...p.catalog!,
+    clips: [field, { ...field, clipId: "photo", photo: true, hasAudio: false }],
+  };
+  const shot = (clipId: string, from: number, to: number) => ({
+    clipId,
+    inFrame: from,
+    outFrame: to,
+    keepOriginalAudio: clipId === "field",
+  });
+  p.edl = compile(
+    {
+      acts: [
+        [shot("field", 0, 30)],
+        [shot("photo", 0, 30)],
+        [shot("field", 60, 90)],
+      ],
+    },
+    p.catalog,
+    p.revision,
+  );
+  p.finish = { ...p.finish!, title: "", credit: "" };
+  db.update(p, "succeeded");
+  const { call, send } = await connect(env, "--propose-only");
+  const proposal = await call("director", {
+    projectId,
+    expectedRevision: p.revision,
+    expectedCatalogHash: p.edl.catalogHash,
+    message: "Suaviza la música entre las tomas",
+  });
+  expect(proposal).toMatchObject({
+    ok: true,
+    operations: ["musicBridge"],
+    command: { action: "propose", finish: { musicBridge: true } },
+  });
+  expect(await send(proposal.command)).toMatchObject({ ok: true });
+  const state = await call("project", { projectId });
+  expect(state).toHaveProperty("proposal.finish.musicBridge", true);
+  expect(state).not.toHaveProperty("finish.musicBridge");
+  expect(db.get(projectId).revision).toBe(p.revision);
+});
+
+test("el catálogo autorizado conserva ambas omisiones, incluso al buscar una frase", async () => {
+  const { p, env, projectId, publish } = await workspace();
+  Object.assign(p.catalog!.clips[0].transcript![0], {
+    omissionBefore: true,
+    omissionAfter: true,
+  });
+  const draft = assemble(p.catalog!);
+  draft.acts[0][0].keepOriginalAudio = true;
+  p.edl = compile(draft, p.catalog!, 1);
+  publish();
+  const { call } = await connect(env, "--transcripts");
+  expect(await call("catalog", { projectId, alias: "c1" })).toMatchObject({
+    clips: [
+      {
+        transcript: [
+          {
+            text: "Diálogo privado",
+            omissionBefore: true,
+            omissionAfter: true,
+          },
+        ],
+      },
+    ],
+  });
+  expect(
+    await call("search", { projectId, text: "diálogo", limit: 1 }),
+  ).toMatchObject({
+    hits: [{ text: "… Diálogo privado …" }],
+  });
+  expect(await call("captions", { projectId })).toMatchObject({
+    cues: [{ text: "… Diálogo privado …" }],
+  });
 });

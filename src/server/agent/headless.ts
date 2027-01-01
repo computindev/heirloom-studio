@@ -1,11 +1,17 @@
+import { EditRequestError } from "../../edit-request-error";
 import { editableFrames } from "../../photo-time";
 import { momentAt, momentConflict } from "../../kept-moment";
 import { EdlValidationError } from "../effect/services";
 import { randomUUID } from "node:crypto";
+import { statSync } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
 import { isDeepStrictEqual } from "node:util";
 import { Array as Arr, Schema as S } from "effect";
 import { plainLook } from "../../agent/types";
+import {
+  placeHistoryLanguage,
+  placeHistoryStep,
+} from "../../agent/place-history";
 import { audioRequest, laughterRequest } from "../../arrange";
 import { readyForAssembly } from "../../assembly";
 import { captionFile, captionsFor, searchCaptions } from "../../captions";
@@ -15,17 +21,18 @@ import type { Catalog, Edl } from "../../schemas/contracts";
 import { scoreFor } from "../../scores";
 import { hash } from "../editorial/bounds";
 import {
-  command,
+  agentCommand,
   editVersions,
   get,
   limitedUseNotice,
+  mediaFile,
   pending,
   projects,
   sources,
 } from "../jobs/db";
-import { applyPlan } from "./apply";
+import { applyPlan, DirectorEditError } from "./apply";
 import { readPlan } from "./contract";
-import { localPlan } from "./local";
+import { localPlan, returnScope } from "./local";
 
 export type Permissions = Readonly<{
   write: boolean;
@@ -125,17 +132,18 @@ export const descriptions: Record<Method, string> = {
   captions:
     "Extrae subtítulos audibles de la exportación actual verificada en JSON, SRT o WebVTT. Los tiempos corresponden a la película.",
   director:
-    "Prepara sin conexión una orden propose y deja intacto el proyecto. Usa la revisión y catalogHash de project. Numera las tomas desde 1. Pide confirmación antes de enviar la orden.",
+    "Prepara sin conexión una orden propose o un enlace al cuaderno de lugares. Usa la revisión y catalogHash de project. Numera las tomas desde 1. Consulta recovery.next y pide confirmación antes de continuar.",
   wait: "Espera un cambio de estado con after igual al stateToken anterior. Máximo 30 segundos.",
   command:
-    "Ejecuta una orden local. Repite el mismo commandId solo para la misma orden. Comprueba la revisión, el trabajo y la propuesta antes de confirmar.",
+    "Ejecuta una orden local. Repite el mismo commandId solo para la misma orden. Si falla, consulta recovery.next.",
 };
 export function jsonSchema(schema: S.Constraint) {
   const doc = S.toJsonSchemaDocument(schema, strict);
   return { ...doc.schema, $defs: doc.definitions };
 }
+const proposalInput = S.Struct({ command: ProposalCommand });
 export const commandInput = (p: Permissions) =>
-  p.proposeOnly ? S.Struct({ command: ProposalCommand }) : inputs.command;
+  p.proposeOnly ? proposalInput : inputs.command;
 export function instructions(p: Permissions) {
   return [
     p.proposeOnly
@@ -156,16 +164,121 @@ export function instructions(p: Permissions) {
   ].join(" ");
 }
 
+// CLI and MCP clients can use these actions without interpreting translated
+// error messages. Recovery only describes what the caller can safely do next.
+const steps = {
+  open_place_history: { readProject: false, askHuman: true },
+  clarify_request: { readProject: false, askHuman: true },
+  revise_request: { readProject: false, askHuman: false },
+  leave_as_is: { readProject: false, askHuman: false },
+  preserve_moment: { readProject: true, askHuman: false },
+  review_draft: { readProject: false, askHuman: true },
+  review_partial_draft: { readProject: false, askHuman: true },
+  review_proposal: { readProject: true, askHuman: true },
+  read_project: { readProject: true, askHuman: false },
+  wait_for_job: { readProject: true, askHuman: false },
+  list_projects: { readProject: false, askHuman: false },
+  list_sources: { readProject: false, askHuman: false },
+  check_capabilities: { readProject: false, askHuman: false },
+  check_input: { readProject: false, askHuman: false },
+  review_command_id: { readProject: true, askHuman: false },
+  requires_authorization: { readProject: false, askHuman: true },
+  review_in_studio: { readProject: false, askHuman: true },
+} as const;
+type Step = keyof typeof steps;
+const stepForCode = {
+  kept_moment: "preserve_moment",
+  unknown_project: "list_projects",
+  stale_revision: "read_project",
+  catalog_changed: "read_project",
+  stale_proposal: "read_project",
+  pending_proposal: "review_proposal",
+  incompatible_version: "read_project",
+  stale_run: "read_project",
+  command_conflict: "review_command_id",
+  busy: "wait_for_job",
+  missing_catalog: "read_project",
+  missing_edit: "read_project",
+  missing_proposal: "read_project",
+  missing_source: "list_sources",
+  limited_use_required: "requires_authorization",
+  missing_provider: "review_in_studio",
+  no_change: "leave_as_is",
+  invalid_input: "check_input",
+  unknown_clip: "read_project",
+  transcripts_disabled: "requires_authorization",
+  labels_disabled: "requires_authorization",
+  hidden_text: "review_in_studio",
+  external_disabled: "requires_authorization",
+  consent_required: "requires_authorization",
+  proposal_only: "check_capabilities",
+  read_only: "check_capabilities",
+  unknown_method: "check_capabilities",
+  aborted: "read_project",
+  rejected: "read_project",
+} as const satisfies Record<string, Step>;
+type FailureCode = keyof typeof stepForCode;
+type RecoveryEffect = "unchanged" | "unknown";
+const rejectedMessage =
+  "Operación rechazada. Revisa el estado del proyecto y los parámetros de la orden.";
+
 class Problem extends Error {
   constructor(
-    readonly code: string,
+    readonly code: FailureCode,
     message: string,
+    readonly step?: Step,
   ) {
     super(message);
   }
 }
-export function failure(code: string, message: string) {
-  return { ok: false as const, error: { code, message } };
+function failure(
+  code: FailureCode,
+  message: string,
+  guidance?: ReturnType<typeof recovery>,
+) {
+  return {
+    ok: false as const,
+    error: { code, message },
+    ...(guidance ? { recovery: guidance } : {}),
+  };
+}
+
+function recovery(step: Step, effect: RecoveryEffect, p?: Project) {
+  const output = p?.output;
+  return {
+    effect,
+    next: { kind: step, ...steps[step] },
+    ...(p
+      ? {
+          project: {
+            projectId: p.id,
+            revision: p.revision,
+            runId: p.run.id,
+            status: p.run.status,
+            proposalId: p.proposalId ?? null,
+            output: output
+              ? {
+                  artifactId: output.id,
+                  revision: output.revision,
+                  current: output.revision === p.revision,
+                  verified: output.receipt?.final.passed ?? false,
+                  filePresent: exportFilePresent(p, output.id),
+                }
+              : null,
+          },
+        }
+      : {}),
+  };
+}
+
+function exportFilePresent(p: Project, id: string) {
+  try {
+    const path = mediaFile(p, id);
+    const file = path && statSync(path);
+    return !!file && file.isFile() && file.size > 0;
+  } catch {
+    return false;
+  }
 }
 
 // Only publish fields used by an editor. Do not forward provider messages,
@@ -244,7 +357,10 @@ function mix(f: Project["finish"], { labels }: Permissions) {
     dissolve: f?.dissolve ?? false,
     crossfade: f?.crossfade ?? false,
     sourceReduction: f?.sourceReduction ?? 0,
+    ...(f?.largeCards ? { largeCards: true } : {}),
     ...(f?.quietEnding ? { quietEnding: true } : {}),
+    ...(f?.musicBridge ? { musicBridge: true } : {}),
+    ...(f?.quietReturn ? { quietReturn: true } : {}),
     ...(f?.softenAmbience ? { softenAmbience: true } : {}),
     duckDb: f?.duckDb ?? 14,
     ...(labels
@@ -414,12 +530,23 @@ function catalog(query: typeof inputs.catalog.Type, permissions: Permissions) {
     ...(permissions.transcripts
       ? {
           transcript:
-            c.transcript?.map(({ inFrame, outFrame, text: line, intent }) => ({
-              inFrame,
-              outFrame,
-              text: text(line),
-              intent,
-            })) ?? null,
+            c.transcript?.map(
+              ({
+                inFrame,
+                outFrame,
+                text: line,
+                intent,
+                omissionBefore,
+                omissionAfter,
+              }) => ({
+                ...(omissionBefore ? { omissionBefore } : {}),
+                ...(omissionAfter ? { omissionAfter } : {}),
+                inFrame,
+                outFrame,
+                text: text(line),
+                intent,
+              }),
+            ) ?? null,
         }
       : {}),
   }));
@@ -525,6 +652,13 @@ function director(
     shot = 1,
   } = query;
   const p = checkedProject(query);
+  if (placeHistoryLanguage(message) && p.catalog) {
+    checkCatalog(p, expectedCatalogHash);
+    return {
+      nextStep: placeHistoryStep(p.id),
+      recovery: recovery("open_place_history", "unchanged"),
+    };
+  }
   if (pending(p)) throw Error("Ya hay un trabajo en curso.");
   if (p.proposal) throw Error("Revisa o descarta la propuesta pendiente.");
   if (!p.edl || !p.catalog) throw Error("Falta el montaje.");
@@ -534,8 +668,10 @@ function director(
     throw new Problem(
       "invalid_input",
       "Revisa la toma y la instrucción local.",
+      shot > count ? "clarify_request" : undefined,
     );
-  const plan = readPlan(localPlan(message, shot, count));
+  const local = localPlan(message, shot, count);
+  const plan = readPlan(local);
   for (const action of plan.actions) {
     if (action.op === "scene") checkScene(action.text, permissions);
     if (action.op === "cutaway" && action.text === "voz")
@@ -547,7 +683,16 @@ function director(
   if (!candidate)
     throw new Problem(
       "no_change",
-      "No se prepararon cambios. Prueba «Acorta la toma 1 en 3 fotogramas».",
+      local.reply === returnScope
+        ? returnScope
+        : "No se prepararon cambios. Prueba «Acorta la toma 1 en 3 fotogramas».",
+      !plan.actions.length
+        ? "clarify_request"
+        : hasUnconfirmedRequests
+          ? "revise_request"
+          : plan.actions.every(({ op }) => op === "review" || op === "status")
+            ? "read_project"
+            : undefined,
     );
   // Never echo free-form answers, notices or changes. They may quote a title
   // or describe events. Omit an unchanged finish so hidden credits survive.
@@ -574,6 +719,11 @@ function director(
   }
   return {
     hasUnconfirmedRequests: !!hasUnconfirmedRequests,
+    recovery: recovery(
+      hasUnconfirmedRequests ? "review_partial_draft" : "review_draft",
+      "unchanged",
+      p,
+    ),
     operations: plan.actions.map(({ op }) => op),
     command: decode(Command, {
       action: "propose",
@@ -647,10 +797,10 @@ function submit(order: Command, permissions: Permissions) {
     if (google && source.limitedUse !== true)
       throw new Problem("limited_use_required", limitedUseNotice);
   }
-  return { receipt: command(order) };
+  return { receipt: agentCommand(order) };
 }
 
-const commandErrors = new Map([
+const commandErrors = new Map<string, FailureCode>([
   [momentConflict, "kept_moment"],
   ["Proyecto inexistente.", "unknown_project"],
   ["La edición cambió. Recarga el proyecto.", "stale_revision"],
@@ -686,6 +836,7 @@ async function execute(
   method: string,
   args: unknown,
   permissions: Permissions,
+  setProject: (id: string) => void,
   signal?: AbortSignal,
 ) {
   switch (method) {
@@ -696,6 +847,7 @@ async function execute(
         instructions: instructions(permissions),
         methods: availableMethods(permissions),
         fps: 30,
+        recoveryVersion: 1,
         commandSchema: jsonSchema(
           permissions.proposeOnly ? ProposalCommand : Command,
         ),
@@ -716,8 +868,11 @@ async function execute(
     case "captions":
       requireTranscripts(permissions);
       return captions(decode(inputs.captions, args));
-    case "director":
-      return director(decode(inputs.director, args), permissions);
+    case "director": {
+      const query = decode(inputs.director, args);
+      setProject(query.projectId);
+      return director(query, permissions);
+    }
     case "wait": {
       const { projectId, after, timeoutMs = 10000 } = decode(inputs.wait, args);
       const end = Date.now() + timeoutMs;
@@ -729,25 +884,26 @@ async function execute(
         await delay(Math.min(500, remaining), undefined, { signal });
       }
     }
-    case "command":
+    case "command": {
       if (permissions.proposeOnly) {
-        const order = S.decodeUnknownOption(
-          commandInput(permissions),
-          strict,
-        )(args);
+        const order = S.decodeUnknownOption(proposalInput, strict)(args);
         if (order._tag === "None")
           throw new Problem(
             "proposal_only",
             "Solo se admiten propuestas válidas con propose o restoreVersion.",
           );
-        return { receipt: command(order.value.command) };
+        setProject(order.value.command.projectId);
+        return { receipt: agentCommand(order.value.command) };
       }
       if (!permissions.write)
         throw new Problem(
           "read_only",
           "Solo lectura. Inicia el proceso con --write para editar.",
         );
-      return submit(decode(inputs.command, args).command, permissions);
+      const { command: order } = decode(inputs.command, args);
+      if (order.action !== "create") setProject(order.projectId);
+      return submit(order, permissions);
+    }
     default:
       throw new Problem(
         "unknown_method",
@@ -762,28 +918,61 @@ export async function invoke(
   permissions: Permissions,
   signal?: AbortSignal,
 ) {
+  let projectId: string | undefined;
+  const setProject = (id: string) => {
+    projectId = id;
+  };
+  const editFailure = (
+    code: FailureCode,
+    message: string,
+    step: Step = stepForCode[code],
+    effect: RecoveryEffect = code === "rejected" && method === "command"
+      ? "unknown"
+      : "unchanged",
+  ) => {
+    if (method !== "director" && method !== "command")
+      return failure(code, message);
+    let p: Project | undefined;
+    if (projectId) {
+      try {
+        p = get(projectId);
+      } catch {
+        // The failed lookup or database must not mask the original error.
+      }
+    }
+    return failure(code, message, recovery(step, effect, p));
+  };
   try {
     return {
       ok: true as const,
-      ...(await execute(method, args, permissions, signal)),
+      ...(await execute(method, args, permissions, setProject, signal)),
     };
   } catch (error) {
-    if (error instanceof Problem) return failure(error.code, error.message);
-    if (signal?.aborted) return failure("aborted", "Espera interrumpida.");
+    if (error instanceof Problem)
+      return editFailure(error.code, error.message, error.step);
+    if (signal?.aborted) return editFailure("aborted", "Espera interrumpida.");
     if (S.isSchemaError(error))
-      return failure(
+      return editFailure(
         "invalid_input",
         "Datos no válidos. Comprueba el esquema y los campos obligatorios.",
       );
+    if (error instanceof EditRequestError)
+      return editFailure("rejected", error.hint, error.next, "unchanged");
+    if (error instanceof DirectorEditError)
+      return editFailure("rejected", rejectedMessage, error.next);
     if (error instanceof Error) {
       const message =
         error instanceof EdlValidationError ? error.reason : error.message;
       const code = commandErrors.get(message);
-      if (code) return failure(code, message);
+      if (code) return editFailure(code, message);
+      if (error instanceof EdlValidationError)
+        return editFailure(
+          "rejected",
+          rejectedMessage,
+          "revise_request",
+          "unchanged",
+        );
     }
-    return failure(
-      "rejected",
-      "Operación rechazada. Revisa el estado del proyecto y los parámetros de la orden.",
-    );
+    return editFailure("rejected", rejectedMessage);
   }
 }

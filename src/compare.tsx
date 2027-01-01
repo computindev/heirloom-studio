@@ -1,5 +1,14 @@
-import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
-import { endingRamp, musicPauses } from "./mix";
+import { bridgeAudition, photoRuns } from "./music-bridge";
+import {
+  useEffect,
+  useEffectEvent,
+  useImperativeHandle,
+  type Ref,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import { endingRamp, musicPauses, firstReturnShot } from "./mix";
 import {
   changedRanges,
   comparisonSide,
@@ -28,15 +37,20 @@ function finishDescription(look: Look, onlyPhotos = false) {
         ? "Fundido a negro"
         : "Corte directo",
     look.title && "Título «" + look.title + "»",
+    look.largeCards && (look.title || look.credit) && "Rótulos grandes",
     look.credit && "Crédito «" + look.credit + "»",
-    !onlyPhotos && "Música con voces " + reduction(look.duckDb ?? 14),
+    !onlyPhotos && "Música bajo el original " + reduction(look.duckDb ?? 14),
     !onlyPhotos && "Sonido original " + reduction(look.sourceReduction ?? 0),
     look.softenAmbience && "Ambiente suave al exportar",
     look.quietEnding && "Cierre tranquilo",
+    look.musicBridge && "Música suave entre las tomas",
+    look.quietReturn && "Vuelta suave de la música",
   ]
     .filter(Boolean)
     .join(" · ");
 }
+export type InspectMoment = (side: "saved" | "proposal", frame: number) => void;
+
 export function CompareEdits({
   p,
   acts,
@@ -44,10 +58,12 @@ export function CompareEdits({
   cursor,
   onReview,
   savedPreview,
+  inspectRef,
 }: {
   p: Project;
   acts: Sequence;
   savedPreview?: Sequence;
+  inspectRef?: Ref<InspectMoment>;
   finish?: Look;
   onReview?: (side: ReviewSide) => void;
   cursor?: { shot: number; request: number; focus: (shot: number) => void };
@@ -80,16 +96,35 @@ export function CompareEdits({
   );
   const [removalIndex, chooseRemoval] = useState(0);
   const removal = removed[Math.min(removalIndex, removed.length - 1)];
+  const cardSizeChanged = !!finish?.largeCards !== !!p.finish?.largeCards;
   const creditOnly =
-    (finish?.credit ?? "") !== (p.finish?.credit ?? "") &&
+    ((finish?.credit ?? "") !== (p.finish?.credit ?? "") ||
+      (cardSizeChanged && !!finish?.credit.trim() && !finish?.title.trim())) &&
     (finish?.title ?? "") === (p.finish?.title ?? "");
   const endingChanged = !!finish?.quietEnding !== !!p.finish?.quietEnding;
+  const pauses = useMemo(() => musicPauses(acts.flat()), [acts]);
+  const firstReturn =
+    !!finish?.quietReturn !== !!p.finish?.quietReturn
+      ? firstReturnShot(acts.flat())
+      : -1;
+  // Hear the end of the unscored shot before either entrance.
+  const returnCue =
+    firstReturn > 0
+      ? Math.max(pauses[0].start, after.shots[firstReturn].start - 30)
+      : undefined;
+  const bridgeCue =
+    !!finish?.musicBridge !== !!p.finish?.musicBridge
+      ? bridgeAudition(acts.flat(), photoRuns(acts.flat(), p.catalog!.clips))
+          ?.frame
+      : undefined;
   const first =
     changed[0] ??
+    bridgeCue ??
+    returnCue ??
     (creditOnly
       ? after.shots.at(-1)!.start
       : endingChanged
-        ? endingRamp(after.frames, musicPauses(acts.flat())).start
+        ? endingRamp(after.frames, pauses).start
         : 0);
   const [open, setOpen] = useState(false);
   const [useNew, select] = useState(first < after.frames);
@@ -134,7 +169,20 @@ export function CompareEdits({
     setPosition(index);
     if (useNew) cursor?.focus(index + 1);
   }
-  const changeCount = changed.length;
+  const panel = useRef<HTMLDetailsElement>(null);
+  const requested = useRef<{ toNew: boolean; frame: number } | null>(null);
+  useImperativeHandle(inspectRef, () => (side, frame) => {
+    const element = panel.current;
+    if (!element) return;
+    const toNew = side === "proposal";
+    if (element.open) visit(toNew, frame);
+    else {
+      requested.current = { toNew, frame };
+      element.open = true;
+    }
+    element.querySelector("summary")?.focus();
+    element.scrollIntoView({ block: "nearest" });
+  });
   const sequence = useNew ? acts : current;
   const cuts = sequence.flat();
   const mark = p.edl?.keptMoment;
@@ -153,21 +201,20 @@ export function CompareEdits({
   return (
     <details
       className="compareEdits"
+      ref={panel}
       onToggle={(e) => {
         const showing = e.currentTarget.open;
         if (showing) {
           document.dispatchEvent(new Event("heirloom:pause"));
-          visit(useNew, memory.current.frame);
+          const target = requested.current;
+          requested.current = null;
+          visit(target?.toNew ?? useNew, target?.frame ?? memory.current.frame);
         } else report("closed");
         setOpen(showing);
       }}
     >
       <summary>
-        {open && cursor ? "Cerrar comparación" : "Comparar cortes y sonido"} ·{" "}
-        {changeCount
-          ? changeCount +
-            (changeCount === 1 ? " tramo distinto" : " tramos distintos")
-          : "Mismos cortes"}
+        {open && cursor ? "Cerrar comparación" : "Comparar cortes y sonido"}
       </summary>
       {open && (
         <section aria-label="Comparación de montaje" className="stack">
@@ -195,7 +242,7 @@ export function CompareEdits({
                   visit(next < after.frames, next);
                 }}
               >
-                Siguiente cambio
+                Siguiente tramo distinto
               </button>
             )}
             {protectedAt >= 0 && (

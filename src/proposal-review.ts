@@ -1,0 +1,344 @@
+import { lengthOf, type Sequence } from "./arrange";
+import { indexTimeline } from "./comparison";
+import { creditTiming, finalImageFrames } from "./credit";
+import { endingRamp, hasScoredEnding, musicPauses } from "./mix";
+import type { Catalog } from "./schemas/contracts";
+import { bridgeAudition, photoRuns } from "./music-bridge";
+import type { Project } from "./schemas/commands";
+
+type Look = NonNullable<Project["finish"]>;
+const natural: Look = {
+  color: "natural",
+  dissolve: false,
+  title: "",
+  credit: "",
+};
+
+export function reviewVersion(
+  acts: Sequence,
+  catalog: Catalog,
+  finish: Look = natural,
+) {
+  const clips = new Map(catalog.clips.map((c) => [c.clipId, c]));
+  const cuts = acts.flat();
+  const timeline = indexTimeline(
+    cuts,
+    new Map(
+      catalog.clips.filter((c) => c.photo).map((c) => [c.clipId, c.frames]),
+    ),
+  );
+  const audio = timeline.shots.filter((s) => s.cut.keepOriginalAudio);
+  const overlays = timeline.shots.filter((s) => s.overlay);
+  const pauses = musicPauses(cuts);
+  // A photograph over a recording adds a picture source, not another cut.
+  const source = (id: string) => clips.get(id)?.sourceHash ?? id;
+  const sources = new Set([
+    ...cuts.map((c) => source(c.clipId)),
+    ...overlays.map((s) => source(s.cut.cutawayPhotoId!)),
+  ]);
+  return {
+    acts,
+    clips,
+    timeline,
+    finish,
+    audio,
+    pauseWindows: pauses,
+    overlayShots: overlays,
+    shots: cuts.length,
+    frames: timeline.frames,
+    overlays: overlays.length,
+    photos: cuts.filter((c) => clips.get(c.clipId)?.photo).length,
+    sourceIds: sources,
+    sources: sources.size,
+    audioSources: new Set(audio.map((s) => source(s.cut.clipId))).size,
+    audioFrames: audio.reduce((n, s) => n + lengthOf(s.cut), 0),
+    audioShots: audio.length,
+    pauses: pauses.length,
+    pausedFrames: pauses.reduce((n, p) => n + p.end - p.start, 0),
+  };
+}
+type Version = ReturnType<typeof reviewVersion>;
+
+export function selectionChange(saved: Version, proposal: Version) {
+  const added = [...proposal.sourceIds].filter(
+    (id) => !saved.sourceIds.has(id),
+  ).length;
+  const removed = [...saved.sourceIds].filter(
+    (id) => !proposal.sourceIds.has(id),
+  ).length;
+  if (added || removed) {
+    const count = (n: number) => n + (n === 1 ? " archivo" : " archivos");
+    return (
+      [
+        added && count(added) + (added === 1 ? " nuevo" : " nuevos"),
+        removed && count(removed) + " fuera del montaje",
+      ]
+        .filter(Boolean)
+        .join(" · ") + "."
+    );
+  }
+  const picture = (v: Version) =>
+    v.timeline.shots.map(({ cut }) =>
+      JSON.stringify([cut.clipId, cut.inFrame, cut.outFrame]),
+    );
+  const before = picture(saved),
+    after = picture(proposal);
+  const equal = (a: string[], b: string[]) =>
+    a.length === b.length && a.every((v, i) => v === b[i]);
+  if (!equal(before, after))
+    return equal(before.sort(), after.sort())
+      ? "Cambia el orden de las tomas."
+      : "Cambia la selección de fragmentos de los mismos archivos.";
+  if (
+    saved.timeline.shots.some(
+      ({ cut }, i) =>
+        cut.cutawayPhotoId !== proposal.timeline.shots[i].cut.cutawayPhotoId,
+    )
+  )
+    return "Cambian las fotos superpuestas a las grabaciones.";
+  if (
+    saved.timeline.shots.some(({ cut }, i) => {
+      const other = proposal.timeline.shots[i].cut;
+      return (
+        cut.keepOriginalAudio !== other.keepOriginalAudio ||
+        !!cut.muteMusic !== !!other.muteMusic ||
+        cut.originalReduction !== other.originalReduction
+      );
+    })
+  )
+    return "Se mantiene la imagen y cambia la mezcla de las tomas.";
+  if (saved.acts.some((a, i) => a.length !== proposal.acts[i]?.length))
+    return "Cambia la distribución de las tomas entre actos.";
+  return "Se conservan los cortes y los ajustes de sonido por toma.";
+}
+
+export function finishChanges(saved: Version, proposal: Version) {
+  function settings(f: Look) {
+    const db = (n: number) => (n ? "−" + n : "0") + " dB";
+    const yes = (on?: boolean) => (on ? "Sí" : "No");
+    return {
+      Título: f.title || "Sin título",
+      Créditos: f.credit || "Sin créditos",
+      Color: { natural: "Natural", sun: "Cálido", silver: "Blanco y negro" }[
+        f.color
+      ],
+      Transición: f.crossfade
+        ? "Encadenado suave"
+        : f.dissolve
+          ? "Fundido a negro"
+          : "Corte directo",
+      "Rótulos grandes": yes(f.largeCards),
+      "Música bajo el original": db(f.duckDb ?? 14),
+      "Nivel del original": db(f.sourceReduction ?? 0),
+      "Ambiente suave": yes(f.softenAmbience),
+      "Cierre tranquilo": yes(f.quietEnding),
+      "Vuelta suave de la música": yes(f.quietReturn),
+      "Música suave entre las tomas": yes(f.musicBridge),
+    };
+  }
+  const before = settings(saved.finish),
+    after = settings(proposal.finish);
+  return (Object.keys(before) as (keyof typeof before)[])
+    .filter((k) => before[k] !== after[k])
+    .map((label) => ({ label, saved: before[label], proposal: after[label] }));
+}
+
+// Locate a saved source frame that is no longer heard anywhere in the
+// proposal. Reordering or splitting the same recording cannot lose sound.
+function removedAudioFrame(saved: Version, proposal: Version) {
+  const coverage = new Map<string, { start: number; end: number }[]>();
+  for (const { cut } of proposal.audio) {
+    const key = proposal.clips.get(cut.clipId)?.sourceHash ?? cut.clipId;
+    const intervals = coverage.get(key) ?? [];
+    intervals.push({ start: cut.inFrame, end: cut.outFrame });
+    coverage.set(key, intervals);
+  }
+  for (const intervals of coverage.values())
+    intervals.sort((a, b) => a.start - b.start);
+  for (const { cut, start } of saved.audio) {
+    let frame = cut.inFrame;
+    for (const range of coverage.get(
+      saved.clips.get(cut.clipId)?.sourceHash ?? cut.clipId,
+    ) ?? []) {
+      if (range.start > frame || frame >= cut.outFrame) break;
+      frame = Math.max(frame, range.end);
+    }
+    if (frame < cut.outFrame) return start + frame - cut.inFrame;
+  }
+}
+
+type CueWindow = { start: number; end: number; value: string };
+
+// Pauses and pictures may share an opening or overlap for only part of a
+// shot. Their states can change only at one of these movie-time boundaries.
+function firstWindowChange(before: CueWindow[], after: CueWindow[]) {
+  const boundaries = new Set(
+    [...before, ...after].flatMap((w) => [w.start, w.end]),
+  );
+  let left = 0,
+    right = 0;
+  for (const frame of [...boundaries].sort((a, b) => a - b)) {
+    while (before[left]?.end <= frame) left++;
+    while (after[right]?.end <= frame) right++;
+    const previous =
+      before[left]?.start <= frame ? before[left].value : undefined;
+    const next = after[right]?.start <= frame ? after[right].value : undefined;
+    if (previous !== next)
+      return { frame, proposed: next !== undefined, example: false };
+  }
+  if (after.length)
+    return { frame: after[0].start, proposed: true, example: true };
+}
+
+function pictureWindows(v: Version): CueWindow[] {
+  return v.overlayShots.map(({ cut, start, overlay }) => ({
+    start: start + overlay!.start,
+    end: start + overlay!.end,
+    value: v.clips.get(cut.cutawayPhotoId!)?.sourceHash ?? cut.cutawayPhotoId!,
+  }));
+}
+
+type Stop = {
+  kind: string;
+  label: string;
+  side: "saved" | "proposal";
+  frame: number;
+};
+export function reviewStops(saved: Version, proposal: Version) {
+  const stops: Stop[] = [],
+    examples: Stop[] = [];
+  const add = (
+    kind: string,
+    label: string,
+    version: Version,
+    frame: number,
+    example = false,
+  ) =>
+    (example ? examples : stops).push({
+      kind,
+      label: example ? "Ejemplo · " + label : label,
+      side: version === proposal ? "proposal" : "saved",
+      frame,
+    });
+  const missing = removedAudioFrame(saved, proposal);
+  if (missing !== undefined)
+    add("removedAudio", "Original que se retira", saved, missing);
+  const pauseWindows = (v: Version) =>
+    v.pauseWindows.map((w) => ({ ...w, value: "pause" }));
+  const pause = firstWindowChange(pauseWindows(saved), pauseWindows(proposal));
+  if (pause)
+    add(
+      "pause",
+      pause.example
+        ? "Pausa de la música"
+        : pause.proposed
+          ? "Pausa que se añade"
+          : "Pausa que se retira",
+      pause.proposed ? proposal : saved,
+      pause.frame,
+      pause.example,
+    );
+  const revisedLevel = proposal.audio.find(({ cut, start }) => {
+    if (start >= saved.frames) return false;
+    const previous = saved.timeline.shots[saved.timeline.locate(start).index];
+    return (
+      previous.cut.clipId === cut.clipId &&
+      previous.cut.inFrame === cut.inFrame &&
+      previous.start === start &&
+      (!previous.cut.keepOriginalAudio ||
+        previous.cut.originalReduction !== cut.originalReduction)
+    );
+  });
+  const original =
+    revisedLevel ??
+    proposal.audio.find((s) => !s.cut.muteMusic) ??
+    proposal.audio[0];
+  if (original)
+    add(
+      "original",
+      original.cut.muteMusic ? "Sonido original" : "Original con música",
+      proposal,
+      original.start,
+      !revisedLevel &&
+        (saved.finish.sourceReduction ?? 0) ===
+          (proposal.finish.sourceReduction ?? 0) &&
+        (original.cut.muteMusic ||
+          (saved.finish.duckDb ?? 14) === (proposal.finish.duckDb ?? 14)),
+    );
+  const overlay = firstWindowChange(
+    pictureWindows(saved),
+    pictureWindows(proposal),
+  );
+  if (overlay)
+    add(
+      "overlay",
+      overlay.example
+        ? "Foto sobre la grabación"
+        : overlay.proposed
+          ? "Cambio de foto superpuesta"
+          : "Foto superpuesta que se retira",
+      overlay.proposed ? proposal : saved,
+      overlay.frame,
+      overlay.example,
+    );
+  for (const key of ["title", "credit"] as const) {
+    if (
+      saved.finish[key] === proposal.finish[key] &&
+      !!saved.finish.largeCards === !!proposal.finish.largeCards
+    )
+      continue;
+    const version = proposal.finish[key] ? proposal : saved;
+    if (!version.finish[key]) continue;
+    if (key === "title") add(key, "Título de apertura", version, 0);
+    else {
+      const finalFrames = finalImageFrames(
+        version.acts.flat(),
+        (id) => version.clips.get(id)?.frames,
+      );
+      const timing = creditTiming(version.frames, finalFrames);
+      add(
+        key,
+        "Créditos del cierre",
+        version,
+        Math.min(version.frames - 1, timing.start + timing.fade),
+      );
+    }
+  }
+  if (!!saved.finish.quietEnding !== !!proposal.finish.quietEnding) {
+    const version = proposal.finish.quietEnding ? proposal : saved;
+    if (hasScoredEnding(version.frames, version.pauseWindows)) {
+      const ramp = endingRamp(version.frames, version.pauseWindows).start;
+      const scored = version.timeline.shots.find(
+        (s) => s.end > ramp && !s.cut.muteMusic,
+      );
+      if (scored)
+        add(
+          "ending",
+          "Música del cierre",
+          version,
+          Math.max(scored.start, ramp),
+        );
+    }
+  }
+  if (!!saved.finish.musicBridge !== !!proposal.finish.musicBridge) {
+    const version = proposal.finish.musicBridge ? proposal : saved;
+    const cuts = version.acts.flat();
+    const cue = bridgeAudition(
+      cuts,
+      photoRuns(cuts, [...version.clips.values()]),
+    );
+    if (cue) add("bridge", "Música entre las tomas", version, cue.frame);
+  }
+  if (!!saved.finish.quietReturn !== !!proposal.finish.quietReturn) {
+    const version = proposal.finish.quietReturn ? proposal : saved;
+    const pause = version.pauseWindows.find((p) => p.end < version.frames);
+    if (pause)
+      add(
+        "return",
+        "Vuelta suave de la música",
+        version,
+        Math.max(pause.start, pause.end - 30),
+      );
+  }
+  return [...stops, ...examples];
+}

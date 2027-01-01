@@ -1,4 +1,6 @@
 import { setOriginalReduction } from "../../mix";
+import { creditLayout, creditTiming, finalImageFrames } from "../../credit";
+import { formats } from "../../schemas/formats";
 import { editableFrames } from "../../photo-time";
 import type { Project } from "../../schemas/commands";
 import { Finish } from "../../schemas/commands";
@@ -22,7 +24,8 @@ import {
   hasCompleteLaughter,
   reading,
 } from "../../dialogue";
-import { musicPauses, hasScoredEnding } from "../../mix";
+import { photoRuns } from "../../music-bridge";
+import { musicPauses, hasScoredEnding, firstReturnShot } from "../../mix";
 import { momentAt } from "../../kept-moment";
 import { cutawayWindow } from "../../cutaway";
 import { scoreFor } from "../../scores";
@@ -65,8 +68,19 @@ function voicesOverPhoto(
   );
 }
 
-function fail(message: string): never {
-  throw Error(message);
+export class DirectorEditError extends Error {
+  constructor(
+    message: string,
+    readonly next: "clarify_request" | "revise_request",
+  ) {
+    super(message);
+  }
+}
+function fail(
+  message: string,
+  next: DirectorEditError["next"] = "revise_request",
+): never {
+  throw new DirectorEditError(message, next);
 }
 function choice<T extends string>(input: string, choices: readonly T[]) {
   const selected = choices.find((x) => x === input);
@@ -98,6 +112,9 @@ function snapshot(acts: Sequence, finish: Look) {
     finish.sourceReduction ?? 0,
     !!finish.softenAmbience,
     !!finish.quietEnding,
+    !!finish.quietReturn,
+    !!finish.musicBridge,
+    !!finish.largeCards,
   ]);
 }
 const sameWindow = (a: Piece, b: Piece) =>
@@ -325,12 +342,15 @@ export function applyPlan(
             "gain",
             "intimate",
             "ending",
+            "quietReturn",
+            "musicBridge",
             "status",
           ].includes(op),
       ))
   )
     fail(
       "Pide primero la versión más breve o la revisión de repeticiones. Después elige las tomas en ese montaje.",
+      "clarify_request",
     );
   const reorder = plan.actions.findIndex(({ op }) =>
     ["alternate", "arrange", "fix"].includes(op),
@@ -341,6 +361,7 @@ export function applyPlan(
   )
     fail(
       "Pide primero el nuevo orden. Después elige la toma que quieres editar en esa versión.",
+      "clarify_request",
     );
   let edl = previous ? proposedEdit(p, previous) : p.edl;
   let acts = clean(edl),
@@ -383,13 +404,21 @@ export function applyPlan(
   // Every displaced position points to another recording, including the slots in between.
   // Ask for a fresh command instead of guessing which one the person meant.
   const vacated = new Set<number>();
-  for (const a of plan.actions) {
+  // Film-wide score options depend on the resulting sequence.
+  const deferred = (a: Plan["actions"][number]) =>
+    a.op === "quietReturn" || a.op === "musicBridge";
+  const ordered = [
+    ...plan.actions.filter((a) => !deferred(a)),
+    ...plan.actions.filter(deferred),
+  ];
+  for (const a of ordered) {
     const { op, text, amount, shot } = a;
     if (shotOps.includes(op) && vacated.has(shot))
       fail(
         "La toma " +
           shot +
           " cambió de lugar. Para evitar editar otra grabación en su posición anterior, pide primero el movimiento y después elige la toma en el nuevo orden.",
+        "clarify_request",
       );
     const i = shot - 1;
     const cuts = acts.flat(),
@@ -401,6 +430,7 @@ export function applyPlan(
           ". Este montaje tiene " +
           cuts.length +
           ".",
+        "clarify_request",
       );
     if (/[\x00-\x08\x0b\x0c\x0e-\x1F]/.test(text))
       fail("Hay caracteres no válidos en la petición.");
@@ -411,7 +441,10 @@ export function applyPlan(
         local.length > 1 ||
         (local.length && (local[0].op !== "scene" || local[0].shot !== shot))
       )
-        fail("Separa los cambios e indica una sola toma en cada instrucción.");
+        fail(
+          "Separa los cambios e indica una sola toma en cada instrucción.",
+          "clarify_request",
+        );
       request = local[0]?.text ?? text;
       const mix = mixEdits.get(request);
       if (mix) {
@@ -642,6 +675,47 @@ export function applyPlan(
         }
         break;
       }
+      case "musicBridge": {
+        if (text || (amount !== 0 && amount !== 1))
+          fail(
+            "Indica si quieres suavizar la música entre las tomas o recuperar la mezcla habitual.",
+          );
+        if (
+          amount === 1 &&
+          (!photoRuns(cuts, catalog.clips).length || finish.duckDb === 0)
+        ) {
+          unconfirmed = true;
+          notices.push(
+            "Se necesita una foto con música antes de una grabación de ambiente analizada y una mezcla que baje la pista.",
+          );
+          break;
+        }
+        finish = { ...finish, musicBridge: amount === 1 };
+        changes.push(
+          amount
+            ? "Suavizo la música de las fotos que llevan a un ambiente audible. La grabación conserva su nivel."
+            : "Recupero la música habitual entre las tomas.",
+        );
+        break;
+      }
+      case "quietReturn": {
+        if (text || (amount !== 1 && amount !== 0))
+          fail(
+            "Indica si quieres suavizar la vuelta de la música o recuperar su entrada habitual.",
+          );
+        if (amount === 1 && firstReturnShot(cuts) < 0) {
+          unconfirmed = true;
+          notices.push("No hay una pausa seguida de música en este montaje.");
+          break;
+        }
+        finish = { ...finish, quietReturn: amount === 1 };
+        changes.push(
+          amount === 1
+            ? "La música vuelve poco a poco después de cada pausa. Se conservan las grabaciones y los cortes."
+            : "Recupero la entrada habitual de la música después de cada pausa.",
+        );
+        break;
+      }
       case "ending": {
         if (text || (amount !== 1 && amount !== 0))
           fail(
@@ -662,6 +736,100 @@ export function applyPlan(
           amount === 1
             ? "Bajo el volumen del último tramo con música si supera el nivel de acompañamiento. Conservo las grabaciones y las pausas."
             : "Recupero la música del final sin cambiar las pausas.",
+        );
+        break;
+      }
+      case "grandparents": {
+        if (amount || text)
+          fail("Pide la versión para los abuelos sin parámetros adicionales.");
+        const mark = edl.keptMoment;
+        let room =
+          (scoreFor(p.musicId) ? 18000 : (p.musicFrames ?? 0)) -
+          edl.durationFrames;
+        for (const [index, piece] of cuts.entries()) {
+          const clip = catalog.clips.find((c) => c.clipId === piece.clipId)!;
+          // A divided still can already span several shots. Keep deliberate
+          // reprises, pauses, protected sources and pending manual trims intact.
+          if (
+            !clip.photo ||
+            clip.hasAudio ||
+            piece.muteMusic ||
+            piece.cutawayPhotoId ||
+            mark?.clipId === piece.clipId ||
+            cuts.some(
+              (other, j) => j !== index && other.clipId === piece.clipId,
+            ) ||
+            !saved.some((c) => sameWindow(c, piece))
+          )
+            continue;
+          const extra = Math.min(
+            105 - lengthOf(piece),
+            room,
+            handles(cuts, index, editableFrames(clip)).after,
+          );
+          if (extra <= 0) continue;
+          acts = replaceAt(acts, index, {
+            ...piece,
+            outFrame: piece.outFrame + extra,
+          });
+          room -= extra;
+          const seconds = ((lengthOf(piece) + extra) / 30)
+            .toFixed(1)
+            .replace(".", ",");
+          changes.push(
+            `Toma ${index + 1} · La foto permanece ${seconds} s en pantalla para verla con calma (+${extra} f).`,
+          );
+        }
+        const protectedMix = mark?.keepOriginalAudio && !mark.muteMusic;
+        const duck = finish.duckDb ?? 14;
+        if (
+          !protectedMix &&
+          !plan.actions.some(({ op }) => op === "duck") &&
+          duck < 20 &&
+          cuts.some((c) => c.keepOriginalAudio && !c.muteMusic) &&
+          duck === (p.finish?.duckDb ?? 14)
+        ) {
+          finish = { ...finish, duckDb: 20 };
+          changes.push(
+            `Para oír mejor la grabación, la música baja 20 dB donde se mezclan ambas pistas (antes, ${duck} dB).`,
+          );
+        }
+        if (!finish.largeCards && !p.finish?.largeCards) {
+          const { width, height } = formats[p.format ?? "wide"];
+          const current = creditLayout(finish.credit, width, height);
+          const large = creditLayout(finish.credit, width, height, true);
+          const bigger = large && current && large.size > current.size;
+          if (finish.title.trim() || bigger) {
+            finish = { ...finish, largeCards: true };
+            changes.push(
+              "Ajusté los rótulos sobre fondo oscuro para leerlos a distancia. Conservé las palabras.",
+            );
+          }
+          if (current && !bigger)
+            notices.push(
+              "El crédito ya ocupa el ancho disponible. Para aumentar su tamaño, abrevia el texto en Montaje.",
+            );
+        }
+        if (finish.credit.trim()) {
+          const finalCuts = acts.flat();
+          const total = finalCuts.reduce((n, c) => n + lengthOf(c), 0);
+          const last = finalImageFrames(
+            finalCuts,
+            (id) => catalog.clips.find((c) => c.clipId === id)?.frames,
+          );
+          const { start, fade } = creditTiming(total, last);
+          if (
+            total - start - 2 * fade <
+            Math.max(45, Array.from(finish.credit.trim()).length * 2)
+          )
+            notices.push(
+              "La imagen final deja poco tiempo para leer el crédito. Prueba con una toma más larga o menos palabras.",
+            );
+        }
+        notices.push(
+          changes.length > changeIndex
+            ? "Compara la prueba con la versión guardada antes de elegir."
+            : "Las fotos, los rótulos y la mezcla ya tienen esos ajustes o han alcanzado sus límites. Conservé el montaje.",
         );
         break;
       }
@@ -775,24 +943,29 @@ export function applyPlan(
           i,
           op === "cutaway",
           seriesOnly,
-          uncovered,
+          op === "photos"
+            ? [...uncovered, ...cuts.filter((c) => mixed.has(windowKey(c)))]
+            : uncovered,
           undefined,
           edl.keptMoment,
         );
-        if (result.inserted)
+        for (const { act, photos } of result.insertions)
           changes.push(
             "Acto " +
-              result.act +
+              act +
               " · " +
-              (result.inserted === 1 ? "Una foto más" : "Dos fotos más") +
-              " y un ritmo más variado. Las voces y los vídeos siguen en su sitio.",
+              (photos.length === 1 ? "Añadí la foto " : "Añadí las fotos ") +
+              photos.join(" y ") +
+              " entre las imágenes del álbum. Ajusté su ritmo dentro del mismo intervalo.",
           );
-        if (!result.added.length && !result.inserted) {
+        if (!result.added.length && !result.insertions.length) {
           unconfirmed = true;
           notices.push(
             seriesOnly
               ? "Necesito al menos cuatro fotos seguidas de cuatro segundos y otra foto sin usar entre ellas en el álbum."
-              : "No encontré una combinación disponible. Necesito una foto sin usar y una toma de al menos dos segundos con el sonido original activo y sin gestos marcados.",
+              : op === "photos"
+                ? "No encontré un hueco para otra foto de al menos 2,4 segundos manteniendo visibles las voces y los gestos marcados. Puedes elegir una foto y una toma en Montaje."
+                : "No encontré una combinación disponible. Necesito una foto sin usar y una toma de al menos dos segundos con el sonido original activo y sin gestos marcados.",
           );
           continue;
         }
@@ -804,7 +977,7 @@ export function applyPlan(
               " · Una foto sobre la grabación, sin interrumpir el audio.",
           );
         notices.push(
-          "Elegí fotos cercanas en el orden del álbum. Comprueba que correspondan a la escena.",
+          "Revisa en la prueba si las fotos elegidas corresponden al momento.",
         );
         break;
       }
@@ -1054,8 +1227,13 @@ export function applyPlan(
       const next = acts.flat();
       for (const [index, old] of cuts.entries()) {
         const updated = next[index];
-        if (!old.cutawayPhotoId || !updated || sameWindow(old, updated))
-          continue;
+        if (!updated || sameWindow(old, updated)) continue;
+        // Retiming keeps the shot in the same slot, even when a slip
+        // shares no source frames with the previous selection. A roll
+        // can change both sides of the join. Follow either named mic.
+        if (updated.clipId === old.clipId && mixed.has(windowKey(old)))
+          mixed.add(windowKey(updated));
+        if (!old.cutawayPhotoId) continue;
         const source = catalog.clips.find(
           (clip) => clip.clipId === old.clipId,
         )!;

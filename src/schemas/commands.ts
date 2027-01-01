@@ -14,7 +14,10 @@ export const Finish = S.Struct({
   dissolve: S.Boolean,
   crossfade: S.optional(S.Boolean),
   softenAmbience: S.optional(S.Boolean),
+  largeCards: S.optional(S.Boolean),
   quietEnding: S.optional(S.Boolean),
+  musicBridge: S.optional(S.Boolean),
+  quietReturn: S.optional(S.Boolean),
   sourceReduction: S.optional(S.Literals([0, 6, 12, 18])),
   duckDb: S.optional(S.Int.check(S.isBetween({ minimum: 0, maximum: 24 }))),
   title: S.String.check(S.isMaxLength(44)),
@@ -178,6 +181,7 @@ export type StoryOption = {
   edl: Edl;
 };
 export type Project = {
+  voiceNote?: { photos: number; original?: string; cuts?: readonly number[] };
   familyLocal?: boolean;
   familyFiles?: readonly string[];
   discover?: boolean;

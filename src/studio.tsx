@@ -1,3 +1,5 @@
+import { voiceSilence } from "./voice-note";
+import { VoiceNoteForm } from "./voice-note-form";
 import { GoogleConnections } from "./google-connections";
 import { DirectorChat } from "./agent/director-chat";
 import { projectSignal } from "./agent/project-signal";
@@ -17,7 +19,7 @@ import { Portable, RecoverCopy } from "./portable";
 import { Screening, TVManager } from "./screening";
 import { Workbench } from "./workbench";
 import { VersionHistory } from "./version-history";
-import { CompareEdits } from "./compare";
+import { ProposalBrief } from "./proposal-brief";
 import { clean } from "./arrange";
 import { laughterEvents } from "./dialogue";
 import { ImportPanel } from "./import-panel";
@@ -176,6 +178,7 @@ function Create({
   close: () => void;
   settings: () => void;
 }) {
+  const [voiceNote, selectVoiceNote] = useState(false);
   const gemini = configured(data.google.gemini);
   const { submit, busy, error } = useCommand();
   const [mode, setMode] = useState<NonNullable<Project["mode"]>>("manual");
@@ -337,6 +340,17 @@ function Create({
   useEffect(() => {
     if (unavailable) resetConsent();
   }, [unavailable]);
+  if (voiceNote)
+    return (
+      <Modal
+        blocked={importing}
+        close={() => {
+          if (!importing) close();
+        }}
+      >
+        <VoiceNoteForm onBusy={setImporting} />
+      </Modal>
+    );
   return (
     <Modal
       close={() => {
@@ -344,6 +358,12 @@ function Create({
       }}
     >
       <h2>Nuevo proyecto</h2>
+      <button
+        disabled={busy || importing}
+        onClick={() => selectVoiceNote(true)}
+      >
+        Crear con una nota de voz y fotos
+      </button>
       <form
         className="stack"
         onSubmit={(e) => {
@@ -1418,7 +1438,11 @@ export function ProjectView({
                 p.engine ??
                 "ffmpeg"}
             </p>
-            <small>{data?.music.find((x) => x.id === p.musicId)?.label}</small>
+            <small>
+              {p.musicId === voiceSilence
+                ? "Sin música"
+                : data?.music.find((x) => x.id === p.musicId)?.label}
+            </small>
             {p.evidence && (
               <small>
                 {Object.values(p.evidence).filter((x) => x.transfer).length}{" "}
@@ -1527,8 +1551,15 @@ export function ProjectView({
                 })
               }
             >
+              {p.voiceNote && p.musicId !== voiceSilence && (
+                <option value={voiceSilence}>Sin música</option>
+              )}
               {!data.music.some((m) => m.id === p.musicId) && (
-                <option value={p.musicId}>Pista del proyecto</option>
+                <option value={p.musicId}>
+                  {p.musicId === voiceSilence
+                    ? "Sin música"
+                    : "Pista del proyecto"}
+                </option>
               )}
               {data?.music.map((m) => (
                 <option key={m.id} value={m.id}>
@@ -1557,54 +1588,33 @@ export function ProjectView({
         <ListeningNotice p={p} href={url(p, "catalog?escuchar=1#momentos")} />
       )}
       {p.proposal && p.proposalId && !pending(p) && (
-        <div className="notice stack">
-          <h3 id="pendingProposal" tabIndex={-1}>
-            Propuesta pendiente
-          </h3>
-          {p.proposalSource === "agent" && (
-            <small>Propuesta del asistente · Sin exportar</small>
-          )}
-          {p.proposalFromRevision && (
-            <small>
-              Recuperación de la versión {p.proposalFromRevision} con la pista
-              actual
-            </small>
-          )}
+        <section
+          className="notice stack proposalNotice"
+          aria-labelledby="pendingProposal"
+        >
+          <div className="reviewHeader">
+            <h3 id="pendingProposal" tabIndex={-1}>
+              Propuesta pendiente
+            </h3>
+            {p.proposalSource === "agent" && (
+              <small>Propuesta del asistente · Sin exportar</small>
+            )}
+            {p.proposalFromRevision && (
+              <small>
+                Recuperación de la versión {p.proposalFromRevision} con la pista
+                actual
+              </small>
+            )}
+          </div>
           {p.catalog && p.edl && (
-            <CompareEdits
+            <ProposalBrief
               key={p.proposalId}
+              p={p}
               onReview={(side) =>
                 setReviewingSaved(side !== "closed" && side !== "proposal")
               }
-              p={p}
-              acts={clean(p.proposal)}
-              finish={
-                p.proposalSource === "history"
-                  ? p.proposalFinish
-                  : (p.proposalFinish ?? p.finish)
-              }
             />
           )}
-          {p.proposal.acts.map((a, i) => (
-            <p key={i}>
-              Acto {i + 1} ·{" "}
-              {a
-                .map(
-                  (c) =>
-                    (p.catalog?.clips.find((k) => k.clipId === c.clipId)
-                      ?.description ?? "Clip") +
-                    " (" +
-                    ((c.outFrame - c.inFrame) / 30).toFixed(1) +
-                    " s · " +
-                    (c.keepOriginalAudio
-                      ? "audio original"
-                      : "sin audio original") +
-                    (c.originalReduction ? ` −${c.originalReduction} dB` : "") +
-                    (c.muteMusic ? " · sin música)" : " · con música)"),
-                )
-                .join(" · ")}
-            </p>
-          ))}
           {reviewingSaved && (
             <small role="status">
               Vuelve a Propuesta para aprobar los cambios.
@@ -1627,7 +1637,7 @@ export function ProjectView({
               Descartar
             </button>
           </div>
-        </div>
+        </section>
       )}
       {view === "catalog" && p.catalog && (
         <ClipTable key={id + String(listen)} p={p} listen={listen} />

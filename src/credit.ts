@@ -52,11 +52,20 @@ function balanced(text: string, breaks: number[], count: number) {
   return best;
 }
 
-export function creditLayout(raw: string, width: number, height: number) {
+export function creditLayout(
+  raw: string,
+  width: number,
+  height: number,
+  large: boolean | "title" = false,
+) {
   const text = raw.replace(/\s+/gu, " ").trim();
   if (!text) return;
   const wide = width > height;
-  const target = Math.floor(wide ? height * 0.069 : width * 0.055);
+  const target = Math.floor(
+    large === "title"
+      ? height * 0.098
+      : (wide ? height * 0.069 : width * 0.055) * (large ? 1.4 : 1),
+  );
   const fit = (lines: string[]) =>
     Math.min(
       target,
@@ -84,7 +93,10 @@ export function creditLayout(raw: string, width: number, height: number) {
     wrap(breaks);
     // Only break inside a name when even three whole-word lines on a narrow
     // screen would still be tiny. A grapheme can contain several code points.
-    if (size < target * 0.8) {
+    // A large preferred size should not introduce a line break inside
+    // a name that already fits legibly across whole-word lines.
+    const minimum = wide ? height * 0.069 : width * 0.055;
+    if (size < Math.floor(minimum) * 0.8) {
       const segments = new Intl.Segmenter("und", { granularity: "grapheme" });
       wrap(Array.from(segments.segment(text), ({ index }) => index).slice(1));
     }

@@ -233,6 +233,14 @@ export async function exportProject(
         : null,
     includeTranscripts: options.transcripts,
     ...(data.some((p) => p.familyLocal) ? { familyLocal: true } : {}),
+    ...(current.voiceNote
+      ? {
+          voiceNote: {
+            photos: current.voiceNote.photos,
+            ...(current.voiceNote.cuts && { cuts: current.voiceNote.cuts }),
+          },
+        }
+      : {}),
     captionRevisions: [...captionRevisions],
     originals: null,
     revisions: data.map((p) =>
@@ -264,6 +272,9 @@ export async function exportProject(
     : new Map<string, string>();
   const m = readManifest({
     ...base,
+    ...(options.originals && current.voiceNote
+      ? { voiceNote: current.voiceNote }
+      : {}),
     ...(notes?.length ? { notes } : {}),
     ...(contributions?.length ? { contributions } : {}),
     originals: options.originals ? [...originals.keys()].sort() : null,
@@ -276,7 +287,15 @@ export async function exportProject(
   const files = new Map<string, { source: string; pinned?: string }>();
   for (const [path, item] of payload(m)) {
     files.set(path, {
-      source: await regular(directory, item.artifact),
+      source:
+        path.startsWith("originals/") &&
+        m.voiceNote?.original &&
+        !current.archive
+          ? await regular(
+              await realpath(options.inputs),
+              ".voice-originals/" + m.voiceNote.original,
+            )
+          : await regular(directory, item.artifact),
       pinned: item.pinned,
     });
   }

@@ -1,3 +1,5 @@
+import { EditRequestError } from "./edit-request-error";
+
 // dB of attenuation on the music bed only while the original track is audible.
 export const attenuation = (db = 14) => 10 ** (-db / 20);
 
@@ -5,9 +7,10 @@ import type { Piece } from "./arrange";
 export function setOriginalReduction(cut: Piece, db: number): Piece {
   const { originalReduction, ...original } = cut;
   if (db === 0) return original;
-  if (db !== 6 && db !== 9) throw Error("Elige 0, 6 o 9 dB para esta toma.");
+  if (db !== 6 && db !== 9)
+    throw new EditRequestError("Elige 0, 6 o 9 dB para esta toma.");
   if (!cut.keepOriginalAudio)
-    throw Error("Activa el sonido original de esta toma.");
+    throw new EditRequestError("Activa el sonido original de esta toma.");
   return { ...original, originalReduction: db };
 }
 
@@ -62,6 +65,21 @@ export function musicPauses(cuts: readonly Piece[]) {
   }
   return windows;
 }
+// These are movie frames. A new pause takes over only when the score resumes.
+export const quietReturn = { level: 0.4, hold: 45, rise: 180 } as const;
+
+export function firstReturnShot(cuts: readonly Piece[]) {
+  return cuts.findIndex((cut, i) => !cut.muteMusic && cuts[i - 1]?.muteMusic);
+}
+
+export function quietReturnGain(pauses: readonly Pause[], frame: number) {
+  const last = pauses.findLast(({ end }) => end <= frame);
+  if (!last) return 1;
+  const { level, hold, rise } = quietReturn;
+  const phase = Math.min(1, Math.max(0, (frame - last.end - hold) / rise));
+  return level + ((1 - level) * (1 - Math.cos(Math.PI * phase))) / 2;
+}
+
 export function bedVolume(
   windows: ReturnType<typeof musicPauses>,
   frame: number,

@@ -1,0 +1,164 @@
+.proposalNotice {
+  background: #f4f3ec;
+  border: 1px solid #dddcd2;
+  gap: 12px;
+}
+.proposalNotice > .reviewHeader {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px 14px;
+  align-items: baseline;
+}
+.reviewHeader small,
+.reviewNote {
+  color: #53554d;
+}
+.reviewLead {
+  font-size: 15px;
+  font-weight: 530;
+  color: #484b3d;
+}
+.reviewColumns {
+  display: grid;
+  grid-template-columns: minmax(0, 1.16fr) minmax(0, 1fr);
+  gap: clamp(18px, 4vw, 54px);
+  align-items: start;
+}
+.versionTotals {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: collapse;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+.versionTotals th,
+.versionTotals td {
+  text-align: left;
+  padding: 6px 6px 6px 0;
+  vertical-align: top;
+  overflow-wrap: anywhere;
+}
+.versionTotals th {
+  font-weight: 550;
+}
+.versionTotals thead {
+  color: #505348;
+  font-size: 13px;
+}
+.versionTotals th span {
+  white-space: nowrap;
+}
+.versionTotals th:last-child,
+.versionTotals tbody td:last-child {
+  font-weight: 650;
+  color: #393c2f;
+}
+.versionTotals tr {
+  border-bottom: 1px solid #dcdcd2;
+}
+.reviewGuide {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+}
+.reviewGuide h4 {
+  font-size: 14px;
+  font-weight: 650;
+}
+.reviewGuide dl {
+  margin-top: 5px;
+}
+.reviewGuide dl div {
+  line-height: 1.45;
+  font-size: 14px;
+  padding-block: 2px;
+  overflow-wrap: anywhere;
+}
+.reviewGuide dt {
+  display: inline;
+  margin-right: 6px;
+  color: #55574f;
+}
+.reviewGuide dd {
+  display: inline;
+  font-weight: 550;
+}
+.reviewGuide dd span {
+  font-weight: 400;
+  color: #595c54;
+}
+.reviewGuide select {
+  width: 100%;
+}
+.reviewJump {
+  margin-top: 7px;
+  min-height: 38px;
+}
+.reviewJump span {
+  font-size: 12px;
+  color: #55574e;
+}
+.reviewNote {
+  margin-top: 6px;
+  font-size: 13px;
+}
+.proposalNotice summary {
+  padding-block: 5px;
+}
+.shotRegister {
+  min-width: 0;
+}
+.registerCaption {
+  margin-top: 6px;
+  font-weight: 550;
+}
+.shotRegister > small {
+  display: block;
+  margin-bottom: 8px;
+}
+.shotRegister details {
+  border-top: 1px solid var(--line);
+}
+.shotRegister details summary {
+  padding-block: 9px;
+}
+.shotRegister ol {
+  list-style: none;
+}
+.shotRegister li {
+  display: flex;
+  gap: 6px 14px;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  padding: 9px 0;
+  border-top: 1px solid var(--line);
+}
+.shotRegister li div {
+  flex: 1 1 230px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.shotRegister li small {
+  display: block;
+}
+.shotRegister li button {
+  font-variant-numeric: tabular-nums;
+}
+@media (max-width: 720px) {
+  .reviewColumns {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 14px;
+  }
+  .proposalNotice {
+    gap: 8px;
+    padding: 13px;
+  }
+  .versionTotals {
+    font-size: 13px;
+  }
+  .versionTotals th,
+  .versionTotals td {
+    padding-block: 5px;
+  }
+}

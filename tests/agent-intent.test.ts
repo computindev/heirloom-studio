@@ -729,7 +729,7 @@ test("dar aire conserva las otras tomas y termina antes de otra voz o de un gest
   expect(p.edl!.durationFrames).toBe(180);
 });
 
-test("la misma petición familiar en ambos idiomas añade fotos sin tapar gestos ni partir la voz", () => {
+test("la misma petición familiar en ambos idiomas conserva los intercambios breves y permite ilustrar una toma elegida", () => {
   const p = project(
     {},
     { hasAudio: true, moments: [], voice: [{ inFrame: 18, outFrame: 59 }] },
@@ -760,19 +760,12 @@ test("la misma petición familiar en ambos idiomas añade fotos sin tapar gestos
   ).toEqual(answer);
   const result = answer.candidate!;
   const after = proposedEdit(p, result);
-  expect(
-    new Set(
-      result.acts
-        .flat()
-        .map((c) => c.cutawayPhotoId)
-        .filter(Boolean),
-    ),
-  ).toHaveLength(2);
+  expect(result.acts.flat().every((c) => !c.cutawayPhotoId)).toBe(true);
+  expect(answer.hasUnconfirmedRequests).toBe(true);
   expect(after.durationFrames).toBe(edl.durationFrames);
   expect(after.acts[1][0]).toMatchObject({
     ...shot("middle", true),
     muteMusic: true,
-    cutawayPhotoId: "photo",
   });
   expect(result.finish).toMatchObject({
     crossfade: true,
@@ -782,8 +775,10 @@ test("la misma petición familiar en ambos idiomas añade fotos sin tapar gestos
     title: "Verano",
   });
   expect(p).toEqual(before);
-  const next = propose(p, "Título: Este verano", 2, result).candidate!;
-  expect(next.acts).toEqual(result.acts);
+  const chosen = propose(p, "Show photo 4 in shot 2", 2, result).candidate!;
+  expect(chosen.acts[1][0].cutawayPhotoId).toBe("photo");
+  const next = propose(p, "Título: Este verano", 2, chosen).candidate!;
+  expect(next.acts).toEqual(chosen.acts);
   const removed = propose(
     p,
     "Quita la foto de la segunda escena",
@@ -805,6 +800,181 @@ test("la misma petición familiar en ambos idiomas añade fotos sin tapar gestos
       .keepOriginalAudio,
   ).toBe(false);
 });
+test("general photographs join a pair of stills and keep the highlighted reaction visible", () => {
+  const still = (id: string, level: number) =>
+    clip(id, {
+      photo: true,
+      signature: level.toString(16).padStart(2, "0").repeat(108),
+    });
+  const p = project(
+    { frames: 300, voice: [{ inFrame: 110, outFrame: 150 }] },
+    { moments: [], hasAudio: true },
+    [
+      still("left", 8),
+      still("dark", 1),
+      clip("same-view", { photo: true, signature: "0809".repeat(54) }),
+      still("detail", 9),
+      still("right", 10),
+    ],
+  );
+  p.musicFrames = 1000;
+  const reaction = { ...shot("talk", true, 30, 270), muteMusic: true };
+  const brief = shot("middle", true, 0, 73);
+  const pair = [shot("left", false, 0, 120), shot("right", false, 0, 120)];
+  p.edl = compile(
+    { acts: [[brief, reaction], pair, [shot("end")]] },
+    p.catalog!,
+    7,
+  );
+  const text =
+    "Make it more intimate, include more photographs and keep the original voice in the second scene.";
+  const trial = propose(p, text).candidate!;
+  expect(trial.acts[0]).toEqual([brief, reaction]);
+  expect(trial.acts[1].map((c) => c.clipId)).toEqual([
+    "left",
+    "detail",
+    "right",
+  ]);
+  expect(trial.acts[1].every((c) => c.inFrame === 0 && c.outFrame >= 72)).toBe(
+    true,
+  );
+  expect(trial.acts[1].reduce((sum, c) => sum + c.outFrame, 0)).toBe(240);
+  expect(trial.acts[2]).toEqual([shot("end")]);
+});
+
+test("general photographs preserve opening and closing still holds and respect act boundaries", () => {
+  const photos = Array.from({ length: 6 }, (_, i) =>
+    clip("p" + i, { photo: true }),
+  );
+  const p = project({}, {}, photos);
+  const full = (id: string) => shot(id, false, 0, 120);
+  p.musicFrames = 1000;
+  p.edl = compile(
+    {
+      acts: [
+        [full("p0"), full("p2")],
+        [shot("middle")],
+        [full("p3"), full("p5")],
+      ],
+    },
+    p.catalog!,
+    7,
+  );
+  expect(propose(p, "More photographs")).toMatchObject({
+    changes: [],
+    hasUnconfirmedRequests: true,
+  });
+});
+
+test("a general photo request leaves a short take and a featured exchange uncovered", () => {
+  const p = project(
+    { frames: 300, voice: [{ inFrame: 110, outFrame: 150 }] },
+    { moments: [], hasAudio: true },
+    [clip("still", { photo: true })],
+  );
+  const brief = shot("middle", true, 0, 73);
+  const exchange = { ...shot("talk", true, 30, 270), muteMusic: true };
+  p.edl = compile(
+    { acts: [[brief], [exchange], [shot("end")]] },
+    p.catalog!,
+    7,
+  );
+  const automatic = propose(p, "More photographs");
+  expect(automatic.candidate).toBeUndefined();
+  expect(automatic.hasUnconfirmedRequests).toBe(true);
+  const specific = propose(p, "Show photo 4 in the first scene");
+  expect(specific.candidate?.acts[0][0]).toEqual({
+    ...brief,
+    cutawayPhotoId: "still",
+  });
+  expect(
+    propose(p, "Keep the original voice while showing the photographs.", 2)
+      .candidate?.acts[1][0],
+  ).toEqual({ ...exchange, cutawayPhotoId: "still" });
+});
+
+test("automatic illustration skips an abrupt jump and respects an explicitly featured recording without voice labels", () => {
+  const p = project(
+    { frames: 180, voice: null, signature: "01".repeat(108) },
+    { frames: 180, hasAudio: true, moments: [], signature: "09".repeat(108) },
+    [clip("detail", { photo: true, signature: "0a".repeat(108) })],
+  );
+  const opening = shot("talk", true, 10, 160);
+  const later = shot("middle", true, 10, 160);
+  p.edl = compile({ acts: [[opening], [later], [shot("end")]] }, p.catalog!, 7);
+  const trial = propose(p, "More photographs").candidate!;
+  expect(trial.acts[0][0]).toEqual(opening);
+  expect(trial.acts[1][0]).toEqual({ ...later, cutawayPhotoId: "detail" });
+  const featured = propose(
+    p,
+    "Make it more intimate, include more photographs and keep the original voice in the second scene.",
+  );
+  expect(featured.hasUnconfirmedRequests).toBe(true);
+  expect(featured.candidate?.acts).toEqual([[opening], [later], [shot("end")]]);
+});
+
+test.each([
+  [
+    "Keep the original voice in the second scene, shorten shot 2 by 6 frames",
+    0,
+    174,
+  ],
+  [
+    "Lower the original sound in shot 2 by 6 dB, extend shot 2 by 6 frames",
+    0,
+    186,
+  ],
+  [
+    "Keep the original voice in the second scene, slip shot 2 by 6 frames",
+    6,
+    186,
+  ],
+  [
+    "Keep the original voice in the second scene, slip shot 2 by 180 frames",
+    180,
+    360,
+  ],
+  [
+    "Keep the original voice in the second scene, roll shot 1 by 6 frames",
+    6,
+    180,
+  ],
+])(
+  "retiming a featured recording keeps the reaction visible · %s",
+  (request, start, end) => {
+    const p = project(
+      { frames: 240, voice: [] },
+      { frames: 420, hasAudio: true, moments: [], voice: [] },
+      [clip("still", { photo: true })],
+    );
+    p.edl = compile(
+      {
+        acts: [
+          [shot("talk", false, 0, 100)],
+          [shot("middle", true, 0, 180)],
+          [shot("end")],
+        ],
+      },
+      p.catalog!,
+      7,
+    );
+    const before = structuredClone(p);
+    expect(
+      propose(p, "More photographs").candidate?.acts[1][0].cutawayPhotoId,
+    ).toBe("still");
+    const result = propose(p, request + ", and include more photographs.");
+    expect(result.candidate?.acts[1][0]).toMatchObject({
+      clipId: "middle",
+      inFrame: start,
+      outFrame: end,
+      keepOriginalAudio: true,
+    });
+    expect(result.candidate?.acts[1][0].cutawayPhotoId).toBeUndefined();
+    expect(result.hasUnconfirmedRequests).toBe(true);
+    expect(p).toEqual(before);
+  },
+);
+
 test("una sugerencia de fotos no abre otro micrófono ni esconde un abrazo", () => {
   const p = project({}, { hasAudio: true }, [clip("photo", { photo: true })]);
   expect(propose(p, "More photos").candidate).toBeUndefined();
@@ -820,12 +990,12 @@ test("una sugerencia de fotos no abre otro micrófono ni esconde un abrazo", () 
 });
 
 test("añadir fotos a la película no selecciona el micrófono de la toma enfocada", () => {
-  const p = project({}, { hasAudio: true, moments: [] }, [
+  const p = project({}, { hasAudio: true, moments: [], frames: 180 }, [
     clip("photo", { photo: true }),
   ]);
   const acts = clean(p.edl!);
   acts[0][0] = shot("talk", true);
-  acts[1][0] = shot("middle", true);
+  acts[1][0] = shot("middle", true, 10, 160);
   p.edl = compile({ acts }, p.catalog!, 7);
   for (const request of [
     "Include more photographs and lower the original sound by 6 dB",
@@ -860,6 +1030,9 @@ test("añadir fotos a la película no selecciona el micrófono de la toma enfoca
 test("letting this scene breathe extends the focused shot in both languages", () => {
   const p = project();
   const result = propose(p, "Let this scene breathe.", 3);
+  expect(propose(p, "Extiende la toma 3 en 1 segundo", 1).candidate).toEqual(
+    result.candidate,
+  );
   expect(result).toEqual(propose(p, "Deja respirar esta escena.", 3));
   expect(result.candidate?.acts).toEqual([
     [shot("talk")],
@@ -1222,15 +1395,16 @@ test("un final de voces sin pista hace bajar el último pasaje musical antes de 
 });
 
 test("una decisión de dejar visible al hablante sobrevive a más fotos, incluso en el siguiente mensaje", () => {
-  const p = project({}, { hasAudio: true, moments: [] }, [
-    clip("first", { photo: true }),
-    clip("other", { photo: true }),
-  ]);
+  const p = project(
+    { frames: 180, voice: null },
+    { hasAudio: true, moments: [], frames: 180 },
+    [clip("first", { photo: true }), clip("other", { photo: true })],
+  );
   p.edl = compile(
     {
       acts: [
-        [{ ...shot("talk", true), cutawayPhotoId: "first" }],
-        [shot("middle", true)],
+        [{ ...shot("talk", true, 10, 160), cutawayPhotoId: "first" }],
+        [shot("middle", true, 10, 160)],
         [shot("end")],
       ],
     },
@@ -1238,13 +1412,16 @@ test("una decisión de dejar visible al hablante sobrevive a más fotos, incluso
     7,
   );
   const request = "Quita la foto de la toma 1";
+  expect(propose(p, "Remove the photo from shot 1")).toEqual(
+    propose(p, request),
+  );
   const cleared = propose(p, request).candidate;
   expect(cleared).toBeDefined();
   for (const reply of [
     propose(p, request + "; incluye más fotos"),
     propose(p, "Más fotos", 1, cleared),
   ]) {
-    expect(reply.candidate?.acts[0][0]).toEqual(shot("talk", true));
+    expect(reply.candidate?.acts[0][0]).toEqual(shot("talk", true, 10, 160));
     expect(reply.candidate?.acts[1][0].cutawayPhotoId).toBeDefined();
   }
   const explicit = propose(p, "Pon la foto 5 en la toma 1", 1, cleared);
@@ -1456,11 +1633,19 @@ test("a new ordering requires choosing a shot again before gain or voice illustr
 });
 
 test("general photographs skip a protected preferred shot and try other eligible shots", () => {
-  const p = project({}, { hasAudio: true, moments: [] }, [
-    clip("photo", { photo: true }),
-  ]);
+  const p = project(
+    { frames: 180, voice: null },
+    { hasAudio: true, moments: [], frames: 180 },
+    [clip("photo", { photo: true })],
+  );
   p.edl = compile(
-    { acts: [[shot("talk", true)], [shot("middle", true)], [shot("end")]] },
+    {
+      acts: [
+        [shot("talk", true, 10, 160)],
+        [shot("middle", true, 10, 160)],
+        [shot("end")],
+      ],
+    },
     p.catalog!,
     p.revision,
   );
@@ -1857,4 +2042,262 @@ test("removed frames map through an independent extension and mix adjustment but
       indexTimeline([after[1], after[0], after[2]]),
     ),
   ).toEqual([]);
+});
+
+test("grandparents version fits existing cards and lets short photographs settle", () => {
+  const p = project({}, { photo: true });
+  const original = JSON.stringify(p);
+  const result = propose(p, "Make a version for the grandparents.");
+  const next = result.candidate!;
+  expect(next.acts[1][0].outFrame).toBe(115);
+  expect(next.finish).toMatchObject({
+    title: "Verano",
+    credit: "Elena",
+    largeCards: true,
+  });
+  expect(next.finish.duckDb).toBeUndefined();
+  expect(result.changes.join(" ")).toContain("Toma 2");
+  expect(
+    propose(p, "Haz una versión para los abuelos", 1, next).candidate,
+  ).toBeUndefined();
+  expect(pictureKey(p.edl!, p.finish)).not.toBe(
+    pictureKey(p.edl!, next.finish),
+  );
+  expect(JSON.stringify(p)).toBe(original);
+});
+
+test("grandparents version respects protected pictures, active trims and a full-length soundtrack", () => {
+  const p = project({}, { photo: true });
+  const saved = p.edl!;
+  p.edl = { ...saved, keptMoment: keepShot(saved.acts[1][0], p.catalog!) };
+  expect(
+    propose(p, "Haz una versión para los abuelos").candidate!.acts,
+  ).toEqual(clean(p.edl!));
+  p.edl = saved;
+  // The prior draft deliberately ends the photograph earlier.
+  const acts = clean(p.edl!);
+  acts[1][0] = { ...acts[1][0], outFrame: 64 };
+  const trimmed = { acts, finish: p.finish! };
+  expect(
+    propose(p, "Haz una versión para los abuelos", 1, trimmed).candidate!.acts,
+  ).toEqual(trimmed.acts);
+  p.musicFrames = p.edl!.durationFrames;
+  expect(
+    propose(p, "Haz una versión para los abuelos").candidate!.acts,
+  ).toEqual(clean(p.edl!));
+});
+
+test("grandparents music choice keeps recording levels, score pauses and deliberate mix decisions", () => {
+  const p = project();
+  const acts = clean(p.edl!);
+  acts[0][0] = { ...acts[0][0], keepOriginalAudio: true, originalReduction: 6 };
+  acts[2][0] = { ...acts[2][0], muteMusic: true };
+  p.edl = compile({ acts }, p.catalog!, 7);
+  p.finish = {
+    ...p.finish!,
+    sourceReduction: 12,
+    title: "",
+    credit: "",
+    quietEnding: true,
+  };
+  const before = JSON.stringify(p);
+  const candidate = propose(p, "Haz una versión para los abuelos").candidate!;
+  expect(candidate.finish).toEqual({ ...p.finish, duckDb: 20 });
+  expect(candidate.acts).toEqual(acts);
+  expect(JSON.stringify(p)).toBe(before);
+  expect(
+    propose(p, "Haz una versión para los abuelos", 1, {
+      acts,
+      finish: { ...p.finish, duckDb: 7 },
+    }).candidate,
+  ).toBeUndefined();
+  p.edl = { ...p.edl, keptMoment: keepShot(acts[0][0], p.catalog!) };
+  expect(
+    propose(p, "Haz una versión para los abuelos").candidate,
+  ).toBeUndefined();
+});
+
+test("el ajuste para los abuelos respeta una cifra explícita incluso si coincide con la guardada", () => {
+  const p = project();
+  const acts = clean(p.edl!);
+  acts[0][0] = { ...acts[0][0], keepOriginalAudio: true };
+  p.edl = compile({ acts }, p.catalog!, 7);
+  p.finish = { ...p.finish!, duckDb: 18 };
+  for (const request of [
+    "Baja la música 18 dB; Haz una versión para los abuelos",
+    "Make a version for the grandparents; lower music by 18 dB",
+  ]) {
+    const r = propose(p, request);
+    expect(r.candidate?.finish.duckDb).toBe(18);
+    expect(r.changes.join(" ")).not.toContain("20 dB");
+    expect(r.candidate?.finish.largeCards).toBe(true);
+  }
+});
+
+test("explica el límite de lectura si el crédito ya ocupa todo el ancho", () => {
+  const p = project();
+  p.format = "portrait";
+  p.finish = {
+    ...p.finish!,
+    title: "",
+    credit: "ALEJANDRO MONTENEGRO Y MAGDALENA FERNÁNDEZ",
+  };
+  const r = propose(p, "Haz una versión para los abuelos");
+  expect(r.candidate).toBeUndefined();
+  expect(r.answer).toMatch(/no cabe|tamaño|abrevia/i);
+  expect(r.changes).toEqual([]);
+});
+
+test("avisa si la imagen final deja poco tiempo para leer el crédito", () => {
+  const p = project();
+  const acts = clean(p.edl!);
+  const tail = acts[2][0];
+  acts[2][0] = { ...tail, outFrame: tail.inFrame + 15 };
+  p.edl = compile({ acts }, p.catalog!, 7);
+  p.finish = { ...p.finish!, title: "", credit: "Gracias por todo" };
+  const r = propose(p, "Make a version for the grandparents");
+  expect(r.candidate?.acts).toEqual(acts);
+  expect(r.answer).toMatch(/imagen final|última imagen/);
+});
+
+test("quiet return is an explicit reversible finish and keeps a protected laugh intact", () => {
+  const p = project();
+  const acts = clean(p.edl!);
+  acts[0][0] = { ...acts[0][0], keepOriginalAudio: true, muteMusic: true };
+  const edl = compile({ acts }, p.catalog!, 7);
+  p.edl = { ...edl, keptMoment: keepShot(acts[0][0], p.catalog!) };
+  p.finish = { ...p.finish!, quietEnding: true };
+  const before = JSON.stringify(p);
+  const request = "Suaviza la vuelta de la música";
+  const on = propose(p, request).candidate;
+  expect(on?.finish).toEqual({ ...p.finish, quietReturn: true });
+  expect(on?.acts).toEqual(acts);
+  for (const message of [
+    "Ease the music back in",
+    "Suavizar la vuelta de la música",
+    "Que el piano vuelva poco a poco",
+    "Let the piano come back gently",
+  ])
+    expect(propose(p, message).candidate).toEqual(on);
+  expect(
+    propose(p, "Ease the music back in only on shot 2").candidate,
+  ).toBeUndefined();
+  expect(propose(p, request, 1, on).candidate).toBeUndefined();
+  const off = propose(p, "Recupera la entrada habitual de la música", 1, on);
+  expect(off.candidate?.finish).toMatchObject({
+    quietReturn: false,
+    quietEnding: true,
+  });
+  expect(propose(p, "Restore the usual music return", 1, on)).toEqual(off);
+  expect(JSON.stringify(p)).toBe(before);
+  for (const lastMuted of [true, false]) {
+    const dry = clean(p.edl!);
+    dry[0][0] = { ...dry[0][0], muteMusic: false };
+    dry[2][0] = { ...dry[2][0], muteMusic: lastMuted };
+    const noReturn = propose(
+      { ...p, edl: compile({ acts: dry }, p.catalog!, 7) },
+      request,
+    );
+    expect(noReturn.candidate).toBeUndefined();
+    expect(noReturn.answer).toMatch(/pausa/i);
+  }
+});
+
+test("quiet return resolves against completed cuts and explains requests about a specific laugh", () => {
+  const p = project();
+  const start = "Toma 1 sin música",
+    finish = "Suaviza la vuelta de la música";
+  const first = propose(p, finish + "; " + start);
+  const last = propose(p, start + "; " + finish);
+  expect(first.candidate?.finish.quietReturn).toBe(true);
+  expect(first.candidate).toEqual(last.candidate);
+  const missing = propose(p, finish + "; color cálido");
+  expect(missing.hasUnconfirmedRequests).toBe(true);
+  expect(missing.answer).toMatch(/pausa/);
+  const undone = propose(p, start + "; " + finish + "; toma 1 con música");
+  expect(undone.candidate?.finish.quietReturn).toBeFalsy();
+  for (const message of [
+    "Que el piano vuelva poco a poco después de la risa",
+    "Let the piano come back gently after the laugh",
+  ]) {
+    const result = propose(p, message, 1, last.candidate);
+    expect(result.candidate).toBeUndefined();
+    expect(result.answer).toMatch(/todas las pausas/);
+  }
+});
+
+import { alignTranscript } from "../src/server/media/transcribe";
+test("un agente no puede abrir el intervalo de una petición privada entre dos detecciones", () => {
+  const voice = [
+    { inFrame: 15, outFrame: 45 },
+    { inFrame: 110, outFrame: 140 },
+  ];
+  const p = project({ frames: 190, voice });
+  const source = p.catalog!.clips[0];
+  const text = "Por favor no me grabes, Mateo.";
+  const result = alignTranscript(
+    {
+      transcription: [
+        {
+          offsets: { from: 500, to: 4600 },
+          text,
+          tokens: text.split(" ").map((text) => ({ text, p: 0.98 })),
+        },
+      ],
+    },
+    source,
+    true,
+  );
+  Object.assign(source, {
+    transcript: result.lines,
+    reservedVoice: result.reservedVoice,
+  });
+  p.edl = compile(
+    {
+      acts: [
+        [shot("talk", false, 51, 109)],
+        [shot("middle", false, 5, 67)],
+        [shot("end")],
+      ],
+    },
+    p.catalog!,
+    7,
+  );
+  expect(result.lines).toEqual([]);
+  expect(() => propose(p, "Toma 1 con audio")).toThrow(
+    /delicada|reservada|incompleta/,
+  );
+  const draft = clean(p.edl);
+  draft[0][0] = { ...draft[0][0], keepOriginalAudio: true };
+  expect(() => proposedEdit(p, { acts: draft })).toThrow(
+    /delicada|privada|reservada|conversación/,
+  );
+});
+
+test("music bridge is a reversible film-wide finish for scored photos before scanned ambience", () => {
+  const p = project(
+    { voice: [], transcript: null },
+    { photo: true, hasAudio: false },
+  );
+  const cuts = clean(p.edl!);
+  cuts[0][0] = { ...cuts[0][0], keepOriginalAudio: true };
+  cuts[2][0] = { ...cuts[0][0], inFrame: 72, outFrame: 115 };
+  p.edl = compile({ acts: cuts }, p.catalog!, 7);
+  const result = propose(p, "Suaviza la música entre las tomas");
+  expect(result.candidate?.finish.musicBridge).toBe(true);
+  expect(result.candidate?.acts).toEqual(cuts);
+  cuts[2][0] = { ...cuts[2][0], keepOriginalAudio: false };
+  p.edl = compile({ acts: cuts }, p.catalog!, 7);
+  expect(
+    propose(p, "Suaviza la música entre las tomas").candidate,
+  ).toBeUndefined();
+  p.finish = { ...result.candidate!.finish };
+  expect(
+    propose(p, "Recupera la música habitual entre las tomas").candidate?.finish
+      .musicBridge,
+  ).toBe(false);
+  expect(
+    propose(p, "Restore the usual music between shots", 1, result.candidate)
+      .candidate?.finish.musicBridge,
+  ).toBe(false);
 });

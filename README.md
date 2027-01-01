@@ -21,6 +21,10 @@ Para trabajar con tus vídeos, coloca la música directamente en `imports/` y lo
 
 En **Nuevo proyecto** elige nombre, carpeta, pista y duración que quepa en los medios. Usa 6 s para la demo. El estilo Crónica reparte el metraje en orden de archivo. En **Clips** puedes reproducir los proxies. En **Montaje** usa las flechas para reordenar, selecciona un fotograma para verlo ampliado y prueba **Editar corte → Acortar** con 15 frames. **Vista previa** mostrará la siguiente versión de 5,5 s cuando termine la verificación. La pista original se puede alternar si está disponible. Las ventanas de la misma fuente no pueden solaparse.
 
+Para contar una historia con tu propia grabación, abre **Nuevo proyecto → Crear con una nota de voz y fotos**. Elige un WAV, M4A o MP3 de hasta un minuto y de tres a cinco fotos. Deja al menos dos segundos por foto. Ordena las imágenes y escucha la nota. Puedes marcar cuándo entra cada foto, deshacer la última marca y volver a escuchar antes de dar permiso. Tras crear la película, mover un corte en Montaje también mueve ese fragmento de voz.
+
+En una copia privada, **Incluir los archivos importados** conserva la grabación original. Los créditos familiares se incluyen por separado. Consulta el [ensayo con cinco fotografías](docs/validation/helsinki.md) y la [guía de sincronización](docs/validation/voice-timing.md).
+
 En `workspace/<id>/output/final.mp4` se encuentra la última exportación válida. La base `workspace/jobs.sqlite` registra órdenes y revisiones. Si el worker se interrumpe, al reiniciarlo con `pnpm worker` puede tardar hasta 15 s en recuperar la reserva. Evita ejecutar dos workers simultáneamente. Al cancelar se conserva la salida anterior. Reimportar reinicia la selección. Para conservar toda la biblioteca, detén ambos procesos y copia juntos el workspace y las fuentes. Para una película, elige **Vista previa → Guardar una copia privada**. Puedes abrir la copia en **Mis proyectos → Recuperar una copia**. [Qué se guarda y cómo recuperar sin conexión](docs/portability.md). Para reiniciar en limpio usa una nueva raíz de trabajo. No borres artefactos sueltos referenciados por la base.
 
 ## Pruebas

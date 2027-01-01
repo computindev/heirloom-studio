@@ -242,3 +242,38 @@ test("el ajuste de lectura no atribuye palabras a otro corte ni alarga un silenc
     ["C", "Ahora."],
   ]);
 });
+
+test("los subtítulos no unen respuestas al omitir una palabra incierta", () => {
+  const p = captionProject([
+    { inFrame: 42, outFrame: 51, text: "I think" },
+    { inFrame: 53, outFrame: 64, text: "so", omissionBefore: true },
+  ]);
+  expect(captionsFor(p).map((c) => c.text)).toEqual(["I think", "… so"]);
+});
+
+test("una omisión al empezar se ve en la cita, los subtítulos y los dos archivos", () => {
+  const p = captionProject([
+    {
+      inFrame: 52,
+      outFrame: 97,
+      text: "te quiero.",
+      omissionBefore: true,
+      intent: "unknown",
+    },
+  ]);
+  const cues = captionsFor(p);
+  expect(cues.map((c) => c.text)).toEqual(["… te quiero."]);
+  for (const format of ["vtt", "srt"] as const)
+    expect(captionFile(cues, format)).toContain("… te quiero.");
+});
+
+test("el final omitido de una frase sigue separado incluso en un archivo de subtítulos", () => {
+  const p = captionProject([
+    { inFrame: 41, outFrame: 52, text: "Lo logramos", omissionAfter: true },
+    { inFrame: 52, outFrame: 60, text: "¿Sí?" },
+  ]);
+  const cues = captionsFor(p);
+  expect(cues.map((c) => c.text)).toEqual(["Lo logramos …", "¿Sí?"]);
+  for (const format of ["vtt", "srt"] as const)
+    expect(captionFile(cues, format)).toMatch(/Lo logramos …\r?\n/);
+});

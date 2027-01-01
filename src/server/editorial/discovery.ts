@@ -2,6 +2,7 @@ import {
   canUseOriginalAudio,
   exchanges,
   interpretSpanish,
+  interpretLines,
   reading,
 } from "../../dialogue";
 import { phrase } from "../../phrasing";
@@ -124,8 +125,9 @@ function singleRecordingVoice(cat: Catalog) {
 
   // Older transcripts may have no intent annotations. Check the words for
   // privacy as well as the labels, including a request split across lines.
+  if (lines.some((l) => l.omissionBefore || l.omissionAfter)) return;
   const tones = new Set([
-    interpretSpanish(lines.map((line) => line.text).join(" ")),
+    interpretLines(lines),
     ...lines.flatMap((line) => [
       interpretSpanish(line.text),
       line.intent ?? "unknown",
