@@ -19,9 +19,14 @@ import {
   type ListeningSuggestion,
 } from "./recording-suggestion";
 import { DialoguePanel } from "./dialogue-panel";
-import { recover, recoveryKey } from "./draft";
+import {
+  recover,
+  recoveryKey,
+  type DraftEdit as Revision,
+  type EditStep,
+} from "./draft";
+import { PrivateDraftFile } from "./private-draft-file";
 import { keepShot, momentAt, momentConflict, sameMoment } from "./kept-moment";
-import type { KeptMoment } from "./schemas/contracts";
 import { useAudition } from "./music/audition";
 import { useLevelMedia, type LevelPassage } from "./level-audition";
 import { scoreFor } from "./scores";
@@ -73,13 +78,6 @@ import {
 import type { Project } from "./schemas/commands";
 
 type Finish = NonNullable<Project["finish"]>;
-type Revision = {
-  acts: Sequence;
-  keptMoment?: KeptMoment;
-  finish: Finish;
-  name: string;
-  missing: string[];
-};
 const media = (p: Project, id: string) => "/api/media/" + p.id + "/" + id;
 const initial: Finish = {
   color: "natural",
@@ -777,6 +775,7 @@ export function Workbench({
     .reduce((n, c) => n + lengthOf(c), 0);
   const [saved, offer] = useState<Revision>();
   const [older, setOlder] = useState<string>();
+  const [reviewingFile, setReviewingFile] = useState(false);
   const [storageError, setStorageError] = useState(false);
   const key = recoveryKey(p);
   const edited = useRef(false);
@@ -830,7 +829,7 @@ export function Workbench({
     }
   }, [key, active, changed]);
   useEffect(() => {
-    dirty(changed || !!saved || !!older);
+    dirty(changed || !!saved || !!older || reviewingFile);
     if (!changed) return;
     const warn = (e: BeforeUnloadEvent) => {
       e.preventDefault();
@@ -838,19 +837,22 @@ export function Workbench({
     };
     window.addEventListener("beforeunload", warn);
     return () => window.removeEventListener("beforeunload", warn);
-  }, [changed, saved, older, dirty]);
-  function commit(next: Revision, target = 0) {
-    // Remember the shot that was visible before each operation, including a
-    // manual jump since the last edit. Undo and redo restore that view too.
+  }, [changed, saved, older, reviewingFile, dirty]);
+  function append(steps: EditStep[]) {
+    // The first entry is always the project's saved edit. Keep the open
+    // selection and its undo history when a file supplies a previous step.
     const updates = [
       ...stack.slice(0, cursor),
       { edit: active, selection: at },
-      { edit: next, selection: target },
+      ...steps,
     ];
-    if (updates.length > 80) updates.splice(1, 1);
+    if (updates.length > 80) updates.splice(1, updates.length - 80);
     history(updates);
     setCursor(updates.length - 1);
-    jump(target);
+    jump(updates[updates.length - 1].selection);
+  }
+  function commit(next: Revision, target = 0) {
+    append([{ edit: next, selection: target }]);
   }
   const finishWith = (patch: Partial<Finish>) =>
     commit({ ...active, finish: { ...finish, ...patch } }, at);
@@ -1072,10 +1074,22 @@ export function Workbench({
       {changed && (
         <small className="draftStatus" role="status">
           {storageError
-            ? "El navegador no pudo conservar el borrador. Guarda antes de salir."
-            : "Borrador en esta pestaña · Si recargas, puedes recuperarlo. Guarda antes de cerrarla."}
+            ? "El navegador no pudo conservar el borrador. Descarga una copia antes de salir."
+            : "Borrador en esta pestaña · Si recargas, puedes recuperarlo. Para cerrar y seguir otro día, descarga una copia."}
         </small>
       )}
+      <PrivateDraftFile
+        p={p}
+        current={{ edit: active, selection: at }}
+        previous={cursor > 1 ? stack[cursor - 1] : undefined}
+        changed={changed}
+        disabled={disabled}
+        pendingRecovery={!!saved || !!older}
+        onReview={setReviewingFile}
+        restore={({ current, previous }) =>
+          append(previous ? [previous, current] : [current])
+        }
+      />
       {total > p.edl!.durationFrames && (
         <small className="draftStatus">
           Versión ampliada · {seconds(total)}

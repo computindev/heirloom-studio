@@ -1,0 +1,32 @@
+# Continue an unfinished edit tomorrow
+
+H78 serves a family editor who wants to close Studio tonight, return to a cut they trust, and undo their last change before exporting. It follows JTBD‑05 and JTBD‑09. The existing undo stack lived in memory. The editor recovered a title after a reload in the same tab, but its checkpoint was absent from a fresh Web Storage session.
+
+## Try it in owner Studio
+
+1. Open **Montaje**, change a title, then change the color. Expand **Continuar otro día** below the undo controls.
+2. Select **Incluir el paso anterior** if you want to undo that last decision tomorrow. Choose **Descargar copia del borrador** and keep the JSON file in a private folder.
+3. Close the browser. Open the same project and choose the file under **Continuar otro día**. Read the proposed changes and use **Comparar cortes y sonido** to audition either version. **Cerrar sin usar** dismisses the review.
+4. Choose **Usar como borrador**, then **Deshacer**. The title remains and the color returns to its previous value. **Volver al original** returns directly to the project's saved edit. **Guardar y exportar** remains a separate owner action.
+
+## Scope of the copy
+
+The file contains the project ID, catalog fingerprint, revision, selected shot, cut intervals, mix, source-bound protected shot, titles and credits. It is readable by anyone who has the file. The ordinary download contains only the current edit. The separate, initially unchecked history option includes one prior edit, which can disclose a removed title or a dropped source choice. Each download clears that option. The editor keeps its existing per-tab recovery point and does not register downloaded drafts in the library, local storage, agent tools, television, project archives or exported films.
+
+A browser-owned download keeps the owner in control of file location and deletion. A persistent browser shelf would leave private decisions on a shared profile. The owner can delete the file in their file manager. Download synchronization, backups, or copies made outside Studio remain under their control. Reopening requires a live local Studio project at the same revision and with the same catalog. A draft file is not an archive of originals or an independent film.
+
+## Executable checks
+
+- `pnpm exec vitest run tests/draft-file.test.ts tests/kept-moment.test.ts tests/proposal-review.test.ts tests/unit.test.ts --maxWorkers=1` covers the file boundary, source ranges, withdrawn protection, optional history, malformed files, size limits, and exact project, revision and catalog matching.
+- `pnpm exec playwright test tests/continue-tomorrow.spec.ts --workers=1` exercises a Chromium restart using the same profile and a 390 × 844 viewport. The fixture uses the [bundled licensed lake photograph](../reuse.md), a local video proxy and a synthetic pre-existing movie. The checks compare stored project JSON and movie bytes, inspect both versions, and assert that private titles stay out of requests.
+- The negative browser scenario closes a pending file read, rejects another project's copy, protects a newer open edit, rejects a changed persisted subject at application time, and exercises the existing reload, discard and unavailable-storage paths. The owner endpoint re-reads the project row and checks the actual catalog fingerprint. Only the project ID is sent.
+
+## Observed in Studio
+
+Chromium closed and relaunched with the same profile. A fresh tab opened on the saved project with Undo unavailable. The owner opened the downloaded file, compared its title against the original, played the photo sequence and applied the file to the tab. Undo restored the withdrawn title and its selected shot. Redo returned to the downloaded version, and returning to the original cleared tab recovery. The pending agent proposal stayed pending. Its approval button was disabled throughout file review. The library row and pre-existing MP4 digest remained identical.
+
+The 390 × 844 view fit the viewport. The first visual pass called a photo a shot and reported microphone levels for an all-photo sequence. The final preview identifies it as **Foto 1 de 3** and shows its title on the image. [Phone review capture](./continue-tomorrow-phone.webp)
+
+The focused run passed 135 unit checks, both new Chromium scenarios, and the two existing long-proposal and keyboard comparison scenarios. TypeScript and Prettier passed. The browser scenarios ran with one worker and disposable local media. Validation covered Chromium on Linux. Physical phone behavior and a family editor's assessment remain open.
+
+The optional history represents one existing Workbench undo step. Ordinary tab recovery still warns about unexported changes when leaving. Downloading a draft does not confirm that the user kept the file.
