@@ -275,8 +275,15 @@ export type Project = {
   edl?: Edl;
   qa?: QaReport;
   excluded: string[];
-  // Technical stream choices survive a failed refresh before the first cut.
-  refreshAudio?: Record<string, { clipId: string; audioStream?: number }>;
+  // Source-hash keyed stream pins also carry withheld audio timings for local-only projects.
+  refreshAudio?: Record<
+    string,
+    {
+      clipId: string;
+      audioStream?: number;
+      reservedVoice?: NonNullable<Catalog["clips"][number]["reservedVoice"]>;
+    }
+  >;
   selectionSummary?: {
     files: number;
     distinct: number;

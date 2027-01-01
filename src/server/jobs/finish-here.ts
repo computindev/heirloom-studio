@@ -3,6 +3,23 @@ import { canFinishHere } from "../../assembly";
 import type { Project } from "../../schemas/commands";
 import { Catalog } from "../../schemas/contracts";
 
+// Keep the same recording and its withheld windows when reimport replaces
+// the catalog. An absent original may return in a later selection.
+export function rememberLocalAudio(p: Project) {
+  if (!p.localOnly || !p.catalog) return;
+  for (const clip of p.catalog.clips) {
+    if (!clip.hasAudio) continue;
+    const pins = (p.refreshAudio ??= {});
+    const previous = pins[clip.sourceHash];
+    const saved = previous?.clipId === clip.clipId ? previous : undefined;
+    pins[clip.sourceHash] = {
+      clipId: clip.clipId,
+      audioStream: p.evidence?.[clip.clipId]?.audioStream ?? saved?.audioStream,
+      reservedVoice: clip.reservedVoice ?? saved?.reservedVoice,
+    };
+  }
+}
+
 // Called inside the owner command transaction. A successful audio response
 // can coexist with an image error on the same clip. Never clear that error
 // on the cloud catalog. Rebuild from prepared local fields first, before a
@@ -58,4 +75,5 @@ export function finishHere(p: Project) {
   p.limitedUse = false;
   p.interpretDialogue = false;
   p.adaptScore = false;
+  rememberLocalAudio(p);
 }

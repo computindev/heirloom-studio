@@ -184,8 +184,8 @@ export function MediaProbeLive(p: Project, dir: string, tmp: string) {
       p.catalog?.clips.find((clip) => clip.sourceHash === sourceHash) ?? pin;
     const savedStream =
       (saved && p.evidence?.[saved.clipId]?.audioStream) ?? pin?.audioStream;
-    // Reindex keeps the recording already used by the catalog. A reimport
-    // builds a fresh catalog and gives newly selected audio its own artifacts.
+    // Existing catalog choices and explicit pins keep the same recording.
+    // Newly selected audio gets its own artifacts when there is no prior choice.
     const audio =
       savedStream === undefined
         ? saved?.clipId === legacyId

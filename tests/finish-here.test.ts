@@ -1,4 +1,5 @@
 import { expect, onTestFinished, test, vi } from "vitest";
+import { execFileSync } from "node:child_process";
 import { dirname, join } from "node:path";
 import { readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { fixture } from "./fixtures";
@@ -6,6 +7,8 @@ import { canFinishHere } from "../src/assembly";
 import { findMemories } from "../src/server/editorial/finder";
 import { captionsFor } from "../src/captions";
 import { sha256 } from "../src/server/archive/files";
+import { hash } from "../src/server/editorial/bounds";
+import { canUseOriginalAudio } from "../src/dialogue";
 import type { Project } from "../src/schemas/commands";
 
 const permissions = {
@@ -28,14 +31,41 @@ test("un análisis parcial se termina en local aunque vuelvan las claves", async
   const inputs = env.IMPORT_ROOT;
   const work = env.WORKSPACE_ROOT;
   const temp = dirname(work);
-  const album = join(inputs, "Prueba");
-  const original = join(album, "B.mp4");
-  const hash = await sha256(original);
   onTestFinished(() => {
     vi.unstubAllEnvs();
     vi.unstubAllGlobals();
     rmSync(temp, { recursive: true, force: true });
   });
+  const album = join(inputs, "Prueba");
+  const original = join(album, "B.mp4");
+  const multitrack = join(album, "B-con-dos-pistas.mp4");
+  execFileSync("ffmpeg", [
+    "-loglevel",
+    "error",
+    "-i",
+    original,
+    "-f",
+    "lavfi",
+    "-i",
+    "sine=frequency=900:d=4",
+    "-map",
+    "0:v",
+    "-map",
+    "0:a",
+    "-map",
+    "1:a",
+    "-c:v",
+    "copy",
+    "-c:a",
+    "aac",
+    "-disposition:a:0",
+    "0",
+    "-disposition:a:1",
+    "default",
+    multitrack,
+  ]);
+  renameSync(multitrack, original);
+  const originalHash = await sha256(original);
   for (const [name, value] of Object.entries({
     ...env,
     HS_TEST_ENV: "1",
@@ -94,12 +124,18 @@ test("un análisis parcial se termina en local aunque vuelvan las claves", async
   });
   const current = () => db.get(projectId);
   const stale = db.claim(projectId)!;
+  // Resume a catalog refresh that pinned the older non-default recording.
+  stale.refreshAudio = {
+    [originalHash]: { clipId: hash([originalHash, "norm-v1"]), audioStream: 1 },
+  };
+  expect(db.update(stale)).toBe(true);
   const originalClaim = structuredClone(stale);
   await processJob(stale);
   const failed = current();
   expect(failed.run.status).toBe("failed");
   expect(canFinishHere(failed)).toBe(true);
   const voice = failed.catalog!.clips.find((c) => c.hasAudio)!;
+  expect(failed.evidence?.[voice.clipId]?.audioStream).toBe(1);
   expect(Object.keys(failed.indexErrors!)).toEqual([voice.clipId]);
   expect(voice.transcript?.[0].text).toBe(words);
   expect(failed.usage?.map((u) => u.cost)).toEqual([0.00001, 0.00001, 0.00001]);
@@ -242,7 +278,8 @@ test("un análisis parcial se termina en local aunque vuelvan las claves", async
     answer: expect.stringMatching(/solo funciona en local/),
   });
   expect(await turn(movie, "openai")).toMatchObject({ error: true });
-  expect((await turn(movie, "local")).candidate).toBeDefined();
+  const { candidate: title } = await turn(movie, "local");
+  expect(title?.finish).toMatchObject({ title: "Verano", lowerTitle: true });
   expect(
     await send({ action: "retryClip", commandId: "old", clipId: voice.clipId }),
   ).toMatchObject({ ok: false });
@@ -264,16 +301,50 @@ test("un análisis parcial se termina en local aunque vuelvan las claves", async
       action: "discard",
       proposalId: reviewed.proposalId,
     });
-  renameSync(join(temp, "disconnected"), inputs);
-  expect(await send({ action: "index", commandId: "refresh" })).toMatchObject({
-    ok: true,
+  db.command({
+    ...base,
+    action: "propose",
+    commandId: "review-title",
+    expectedCatalogHash: movie.edl!.catalogHash,
+    draft: { acts: title!.acts },
+    finish: title!.finish,
+  });
+  db.command({
+    ...base,
+    action: "accept",
+    commandId: "accept-title",
+    proposalId: current().proposalId,
   });
   await processJob(db.claim(projectId)!);
+  const titled = current();
+  expect(titled.output?.revision).toBe(2);
+  expect(titled.finish).toMatchObject({ title: "Verano", lowerTitle: true });
+  const issue = (fields: object) =>
+    db.command({
+      projectId,
+      expectedRevision: current().revision,
+      ...fields,
+    });
+  renameSync(join(temp, "disconnected"), inputs);
+  issue({ action: "index", commandId: "refresh" });
+  await processJob(db.claim(projectId)!);
   expect(current().run.status).toBe("succeeded");
+  expect(current().edl?.catalogHash).toBe(titled.edl?.catalogHash);
+  expect(db.editVersions(projectId, current().revision)).toEqual(
+    expect.arrayContaining([expect.objectContaining({ revision: 1 })]),
+  );
+  issue({ action: "restoreVersion", commandId: "undo-title", revision: 1 });
+  issue({
+    action: "accept",
+    commandId: "accept-undo",
+    proposalId: current().proposalId,
+  });
+  await processJob(db.claim(projectId)!);
+  expect(current().output?.revision).toBe(3);
+  expect(current().finish?.title).toBeFalsy();
   expect(
     current().catalog?.clips.find((c) => c.hasAudio)?.reservedVoice,
   ).toEqual([span]);
-  expect(await sha256(original)).toBe(hash);
   const { exportProject } = await import("../src/server/archive/export");
   const { duplicateProject } = await import("../src/server/archive/restore");
   const dir = join(temp, "copy");
@@ -281,7 +352,7 @@ test("un análisis parcial se termina en local aunque vuelvan las claves", async
     work,
     inputs,
     transcripts: true,
-    originals: false,
+    originals: true,
   });
   const path = join(dir, "project.json");
   expect(readFileSync(path, "utf8")).not.toMatch(
@@ -295,5 +366,58 @@ test("un análisis parcial se termina en local aunque vuelvan las claves", async
     consent: false,
   });
   expect(await turn(restored, "openai")).toMatchObject({ error: true });
+  db.command({
+    projectId: restored.id,
+    expectedRevision: restored.revision,
+    commandId: "restored-ingest",
+    action: "ingest",
+  });
+  await processJob(db.claim(restored.id)!);
+  const restoredMovie = db.get(restored.id);
+  expect(restoredMovie.run.status, restoredMovie.run.error).toBe("succeeded");
+  expect(restoredMovie.localOnly).toBe(true);
+  const restoredClip = restoredMovie.catalog?.clips.find(
+    (c) => c.sourceHash === originalHash,
+  );
+  expect(restoredClip).toMatchObject({
+    clipId: voice.clipId,
+    reservedVoice: [span],
+  });
+  expect(canUseOriginalAudio(restoredClip, span)).toBe(false);
+  expect(await turn(restoredMovie, "gemini")).toMatchObject({ error: true });
+
+  const reimport = issue({ action: "ingest", commandId: "reimport" });
+  expect(db.claim(projectId)).toBeDefined();
+  issue({
+    action: "cancel",
+    commandId: "cancel-reimport",
+    runId: reimport.runId,
+  });
+  db.restore();
+  issue({
+    action: "retry",
+    commandId: "retry-reimport",
+    runId: reimport.runId,
+  });
+  await processJob(db.claim(projectId)!);
+  const reimported = current();
+  expect(reimported.run.status, reimported.run.error).toBe("succeeded");
+  expect(reimported).toMatchObject({
+    mode: "manual",
+    localOnly: true,
+    consent: false,
+    limitedUse: false,
+  });
+  const reimportedClip = reimported.catalog?.clips.find(
+    (c) => c.sourceHash === originalHash,
+  );
+  expect(reimportedClip).toMatchObject({
+    clipId: voice.clipId,
+    reservedVoice: [span],
+    transcript: null,
+  });
+  expect(reimported.evidence?.[voice.clipId]?.audioStream).toBe(1);
+  expect(canUseOriginalAudio(reimportedClip, span)).toBe(false);
+  expect(await sha256(original)).toBe(originalHash);
   expect(transport).not.toHaveBeenCalled();
-}, 180000);
+}, 240000);

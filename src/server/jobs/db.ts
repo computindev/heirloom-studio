@@ -26,7 +26,7 @@ import { fromGoogle, selectionFiles } from "./selection";
 export { fromGoogle, pickerMarker } from "./selection";
 import { scores, scoreFor } from "../../scores";
 import { readyForAssembly } from "../../assembly";
-import { finishHere } from "./finish-here";
+import { finishHere, rememberLocalAudio } from "./finish-here";
 import "dotenv/config";
 import { geminiSetting } from "../google/credentials";
 import { suggestScene } from "../editorial/story";
@@ -1039,6 +1039,7 @@ function runCommand(
                 "Faltan las fuentes de esta copia. Puedes seguir editando y exportando el montaje.",
               );
           }
+          rememberLocalAudio(p);
           if (
             a.action === "index" &&
             !p.edl &&
@@ -1070,7 +1071,7 @@ function runCommand(
         if (a.action === "ingest" && !p.archive) {
           p.revision++;
           p.grid = undefined;
-          p.refreshAudio = undefined;
+          if (!p.localOnly) p.refreshAudio = undefined;
           p.catalog = undefined;
           p.selectionSummary = undefined;
           p.stories = undefined;

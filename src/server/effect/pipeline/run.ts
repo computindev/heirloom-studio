@@ -349,17 +349,20 @@ export async function processJob(p: Project, stop = new AbortController()) {
               provider: "local",
             };
         const knownClips = new Set(retained);
-        const reserved =
-          p.localOnly &&
-          new Map(
-            p.catalog?.clips.map((clip) => [
-              clip.sourceHash,
-              clip.reservedVoice,
-            ]),
-          );
+        const savedClips = p.localOnly
+          ? new Map(p.catalog?.clips.map((clip) => [clip.clipId, clip]))
+          : undefined;
         const added = assets.flatMap((a, i) => {
           if (!a || knownClips.has(a.clipId)) return [];
           knownClips.add(a.clipId);
+          const saved = savedClips?.get(a.clipId);
+          const pin = p.localOnly ? p.refreshAudio?.[a.sourceHash] : undefined;
+          const reservedVoice =
+            saved?.reservedVoice ??
+            (pin?.clipId === a.clipId &&
+            (pin.audioStream === undefined || pin.audioStream === a.audioStream)
+              ? pin.reservedVoice
+              : undefined);
           return [
             {
               motion: a.motion,
@@ -377,13 +380,11 @@ export async function processJob(p: Project, stop = new AbortController()) {
                 ? a.photo
                   ? "Fotografía " + i
                   : "Grabación con el álbum completo"
-                : automatic
-                  ? "Clip " + (i + 1)
+                : automatic || p.localOnly
+                  ? (saved?.description ?? "Clip " + (i + 1))
                   : files[i],
               transcript: null,
-              ...(reserved?.get(a.sourceHash)
-                ? { reservedVoice: reserved.get(a.sourceHash) }
-                : {}),
+              ...(reservedVoice?.length ? { reservedVoice } : {}),
               voice: null,
               laughter: null,
               emotionScore: null,
@@ -511,7 +512,7 @@ export async function processJob(p: Project, stop = new AbortController()) {
       }
       if (mood && p.edl) p.edl = { ...p.edl, beatsHash: hash(p.grid) };
       p.catalog = next;
-      p.refreshAudio = undefined;
+      if (!p.localOnly) p.refreshAudio = undefined;
       p.excluded = excludedFiles;
       p.selectionSummary = selectionSummary;
       p.evidence = evidence;
