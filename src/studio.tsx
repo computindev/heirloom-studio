@@ -1209,6 +1209,7 @@ export function ProjectView({
   const canRecover = readyForAssembly(p);
   const final = receipt?.final ?? legacyQa?.final;
   const available = shorterTarget(p);
+  const counts = p.selectionSummary;
   const run = (
     action:
       | "ingest"
@@ -1393,6 +1394,16 @@ export function ProjectView({
             </a>
           </div>
         )}
+      {counts &&
+        counts.duplicates > 0 &&
+        !pending(p) &&
+        (view === "index" || view === "catalog") && (
+          <p className="notice">
+            Agrupamos {counts.duplicates}{" "}
+            {counts.duplicates === 1 ? "copia idéntica" : "copias idénticas"}{" "}
+            entre los {counts.files} archivos. Tus originales siguen intactos.
+          </p>
+        )}
       {available !== undefined && (
         <button
           disabled={busy}
@@ -1439,7 +1450,9 @@ export function ProjectView({
           <div className="stack">
             <h2>{status(p)}</h2>
             <p>
-              {p.catalog?.clips.length ?? 0} clips ·{" "}
+              {(p.catalog || !pending(p)) && (
+                <>{p.catalog?.clips.length ?? 0} clips · </>
+              )}
               {time(p.edl?.durationFrames ?? p.targetFrames)} ·{" "}
               {receipt?.effective ??
                 legacyQa?.engine ??

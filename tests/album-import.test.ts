@@ -326,6 +326,7 @@ test("un duplicado se prepara una vez y una duración imposible se rechaza antes
         ok: true,
         status: "failed",
         clipCount: 0,
+        selectionSummary: { files: 3, distinct: 1, duplicates: 2, excluded: 0 },
         targetFrames: 180,
         shorterTargetFrames: 120,
       });

@@ -1012,6 +1012,7 @@ function runCommand(
           p.revision++;
           p.grid = undefined;
           p.catalog = undefined;
+          p.selectionSummary = undefined;
           p.stories = undefined;
           p.chosenStory = undefined;
           p.localAssembly = undefined;

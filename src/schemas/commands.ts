@@ -265,6 +265,12 @@ export type Project = {
   edl?: Edl;
   qa?: QaReport;
   excluded: string[];
+  selectionSummary?: {
+    files: number;
+    distinct: number;
+    duplicates: number;
+    excluded: number;
+  };
   output?: {
     revision: number;
     id: string;

@@ -304,6 +304,12 @@ function summary(p: Project, permissions: Permissions) {
       ["failed", "cancelled"].includes(run.status) && readyForAssembly(p),
     targetFrames: p.targetFrames,
     shorterTargetFrames: shorterTarget(p),
+    selectionSummary: p.selectionSummary && {
+      files: p.selectionSummary.files,
+      distinct: p.selectionSummary.distinct,
+      duplicates: p.selectionSummary.duplicates,
+      excluded: p.selectionSummary.excluded,
+    },
     durationFrames: p.edl?.durationFrames,
     clipCount: p.catalog?.clips.length ?? 0,
     pendingAnalysis: Object.keys(p.indexErrors ?? {}).length,

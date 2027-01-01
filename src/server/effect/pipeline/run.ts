@@ -234,6 +234,7 @@ export async function processJob(p: Project, stop = new AbortController()) {
         clips = [...p.catalog!.clips];
         evidence = p.evidence ?? {};
       } else {
+        p.selectionSummary = undefined;
         stage("Preparando clips", 5);
         let files = selectionFiles(dir, p.photos, p);
         // Decode exactly the bytes we checked, even if the shared folder changes mid-run.
@@ -360,6 +361,18 @@ export async function processJob(p: Project, stop = new AbortController()) {
           ];
         });
         clips.push(...added);
+        // A recovered project can retain masters outside this batch. Its
+        // directory, a narration and a credited contribution have other rules.
+        if (!p.archive && !p.familyLocal && !p.voiceNote) {
+          const excluded = assets.filter((a) => !a).length;
+          p.selectionSummary = {
+            files: files.length,
+            distinct: added.length,
+            duplicates: files.length - added.length - excluded,
+            excluded,
+          };
+        }
+        p.run.completedClips = p.run.totalClips = undefined;
         if (!clips.length)
           throw Error("No hay clips utilizables de al menos 1,5 s.");
       }
