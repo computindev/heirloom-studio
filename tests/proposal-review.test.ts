@@ -4,6 +4,7 @@ import {
   reviewVersion,
   reviewStops,
   recordingLevelChanges,
+  reviewRecordingLevels,
   finishChanges,
   selectionChange,
 } from "../src/proposal-review";
@@ -460,6 +461,61 @@ test("audio toggles, unused reductions, film-wide levels and nonmatching source 
       before.timeline,
       version([[cuts[1], cuts[0], cuts[2]]]).timeline,
     ),
+  ).toEqual([]);
+});
+
+test("a slipped microphone keeps its visible level without inventing a shared instant", () => {
+  const previous = version([
+    [cut(0, 30), cut(90, 120, { originalReduction: 6 })],
+  ]);
+  const proposal = version([
+    [
+      cut(90, 120, { originalReduction: 6 }),
+      cut(45, 75, { originalReduction: 9 }),
+    ],
+  ]);
+  const result = reviewRecordingLevels(previous.timeline, proposal.timeline);
+  expect(result.recordingLevelChanges).toEqual([]);
+  expect(result.separateRecordingLevels).toEqual([
+    {
+      side: "saved",
+      clipId: film.clipId,
+      shot: 1,
+      frame: 0,
+      reduction: 0,
+      sourceInFrame: 0,
+      sourceOutFrame: 30,
+    },
+    {
+      side: "proposal",
+      clipId: film.clipId,
+      shot: 2,
+      frame: 30,
+      reduction: 9,
+      sourceInFrame: 45,
+      sourceOutFrame: 75,
+    },
+  ]);
+  expect(
+    reviewRecordingLevels(
+      proposal.timeline,
+      previous.timeline,
+    ).separateRecordingLevels.map((s) => s.reduction),
+  ).toEqual([9, 0]);
+  expect(
+    reviewRecordingLevels(proposal.timeline, proposal.timeline)
+      .separateRecordingLevels,
+  ).toEqual([]);
+  const disabled = version([
+    [cut(45, 75, { keepOriginalAudio: false, originalReduction: 6 })],
+  ]);
+  expect(
+    reviewRecordingLevels(disabled.timeline, previous.timeline)
+      .separateRecordingLevels,
+  ).toMatchObject([{ side: "proposal", shot: 2, reduction: 6 }]);
+  expect(
+    reviewRecordingLevels(disabled.timeline, disabled.timeline)
+      .separateRecordingLevels,
   ).toEqual([]);
 });
 

@@ -1,5 +1,5 @@
 import { EditRequestError } from "../../edit-request-error";
-import { recordingLevelChanges } from "../../proposal-review";
+import { reviewRecordingLevels } from "../../proposal-review";
 import { indexTimeline } from "../../comparison";
 import { editableFrames } from "../../photo-time";
 import { momentAt, momentConflict } from "../../kept-moment";
@@ -448,12 +448,11 @@ function project(p: Project, permissions: Permissions) {
       revision: p.proposal.revision,
       durationFrames: p.proposal.durationFrames,
       acts: cuts(p.proposal),
-      recordingLevelChanges:
-        p.edl &&
-        recordingLevelChanges(
+      ...(p.edl &&
+        reviewRecordingLevels(
           indexTimeline(p.edl.acts.flat()),
           indexTimeline(p.proposal.acts.flat()),
-        ),
+        )),
       keptMoment: protection(p.proposal),
       finish: mix(
         p.proposalSource === "history"

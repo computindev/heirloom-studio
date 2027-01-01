@@ -304,8 +304,9 @@ test("a keyboard listener compares both local levels after an inserted photo and
     ...(originalReduction ? { originalReduction } : {}),
   });
   const intro = cut(0, 60, 6);
+  const shifted = cut(255, 285, 6);
   p.edl = compile(
-    { acts: [[intro], [cut(60, 150)], [cut(150, 240, 9)]] },
+    { acts: [[intro], [cut(60, 150)], [cut(150, 240, 9), cut(240, 255)]] },
     p.catalog,
     p.revision,
   );
@@ -317,7 +318,7 @@ test("a keyboard listener compares both local levels after an inserted photo and
           intro,
         ],
         [cut(70, 150, 9)],
-        [cut(150, 240)],
+        [cut(150, 240), shifted],
       ],
     },
     p.catalog,
@@ -332,7 +333,7 @@ test("a keyboard listener compares both local levels after an inserted photo and
     await page.goto("/projects/" + p.id + "/director");
     const review = page.getByRole("region", { name: "Propuesta pendiente" });
     const groups = review.getByRole("group", {
-      name: /Toma .*Grabación del patio/,
+      name: /^Toma .*Grabación del patio/,
     });
     await expect(groups).toHaveCount(2, { timeout: 8000 });
     const first = groups.first();
@@ -432,6 +433,39 @@ test("a keyboard listener compares both local levels after an inserted photo and
     await expect
       .poll(() => player.evaluate((v: HTMLVideoElement) => v.currentTime))
       .toBeGreaterThan(5.05);
+    // Simulate a background tab even if headless Chromium keeps it visible.
+    const pausedOnHide = await player.evaluate((el: HTMLVideoElement) => {
+      Object.defineProperty(document, "hidden", {
+        configurable: true,
+        value: true,
+      });
+      document.dispatchEvent(new Event("visibilitychange"));
+      const stopped = el.paused;
+      Reflect.deleteProperty(document, "hidden");
+      document.dispatchEvent(new Event("visibilitychange"));
+      return stopped;
+    });
+    expect(pausedOnHide).toBe(true);
+    await expect(
+      compare.getByRole("button", { name: "Reproducir montaje" }),
+    ).toBeVisible();
+    await expect(player).toHaveJSProperty("paused", true);
+    for (const [legend, label, frame, side] of [
+      [/Guardada · Toma 4/, "Ver fragmento · 0 dB", "240", "Versión guardada"],
+      [/Propuesta · Toma 5/, "Ver fragmento · −6 dB", "275", "Propuesta"],
+    ] as const) {
+      await review
+        .getByRole("group", { name: legend })
+        .getByRole("button", { name: label })
+        .click();
+      await expect(
+        compare.getByRole("button", { name: side, exact: true }),
+      ).toHaveAttribute("aria-pressed", "true");
+      await expect(compare.getByLabel("Posición del montaje")).toHaveValue(
+        frame,
+      );
+      await expect(player).toHaveJSProperty("paused", true);
+    }
     expect(
       await page.evaluate(() => document.documentElement.scrollWidth),
     ).toBe(390);

@@ -310,25 +310,38 @@ export function Preview({
       a = music.current;
     let tick = 0,
       stale = false;
-    const next = () => {
-      if (stale) return;
-      const delta = Math.max(
-        0,
-        Math.round((v.currentTime * 30) / rate) - cut.inFrame,
-      );
+    const readPosition = () =>
+      Math.max(0, Math.round((v.currentTime * 30) / rate) - cut.inFrame);
+    // A background tab can stop receiving animation frames while audio
+    // continues. Pause both sources immediately, even during score setup.
+    const stop = () => {
+      stale = true;
+      cancelAnimationFrame(tick);
+      v.pause();
+      a?.pause();
+      play(false);
+    };
+    const pauseHidden = () => {
+      if (listenUntil.current !== undefined && document.hidden) stop();
+    };
+    const reachedEnd = () => {
+      const end = listenUntil.current;
       if (
-        listenUntil.current !== undefined &&
-        (start + delta >= listenUntil.current || v.ended)
-      ) {
-        const last = listenUntil.current - start - 1;
-        listenUntil.current = undefined;
-        play(false);
-        v.pause();
-        a?.pause();
-        v.currentTime = proxyTime(last);
-        seek(last);
-        return;
-      }
+        stale ||
+        end === undefined ||
+        (!v.ended && start + readPosition() < end)
+      )
+        return false;
+      const last = end - start - 1;
+      listenUntil.current = undefined;
+      stop();
+      v.currentTime = proxyTime(last);
+      seek(last);
+      return true;
+    };
+    const next = () => {
+      if (stale || reachedEnd()) return;
+      const delta = readPosition();
       if (delta >= size || v.ended) {
         v.pause();
         a?.pause();
@@ -361,7 +374,12 @@ export function Preview({
       } else a?.pause();
       tick = requestAnimationFrame(next);
     };
-    if (playing && audition.ready && !pendingMeter) {
+    if (playing && listenUntil.current !== undefined) {
+      document.addEventListener("visibilitychange", pauseHidden);
+      v.addEventListener("timeupdate", reachedEnd);
+      pauseHidden();
+    }
+    if (playing && !stale && audition.ready && !pendingMeter) {
       if (a) {
         a.currentTime = scoreTime(start + frame);
         a.volume = volume(frame);
@@ -377,6 +395,8 @@ export function Preview({
     return () => {
       stale = true;
       cancelAnimationFrame(tick);
+      document.removeEventListener("visibilitychange", pauseHidden);
+      v.removeEventListener("timeupdate", reachedEnd);
       v.pause();
       a?.pause();
     };

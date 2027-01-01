@@ -6,6 +6,7 @@ import type { ReviewSide } from "./comparison";
 import {
   reviewVersion,
   recordingDb,
+  reviewRecordingLevels,
   finishChanges,
   reviewStops,
   selectionChange,
@@ -186,12 +187,19 @@ export function ProposalBrief({
     [p.proposal, p.catalog, finish],
   );
   const changes = finishChanges(saved, proposal);
-  const stops = useMemo(() => reviewStops(saved, proposal), [saved, proposal]);
+  const { recordingLevelChanges: levels, separateRecordingLevels: separate } =
+    useMemo(
+      () => reviewRecordingLevels(saved.timeline, proposal.timeline),
+      [saved, proposal],
+    );
+  const stops = useMemo(
+    () => reviewStops(saved, proposal, levels),
+    [saved, proposal, levels],
+  );
   const inspect = useRef<InspectMoment>(null);
   const [audition, setAudition] = useState<ReviewSide>("closed");
   const showSaved = audition !== "closed" && audition !== "proposal";
   const [choice, choose] = useState("");
-  const levels = stops.flatMap((s) => s.level ?? []);
   const stop = stops.find((s) => s.kind === choice) ?? stops[0];
   return (
     <>
@@ -223,6 +231,10 @@ export function ProposalBrief({
           {!!levels.length && (
             <div className="recordingLevels">
               <h4>Nivel del original por toma</h4>
+              <p className="reviewNote">
+                Cada botón indica el ajuste de esa toma. Escucharás la mezcla de
+                cada versión.
+              </p>
               {levels.map((level) => (
                 <fieldset key={level.proposal.frame}>
                   <legend>
@@ -254,6 +266,30 @@ export function ProposalBrief({
                       );
                     })}
                   </div>
+                </fieldset>
+              ))}
+            </div>
+          )}
+          {!!separate.length && (
+            <div className="recordingLevels">
+              <h4>Niveles en fragmentos distintos</h4>
+              <p className="reviewNote">
+                Estos fragmentos no comparten un mismo instante de audio. Abre
+                cada uno por separado.
+              </p>
+              {separate.map(({ side, frame, shot, clipId, reduction }) => (
+                <fieldset key={side + frame}>
+                  <legend>
+                    {side === "saved" ? "Guardada" : "Propuesta"} · Toma {shot}{" "}
+                    · {nameOf(side === "saved" ? saved : proposal, clipId)} ·{" "}
+                    {timecode(frame)}
+                  </legend>
+                  <button
+                    type="button"
+                    onClick={() => inspect.current?.(side, frame)}
+                  >
+                    Ver fragmento · {recordingDb(reduction)}
+                  </button>
                 </fieldset>
               ))}
             </div>

@@ -129,7 +129,7 @@ export type RecordingLevelChange = {
 
 // Cut IDs are assigned by position on compile. The shared coordinate for a
 // microphone is its selected audio stream (clipId) and a frame in that source.
-export function recordingLevelChanges(saved: Timeline, proposal: Timeline) {
+export function reviewRecordingLevels(saved: Timeline, proposal: Timeline) {
   type Edge = {
     frame: number;
     side: "saved" | "proposal";
@@ -159,8 +159,16 @@ export function recordingLevelChanges(saved: Timeline, proposal: Timeline) {
     };
   }
   const changes: RecordingLevelChange[] = [];
+  type Separate = LevelPosition & {
+    side: "saved" | "proposal";
+    clipId: string;
+    sourceInFrame: number;
+    sourceOutFrame: number;
+  };
+  const separateRecordingLevels: Separate[] = [];
   for (const [clipId, edges] of sources) {
     const active = { saved: new Set<Shot>(), proposal: new Set<Shot>() };
+    const shared = { saved: new Set<Shot>(), proposal: new Set<Shot>() };
     let start = 0;
     for (const { frame, side, shot, opens } of edges.sort(
       (a, b) => a.frame - b.frame,
@@ -174,27 +182,61 @@ export function recordingLevelChanges(saved: Timeline, proposal: Timeline) {
       ) {
         const [before] = active.saved,
           [after] = active.proposal;
-        if (
-          before.cut.keepOriginalAudio &&
-          after.cut.keepOriginalAudio &&
-          (before.cut.originalReduction ?? 0) !==
+        if (before.cut.keepOriginalAudio && after.cut.keepOriginalAudio) {
+          shared.saved.add(before);
+          shared.proposal.add(after);
+          if (
+            (before.cut.originalReduction ?? 0) !==
             (after.cut.originalReduction ?? 0)
-        ) {
-          changes.push({
-            clipId,
-            sourceInFrame: start,
-            sourceOutFrame: frame,
-            saved: position(before, start),
-            proposal: position(after, start),
-          });
+          )
+            changes.push({
+              clipId,
+              sourceInFrame: start,
+              sourceOutFrame: frame,
+              saved: position(before, start),
+              proposal: position(after, start),
+            });
         }
       }
       if (opens) active[side].add(shot);
       else active[side].delete(shot);
       start = frame;
     }
+    // A slip can replace every source frame. Expose the actual controls
+    // separately instead of linking two unrelated instants by shot number.
+    const unpaired = edges.filter(
+      ({ side, shot, opens }) =>
+        opens && shot.cut.keepOriginalAudio && !shared[side].has(shot),
+    );
+    const hasBothSides =
+      unpaired.some(({ side }) => side === "saved") &&
+      unpaired.some(({ side }) => side === "proposal");
+    if (unpaired.some(({ shot }) => shot.cut.originalReduction)) {
+      for (const { side, shot } of unpaired) {
+        if (!hasBothSides && !shot.cut.originalReduction) continue;
+        separateRecordingLevels.push({
+          side,
+          clipId,
+          ...position(shot, shot.cut.inFrame),
+          sourceInFrame: shot.cut.inFrame,
+          sourceOutFrame: shot.cut.outFrame,
+        });
+      }
+    }
   }
-  return changes.sort((a, b) => a.proposal.frame - b.proposal.frame);
+  separateRecordingLevels.sort((a, b) =>
+    a.side === b.side ? a.frame - b.frame : a.side === "saved" ? -1 : 1,
+  );
+  return {
+    recordingLevelChanges: changes.sort(
+      (a, b) => a.proposal.frame - b.proposal.frame,
+    ),
+    separateRecordingLevels,
+  };
+}
+
+export function recordingLevelChanges(saved: Timeline, proposal: Timeline) {
+  return reviewRecordingLevels(saved, proposal).recordingLevelChanges;
 }
 
 export function finishChanges(saved: Version, proposal: Version) {
@@ -289,7 +331,11 @@ type Stop = {
   frame: number;
   level?: RecordingLevelChange;
 };
-export function reviewStops(saved: Version, proposal: Version) {
+export function reviewStops(
+  saved: Version,
+  proposal: Version,
+  levels = recordingLevelChanges(saved.timeline, proposal.timeline),
+) {
   const stops: Stop[] = [],
     examples: Stop[] = [];
   const add = (
@@ -323,7 +369,6 @@ export function reviewStops(saved: Version, proposal: Version) {
       pause.frame,
       pause.example,
     );
-  const levels = recordingLevelChanges(saved.timeline, proposal.timeline);
   for (const [i, level] of levels.entries()) {
     stops.push({
       kind: i === 0 ? "original" : "original-" + (i + 1),

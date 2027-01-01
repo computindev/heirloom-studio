@@ -1339,7 +1339,7 @@ test("read-only project inspection exposes the same local listening coordinates 
       acts: [
         [tail, retained],
         [{ ...middle, originalReduction: 9 }],
-        [shot("beta", 30, 60)],
+        [{ ...shot("beta", 30, 60), originalReduction: 6 }],
       ],
     },
     p.catalog!,
@@ -1348,6 +1348,17 @@ test("read-only project inspection exposes the same local listening coordinates 
   p.proposalId = "staged";
   db.update(p, "succeeded");
   const result = cli(env, ["project"], { projectId });
+  expect(result.proposal.separateRecordingLevels).toEqual([
+    {
+      side: "proposal",
+      shot: 4,
+      frame: 90,
+      clipId: "beta",
+      sourceInFrame: 30,
+      sourceOutFrame: 60,
+      reduction: 6,
+    },
+  ]);
   expect(result.proposal.recordingLevelChanges).toEqual([
     {
       clipId: "alpha",
