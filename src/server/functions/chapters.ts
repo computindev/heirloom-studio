@@ -1,3 +1,4 @@
+import type { ViewingRequest, ViewingSelection } from "../chapters/viewing";
 import { createServerFn } from "@tanstack/react-start";
 import type { DecideChapter } from "../../chapters";
 import type { ChapterProposal } from "./chapters.server";
@@ -21,4 +22,24 @@ export const reviewChapter = createServerFn({ method: "POST" })
   .handler(async ({ data }) => {
     const api = await import("./chapters.server");
     return api.privateChapterResponse(() => api.decide(data));
+  });
+
+export const reviewStoryTracks = createServerFn({ method: "POST" })
+  .validator((data: ViewingSelection) => data)
+  .handler(async ({ data }) => {
+    const { privateChapterResponse } = await import("./chapters.server");
+    return privateChapterResponse(async () => {
+      const { reviewViewingTracks } = await import("../chapters/viewing");
+      return reviewViewingTracks(data);
+    });
+  });
+export const prepareViewingCopy = createServerFn({ method: "POST" })
+  .validator((data: ViewingRequest) => data)
+  .handler(async ({ data }) => {
+    const { privateChapterResponse } = await import("./chapters.server");
+    return privateChapterResponse(async () => {
+      const { getRequest } = await import("@tanstack/react-start/server");
+      const { saveViewingCopy } = await import("../chapters/viewing");
+      return saveViewingCopy(data, getRequest().signal);
+    });
   });

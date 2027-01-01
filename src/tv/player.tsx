@@ -36,13 +36,14 @@ export function Player({
 }) {
   const video = useRef<HTMLVideoElement>(null);
   const overlay = useRef<HTMLDivElement>(null);
-  const [paused, pause] = useState(true);
-  const [shown, show] = useState(true);
+  const [paused, pause] = useState(!playing);
+  const [shown, show] = useState(false);
   const [position, seek] = useState(start / 30);
   const wantsPlay = useRef(playing);
   const [captionError, setCaptionError] = useState(false);
   const [buffering, buffer] = useState(false);
-  const [caption, setCaption] = useState("");
+  const [caption, setCaption] = useState<{ text: string; above: boolean }>();
+  const [hint, setHint] = useState("");
   const duration = film.frames / 30;
   const hide = useRef<number>(undefined);
   function reveal() {
@@ -62,14 +63,15 @@ export function Player({
     wantsPlay.current = shouldPlay;
     if (shouldPlay) void v.play().catch(() => pause(true));
     else v.pause();
-    reveal();
+    // A focused remote control stays available after selecting Play.
+    if (!overlay.current?.contains(document.activeElement)) show(false);
   }
   function captions() {
     if (captionError) setCaptionError(false);
     else toggle();
   }
   useEffect(() => {
-    setCaption("");
+    setCaption(undefined);
     const element = video.current?.querySelector("track");
     if (!element) return;
     const track = element.track;
@@ -82,10 +84,16 @@ export function Player({
     element.addEventListener("error", unavailable);
     track.mode = "hidden";
     function update() {
-      const lines = Array.from(track.activeCues ?? []).map(
-        (cue) => (cue as VTTCue).getCueAsHTML().textContent,
+      const cues = Array.from(track.activeCues ?? []) as VTTCue[];
+      const text = cues.map((c) => c.getCueAsHTML().textContent).join(" ");
+      // A viewing copy can lack an edit list. Keep the entire cue in one
+      // place when it touches the maximum opening or credit interval.
+      const above = cues.some(
+        (c) =>
+          c.startTime < Math.min(4, duration * 0.42) ||
+          c.endTime > duration - Math.min(4.6, duration * 0.55),
       );
-      setCaption(lines.join(" "));
+      setCaption(text ? { text, above } : undefined);
     }
     update();
     track.addEventListener("cuechange", update);
@@ -97,7 +105,12 @@ export function Player({
       element.removeEventListener("error", unavailable);
       track.removeEventListener("cuechange", update);
     };
-  }, [cc, captionError]);
+  }, [cc, captionError, duration]);
+  useEffect(() => {
+    if (!hint) return;
+    const timer = window.setTimeout(() => setHint(""), 1350);
+    return () => clearTimeout(timer);
+  }, [hint]);
   useEffect(() => {
     const v = video.current!;
     let last = start;
@@ -202,8 +215,11 @@ export function Player({
       } else if (["ArrowRight", "MediaFastForward"].includes(e.key)) jump(10);
       else if (["ArrowLeft", "MediaRewind"].includes(e.key)) jump(-10);
       else if (e.key === "ArrowUp" && film.subtitles) {
-        if (!e.repeat) captions();
-        reveal();
+        if (!e.repeat) {
+          if (!controls && !captionError)
+            setHint(cc ? "Subtítulos desactivados" : "Subtítulos activados");
+          captions();
+        }
       } else if (e.key === "ArrowDown") leave();
       else if (e.key === "MediaPause") play(false);
       else if (e.key === "MediaPlay") play(true);
@@ -213,7 +229,7 @@ export function Player({
     window.addEventListener("keydown", press);
     return () => window.removeEventListener("keydown", press);
   });
-  const controls = shown || paused || buffering;
+  const controls = shown || paused || buffering || captionError;
   return (
     <section
       className={"player" + (controls ? " shown" : "")}
@@ -232,7 +248,6 @@ export function Player({
         onPlaying={() => {
           pause(false);
           buffer(false);
-          reveal();
         }}
         onPause={() => {
           pause(true);
@@ -309,9 +324,14 @@ export function Player({
         </div>
       )}
       {cc && caption && (
-        <div className="subtitles">
-          <span>{caption}</span>
+        <div className={"subtitles" + (caption.above ? " above" : "")}>
+          <span>{caption.text}</span>
         </div>
+      )}
+      {!controls && hint && !(cc && caption) && (
+        <span role="status" className="captionHint">
+          {hint}
+        </span>
       )}
     </section>
   );

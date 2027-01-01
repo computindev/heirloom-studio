@@ -152,6 +152,7 @@ try {
     host.close();
     rmSync(dir, { recursive: true, force: true });
   });
+  process.send?.(root);
   console.log("Ready");
 } catch (error) {
   rmSync(dir, { recursive: true, force: true });

@@ -1,4 +1,9 @@
+import { editingDigest, editingFiles, changedRecording } from "./editing-files";
+import { unchangedFile } from "./verified";
+import { archivalSilence } from "../../archival-silence";
+import { checkStill } from "./motion-photo";
 import { envelope } from "./envelope";
+import { visiblePhoto } from "./visible-photo";
 import { indexPhoto } from "./photo";
 import { formats } from "../../schemas/formats";
 import { colorFilter, cpu, normalize, framing } from "./normalize";
@@ -26,7 +31,7 @@ import {
 } from "../effect/services";
 import { hash } from "../editorial/bounds";
 import { representativeFrames, shotFeatures } from "./visual";
-import { chooseAudio, ff, probe } from "./process";
+import { chooseAudio, ff, isStorageFailure, probe } from "./process";
 
 export async function fingerprint(file: string, signal?: AbortSignal) {
   const h = createHash("sha256");
@@ -76,13 +81,7 @@ async function snapshotOriginal(
     if ((copiedHash ?? (await fingerprint(destination, signal))) !== sourceHash)
       throw new OriginalReadError("El original cambió durante la preparación.");
   } catch (error) {
-    const code = (error as NodeJS.ErrnoException | undefined)?.code;
-    if (
-      error instanceof OriginalReadError ||
-      code === "ENOSPC" ||
-      code === "EDQUOT" ||
-      code === "EROFS"
-    )
+    if (error instanceof OriginalReadError || isStorageFailure(error))
       throw error;
     throw new OriginalReadError("No se pudo preparar una copia del original.", {
       cause: error,
@@ -154,7 +153,12 @@ export function MediaProbeLive(p: Project, dir: string, tmp: string) {
         await rm(staged, { force: true });
       }
     };
-    const result = copies.latest ? copies.latest.catch(decode) : decode();
+    const result = copies.latest
+      ? copies.latest.catch((error) => {
+          if (isStorageFailure(error)) throw error;
+          return decode();
+        })
+      : decode();
     copies.byExtension.set(extension, result);
     copies.latest = result;
     return result;
@@ -178,14 +182,25 @@ export function MediaProbeLive(p: Project, dir: string, tmp: string) {
       hasAudioStream,
       streams,
     } = await probe(path, signal, photo);
+    // Check the pinned original before reading any cached proxy. Unsupported
+    // and all-zero audio tracks are still recordings the owner selected.
+    if (p.musicId === archivalSilence && hasAudioStream)
+      throw Error("Contiene una pista de audio.");
+    if (p.musicId === archivalSilence && photo) await checkStill(path, signal);
+    const picture =
+      photo && video ? await visiblePhoto(path, video, signal) : undefined;
+    // Fresh imports must not revive an unfinished job's older, incorrectly
+    // framed master. Existing catalogs retain their last approved identity.
+    if (picture?.prefix) identity.push("visible-v1");
     const legacy = chooseAudio(streams, "legacy");
     const legacyId = hash(identity);
-    const saved = p.catalog?.clips.find(
-      (clip) => clip.sourceHash === sourceHash,
-    );
-    const savedStream = saved && p.evidence?.[saved.clipId]?.audioStream;
-    // Reindex keeps the recording already used by the catalog. A reimport
-    // builds a fresh catalog and gives newly selected audio its own artifacts.
+    const pin = p.refreshAudio?.[sourceHash];
+    const saved =
+      p.catalog?.clips.find((clip) => clip.sourceHash === sourceHash) ?? pin;
+    const savedStream =
+      (saved && p.evidence?.[saved.clipId]?.audioStream) ?? pin?.audioStream;
+    // Existing catalog choices and explicit pins keep the same recording.
+    // Newly selected audio gets its own artifacts when there is no prior choice.
     const audio =
       savedStream === undefined
         ? saved?.clipId === legacyId
@@ -201,6 +216,49 @@ export function MediaProbeLive(p: Project, dir: string, tmp: string) {
         : legacyId);
     // Invalidate older full-range proxies without changing IDs used by saved edits.
     const index = artifact(p, clipId + "-5.json");
+    const temp = (id: string) => join(tmp, hash(name) + id);
+    // Fresh bytes are checked before publishing anything under an existing
+    // edit's file names. A cached index cannot replace an approved receipt.
+    const receipt = p.editingDigests?.[clipId];
+    async function checked(asset: typeof Asset.Type, fresh: boolean) {
+      if (!fresh && receipt === undefined && asset.editingDigest === undefined)
+        // A pre-receipt cache only establishes availability. Never grant a
+        // new receipt to unknown bytes on a later catalog refresh.
+        return asset;
+      const recording = { ...asset, hasAudio: !!asset.wavId };
+      const sums = new Map<string, string>();
+      const checks: (() => string)[] = [];
+      const generated: string[] = [];
+      try {
+        for (const id of editingFiles(recording)) {
+          // A missing index or poster should not replace a healthy master
+          // merely because a newer encoder writes a different container.
+          const useNew =
+            fresh && (receipt === undefined || !existsSync(artifact(p, id)));
+          const path = useNew
+            ? temp(id)
+            : inside(artifact(p, ""), artifact(p, id));
+          if (useNew) generated.push(id);
+          checks.push(unchangedFile(path));
+          sums.set(id, await fingerprint(path, signal));
+        }
+        const digest = editingDigest(recording, (id) => sums.get(id)!);
+        if (
+          (receipt !== undefined && receipt !== digest) ||
+          (asset.editingDigest !== undefined && asset.editingDigest !== digest)
+        )
+          throw new Error(changedRecording);
+        for (const check of checks) check();
+        for (const id of generated) renameSync(temp(id), artifact(p, id));
+        const result = { ...asset, editingDigest: digest };
+        if (fresh) atomic(index, result);
+        return result;
+      } catch (error) {
+        signal.throwIfAborted();
+        if (isStorageFailure(error)) throw error;
+        throw new StorageError({ reason: changedRecording });
+      }
+    }
     if (existsSync(index)) {
       const text = readFileSync(index, "utf8");
       try {
@@ -208,21 +266,20 @@ export function MediaProbeLive(p: Project, dir: string, tmp: string) {
         if (
           cached.clipId === clipId &&
           cached.sourceHash === sourceHash &&
+          (cached.audioStream === undefined
+            ? savedStream === undefined
+            : cached.audioStream === audio?.index) &&
+          (cached.wavId === null || cached.wavId === clipId + ".wav") &&
           cached.frames >= 45 &&
           cached.keyframeIds.length >= 3 &&
           cached.keyframeIds.length <= 5 &&
           cached.sampleFrames?.length === cached.keyframeIds.length &&
           cached.sampleFrames.every((n) => n < cached.frames) &&
-          [
-            cached.proxyId,
-            ...cached.keyframeIds,
-            cached.photo && cached.proxyId.endsWith("-6.mp4")
-              ? clipId + "-still.mkv"
-              : clipId + ".mov",
-            ...(cached.wavId ? [cached.wavId] : []),
-          ].every((id) => existsSync(artifact(p, id)))
+          editingFiles({ ...cached, hasAudio: !!cached.wavId }).every((id) =>
+            existsSync(artifact(p, id)),
+          )
         )
-          return cached;
+          return checked(cached, false);
       } catch (error) {
         // An unreadable index can be rebuilt from the original. Never hide
         // a disk error or exclude a valid source because of a bad JSON cache.
@@ -230,13 +287,22 @@ export function MediaProbeLive(p: Project, dir: string, tmp: string) {
           throw error;
       }
     }
+    // A saved edit can pin a pre-visibility clip ID during an explicit
+    // catalog refresh. An in-place repair would silently mix new previews
+    // with existing movies, segments and render keys. Keep the edition
+    // intact and require a fresh import before changing those pixels.
+    if (picture?.prefix && clipId !== legacyId)
+      throw new StorageError({
+        reason:
+          "Esta foto necesita una orientación o transparencia distinta. Crea un nuevo proyecto con los originales y revisa las fotos antes de compartir.",
+      });
     if (!video || (!photo && (!Number.isFinite(seconds) || seconds < 1.5)))
       throw Error("Corto o ilegible");
     const tone = colorFilter(video);
     const rotation =
       video.side_data_list?.find((x) => x.rotation != null)?.rotation ?? 0;
     const vertical =
-      Math.abs(rotation) % 180 === 90
+      (picture?.turned ?? Math.abs(rotation) % 180 === 90)
         ? video.width > video.height
         : video.height > video.width;
     if (hasAudioStream && !audio)
@@ -245,11 +311,11 @@ export function MediaProbeLive(p: Project, dir: string, tmp: string) {
       proxyId = clipId + "-2.mp4",
       wavId = audio ? clipId + ".wav" : null;
     const framePattern = clipId + "-2-%d.jpg";
-    const temp = (id: string) => join(tmp, hash(name) + id);
     const input = [
       "-protocol_whitelist",
       "file,pipe",
       "-xerror",
+      ...(picture?.input ?? []),
       ...(photo
         ? ["-f", "image2", "-pattern_type", "none", "-framerate", "30"]
         : []),
@@ -266,13 +332,13 @@ export function MediaProbeLive(p: Project, dir: string, tmp: string) {
     if (photo) {
       const asset = {
         ...(await indexPhoto(
-          p,
           input,
           filter,
           clipId,
           temp,
           height > width,
           signal,
+          picture?.prefix,
         )),
         clipId,
         sourceHash,
@@ -280,8 +346,7 @@ export function MediaProbeLive(p: Project, dir: string, tmp: string) {
         photo,
         transfer: tone ? video.color_transfer : undefined,
       };
-      atomic(index, asset);
-      return asset;
+      return checked(asset, true);
     }
     const rgb = temp("samples.rgb");
     const encoder = await normalize(
@@ -379,13 +444,6 @@ export function MediaProbeLive(p: Project, dir: string, tmp: string) {
       ],
       signal,
     );
-    for (const id of [
-      videoId,
-      proxyId,
-      ...keyframeIds,
-      ...(wavId ? [wavId] : []),
-    ])
-      renameSync(temp(id), artifact(p, id));
     const asset = {
       ...shotFeatures(pixels, frames),
       photo,
@@ -403,17 +461,23 @@ export function MediaProbeLive(p: Project, dir: string, tmp: string) {
       wavId,
       keyframeIds,
     };
-    atomic(index, asset);
-    return asset;
+    return checked(asset, true);
   }
   return Layer.succeed(MediaProbe)({
     ingest: (name) =>
       Effect.tryPromise({
         try: (signal) => ingest(name, signal),
         catch: (e) =>
-          new IngestError({
-            reason: e instanceof Error ? e.message : "Error de lectura",
-          }),
+          e instanceof StorageError
+            ? e
+            : isStorageFailure(e)
+              ? new StorageError({
+                  reason:
+                    "No se pudo guardar el álbum. Revisa el espacio y los permisos de almacenamiento y vuelve a intentarlo.",
+                })
+              : new IngestError({
+                  reason: e instanceof Error ? e.message : "Error de lectura",
+                }),
       }),
     analyzeMusic: (musicId) =>
       Effect.succeed({

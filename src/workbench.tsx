@@ -1,3 +1,5 @@
+import { RecordingWindow } from "./recording-window";
+import { archivalSilence } from "./archival-silence";
 import {
   connectedRecording,
   bridgeAudition,
@@ -5,7 +7,14 @@ import {
   bridgeGain,
   bridgeCurves,
 } from "./music-bridge";
-import { creditLayout, creditTiming, finalImageFrames } from "./credit";
+import {
+  creditLayout,
+  creditTiming,
+  finalImageFrames,
+  openingTiming,
+  openingLayout,
+  retitle,
+} from "./credit";
 import { formats } from "./schemas/formats";
 import {
   RecordingSuggestion,
@@ -16,6 +25,7 @@ import { recover, recoveryKey } from "./draft";
 import { keepShot, momentAt, momentConflict, sameMoment } from "./kept-moment";
 import type { KeptMoment } from "./schemas/contracts";
 import { useAudition } from "./music/audition";
+import { usePassageMedia, type LevelPassage } from "./passage-media";
 import { scoreFor } from "./scores";
 import { cutawayWindow } from "./cutaway";
 import { clippedSpeech } from "./phrasing";
@@ -56,12 +66,14 @@ import {
 } from "lucide-react";
 import {
   clean,
+  continuousVideo,
   ideas,
   lengthOf,
   move,
   similar,
   type Sequence,
 } from "./arrange";
+import { changedRanges, indexTimeline } from "./comparison";
 import type { Project } from "./schemas/commands";
 
 type Finish = NonNullable<Project["finish"]>;
@@ -126,7 +138,7 @@ export function Preview({
   jump,
   auditionRef,
   initialOffset = 0,
-  initialListenEnd,
+  initialPassage,
   onPosition,
   memory,
 }: {
@@ -136,14 +148,19 @@ export function Preview({
   jump: (to: number) => void;
   auditionRef?: Ref<(shot: number, offset?: number) => void>;
   initialOffset?: number;
-  initialListenEnd?: number;
+  initialPassage?: LevelPassage;
   onPosition?: (frame: number) => void;
   memory?: { current: PreviewCursor };
 }) {
   const video = useRef<HTMLVideoElement>(null),
     music = useRef<HTMLAudioElement>(null);
-  const listenUntil = useRef(initialListenEnd);
-  const [playing, play] = useState(initialListenEnd !== undefined),
+  const [passage, setPassage] = useState(initialPassage);
+  const movieIn = passage?.level[passage.side].frame ?? 0;
+  const movieEnd =
+    passage &&
+    movieIn + passage.level.sourceOutFrame - passage.level.sourceInFrame;
+  const listenUntil = useRef(movieEnd);
+  const [playing, play] = useState(!!initialPassage),
     [frame, seek] = useState(initialOffset),
     [mute, silence] = useState(memory?.current.mute ?? false),
     [loop, repeat] = useState(memory?.current.loop ?? false);
@@ -179,11 +196,47 @@ export function Preview({
   // four-second silent proxy while keeping the soundtrack in movie time.
   const rate =
     clip.photo && cut.outFrame > clip.frames ? clip.frames / cut.outFrame : 1;
-  const proxyTime = (offset: number) => ((cut.inFrame + offset) * rate) / 30;
+  const sourceOrigin = passage?.level.sourceInFrame ?? 0;
+  const proxyTime = (offset: number) =>
+    ((cut.inFrame + offset - sourceOrigin) * rate) / 30;
   const start = cuts.slice(0, at).reduce((n, c) => n + lengthOf(c), 0);
   const total = cuts.reduce((n, x) => n + lengthOf(x), 0);
-  const audition = useAudition(p.musicId, total, p.musicFrames, playing);
-  const scoreTime = (pos: number) => pos / 30;
+  const archival = p.musicId === archivalSilence;
+  const hasScore =
+    !archival && !!p.grid?.musicHash && !(passage && cut.muteMusic);
+  const audition = useAudition(
+    p.musicId,
+    total,
+    p.musicFrames,
+    playing && hasScore,
+    movieIn,
+    movieEnd,
+  );
+  const sourceUrl = media(p, clip.proxyId);
+  const excerptUrl =
+    passage &&
+    "/api/media/" +
+      encodeURIComponent(p.id) +
+      "/" +
+      encodeURIComponent(clip.proxyId) +
+      "?" +
+      new URLSearchParams({
+        listen: p.proposalId ?? "",
+        clip: passage.level.clipId,
+        from: String(passage.level.sourceInFrame),
+        to: String(passage.level.sourceOutFrame),
+      });
+  const levelMedia = usePassageMedia(
+    excerptUrl,
+    excerptUrl && hasScore && !audition.recompose
+      ? excerptUrl + "&score=" + passage!.side
+      : undefined,
+  );
+  const videoUrl = passage ? levelMedia.video : sourceUrl;
+  useEffect(() => {
+    if (levelMedia.failed) play(false);
+  }, [levelMedia.failed]);
+  const scoreTime = (pos: number) => (pos - movieIn) / 30;
   const size = lengthOf(cut),
     pos = start + frame;
   const reportPosition = useEffectEvent((frame: number) => onPosition?.(frame));
@@ -257,18 +310,37 @@ export function Preview({
       finish.quietReturn ? quietReturnGain(pauses, start + delta) : 1,
     ) *
     bedVolume(pauses, start + delta);
-  const activeTitle =
-    pos <
-    Math.min(86, Math.floor(total * 0.42), Math.max(50, lengthOf(cuts[0]) - 5))
-      ? finish.title
-      : "";
+  const titleTiming = useMemo(
+    () =>
+      openingTiming(
+        total,
+        draft.acts.flat(),
+        (id) => p.catalog!.clips.find((c) => c.clipId === id)?.frames,
+        finish.lowerTitle,
+      ),
+    [total, draft.acts, p.catalog, finish.lowerTitle],
+  );
+  const activeTitle = pos < titleTiming.length ? finish.title : "";
+  // Hold an editable heading at the opening when the family pauses to
+  // change the words. Match drawtext's fade during actual playback.
+  const titleAlpha = playing
+    ? Math.min(
+        1,
+        pos / titleTiming.fade,
+        (titleTiming.length - pos) / titleTiming.fade,
+      )
+    : 1;
   const { width, height } = formats[p.format ?? "wide"];
   const titleCard = useMemo(
     () =>
-      finish.largeCards
-        ? creditLayout(activeTitle, width, height, "title")
-        : undefined,
-    [activeTitle, finish.largeCards, width, height],
+      openingLayout(
+        activeTitle,
+        width,
+        height,
+        finish.largeCards,
+        finish.lowerTitle,
+      ),
+    [activeTitle, finish.largeCards, finish.lowerTitle, width, height],
   );
   const credit = useMemo(
     () => creditLayout(finish.credit, width, height, finish.largeCards),
@@ -308,14 +380,23 @@ export function Preview({
       v.pause();
       a?.pause();
     };
-  }, [key, clip.proxyId]);
+  }, [key, videoUrl]);
   useEffect(() => {
     const v = video.current!,
-      a = music.current;
+      a = hasScore ? music.current : null;
     let tick = 0,
       stale = false;
-    const readPosition = () =>
-      Math.max(0, Math.round((v.currentTime * 30) / rate) - cut.inFrame);
+    const readPosition = () => {
+      const offset = Math.max(
+        0,
+        Math.round((v.currentTime * 30) / rate) - cut.inFrame + sourceOrigin,
+      );
+      // AAC may pad the final packet. Hold the last shared picture until the
+      // bounded resource ends, even with the ordinary shot loop enabled.
+      return listenUntil.current === undefined
+        ? offset
+        : Math.min(offset, listenUntil.current - start - 1);
+    };
     // A background tab can stop receiving animation frames while audio
     // continues. Pause both sources immediately, even during score setup.
     const stop = () => {
@@ -330,15 +411,11 @@ export function Preview({
     };
     const reachedEnd = () => {
       const end = listenUntil.current;
-      if (
-        stale ||
-        end === undefined ||
-        (!v.ended && start + readPosition() < end)
-      )
-        return false;
+      if (stale || end === undefined || !v.ended) return false;
       const last = end - start - 1;
       listenUntil.current = undefined;
       stop();
+      target.current = { key, frame: last };
       v.currentTime = proxyTime(last);
       seek(last);
       return true;
@@ -380,10 +457,16 @@ export function Preview({
     };
     if (playing && listenUntil.current !== undefined) {
       document.addEventListener("visibilitychange", pauseHidden);
-      v.addEventListener("timeupdate", reachedEnd);
+      v.addEventListener("ended", reachedEnd);
       pauseHidden();
     }
-    if (playing && !stale && audition.ready && !pendingMeter) {
+    if (
+      playing &&
+      !stale &&
+      videoUrl &&
+      (audition.ready || !hasScore) &&
+      !pendingMeter
+    ) {
       if (a) {
         a.currentTime = scoreTime(start + frame);
         a.volume = volume(frame);
@@ -400,13 +483,15 @@ export function Preview({
       stale = true;
       cancelAnimationFrame(tick);
       document.removeEventListener("visibilitychange", pauseHidden);
-      v.removeEventListener("timeupdate", reachedEnd);
+      v.removeEventListener("ended", reachedEnd);
       v.pause();
       a?.pause();
     };
   }, [
     at,
     draft,
+    videoUrl,
+    hasScore,
     playing,
     loop,
     audition.ready,
@@ -417,6 +502,7 @@ export function Preview({
   ]);
   function locate(n: number, resume = false) {
     listenUntil.current = undefined;
+    setPassage(undefined);
     play(resume);
     let i = 0;
     while (i < cuts.length - 1 && n >= lengthOf(cuts[i]))
@@ -424,7 +510,7 @@ export function Preview({
     target.current = { key: selection(i), frame: n };
     seek(n);
     if (i !== at) jump(i);
-    else if (video.current!.readyState)
+    else if (!passage && video.current!.readyState)
       video.current!.currentTime = proxyTime(n);
   }
   useImperativeHandle(auditionRef, () => (shot, offset = 0) => {
@@ -441,35 +527,46 @@ export function Preview({
         <video
           ref={video}
           playsInline
-          muted={mute || !cut.keepOriginalAudio}
+          muted={archival || mute || !cut.keepOriginalAudio}
           preload="auto"
-          poster={still ? media(p, still) : undefined}
-          src={media(p, clip.proxyId)}
+          poster={!passage && still ? media(p, still) : undefined}
+          src={videoUrl}
           aria-label="Prueba de montaje"
         />
-        {photo && windowOnScreen && (
-          <img
-            key={photo.clipId}
-            className="cutawayStill"
-            src={media(p, photo.keyframeIds[1])}
-            alt={"Foto sobre la grabación · " + photo.description}
-            hidden={frame < windowOnScreen.start || frame >= windowOnScreen.end}
-          />
-        )}
+        {photo &&
+          windowOnScreen &&
+          (!passage ||
+            (levelMedia.video &&
+              frame >= windowOnScreen.start &&
+              frame < windowOnScreen.end)) && (
+            <img
+              key={photo.clipId}
+              className="cutawayStill"
+              src={media(p, photo.keyframeIds[1])}
+              alt={"Foto sobre la grabación · " + photo.description}
+              hidden={
+                frame < windowOnScreen.start || frame >= windowOnScreen.end
+              }
+            />
+          )}
         {titleCard ? (
-          <div
-            className="filmCredit"
+          <strong
+            className="filmCredit openingTitle"
             style={{
-              top: "76%",
-              transform: "translate(-50%, -50%)",
+              opacity: titleAlpha,
+              ...(finish.lowerTitle
+                ? { bottom: `${(100 * titleCard.bottom) / height}%` }
+                : { top: "76%", transform: "translate(-50%, -50%)" }),
               fontSize: `${(100 * titleCard.size) / width}cqw`,
               padding: `${(100 * titleCard.padding) / width}cqw`,
             }}
           >
             {titleCard.text}
-          </div>
+          </strong>
         ) : (
-          activeTitle && <strong>{activeTitle}</strong>
+          activeTitle && (
+            <strong style={{ opacity: titleAlpha }}>{activeTitle}</strong>
+          )
         )}
         {credit && pos > onset && (
           <div
@@ -488,13 +585,36 @@ export function Preview({
           {loop ? "En bucle" : "Prueba local"} · {at + 1}/{cuts.length}
         </span>
       </div>
-      {p.grid?.musicHash && (
+      {p.grid?.musicHash && hasScore && (
         <audio
           ref={music}
           muted={mute || !!cut.muteMusic}
           preload="metadata"
-          src={audition.recompose ? audition.url : media(p, p.grid.musicHash)}
+          src={
+            audition.recompose
+              ? audition.url
+              : passage
+                ? levelMedia.score
+                : media(p, p.grid.musicHash)
+          }
         />
+      )}
+      {levelMedia.pending && (
+        <small role="status">Preparando el fragmento compartido…</small>
+      )}
+      {levelMedia.failed && (
+        <div role="alert">
+          No se pudo preparar el fragmento compartido.{" "}
+          <button
+            type="button"
+            onClick={() => {
+              levelMedia.retry();
+              play(true);
+            }}
+          >
+            Reintentar fragmento
+          </button>
+        </div>
       )}
       {pendingMeter && (
         <small role="status">Comprobando el nivel de la grabación…</small>
@@ -533,7 +653,10 @@ export function Preview({
           onClick={() => {
             if (playing) return play(false);
             document.dispatchEvent(new Event("heirloom:pause"));
+            if (passage && listenUntil.current === undefined)
+              return locate(pos, true);
             if (audition.failed) audition.retry();
+            if (levelMedia.failed) levelMedia.retry();
             play(true);
           }}
         >
@@ -571,12 +694,14 @@ export function Preview({
         >
           <Repeat1 />
         </button>
-        <button
-          aria-label={mute ? "Activar sonido" : "Silenciar prueba"}
-          onClick={() => silence(!mute)}
-        >
-          {mute ? <VolumeX /> : <Volume2 />}
-        </button>
+        {!archival && (
+          <button
+            aria-label={mute ? "Activar sonido" : "Silenciar prueba"}
+            onClick={() => silence(!mute)}
+          >
+            {mute ? <VolumeX /> : <Volume2 />}
+          </button>
+        )}
       </div>
     </div>
   );
@@ -594,6 +719,7 @@ export function Workbench({
   disabled: boolean;
   dirty: (active: boolean) => void;
 }) {
+  const archival = p.musicId === archivalSilence;
   const original: Revision = {
     name: "Original",
     keptMoment: p.edl!.keptMoment,
@@ -620,10 +746,9 @@ export function Workbench({
     null,
   );
   const mark = active.keptMoment;
-  const protectedDraft = mark ? active : null;
   const options = useMemo(
-    () => ideas(p, request, protectedDraft),
-    [p, request, protectedDraft],
+    () => ideas(p, request, active),
+    [p, request, active],
   );
   const protectedAt = mark ? momentAt(cuts, mark) : -1;
   const conflict =
@@ -631,23 +756,42 @@ export function Workbench({
     (protectedAt < 0 ||
       (!sameMoment(mark, original.keptMoment) &&
         cuts[protectedAt].outFrame !== mark.outFrame));
+  const conflictNotice = archival
+    ? "Este cambio altera los fotogramas de la toma protegida. Conserva sus límites o cambia la protección en Montaje."
+    : momentConflict;
   const clips = p.catalog!.clips;
   const byId = new Map(clips.map((c) => [c.clipId, c]));
   const selected = byId.get(cuts[at].clipId)!;
   const missed = clips.filter(
     (c) => c.moments?.length && !cuts.some((x) => x.clipId === c.clipId),
   ).length;
-  const repeated = cuts.filter(
-    (c, i) =>
-      i > 0 && similar(byId.get(c.clipId)!, byId.get(cuts[i - 1].clipId)!),
-  ).length;
-  const note = repeated
-    ? "Hay tomas consecutivas parecidas. Prueba otro orden."
-    : missed && !mark
-      ? missed + " tomas con gestos fuera de esta versión. Prueba Cerca."
-      : p.grid?.beats.length
-        ? "Pulsos de la pista marcados en la línea de tiempo."
-        : "Arrastra las tomas para probar otro orden.";
+  let continuous = cuts.length > 1;
+  let repeated = false;
+  for (let i = 1; i < cuts.length; i++) {
+    const previous = cuts[i - 1],
+      next = cuts[i],
+      clip = byId.get(next.clipId)!;
+    if (continuousVideo(previous, next, clip)) continue;
+    continuous = false;
+    if (similar(byId.get(previous.clipId)!, clip)) repeated = true;
+  }
+  const unchangedPassage =
+    continuous &&
+    options.length === 1 &&
+    changedRanges(indexTimeline(cuts), indexTimeline(options[0].acts.flat()))
+      .length === 0;
+  const missing =
+    unchangedPassage && request ? options[0].missing : active.missing;
+  const visibleOptions = unchangedPassage ? [] : options;
+  const note = continuous
+    ? "Los tres actos siguen el orden de la grabación original."
+    : repeated
+      ? "Hay tomas consecutivas parecidas. Prueba otro orden."
+      : missed && !mark
+        ? missed + " tomas con gestos fuera de esta versión. Prueba Cerca."
+        : p.grid?.beats.length
+          ? "Pulsos de la pista marcados en la línea de tiempo."
+          : "Arrastra las tomas para probar otro orden.";
   const total = cuts.reduce((n, x) => n + lengthOf(x), 0);
   const changed = cursor !== 0;
   const gaps = useMemo(
@@ -803,7 +947,7 @@ export function Workbench({
           {mark && (
             <div className="keptPosition" role="status">
               {conflict ? (
-                <strong>{momentConflict}</strong>
+                <strong>{conflictNotice}</strong>
               ) : (
                 <>
                   <button
@@ -821,11 +965,18 @@ export function Workbench({
                   <small>
                     Original {timecode(mark.inFrame)} –{" "}
                     {timecode(mark.outFrame)} ·{" "}
-                    {mark.keepOriginalAudio
-                      ? "con sonido original"
-                      : "sin sonido original"}{" "}
-                    {mark.originalReduction && `−${mark.originalReduction} dB `}
-                    · {mark.muteMusic ? "sin música" : "con música"}
+                    {archival ? (
+                      "silencio original"
+                    ) : (
+                      <>
+                        {mark.keepOriginalAudio
+                          ? "con sonido original"
+                          : "sin sonido original"}{" "}
+                        {mark.originalReduction &&
+                          `−${mark.originalReduction} dB `}
+                        · {mark.muteMusic ? "sin música" : "con música"}
+                      </>
+                    )}
                   </small>
                   {!options.length && (
                     <small>
@@ -857,10 +1008,25 @@ export function Workbench({
             <small>
               Buscando «{request}» en{" "}
               {mark ? "las tomas elegidas" : "nombres, descripciones y eventos"}
-              . Elige una versión para ver el resultado.
+              .
+              {visibleOptions.length > 0 &&
+                " Elige una versión para ver el resultado."}
             </small>
           )}
-          {options.map((option) => (
+          {unchangedPassage && (
+            <small>No hay otro orden que mantenga la grabación continua.</small>
+          )}
+          {continuous && (
+            <RecordingWindow
+              clip={selected}
+              src={media(p, selected.proxyId)}
+              acts={active.acts}
+              mark={mark}
+              disabled={disabled}
+              apply={adjust}
+            />
+          )}
+          {visibleOptions.map((option) => (
             <button
               key={option.name}
               aria-pressed={active.name === option.name}
@@ -881,9 +1047,8 @@ export function Workbench({
             </button>
           ))}
           <small role="status">
-            {active.missing.length
-              ? "Sin confirmar en el tramo solicitado · " +
-                active.missing.join(", ")
+            {missing.length
+              ? "Sin confirmar en el tramo solicitado · " + missing.join(", ")
               : note}
           </small>
         </div>
@@ -1041,55 +1206,59 @@ export function Workbench({
               }),
             )}
           </div>
-          <div className="soundstrip" aria-label="Música por toma">
-            {cuts.map((c, i) => {
-              const Icon = c.muteMusic
-                ? c.keepOriginalAudio
-                  ? Volume2
-                  : VolumeX
-                : Music2;
-              const label = c.muteMusic
-                ? c.keepOriginalAudio
-                  ? "Solo original"
-                  : "Silencio"
-                : c.keepOriginalAudio
-                  ? "Mezcla"
-                  : "Música";
-              return (
-                <button
-                  key={i}
-                  style={{ flex: lengthOf(c) }}
-                  title={
-                    label +
-                    " · " +
-                    (c.muteMusic ? "Activar" : "Quitar") +
-                    " música"
-                  }
-                  aria-label={"Música en toma " + (i + 1)}
-                  aria-pressed={!c.muteMusic}
-                  onClick={() =>
-                    adjust(
-                      replaceAt(active.acts, i, {
-                        ...c,
-                        muteMusic: !c.muteMusic,
-                      }),
-                      i,
-                    )
-                  }
-                >
-                  <Icon size={15} />
-                  <span>{label}</span>
-                </button>
-              );
-            })}
-          </div>
+          {!archival && (
+            <div className="soundstrip" aria-label="Música por toma">
+              {cuts.map((c, i) => {
+                const Icon = c.muteMusic
+                  ? c.keepOriginalAudio
+                    ? Volume2
+                    : VolumeX
+                  : Music2;
+                const label = c.muteMusic
+                  ? c.keepOriginalAudio
+                    ? "Solo original"
+                    : "Silencio"
+                  : c.keepOriginalAudio
+                    ? "Mezcla"
+                    : "Música";
+                return (
+                  <button
+                    key={i}
+                    style={{ flex: lengthOf(c) }}
+                    title={
+                      label +
+                      " · " +
+                      (c.muteMusic ? "Activar" : "Quitar") +
+                      " música"
+                    }
+                    aria-label={"Música en toma " + (i + 1)}
+                    aria-pressed={!c.muteMusic}
+                    onClick={() =>
+                      adjust(
+                        replaceAt(active.acts, i, {
+                          ...c,
+                          muteMusic: !c.muteMusic,
+                        }),
+                        i,
+                      )
+                    }
+                  >
+                    <Icon size={15} />
+                    <span>{label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
         </div>
       </div>
       <small className="soundNote" role="status">
-        {silent
-          ? "Activa la música o el sonido original en al menos una toma para exportar."
-          : (unscored ? seconds(unscored) + " sin música · " : "") +
-            "Pulsa la pista de cada toma para quitar o devolver la música."}
+        {archival
+          ? "Silencio original · Película sin banda sonora."
+          : silent
+            ? "Activa la música o el sonido original en al menos una toma para exportar."
+            : (unscored ? seconds(unscored) + " sin música · " : "") +
+              "Pulsa la pista de cada toma para quitar o devolver la música."}
       </small>
       {gaps.map((g) => (
         <button
@@ -1165,16 +1334,24 @@ export function Workbench({
         )}
         <small role={conflict ? "alert" : undefined}>
           {conflict
-            ? momentConflict
-            : mark
-              ? "La toma " +
-                (protectedAt + 1) +
-                " y su sonido se conservan en otros montajes."
-              : "Conserva este fragmento y su sonido al probar otros montajes."}
+            ? conflictNotice
+            : archival
+              ? mark
+                ? `La toma ${protectedAt + 1} conserva sus fotogramas en otros montajes.`
+                : "Conserva los fotogramas de esta toma al probar otros montajes."
+              : mark
+                ? "La toma " +
+                  (protectedAt + 1) +
+                  " y su sonido se conservan en otros montajes."
+                : "Conserva este fragmento y su sonido al probar otros montajes."}
         </small>
       </div>
       <details ref={fine}>
-        <summary>Ajuste fino y sonido de la toma</summary>
+        <summary>
+          {archival
+            ? "Ajuste fino de la toma"
+            : "Ajuste fino y sonido de la toma"}
+        </summary>
         <Trim
           p={p}
           acts={active.acts}
@@ -1253,57 +1430,62 @@ export function Workbench({
             </small>
           </div>
         )}
-        <div className="mixControl">
-          <label className="ambienceCheck">
-            <input
-              type="checkbox"
-              checked={!!finish.quietReturn}
-              disabled={entrance < 0 && !finish.quietReturn}
-              onChange={(e) =>
-                finishWith({ quietReturn: e.currentTarget.checked })
-              }
-              aria-describedby="quietReturnHelp"
-            />
-            Suavizar la vuelta de la música
-          </label>
-          <small id="quietReturnHelp">
-            {entrance < 0
-              ? "Para oír este ajuste, deja una toma sin música seguida de otra con música."
-              : "Después de cada pausa, la pista vuelve como máximo al 40 % durante 1,5 segundos y recupera su nivel en los seis siguientes. Se conserva el sonido de la grabación."}
-          </small>
-          {entrance >= 0 && (
-            <button type="button" onClick={() => audition.current?.(entrance)}>
-              Escuchar la primera vuelta
-            </button>
-          )}
-          <label className="ambienceCheck">
-            <input
-              type="checkbox"
-              checked={!!finish.musicBridge}
-              disabled={!bridgeRun && !finish.musicBridge}
-              aria-describedby="bridgeHelp"
-              onChange={(e) =>
-                finishWith({ musicBridge: e.currentTarget.checked })
-              }
-            />
-            Suavizar la música entre las tomas
-          </label>
-          <small id="bridgeHelp">
-            {bridgeRun
-              ? "La música baja en la foto antes de volver al sonido ambiente. Entre dos grabaciones, una foto breve conserva la música de fondo."
-              : "Para probarlo, coloca una foto con música antes de una grabación de ambiente analizada y elige una mezcla que baje la pista."}
-          </small>
-          {bridgeRun && (
-            <button
-              type="button"
-              onClick={() =>
-                audition.current?.(bridgeRun.shot, bridgeRun.offset)
-              }
-            >
-              Escuchar el paso al ambiente
-            </button>
-          )}
-        </div>
+        {!archival && (
+          <div className="mixControl">
+            <label className="ambienceCheck">
+              <input
+                type="checkbox"
+                checked={!!finish.quietReturn}
+                disabled={entrance < 0 && !finish.quietReturn}
+                onChange={(e) =>
+                  finishWith({ quietReturn: e.currentTarget.checked })
+                }
+                aria-describedby="quietReturnHelp"
+              />
+              Suavizar la vuelta de la música
+            </label>
+            <small id="quietReturnHelp">
+              {entrance < 0
+                ? "Para oír este ajuste, deja una toma sin música seguida de otra con música."
+                : "Después de cada pausa, la pista vuelve como máximo al 40 % durante 1,5 segundos y recupera su nivel en los seis siguientes. Se conserva el sonido de la grabación."}
+            </small>
+            {entrance >= 0 && (
+              <button
+                type="button"
+                onClick={() => audition.current?.(entrance)}
+              >
+                Escuchar la primera vuelta
+              </button>
+            )}
+            <label className="ambienceCheck">
+              <input
+                type="checkbox"
+                checked={!!finish.musicBridge}
+                disabled={!bridgeRun && !finish.musicBridge}
+                aria-describedby="bridgeHelp"
+                onChange={(e) =>
+                  finishWith({ musicBridge: e.currentTarget.checked })
+                }
+              />
+              Suavizar la música entre las tomas
+            </label>
+            <small id="bridgeHelp">
+              {bridgeRun
+                ? "La música baja en la foto antes de volver al sonido ambiente. Entre dos grabaciones, una foto breve conserva la música de fondo."
+                : "Para probarlo, coloca una foto con música antes de una grabación de ambiente analizada y elige una mezcla que baje la pista."}
+            </small>
+            {bridgeRun && (
+              <button
+                type="button"
+                onClick={() =>
+                  audition.current?.(bridgeRun.shot, bridgeRun.offset)
+                }
+              >
+                Escuchar el paso al ambiente
+              </button>
+            )}
+          </div>
+        )}
       </details>
       <details>
         <summary>Color, fundidos y títulos</summary>
@@ -1327,7 +1509,7 @@ export function Workbench({
               maxLength={44}
               placeholder={p.name}
               value={finish.title}
-              onChange={(e) => finishWith({ title: e.target.value })}
+              onChange={(e) => finishWith(retitle(finish, e.target.value))}
             />
           </label>
           <label>
@@ -1339,6 +1521,27 @@ export function Workbench({
               onChange={(e) => finishWith({ credit: e.target.value })}
             />
           </label>
+          {finish.title.trim() && (
+            <label>
+              <input
+                type="checkbox"
+                checked={!!finish.lowerTitle}
+                onChange={(e) =>
+                  finishWith({ lowerTitle: e.currentTarget.checked })
+                }
+              />
+              Título abajo, con fondo oscuro
+            </label>
+          )}
+          {finish.title.trim() &&
+            finish.lowerTitle &&
+            openingTiming(total, cuts, (id) => byId.get(id)?.frames, true)
+              .length < 45 && (
+              <small>
+                El título dura menos de 1,5 s. Alarga la primera imagen o acorta
+                el texto para facilitar la lectura.
+              </small>
+            )}
           {(finish.title.trim() || finish.credit.trim()) && (
             <label>
               <input
@@ -1371,8 +1574,10 @@ export function Workbench({
           </label>
         </div>
         <small>
-          La prueba usa copias ligeras. Los fundidos, la mezcla y el color
-          definitivos se calculan al exportar.
+          La prueba usa copias ligeras.{" "}
+          {archival
+            ? "Los fundidos y el color definitivos se calculan al exportar."
+            : "Los fundidos, la mezcla y el color definitivos se calculan al exportar."}
         </small>
       </details>
     </section>

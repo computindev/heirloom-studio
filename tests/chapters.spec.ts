@@ -3,13 +3,16 @@ import { execFileSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import {
   mkdirSync,
+  readdirSync,
   readFileSync,
   renameSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { DatabaseSync } from "node:sqlite";
+import type { BackupProgress } from "../src/backup-progress";
 import { movieId } from "../src/server/render/identity";
 
 test("revisa, descarta y aprueba capítulos privados sin perder la película de apertura", async ({
@@ -136,6 +139,8 @@ test("revisa, descarta y aprueba capítulos privados sin perder la película de 
     );
     const current = publish(projectId, "Primer verano", "orange", 3);
     const next = publish(second, "Segundo verano", "darkgreen");
+    const otherExport = publish(second, "Segundo verano", "indigo");
+    const later = publish(second, "Segundo verano", "pink", 2);
     const last = publish(third, "Tercer verano", "maroon");
     publish(unverified, "Sin verificar", "black", 1, false);
     const chapterUrl = "/api/chapters/" + projectId;
@@ -164,10 +169,69 @@ test("revisa, descarta y aprueba capítulos privados sin perder la película de 
     await expect(
       box.getByRole("button", { name: "Aprobar capítulo" }),
     ).toHaveCount(0);
+    // A second render of the same revision arrives while the owner is filling
+    // out the form. Its new copy code must be marked current in this open menu.
+    await box.getByLabel("Título de apertura").fill("Título en preparación");
+    const rerender = publish(projectId, "Primer verano", "slateblue", 3);
+    await expect(master).toHaveAttribute(
+      "href",
+      "/api/media/" + projectId + "/" + rerender.id,
+      { timeout: 15000 },
+    );
+    await expect(firstChoice.locator("option:checked")).toHaveText(
+      "Versión 3 · Copia " + rerender.id.slice(0, 10) + " · Actual",
+      { timeout: 6000 },
+    );
+    await expect(
+      firstChoice.getByRole("option", { name: /Actual/ }),
+    ).toHaveCount(1);
+    await expect(box.getByLabel("Título de apertura")).toHaveValue(
+      "Título en preparación",
+    );
+    // Another project can finish exporting in a different window while the
+    // opening remains idle. Keep an explicitly selected earlier continuation.
+    await nextChoice.selectOption({ label: "Segundo verano" });
+    const selectedEdition = box.getByLabel("Exportación del capítulo");
+    await selectedEdition.selectOption({
+      label: "Versión 1 · Copia " + next.id.slice(0, 10),
+    });
+    const newContinuation = publish(second, "Segundo verano", "gold", 2);
+    await expect(
+      selectedEdition.getByRole("option", {
+        name:
+          "Versión 2 · Copia " + newContinuation.id.slice(0, 10) + " · Actual",
+      }),
+    ).toHaveCount(1, { timeout: 12000 });
+    await expect(selectedEdition).toHaveValue("1-" + next.id);
+    // Selecting a project with a single film did not explicitly select an
+    // edition. Ask the owner once a second version becomes available.
+    await nextChoice.selectOption({ label: "Tercer verano" });
+    await expect(selectedEdition).toHaveValue("1-" + last.id);
+    const thirdExport = publish(third, "Tercer verano", "peru", 2);
+    await expect(
+      selectedEdition.getByRole("option", {
+        name: "Versión 2 · Copia " + thirdExport.id.slice(0, 10) + " · Actual",
+      }),
+    ).toHaveCount(1, { timeout: 12000 });
+    await expect(selectedEdition).toHaveValue("", { timeout: 2000 });
+    await nextChoice.selectOption("");
     const enterSecond = async (credit: string) => {
-      await firstChoice.selectOption({ label: "Versión 1 · Exportación 3" });
+      await firstChoice.selectOption({
+        label: "Versión 1 · Copia " + first.id.slice(0, 10),
+      });
       await box.getByLabel("Título de apertura").fill("El primer viaje");
-      await nextChoice.selectOption({ label: "Segundo verano · Versión 1" });
+      await nextChoice.selectOption({ label: "Segundo verano" });
+      const edition = box.getByLabel("Exportación del capítulo");
+      await expect(edition).toHaveValue("");
+      await expect(
+        edition.getByRole("option", { name: /Versión 1/ }),
+      ).toHaveCount(2);
+      await expect(
+        edition.getByRole("option", { name: /Versión 2 .* Actual/ }),
+      ).toHaveCount(1);
+      await edition.selectOption({
+        label: "Versión 1 · Copia " + next.id.slice(0, 10),
+      });
       await box.getByLabel("Título del capítulo").fill("Volvimos al lago");
       await box
         .getByRole("group", { name: "Nuevo capítulo" })
@@ -183,6 +247,9 @@ test("revisa, descarta y aprueba capítulos privados sin perder la película de 
     ).toBeFocused();
     expect(duplicateKeys).toEqual([]);
     const video = box.locator("video");
+    await expect(
+      box.getByRole("list", { name: "Orden de la propuesta" }),
+    ).toContainText("Versión 1 · Copia " + next.id.slice(0, 10));
     const abandoned = (await video.getAttribute("src"))!;
     expect(abandoned).toMatch(/\/1\?propuesta=[a-f0-9]{64}$/);
     expect((await request.get(chapterUrl + "/1")).status()).toBe(404);
@@ -198,6 +265,9 @@ test("revisa, descarta y aprueba capítulos privados sin perder la película de 
       "bytes 0-15/" + next.bytes.length,
     );
     expect(await pendingRange.body()).toEqual(next.bytes.subarray(0, 16));
+    expect(await (await request.get(abandoned)).body()).toEqual(next.bytes);
+    expect(next.bytes.equals(otherExport.bytes)).toBe(false);
+    expect(next.bytes.equals(later.bytes)).toBe(false);
     const nonlocal = await request.get(abandoned, {
       headers: { Origin: "https://example.test" },
     });
@@ -218,6 +288,9 @@ test("revisa, descarta y aprueba capítulos privados sin perder la película de 
       box.getByRole("link", { name: /Descargar capítulo/ }),
     ).toHaveCount(0);
     await expect(box.getByText("Guardar historia aprobada")).toHaveCount(0);
+    await expect(
+      box.getByText("Crear una copia para ver en familia"),
+    ).toHaveCount(0);
     rmSync(next.file);
     await approve.click();
     await expect(box.getByRole("alert")).toContainText(
@@ -229,6 +302,22 @@ test("revisa, descarta y aprueba capítulos privados sin perder la película de 
     writeFileSync(next.file, next.bytes);
     await enterSecond("Ana de prueba");
     await expect(approve).toBeEnabled();
+    const reviewedPlayer = await video.elementHandle();
+    const reviewedSrc = await video.getAttribute("src");
+    publish(second, "Segundo verano", "crimson", 3);
+    const newestOpening = publish(projectId, "Primer verano", "plum", 4);
+    await expect(
+      page.getByRole("link", {
+        name: "Descargar MP4 del proyecto · Versión 4",
+      }),
+    ).toBeVisible();
+    await expect(approve).toBeEnabled();
+    expect(
+      await (await request.get((await video.getAttribute("src"))!)).body(),
+    ).toEqual(next.bytes);
+    expect(await reviewedPlayer!.evaluate((v) => v.isConnected)).toBe(true);
+    await expect(video).toHaveAttribute("src", reviewedSrc!);
+    expect((await request.get(abandoned)).status()).toBe(404);
     await approve.click();
     await expect(
       box.getByRole("heading", { name: "Historia aprobada" }),
@@ -244,7 +333,60 @@ test("revisa, descarta y aprueba capítulos privados sin perder la película de 
         name: /Descargar capítulo 2 · MP4 · Volvimos al lago · Versión 1/,
       }),
     ).toHaveAttribute("href", chapterUrl + "/1");
-    await expect(box.getByText("Guardar historia aprobada")).toBeVisible();
+    // Learn the real local status URL on the first explicit panel opening.
+    // Replay large-library counters without making this browser fixture decode 230 masters.
+    const backupPanel = box.getByText("Guardar historia aprobada", {
+      exact: true,
+    });
+    const statusRequest = page.waitForResponse(
+      (r) =>
+        r.request().method() === "POST" &&
+        r.url().includes("_serverFn") &&
+        r.request().postData()?.includes(projectId) === true,
+    );
+    await backupPanel.click();
+    const statusResponse = await statusRequest;
+    expect(statusResponse.headers()["cache-control"]).toContain("no-store");
+    await expect(
+      box.getByRole("button", { name: "Guardar los 2 capítulos" }),
+    ).toBeEnabled();
+    await backupPanel.click();
+    let reading: BackupProgress | null = {
+      kind: "story",
+      chapter: { stage: "Copiando", position: 2, total: 2 },
+      items: { stage: "Comprobando tomas", completed: 44, total: 230 },
+    };
+    await page.route(statusResponse.url(), (route) =>
+      route.fulfill({ json: { result: reading } }),
+    );
+    await backupPanel.click();
+    const bar = box.getByRole("progressbar", {
+      name: "Copiando capítulo 2 de 2 · Comprobando tomas",
+    });
+    await expect(
+      box.getByRole("button", { name: "Copia de la historia en curso" }),
+    ).toBeDisabled();
+    await expect(bar).toHaveAttribute("value", "44");
+    await expect(bar).toHaveAttribute("max", "230");
+    await expect(bar).toHaveAttribute(
+      "aria-valuetext",
+      "44 de 230 tomas comprobadas",
+    );
+    reading = {
+      kind: "project",
+      items: { stage: "Verificando la copia", completed: 3, total: 15 },
+    };
+    await expect(
+      box.getByRole("button", { name: "Copia de un proyecto en curso" }),
+    ).toBeDisabled();
+    await expect(box.getByText("3 de 15 archivos verificados")).toBeVisible();
+    reading = null;
+    await expect(
+      box.getByRole("button", { name: "Guardar los 2 capítulos" }),
+    ).toBeEnabled();
+    await expect(box.getByText(/Historia verificada/)).toHaveCount(0);
+    await backupPanel.click();
+    await page.unroute(statusResponse.url());
     // A recovered pair starts at version two after preview and approval.
     // Its chapter count and story version coincide.
     const stored = JSON.parse(
@@ -268,6 +410,9 @@ test("revisa, descarta y aprueba capítulos privados sin perder la película de 
     await expect(box.locator("video")).toBeInViewport({ ratio: 0.8 });
     const opening = await request.get(chapterUrl + "/0");
     expect(await opening.body()).toEqual(first.bytes);
+    expect(await (await request.get(chapterUrl + "/1")).body()).toEqual(
+      next.bytes,
+    );
     const metadata = await request.head(chapterUrl + "/1");
     expect(metadata.status()).toBe(200);
     expect(Number(metadata.headers()["content-length"])).toBe(
@@ -277,7 +422,10 @@ test("revisa, descarta y aprueba capítulos privados sin perder la película de 
     await expect(
       nextChoice.getByRole("option", { name: /Segundo verano/ }),
     ).toHaveCount(0);
-    await nextChoice.selectOption({ label: "Tercer verano · Versión 1" });
+    await nextChoice.selectOption({ label: "Tercer verano" });
+    await box.getByLabel("Exportación del capítulo").selectOption({
+      label: "Versión 1 · Copia " + last.id.slice(0, 10),
+    });
     await box.getByLabel("Título del capítulo").fill("Otro encuentro");
     await box.getByRole("button", { name: "Preparar vista previa" }).click();
     await expect(approve).toBeEnabled();
@@ -299,7 +447,182 @@ test("revisa, descarta y aprueba capítulos privados sin perder la película de 
     await expect
       .poll(() => secondVideo.evaluate((v: HTMLVideoElement) => v.currentTime))
       .toBeGreaterThan(0.15);
+    // A library upgraded from the pre-ledger release can retain an approved
+    // opening only through a completed revision. TV's short menu omits it.
+    db.prepare("INSERT INTO revisions(project,rev,data) VALUES(?,?,?)").run(
+      projectId,
+      1,
+      JSON.stringify({
+        id: projectId,
+        revision: 1,
+        output: repeated,
+        edl: { revision: 1 },
+        run: { status: "succeeded" },
+      }),
+    );
+    db.prepare("DELETE FROM published_films WHERE project=? AND rev=1").run(
+      projectId,
+    );
+    expect((await request.get(chapterUrl + "/0")).status()).toBe(200);
+    // The receiving household gets only the selected approved edition.
+    // An older opening, an omitted third chapter and a local translation.
+    const copyPanel = box.getByText("Crear una copia para ver en familia");
+    await copyPanel.click();
+    const gift = box.getByRole("region", { name: "Copia para ver en familia" });
+    await expect(gift).toContainText("El primer viaje");
+    await expect(gift).toContainText("Ana de prueba");
+    await expect(gift).not.toContainText("Otro encuentro");
+    const send = gift.getByRole("button", { name: "Preparar 2 capítulos" });
+    await expect(send).toBeDisabled();
+    const insert = (generation: number, text: string) =>
+      db
+        .prepare(
+          "INSERT OR REPLACE INTO owner_captions(project,revision,artifact,sha256,generation,frames,track) VALUES(?,?,?,?,?,?,?)",
+        )
+        .run(
+          second,
+          1,
+          next.id,
+          hash(next.bytes),
+          generation,
+          60,
+          JSON.stringify({
+            language: "es",
+            cues: [{ inFrame: 0, outFrame: 48, text }],
+          }),
+        );
+    insert(1, "Versión sin corregir");
+    await gift.getByRole("button", { name: "Revisar subtítulos" }).click();
+    const caption = gift.getByLabel("Incluir subtítulos del capítulo 2");
+    await expect(caption).not.toBeChecked();
+    await expect(gift).toContainText("Versión sin corregir");
+    await caption.check();
+    const consent = gift.getByLabel(/Entiendo que esta copia/);
+    await consent.check();
+    insert(2, "Ven al lago </script> & vuelve");
+    await send.click();
+    await expect(gift.getByRole("alert")).toContainText("cambi");
+    await expect(send).toBeDisabled();
+    await gift.getByRole("button", { name: "Revisar subtítulos" }).click();
+    await expect(gift).toContainText("Ven al lago");
+    await expect(caption).not.toBeChecked();
+    await caption.check();
+    await consent.check();
+    await send.click();
+    const delivered = gift.getByRole("status");
+    await expect(delivered).toContainText("Ver.html", { timeout: 25000 });
+    const dir = (await delivered.locator("code").innerText()).trim();
+    const batch = dir.match(/Historia-([0-9a-f]{8})$/)?.[1];
+    expect(batch).toBeDefined();
+    const one = "01-" + batch,
+      two = "02-" + batch;
+    expect(readdirSync(dir).sort()).toEqual([
+      one,
+      two,
+      "LEEME.txt",
+      "SHA256SUMS",
+      "Ver.html",
+    ]);
+    expect(readdirSync(join(dir, one)).sort()).toEqual([
+      "0.jpg",
+      "film.mp4",
+      "pelicula.json",
+    ]);
+    expect(readdirSync(join(dir, two)).sort()).toEqual([
+      "0.jpg",
+      "captions.vtt",
+      "film.mp4",
+      "pelicula.json",
+    ]);
+    const doc = readFileSync(join(dir, "Ver.html"), "utf8");
+    for (const omitted of [
+      projectId,
+      second,
+      third,
+      "Primer verano",
+      "Otro encuentro",
+      "Versión sin corregir",
+      "Crédito descartado",
+      work,
+      "Ven al lago </script>",
+    ])
+      expect(doc).not.toContain(omitted);
+    const offline = await page
+      .context()
+      .browser()!
+      .newContext({ offline: true, viewport: { width: 375, height: 812 } });
+    try {
+      const viewer = await offline.newPage();
+      const http: string[] = [];
+      viewer.on("request", (request) => {
+        if (request.url().startsWith("http")) http.push(request.url());
+      });
+      await viewer.goto(pathToFileURL(join(dir, "Ver.html")).href);
+      await expect(
+        viewer.getByRole("heading", { name: "El primer viaje" }),
+      ).toBeVisible();
+      await expect(viewer.locator("video")).toHaveAttribute(
+        "src",
+        one + "/film.mp4",
+      );
+      await viewer.getByRole("button", { name: "Reproducir historia" }).click();
+      await expect(
+        viewer.getByRole("heading", { name: "Volvimos al lago" }),
+      ).toBeVisible();
+      const film = viewer.locator("video");
+      await expect(film).toHaveAttribute("src", two + "/film.mp4");
+      await expect
+        .poll(() =>
+          film.evaluate((v: HTMLVideoElement) => v.textTracks[0]?.mode),
+        )
+        .toBe("showing");
+      await expect
+        .poll(() => film.evaluate((v: HTMLVideoElement) => v.currentTime))
+        .toBeGreaterThan(0.1);
+      await viewer.getByRole("button", { name: "Pausar" }).click();
+      await expect
+        .poll(() =>
+          film.evaluate((v: HTMLVideoElement) => v.textTracks[0]?.cues?.length),
+        )
+        .toBe(1);
+      await viewer.getByText("Leer en español").click();
+      await expect(viewer.getByText(/Ven al lago <\/script>/)).toBeVisible();
+      await viewer.getByRole("button", { name: "Continuar" }).focus();
+      await viewer.keyboard.press("ArrowDown");
+      await expect(
+        viewer.getByRole("button", { name: /Volvimos al lago/ }),
+      ).toBeFocused();
+      await viewer.keyboard.press("ArrowUp");
+      await viewer.keyboard.press("Enter");
+      await expect(film).toHaveAttribute("src", one + "/film.mp4");
+      await expect
+        .poll(() => film.evaluate((v: HTMLVideoElement) => v.textTracks.length))
+        .toBe(0);
+      expect(http).toEqual([]);
+      expect(
+        await viewer.evaluate(() => document.documentElement.scrollWidth),
+      ).toBe(375);
+    } finally {
+      await offline.close();
+    }
     await version.selectOption({ label: "Película de apertura" });
+    await expect(gift).not.toBeVisible();
+    await copyPanel.click();
+    await expect(gift).not.toContainText("Volvimos al lago");
+    await expect(
+      gift.getByRole("button", { name: "Preparar 1 capítulo" }),
+    ).toBeDisabled();
+    await consent.check();
+    await gift.getByRole("button", { name: "Preparar 1 capítulo" }).click();
+    await expect(delivered).toContainText("Ver.html", { timeout: 25000 });
+    const other = (await delivered.locator("code").innerText()).trim();
+    expect(readdirSync(other)).not.toContain(one);
+    expect(
+      readdirSync(other).filter((name) => /^\d\d-/.test(name)),
+    ).toHaveLength(1);
+    expect(readFileSync(join(other, "Ver.html"), "utf8")).not.toContain(
+      "Volvimos al lago",
+    );
     await expect(playlist.getByRole("listitem")).toHaveCount(1);
     await expect(
       box.getByRole("link", { name: /Descargar capítulo/ }),
@@ -307,9 +630,13 @@ test("revisa, descarta y aprueba capítulos privados sin perder la película de 
     await expect(
       box.getByRole("link", { name: /Descargar capítulo/ }),
     ).toHaveAttribute("href", chapterUrl + "/0");
-    await expect(master).toHaveAttribute(
+    await expect(
+      page.getByRole("link", {
+        name: "Descargar MP4 del proyecto · Versión 4",
+      }),
+    ).toHaveAttribute(
       "href",
-      "/api/media/" + projectId + "/" + current.id,
+      "/api/media/" + projectId + "/" + newestOpening.id,
     );
     expect(
       await page.evaluate(() => document.documentElement.scrollWidth),
@@ -334,6 +661,8 @@ test("revisa, descarta y aprueba capítulos privados sin perder la película de 
       db.prepare("DELETE FROM chapter_stories WHERE project=?").run(ids[0]);
     for (const id of ids) {
       db.prepare("DELETE FROM projects WHERE id=?").run(id);
+      db.prepare("DELETE FROM revisions WHERE project=?").run(id);
+      db.prepare("DELETE FROM owner_captions WHERE project=?").run(id);
       db.prepare("DELETE FROM published_films WHERE project=?").run(id);
       rmSync(join(work, id), { recursive: true, force: true });
     }

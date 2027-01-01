@@ -1,10 +1,230 @@
-import { useMemo, useRef, useState } from "react";
-import { Clapperboard, Volume2, Check } from "lucide-react";
+import { archivalSilence } from "./archival-silence";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Clapperboard, Volume2, Check, Expand, X } from "lucide-react";
+import {
+  storyPhotoGroups,
+  storyWithPhotos,
+  type PhotoChoice,
+} from "./story-photos";
 import { clean } from "./arrange";
 import { exchanges } from "./dialogue";
+import { ClipPreview } from "./clip-explorer";
+import { previewNeedsReview } from "./clip-search";
 import type { Project } from "./schemas/commands";
 import { Preview } from "./workbench";
 import "./story-picker.css";
+
+const unchanged: PhotoChoice[] = [];
+
+type Still = {
+  id: string;
+  poster: string;
+  label: string;
+  taken: boolean;
+};
+
+function PhotoLook({
+  stills,
+  selected,
+  shot,
+  portrait,
+  busy,
+  choose,
+  close,
+}: {
+  stills: Still[];
+  selected: number;
+  shot: number;
+  portrait: boolean;
+  busy: boolean;
+  choose: (index: number) => void;
+  close: () => void;
+}) {
+  const [view, setView] = useState(selected);
+  const dialog = useRef<HTMLDialogElement>(null);
+  useLayoutEffect(() => {
+    const element = dialog.current!;
+    element.showModal();
+    element.querySelector<HTMLInputElement>("input:checked")?.focus();
+    return () => element.close();
+  }, []);
+  const still = stills[view];
+  return (
+    <dialog
+      ref={dialog}
+      className="storyPhotoLook"
+      aria-labelledby="storyLookTitle"
+      onCancel={(e) => {
+        e.preventDefault();
+        close();
+      }}
+    >
+      <div className="storyLookHeading">
+        <h3 id="storyLookTitle">Toma {shot} · Fotos parecidas</h3>
+        <button
+          type="button"
+          className="icon"
+          aria-label="Cerrar"
+          onClick={close}
+        >
+          <X aria-hidden />
+        </button>
+      </div>
+      <figure data-portrait={portrait}>
+        <img src={still.poster} alt={still.label} />
+        <figcaption aria-live="polite">
+          <strong>{still.label}</strong>
+          <span>
+            {view === 0 ? "Sugerida" : "Alternativa"} ·{" "}
+            {view === selected
+              ? "En esta toma"
+              : "La toma usa la " + stills[selected].label.toLowerCase()}
+          </span>
+        </figcaption>
+      </figure>
+      <fieldset>
+        <legend className="sr-only">Ver foto en grande</legend>
+        {stills.map((item, i) => (
+          <label key={item.id}>
+            <input
+              type="radio"
+              name="storyLookPhoto"
+              disabled={busy || item.taken}
+              checked={view === i}
+              onChange={() => setView(i)}
+            />
+            {item.label}
+            {item.taken && " · En otra toma"}
+          </label>
+        ))}
+      </fieldset>
+      <button
+        type="button"
+        disabled={busy || view === selected || still.taken}
+        onClick={() => {
+          choose(view);
+          close();
+        }}
+      >
+        Usar en esta toma
+      </button>
+    </dialog>
+  );
+}
+
+function PhotoComparison({
+  p,
+  groups,
+  choices,
+  busy,
+  change,
+}: {
+  p: Project;
+  groups: ReturnType<typeof storyPhotoGroups>;
+  choices: PhotoChoice[];
+  busy: boolean;
+  change: (choices: PhotoChoice[], index: number) => void;
+}) {
+  const [current, setCurrent] = useState(0);
+  const [looking, setLooking] = useState(false);
+  const { photos, cutId, index } = groups[current];
+  const choice = choices.find((c) => c.cutId === cutId);
+  const others = choices.filter((c) => c.cutId !== cutId);
+  const stills = photos.map((photo) => ({
+    id: photo.clipId,
+    poster: "/api/media/" + p.id + "/" + photo.keyframeIds[0],
+    label: "Foto " + (p.catalog!.clips.indexOf(photo) + 1),
+    taken: others.some((c) => c.clipId === photo.clipId),
+  }));
+  const selected = choice ? stills.findIndex((s) => s.id === choice.clipId) : 0;
+  const choose = (i: number) => {
+    change(
+      i === 0 ? others : [...others, { cutId, clipId: stills[i].id }],
+      index,
+    );
+  };
+  return (
+    <details className="storyPhotos">
+      <summary>
+        Comparar fotos parecidas
+        {choices.length > 0 &&
+          " · " +
+            choices.length +
+            (choices.length === 1 ? " cambio" : " cambios")}
+      </summary>
+      <small>
+        Fíjate en los gestos. Prueba otra foto sin cambiar la duración ni el
+        sonido.
+      </small>
+      {groups.length > 1 ? (
+        <select
+          aria-label="Toma para comparar"
+          value={current}
+          onChange={(e) => setCurrent(Number(e.target.value))}
+        >
+          {groups.map((g, i) => (
+            <option key={g.cutId} value={i}>
+              Toma {g.index + 1}
+              {choices.some((c) => c.cutId === g.cutId) && " · cambiada"}
+            </option>
+          ))}
+        </select>
+      ) : (
+        <strong>Toma {index + 1}</strong>
+      )}
+      <div key={cutId} className="storyStills">
+        {stills.map((still, i) => (
+          <button
+            type="button"
+            key={still.id}
+            disabled={busy || still.taken}
+            aria-pressed={i === selected}
+            onClick={() => choose(i)}
+          >
+            <img alt="" loading="lazy" src={still.poster} />
+            <span>
+              {i === selected && <Check aria-hidden />} {still.label}
+              {i === 0 && " · Sugerida"}
+              {still.taken && " · En otra toma"}
+            </span>
+          </button>
+        ))}
+      </div>
+      <button
+        type="button"
+        disabled={busy}
+        aria-haspopup="dialog"
+        onClick={(e) => {
+          e.currentTarget.focus({ preventScroll: true });
+          document.dispatchEvent(new Event("heirloom:pause"));
+          setLooking(true);
+        }}
+      >
+        <Expand aria-hidden /> Comparar en grande
+      </button>
+      {looking && (
+        <PhotoLook
+          stills={stills}
+          selected={selected}
+          shot={index + 1}
+          portrait={p.format === "portrait"}
+          busy={busy}
+          choose={choose}
+          close={() => setLooking(false)}
+        />
+      )}
+      {choice && (
+        <button
+          disabled={busy}
+          type="button"
+          onClick={() => change(others, index)}
+        >
+          Deshacer cambio de foto
+        </button>
+      )}
+    </details>
+  );
+}
 
 export function StoryPicker({
   p,
@@ -13,20 +233,29 @@ export function StoryPicker({
 }: {
   p: Project;
   busy: boolean;
-  onChoose: (id: string) => void;
+  onChoose: (id: string, photos: PhotoChoice[]) => void;
 }) {
   const [selected, select] = useState(0);
   const [at, jump] = useState(0);
   const audition = useRef<((shot: number) => void) | null>(null);
   const ideas = p.stories!;
   const story = ideas[selected];
+  const [byStory, setByStory] = useState<Record<string, PhotoChoice[]>>({});
+  const choices = byStory[story.id] ?? unchanged;
+  const pendingStories = ideas
+    .filter((s) => byStory[s.id]?.length)
+    .map((s) => "«" + s.title + "»");
+  const groups = useMemo(
+    () => storyPhotoGroups(story.edl, p.catalog!),
+    [story, p.catalog],
+  );
   const lookup = useMemo(
     () => new Map(p.catalog!.clips.map((c) => [c.clipId, c])),
     [p.catalog],
   );
   const draft = useMemo(
     () => ({
-      acts: clean(story.edl),
+      acts: clean(storyWithPhotos(story.edl, groups, choices)),
       finish: p.finish ?? {
         color: "natural" as const,
         dissolve: false,
@@ -34,8 +263,17 @@ export function StoryPicker({
         credit: "",
       },
     }),
-    [story, p.finish],
+    [story, groups, choices, p.finish],
   );
+  const excerpt = story.voiceExcerpt ?? story.soundExcerpt;
+  const hasAmbience = ideas.some((s) => s.soundExcerpt);
+  const source = excerpt && lookup.get(excerpt.clipId);
+  const canAudition = !!(
+    source &&
+    p.protectVoices &&
+    !previewNeedsReview(source, excerpt.inFrame, excerpt.outFrame)
+  );
+  const compareVoices = ideas.some((s) => s.voiceExcerpt);
   const cuts = draft.acts.flat();
   const imageCount = cuts.filter((c) => lookup.get(c.clipId)?.photo).length;
   const recorded = (c: (typeof cuts)[number]) =>
@@ -45,30 +283,48 @@ export function StoryPicker({
     );
   const spoken = story.kind === "voice" ? 1 : cuts.findIndex(recorded);
   const continuous =
-    story.kind === "voice" &&
+    (story.kind === "voice" || story.kind === "ambience") &&
     lookup.size === 1 &&
     cuts.every(
       (x, i) =>
         !i ||
         (x.clipId === cuts[i - 1].clipId && x.inFrame === cuts[i - 1].outFrame),
     );
-  const duration = story.edl.durationFrames / 30;
+  const duration = (story.edl.durationFrames / 30).toLocaleString("es", {
+    maximumFractionDigits: 1,
+  });
   return (
     <section className="storyPicker" aria-label="Historias del álbum">
       <div className="storyHeading">
         <h2>
-          {ideas.length > 1
-            ? "¿Cómo quieres recordarlo?"
-            : "Tu historia, antes de exportar"}
+          {compareVoices
+            ? "¿Qué momento de la grabación quieres conservar?"
+            : ideas.length > 1
+              ? "¿Cómo quieres recordarlo?"
+              : "Tu historia, antes de exportar"}
         </h2>
         <p>
-          {p.catalog!.clips.length}{" "}
-          {p.catalog!.clips.length === 1
-            ? "archivo distinto"
-            : "archivos distintos"}{" "}
-          · {duration.toLocaleString("es", { maximumFractionDigits: 1 })} s ·
-          Prueba local
+          {compareVoices ? (
+            <>
+              Prueba hasta tres fragmentos con voz. La película durará{" "}
+              {duration} s.
+            </>
+          ) : (
+            <>
+              {p.catalog!.clips.length}{" "}
+              {p.catalog!.clips.length === 1
+                ? "archivo distinto"
+                : "archivos distintos"}{" "}
+              · {duration} s · Prueba local
+            </>
+          )}
         </p>
+        {hasAmbience && (
+          <p id="storySoundNotice">
+            Al elegir «Escuchar el ambiente» oirás el sonido original. Puede
+            incluir voces que no se detectaron. Revísalo antes de compartir.
+          </p>
+        )}
         {p.catalog!.clips.filter((c) => c.photo).length >= 2 && (
           <a href={"/projects/" + p.id + "/catalog#recuerdos"}>
             Buscar recuerdos entre años
@@ -97,9 +353,11 @@ export function StoryPicker({
                     )
                   : shots[0];
           const shot = hero ?? shots[0];
-          const img = lookup.get(shot.clipId)!;
+          const preferred = byStory[s.id]?.find((c) => c.cutId === shot.cutId);
+          const img = lookup.get(preferred?.clipId ?? shot.clipId)!;
           const thumbnail =
-            s.kind === "voice" && lookup.size === 1
+            (compareVoices || hasAmbience || s.kind === "voice") &&
+            lookup.size === 1
               ? img.keyframeIds.find((_, i) => {
                   const frame = p.evidence?.[img.clipId]?.sampleFrames?.[i];
                   return (
@@ -113,7 +371,9 @@ export function StoryPicker({
             <button
               key={s.id}
               type="button"
+              disabled={busy}
               aria-pressed={i === selected}
+              aria-describedby={s.soundExcerpt ? "storySoundNotice" : undefined}
               onClick={() => {
                 if (i !== selected) {
                   select(i);
@@ -131,14 +391,35 @@ export function StoryPicker({
         })}
       </div>
       <div className="storyScreen">
-        <Preview
-          key={story.id}
-          p={p}
-          draft={draft}
-          at={at}
-          jump={jump}
-          auditionRef={audition}
-        />
+        {excerpt ? (
+          <figure
+            className="storyExcerpt"
+            aria-label="Fragmento de la grabación original"
+          >
+            {source && canAudition ? (
+              <ClipPreview
+                key={story.id}
+                src={`/api/media/${p.id}/${source.proxyId}`}
+                clip={source}
+                frame={excerpt.inFrame}
+                outFrame={excerpt.outFrame}
+                clipSnapshot={excerpt.clipSnapshot}
+                excerptOnly
+              />
+            ) : (
+              <p role="alert">Este fragmento ya no está disponible.</p>
+            )}
+          </figure>
+        ) : (
+          <Preview
+            key={story.id}
+            p={p}
+            draft={draft}
+            at={at}
+            jump={jump}
+            auditionRef={audition}
+          />
+        )}
         <div className="storyNote" aria-live="polite">
           <h3>{story.title}</h3>
           <p>{story.detail}</p>
@@ -167,7 +448,21 @@ export function StoryPicker({
                     : "Vídeo sin sonido original"}
             </small>
           )}
-          {spoken !== -1 && (
+          {groups.length > 0 && (
+            <PhotoComparison
+              key={story.id}
+              p={p}
+              groups={groups}
+              choices={choices}
+              busy={busy}
+              change={(next, index) => {
+                document.dispatchEvent(new Event("heirloom:pause"));
+                setByStory({ ...byStory, [story.id]: next });
+                jump(index);
+              }}
+            />
+          )}
+          {!excerpt && spoken !== -1 && (
             <button
               type="button"
               onClick={() => {
@@ -179,17 +474,26 @@ export function StoryPicker({
               <Volume2 size={18} /> Ir a la voz
             </button>
           )}
+          {pendingStories.length > 0 && (
+            <small className="storyPhotoNotice">
+              Cambios de foto sin guardar en {pendingStories.join(", ")}. Si
+              sales o recargas, se pierden. «Crear esta película» guarda solo la
+              historia seleccionada.
+            </small>
+          )}
           <button
             className="primary"
             type="button"
-            disabled={busy}
-            onClick={() => onChoose(story.id)}
+            disabled={busy || (!!excerpt && !canAudition)}
+            onClick={() => onChoose(story.id, choices)}
           >
             <Clapperboard size={18} /> Crear esta película
           </button>
           <small>
-            Podrás editarla después. La mezcla final y las transiciones se
-            aplican al exportar.
+            Podrás editarla después.{" "}
+            {p.musicId === archivalSilence
+              ? "Las transiciones se aplican al exportar."
+              : "La mezcla final y las transiciones se aplican al exportar."}
           </small>
         </div>
       </div>

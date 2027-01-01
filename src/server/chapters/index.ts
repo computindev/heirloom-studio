@@ -77,7 +77,11 @@ export async function decideChapter(
     const { story, last } = read(db, projectId);
     if (isDeepStrictEqual(last, command)) return { story };
     const films = check(story);
-    if (approve) ensure(previewId(db, story.version, films) === proposalId);
+    if (approve)
+      ensure(
+        previewId(db, story.version, films) === proposalId,
+        "Esta vista previa caducó. Descarta la propuesta y prepara una nueva.",
+      );
     return { story, films };
   });
   if (!current.films) return current.story;

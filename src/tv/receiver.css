@@ -296,6 +296,22 @@ video {
 .shown .subtitles {
   bottom: 28vh;
 }
+.subtitles.above {
+  top: 7vh;
+  bottom: auto;
+}
+.shown .subtitles.above {
+  top: max(16vh, calc(6vh + 3.1rem));
+}
+.captionHint {
+  position: absolute;
+  top: 6vh;
+  right: 6vw;
+  padding: 0.35rem 0.7rem;
+  border-radius: 0.45rem;
+  background: #000c;
+  pointer-events: none;
+}
 .subtitles span {
   background: #000e;
   color: white;

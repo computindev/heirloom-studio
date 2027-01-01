@@ -2,6 +2,7 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, expect } from "vitest";
+import { performanceOf } from "../src/music/performance";
 import { scores } from "../src/scores";
 import { compose, writeScore } from "../src/server/media/score";
 
@@ -50,6 +51,18 @@ test("the stereo piano is repeatable, breathes and fades at the exact film bound
     expect(data.equals(await render("second.wav"))).toBe(true);
     expect(data.length).toBe(44 + frames * 1600 * 4);
     expect(data.readUInt32LE(data.length - 4)).toBe(0);
+    // A retimed local score retains its room and fade at both audition edges.
+    const from = 173,
+      to = 345;
+    const excerpt = performanceOf(scores[0], frames, from, to);
+    const passage = Buffer.concat([excerpt.header, ...excerpt.blocks()]);
+    expect(passage.length).toBe(excerpt.bytes);
+    expect(passage.readUInt32LE(40)).toBe((to - from) * 6400);
+    expect(
+      passage
+        .subarray(44)
+        .equals(data.subarray(44 + from * 6400, 44 + to * 6400)),
+    ).toBe(true);
     const pcm = new Int16Array(
       data.buffer,
       data.byteOffset + 44,

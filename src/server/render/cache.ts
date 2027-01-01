@@ -1,6 +1,11 @@
 import { photoRuns } from "../../music-bridge";
 import { firstReturnShot, hasScoredEnding, musicPauses } from "../../mix";
-import { movieId, matchesMovie } from "./identity";
+import {
+  movieId,
+  matchesMovie,
+  mixIdentity,
+  validateAudioPlan,
+} from "./identity";
 import { existsSync, readFileSync, linkSync } from "node:fs";
 import type { Project } from "../../schemas/commands";
 import type { RenderPlan } from "../../schemas/contracts";
@@ -18,7 +23,7 @@ export function sampleHit(p: Project, cached: boolean) {
 function renderKey(p: Project, plan: RenderPlan, version: string) {
   // Keep approved render receipts reusable, including after turning the
   // option back off or when the final pause runs through the credits.
-  const { quietReturn, musicBridge, ...look } = p.finish ?? {};
+  const { quietReturn, musicBridge, lowerTitle, ...look } = p.finish ?? {};
   const cuts = plan.edl.acts.flat();
   const reducedMic = cuts.some(
     (c) => c.originalReduction && c.keepOriginalAudio,
@@ -26,8 +31,10 @@ function renderKey(p: Project, plan: RenderPlan, version: string) {
   const returnChangesMix = quietReturn && firstReturnShot(cuts) >= 0;
   return hash([
     "export-9",
+    ...(plan.archivalSilence ? ["archival-silence-1"] : []),
     ...(reducedMic ? ["relative-mic-1"] : []),
     ...(p.finish ? ["finish-4", look] : []),
+    ...(lowerTitle && p.finish?.title.trim() ? ["lower-title-1"] : []),
     ...(musicBridge &&
     p.finish?.duckDb !== 0 &&
     photoRuns(cuts, p.catalog?.clips ?? []).length
@@ -62,7 +69,9 @@ function renderKeys(p: Project, plan: RenderPlan, version: string) {
   // its first manual edit. Try its old receipt only after an explicit switch off.
   if (
     !f ||
-    (f.quietReturn !== false && f.musicBridge !== false) ||
+    (f.quietReturn !== false &&
+      f.musicBridge !== false &&
+      f.lowerTitle === undefined) ||
     f.quietReturn ||
     f.musicBridge ||
     f.title !== "" ||
@@ -78,6 +87,7 @@ function renderKeys(p: Project, plan: RenderPlan, version: string) {
           "dissolve",
           "quietReturn",
           "musicBridge",
+          "lowerTitle",
         ].includes(k),
     )
   )
@@ -92,6 +102,7 @@ export async function findRender(
   plan: RenderPlan,
   signal: AbortSignal,
 ) {
+  validateAudioPlan(p, plan);
   const version = (await ff(["-version"], signal)).out.match(
     /^ffmpeg version (\S+)/,
   )?.[1];
@@ -149,6 +160,7 @@ export function pictureKey(edl: RenderPlan["edl"], finish: Project["finish"]) {
     !!finish?.crossfade,
     finish?.title ?? "",
     finish?.credit ?? "",
+    ...(finish?.lowerTitle && finish.title.trim() ? ["lower-title-1"] : []),
     ...(finish?.largeCards && (finish.title.trim() || finish.credit.trim())
       ? ["large-cards-1"]
       : []),
@@ -184,7 +196,7 @@ export async function previousPicture(
   // Rebuild the old key with today's renderer, sources and encoder choices.
   // This keeps an older implementation or a differently prepared asset from
   // being mistaken for the current finish.
-  const mixId = hash([saved.musicId, saved.edl.acts]);
+  const mixId = mixIdentity(saved.score, saved.musicId, saved.edl.acts);
   if (
     mixId !== r.mixId ||
     !renderKeys(
