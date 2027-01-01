@@ -1040,3 +1040,48 @@ test("music bridge reaches the photo in PCM and AAC while the recordings stay al
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("archival silence checks both decoded channels and keeps the ordinary loudness gate", async () => {
+  const { verify } = await import("../src/server/render/ffmpeg");
+  const dir = mkdtempSync(join(tmpdir(), "archival-delivery-"));
+  const ff = (...args: string[]) =>
+    execFileSync("ffmpeg", ["-y", "-v", "error", "-threads", "1", ...args]);
+  const size = { width: 96, height: 64 };
+  const silent = { ...size, archivalSilence: true as const };
+  const picture = join(dir, "picture.mp4");
+  const movie = join(dir, "film.mp4");
+  const frames = 59; // Exercises both a fractional second and AAC padding.
+  const samples = frames * 1600;
+  try {
+    ff("-f", "lavfi", "-i", "testsrc2=s=96x64:r=30", "-frames:v", String(frames),
+      "-c:v", "libx264", "-threads", "1", picture);
+    function mux(input: string, extra: string[] = [], length = samples) {
+      ff("-i", picture, "-f", "lavfi", "-i", input,
+        "-map", "0:v", "-map", "1:a", ...extra, "-c:v", "copy",
+        "-af", "atrim=end_sample=" + length, "-c:a", "aac", "-b:a", "192k",
+        "-movie_timescale", "48000", movie);
+    }
+    const zero = "anullsrc=r=48000:cl=stereo";
+    mux(zero);
+    expect(await verify(movie, frames, undefined, silent)).toMatchObject({
+      passed: true, frames, hasAudio: true, lufs: null, peakDbtp: null,
+      archivalSilence: { digitalZero: true },
+    });
+    expect((await verify(movie, frames, undefined, size)).passed).toBe(false);
+    expect((await verify(movie, frames + 1, undefined, silent)).passed).toBe(false);
+    // An isolated, very quiet second-channel signal can disappear in a
+    // 16-bit thumbnail or a loudness gate. Verify this AAC really contains it.
+    mux("aevalsrc=0|0.0000001*sin(2*PI*991*t):s=48000");
+    const decoded = ff("-i", movie, "-map", "0:a", "-f", "f32le", "-");
+    expect(Array.from(new Float32Array(decoded.buffer, decoded.byteOffset, decoded.length / 4))
+      .some((v, i) => i % 2 === 1 && v !== 0)).toBe(true);
+    expect((await verify(movie, frames, undefined, silent)).passed).toBe(false);
+    mux(zero, ["-map", "1:a"]);
+    expect((await verify(movie, frames, undefined, silent)).passed).toBe(false);
+    mux(zero, [], samples - 1600);
+    expect((await verify(movie, frames, undefined, silent)).passed).toBe(false);
+    expect((await verify(picture, frames, undefined, silent)).passed).toBe(false);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
