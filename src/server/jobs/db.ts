@@ -12,6 +12,7 @@ import {
   isFamilyDirectory,
   managedFamilyLabel,
 } from "../family/source";
+import { storyPhotoGroups, storyWithPhotos } from "../../story-photos";
 import { choosingFirstFilm } from "../../year-film";
 import { keepShot, momentConflict } from "../../kept-moment";
 import {
@@ -910,7 +911,17 @@ function runCommand(
             throw Error(
               "La selección cambió. Vuelve a ver las historias disponibles.",
             );
-          p.edl = validate(S.decodeUnknownSync(Edl)(choice.edl), p.catalog);
+          const edl = S.decodeUnknownSync(Edl)(choice.edl);
+          p.edl = validate(
+            a.photoChoices
+              ? storyWithPhotos(
+                  edl,
+                  storyPhotoGroups(edl, p.catalog),
+                  a.photoChoices,
+                )
+              : edl,
+            p.catalog,
+          );
           p.chosenStory = choice.kind;
           p.stories = undefined;
         }

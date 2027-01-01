@@ -1433,7 +1433,7 @@ export function ProjectView({
           key={p.run.id}
           p={p}
           busy={busy}
-          onChoose={(storyId) =>
+          onChoose={(storyId, photoChoices) =>
             submit({
               action: "chooseStory",
               commandId: crypto.randomUUID(),
@@ -1441,6 +1441,7 @@ export function ProjectView({
               runId: p.run.id,
               projectId: p.id,
               storyId,
+              ...(photoChoices.length ? { photoChoices } : {}),
             })
           }
         />

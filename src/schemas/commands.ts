@@ -78,6 +78,11 @@ export const Command = S.Union([
     ...base,
     action: S.Literal("chooseStory"),
     storyId: Id,
+    photoChoices: S.optionalKey(
+      S.Array(S.Struct({ cutId: Id, clipId: Id })).check(
+        S.isBetweenLength(1, 1200),
+      ),
+    ),
     runId: Id,
   }),
   S.Struct({

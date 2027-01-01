@@ -1,10 +1,108 @@
 import { useMemo, useRef, useState } from "react";
 import { Clapperboard, Volume2, Check } from "lucide-react";
+import {
+  storyPhotoGroups,
+  storyWithPhotos,
+  type PhotoChoice,
+} from "./story-photos";
 import { clean } from "./arrange";
 import { exchanges } from "./dialogue";
 import type { Project } from "./schemas/commands";
 import { Preview } from "./workbench";
 import "./story-picker.css";
+
+const unchanged: PhotoChoice[] = [];
+
+function PhotoComparison({
+  p,
+  groups,
+  choices,
+  busy,
+  change,
+}: {
+  p: Project;
+  groups: ReturnType<typeof storyPhotoGroups>;
+  choices: PhotoChoice[];
+  busy: boolean;
+  change: (choices: PhotoChoice[], index: number) => void;
+}) {
+  const [current, setCurrent] = useState(0);
+  const { photos, cutId, index } = groups[current];
+  const choice = choices.find((c) => c.cutId === cutId);
+  const others = choices.filter((c) => c.cutId !== cutId);
+  return (
+    <details className="storyPhotos">
+      <summary>
+        Comparar fotos parecidas
+        {choices.length > 0 &&
+          " · " +
+            choices.length +
+            (choices.length === 1 ? " cambio" : " cambios")}
+      </summary>
+      <small>
+        Fíjate en los gestos. Prueba otra foto sin cambiar la duración ni el
+        sonido.
+      </small>
+      {groups.length > 1 ? (
+        <select
+          aria-label="Toma para comparar"
+          value={current}
+          onChange={(e) => setCurrent(Number(e.target.value))}
+        >
+          {groups.map((g, i) => (
+            <option key={g.cutId} value={i}>
+              Toma {g.index + 1}
+              {choices.some((c) => c.cutId === g.cutId) && " · cambiada"}
+            </option>
+          ))}
+        </select>
+      ) : (
+        <strong>Toma {index + 1}</strong>
+      )}
+      <div key={cutId} className="storyStills">
+        {photos.map((photo, i) => {
+          const active = (choice?.clipId ?? photos[0].clipId) === photo.clipId;
+          return (
+            <button
+              type="button"
+              key={photo.clipId}
+              disabled={busy || others.some((c) => c.clipId === photo.clipId)}
+              aria-pressed={active}
+              onClick={() =>
+                change(
+                  i === 0
+                    ? others
+                    : [...others, { cutId, clipId: photo.clipId }],
+                  index,
+                )
+              }
+            >
+              <img
+                alt=""
+                loading="lazy"
+                src={"/api/media/" + p.id + "/" + photo.keyframeIds[0]}
+              />
+              <span>
+                {active && <Check aria-hidden />} Foto{" "}
+                {p.catalog!.clips.indexOf(photo) + 1}
+                {i === 0 && " · Sugerida"}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+      {choice && (
+        <button
+          disabled={busy}
+          type="button"
+          onClick={() => change(others, index)}
+        >
+          Deshacer cambio de foto
+        </button>
+      )}
+    </details>
+  );
+}
 
 export function StoryPicker({
   p,
@@ -13,20 +111,26 @@ export function StoryPicker({
 }: {
   p: Project;
   busy: boolean;
-  onChoose: (id: string) => void;
+  onChoose: (id: string, photos: PhotoChoice[]) => void;
 }) {
   const [selected, select] = useState(0);
   const [at, jump] = useState(0);
   const audition = useRef<((shot: number) => void) | null>(null);
   const ideas = p.stories!;
   const story = ideas[selected];
+  const [byStory, setByStory] = useState<Record<string, PhotoChoice[]>>({});
+  const choices = byStory[story.id] ?? unchanged;
+  const groups = useMemo(
+    () => storyPhotoGroups(story.edl, p.catalog!),
+    [story, p.catalog],
+  );
   const lookup = useMemo(
     () => new Map(p.catalog!.clips.map((c) => [c.clipId, c])),
     [p.catalog],
   );
   const draft = useMemo(
     () => ({
-      acts: clean(story.edl),
+      acts: clean(storyWithPhotos(story.edl, groups, choices)),
       finish: p.finish ?? {
         color: "natural" as const,
         dissolve: false,
@@ -34,7 +138,7 @@ export function StoryPicker({
         credit: "",
       },
     }),
-    [story, p.finish],
+    [story, groups, choices, p.finish],
   );
   const cuts = draft.acts.flat();
   const imageCount = cuts.filter((c) => lookup.get(c.clipId)?.photo).length;
@@ -97,7 +201,8 @@ export function StoryPicker({
                     )
                   : shots[0];
           const shot = hero ?? shots[0];
-          const img = lookup.get(shot.clipId)!;
+          const preferred = byStory[s.id]?.find((c) => c.cutId === shot.cutId);
+          const img = lookup.get(preferred?.clipId ?? shot.clipId)!;
           const thumbnail =
             s.kind === "voice" && lookup.size === 1
               ? img.keyframeIds.find((_, i) => {
@@ -113,6 +218,7 @@ export function StoryPicker({
             <button
               key={s.id}
               type="button"
+              disabled={busy}
               aria-pressed={i === selected}
               onClick={() => {
                 if (i !== selected) {
@@ -167,6 +273,20 @@ export function StoryPicker({
                     : "Vídeo sin sonido original"}
             </small>
           )}
+          {groups.length > 0 && (
+            <PhotoComparison
+              key={story.id}
+              p={p}
+              groups={groups}
+              choices={choices}
+              busy={busy}
+              change={(next, index) => {
+                document.dispatchEvent(new Event("heirloom:pause"));
+                setByStory({ ...byStory, [story.id]: next });
+                jump(index);
+              }}
+            />
+          )}
           {spoken !== -1 && (
             <button
               type="button"
@@ -183,7 +303,7 @@ export function StoryPicker({
             className="primary"
             type="button"
             disabled={busy}
-            onClick={() => onChoose(story.id)}
+            onClick={() => onChoose(story.id, choices)}
           >
             <Clapperboard size={18} /> Crear esta película
           </button>
