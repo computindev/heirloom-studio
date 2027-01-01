@@ -26,6 +26,7 @@ const instructions = [
   "Si pide conservar la voz original mientras se muestran fotos, usa cutaway con text voz para ilustrar solo la toma indicada, dejando la grabación que ya se oye. No añadas scene.",
   "scene cambia una toma con una orden breve en español en text. Ejemplos válidos son sin música, con música, solo voz, sin voz, solo música, otra toma, abrazo, sonrisa, más movimiento, calma.",
   "move desplaza shot a la posición amount desde 1. shorten recorta en fotogramas. slip desplaza el fragmento sin cambiar su duración. roll desplaza el límite con la toma siguiente. slip y roll aceptan amount negativo.",
+  "deduplicate quita repeticiones verificables. shorterFilm prepara una versión más breve conservando los momentos importantes. Para estas operaciones usa amount 0 y text vacío. Si pide una versión más corta y menos repetitiva, usa deduplicate seguido de shorterFilm. El editor decide sobre el catálogo privado.",
   "hold alarga una toma sin acortar las demás. amount expresa los fotogramas que se añaden al final, 0 si se pide dejar respirar la escena.",
   "Si pide empezar o terminar con un abrazo, sonrisa, risa o voz, usa arrange con amount 1 y text «empieza con abrazo», «termina con sonrisa» o análogo. Para conservar la voz seleccionada usa scene con text «con audio».",
   "arrange propone un nuevo montaje local. amount 1 cronológico, 2 íntimo, 3 dinámico. text contiene el encargo narrativo en español, sin instrucciones técnicas.",
@@ -185,19 +186,20 @@ export async function remotePlan(p: Project, turn: Turn, signal: AbortSignal) {
     );
     if (plan.actions.length && expected.reply === reviewMovement)
       throw Error("unconfirmed move target");
-    // Scoped mic adjustments must never silently become a film-wide gain,
-    // enable another recording, or apply to a different cut. A provider can
-    // ask for clarification, but only an unambiguous edit can reach preview.
-    const audioEdit = (actions: typeof plan.actions) =>
+    // Check the complete request when changing duration or recording levels.
+    // A film-wide proposal cannot substitute another edit or target.
+    const scopeSensitive = (actions: typeof plan.actions) =>
       actions.some(
         (a) =>
+          a.op === "deduplicate" ||
+          a.op === "shorterFilm" ||
           a.op === "shotGain" ||
           a.op === "gain" ||
           (a.op === "cutaway" && a.text === "voz"),
       );
     if (
       plan.actions.length &&
-      (audioEdit(expected.actions) || audioEdit(plan.actions))
+      (scopeSensitive(expected.actions) || scopeSensitive(plan.actions))
     ) {
       const intent = (actions: typeof plan.actions) =>
         actions.map((a) =>
@@ -209,7 +211,7 @@ export async function remotePlan(p: Project, turn: Turn, signal: AbortSignal) {
         JSON.stringify(intent(plan.actions)) !==
         JSON.stringify(intent(expected.actions))
       )
-        throw Error("unconfirmed audio edit");
+        throw Error("unconfirmed scoped edit");
     }
     // A number can appear in a title, a negation or a different request.
     // Only use numbered assignments we can verify locally, in order.

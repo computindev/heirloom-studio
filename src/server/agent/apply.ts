@@ -37,6 +37,7 @@ import {
   type Look,
 } from "../../agent/types";
 import { addPhotographs, selectedImage } from "./photographs";
+import { tighterCut } from "./tighter-cut";
 import { proposedEdit } from "./proposal";
 import { Schema as S } from "effect";
 
@@ -301,6 +302,36 @@ export function applyPlan(
 ): AssistantReply {
   if (!p.edl || !p.catalog) return { answer: report(p), changes: [] };
   const catalog = p.catalog;
+  const tightening = plan.actions.filter(
+    ({ op }) => op === "deduplicate" || op === "shorterFilm",
+  );
+  const pacingOps = new Set(tightening.map((a) => a.op));
+  if (
+    tightening.length &&
+    (pacingOps.size !== tightening.length ||
+      (tightening.length === 2 &&
+        plan.actions.indexOf(tightening[1]) !==
+          plan.actions.indexOf(tightening[0]) + 1) ||
+      plan.actions.some(
+        ({ op }) =>
+          ![
+            "deduplicate",
+            "shorterFilm",
+            "color",
+            "title",
+            "credit",
+            "transition",
+            "duck",
+            "gain",
+            "intimate",
+            "ending",
+            "status",
+          ].includes(op),
+      ))
+  )
+    fail(
+      "Pide primero la versión más breve o la revisión de repeticiones. Después elige las tomas en ese montaje.",
+    );
   const reorder = plan.actions.findIndex(({ op }) =>
     ["alternate", "arrange", "fix"].includes(op),
   );
@@ -861,6 +892,41 @@ export function applyPlan(
               ? "sonido original"
               : "sin sonido original") +
             (result.muteMusic ? " · sin música" : " · con música"),
+        );
+        break;
+      }
+      case "deduplicate":
+      case "shorterFilm": {
+        // Evaluate a combined request against one numbered timeline. The
+        // review must point at the original positions even after a deletion.
+        if (a !== tightening[0]) continue;
+        if (tightening.some((step) => step.text || step.amount))
+          fail("Pide el ajuste de duración sin parámetros.");
+        const removeRepeats = pacingOps.has("deduplicate");
+        const trim = pacingOps.has("shorterFilm");
+        const result = tighterCut(working, acts, saved, uncovered, {
+          removeRepeats,
+          trim,
+        });
+        if (
+          (removeRepeats && !result.removed) ||
+          (trim && !result.trimmed && !result.removed)
+        )
+          return {
+            answer:
+              removeRepeats && !result.removed
+                ? "No encontré repeticiones que pueda quitar con evidencia suficiente. Conservé el montaje."
+                : "No encontré fotos ni fragmentos repetidos que pueda acortar conservando sus pausas y momentos. Conservé el montaje.",
+            changes: [],
+            hasUnconfirmedRequests: true,
+          };
+        acts = result.acts;
+        changes.push(...result.changes);
+        const remaining = acts
+          .flat()
+          .reduce((frames, piece) => frames + lengthOf(piece), 0);
+        notices.push(
+          `La prueba pasa de ${edl.durationFrames} a ${remaining} fotogramas (−${edl.durationFrames - remaining} f a 30 fps).`,
         );
         break;
       }

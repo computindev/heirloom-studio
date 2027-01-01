@@ -90,6 +90,7 @@ export async function indexPhoto(
     renameSync(temp(id), artifact(p, id));
   return {
     ...shotFeatures(pixels, 120),
+    photoRgb: pixels.subarray(0, 32 * 18 * 3).toString("base64"),
     frames: 120,
     proxyId,
     keyframeIds,

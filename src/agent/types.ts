@@ -18,6 +18,8 @@ export const operations = [
   "cutaway",
   "move",
   "shorten",
+  "deduplicate",
+  "shorterFilm",
   "hold",
   "slip",
   "roll",

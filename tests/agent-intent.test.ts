@@ -1,11 +1,15 @@
 import { expect, test } from "vitest";
-import { changedRanges, indexTimeline } from "../src/comparison";
+import {
+  changedRanges,
+  indexTimeline,
+  removedIntervals,
+} from "../src/comparison";
 import { pictureKey } from "../src/server/render/cache";
 import type { Candidate } from "../src/agent/types";
 import { keepShot, momentConflict } from "../src/kept-moment";
 import type { Catalog } from "../src/schemas/contracts";
 import type { Project } from "../src/schemas/commands";
-import { compile } from "../src/server/editorial/bounds";
+import { compile, hash } from "../src/server/editorial/bounds";
 import { applyPlan } from "../src/server/agent/apply";
 import { localPlan } from "../src/server/agent/local";
 import { readPlan } from "../src/server/agent/contract";
@@ -1542,4 +1546,315 @@ test("an alternate can move two intact passages when rotation would reverse an a
     last,
     shot("end"),
   ]);
+});
+
+function familyAlbum() {
+  const signature = "0a".repeat(108);
+  const photoRgb = Buffer.alloc(1728, 48).toString("base64");
+  const images = [
+    clip("one", { photo: true, photoRgb, signature }),
+    clip("again", {
+      photo: true,
+      photoRgb,
+      signature: "0b" + signature.slice(2),
+    }),
+    clip("essential", { photo: true, photoRgb, signature }),
+    clip("unique", { photo: true }),
+  ];
+  const p = project({}, {}, images);
+  const photo = (id: string) => shot(id, false, 0, 120);
+  p.edl = compile(
+    {
+      acts: [
+        [shot("talk", true)],
+        [shot("middle"), ...images.map((c) => photo(c.clipId)), shot("end")],
+        [shot("talk", false, 71, 100)],
+      ],
+    },
+    p.catalog!,
+    7,
+  );
+  p.edl = { ...p.edl, keptMoment: keepShot(photo("essential"), p.catalog!) };
+  p.musicFrames = 1200;
+  return p;
+}
+
+test("remove repetitive shots names the original shot and its surviving visual match", () => {
+  const p = familyAlbum();
+  const next = propose(p, "Remove the repetitive shots.");
+  expect(next.candidate?.acts.flat().map((c) => c.clipId)).toEqual([
+    "talk",
+    "middle",
+    "one",
+    "essential",
+    "unique",
+    "end",
+    "talk",
+  ]);
+  expect(next.changes.join(" ")).toMatch(/Toma 4.*120.*toma 3/i);
+  expect(proposedEdit(p, next.candidate!).durationFrames).toBe(
+    p.edl!.durationFrames - 120,
+  );
+  expect(propose(p, "Quita las tomas repetitivas.").candidate).toEqual(
+    next.candidate,
+  );
+});
+test("a shorter version keeps every picture, the protected hold and both recordings", () => {
+  const p = familyAlbum();
+  const before = clean(p.edl!).flat();
+  const next = propose(
+    p,
+    "Make a shorter version without losing the important moments.",
+  );
+  const after = next.candidate?.acts.flat();
+  expect(after?.map((c) => c.clipId)).toEqual(before.map((c) => c.clipId));
+  expect(after?.map((c) => c.outFrame)).toEqual([
+    70, 70, 105, 105, 120, 105, 70, 100,
+  ]);
+  expect(
+    propose(p, "Haz una versión más corta sin perder los momentos importantes.")
+      .candidate,
+  ).toEqual(next.candidate);
+});
+
+test("source intervals with matching originals can repeat, an asset signature cannot identify a video passage", () => {
+  const p = familyAlbum();
+  const acts = clean(p.edl!);
+  const originals = p.catalog!.clips.map((c) =>
+    ["one", "again"].includes(c.clipId)
+      ? {
+          ...c,
+          photo: false,
+          signature: "02".repeat(108),
+          sourceHash: hash(c.clipId),
+        }
+      : c,
+  );
+  function update(clips: typeof originals) {
+    p.catalog = { ...p.catalog!, clips: [clips[0], ...clips.slice(1)] };
+    p.edl = compile({ acts }, p.catalog, 7);
+  }
+  update(originals);
+  expect(propose(p, "Remove the repetitive shots.").candidate).toBeUndefined();
+  update(
+    originals.map((c) =>
+      c.clipId === "again" ? { ...c, sourceHash: hash("one") } : c,
+    ),
+  );
+  const next = propose(p, "Remove the repetitive shots.");
+  expect(next.changes).toHaveLength(1);
+  expect(next.changes[0]).toMatch(/Toma 4.*120.*mismo original/);
+  acts[1][2] = { ...acts[1][2], inFrame: 4 };
+  acts[1][1] = { ...acts[1][1], outFrame: 118 };
+  p.edl = compile({ acts }, p.catalog!, 7);
+  expect(propose(p, "Remove the repetitive shots.").candidate).toBeUndefined();
+});
+
+test("timing edits skip deliberate pauses, draft holds and transcript-only passages, including withheld text", () => {
+  const p = familyAlbum();
+  const acts = clean(p.edl!);
+  const protectedShot = p.edl!.keptMoment;
+  const clips = p.catalog!.clips.map((c) =>
+    c.clipId === "again"
+      ? {
+          ...c,
+          transcript: [{ inFrame: 117, outFrame: 119, text: "private words" }],
+        }
+      : c.clipId === "unique"
+        ? { ...c, reservedVoice: [{ inFrame: 72, outFrame: 73 }] }
+        : c,
+  );
+  p.catalog = { ...p.catalog!, clips: [clips[0], ...clips.slice(1)] };
+  acts[1][1] = { ...acts[1][1], muteMusic: true };
+  p.edl = { ...compile({ acts }, p.catalog, 7), keptMoment: protectedShot };
+  for (const m of [
+    "Remove the repetitive shots.",
+    "Make a shorter version without losing the important moments.",
+  ]) {
+    const attempt = propose(p, "Color cálido; " + m);
+    expect(attempt.candidate).toBeUndefined();
+    expect(attempt.changes).toEqual([]);
+    expect(JSON.stringify(attempt)).not.toContain("private words");
+    expect(() =>
+      propose(p, m.replace(/\.$/, "") + "; Acorta la toma 3 en 3 fotogramas"),
+    ).toThrow(/primero/);
+  }
+  const album = familyAlbum();
+  const prior = clean(album.edl!);
+  prior[1][1] = { ...prior[1][1], inFrame: 5 };
+  const result = propose(album, "Make a shorter version", 1, {
+    acts: prior,
+    finish: album.finish!,
+  });
+  expect(result.candidate?.acts[1][1]).toEqual(prior[1][1]);
+});
+
+test("a removed pair keeps its original numbering and surviving witness across the join", () => {
+  const p = familyAlbum();
+  const acts = clean(p.edl!);
+  p.edl = compile({ acts }, p.catalog!, 7);
+  const next = propose(p, "Elimina los planos repetidos.");
+  expect(next.changes).toHaveLength(2);
+  expect(next.changes[1]).toMatch(/Toma 5.*toma 3/);
+  const before = indexTimeline(acts.flat()),
+    after = indexTimeline(next.candidate!.acts.flat());
+  expect(removedIntervals(before, after)).toEqual([
+    { shot: 4, start: 240, end: 360, join: 240 },
+    { shot: 5, start: 360, end: 480, join: 240 },
+  ]);
+  expect(
+    propose(p, "Remove the repetitive shots.", 1, next.candidate).candidate,
+  ).toBeUndefined();
+  const tighter = propose(p, "Make a shorter version");
+  const trims = removedIntervals(
+    before,
+    indexTimeline(tighter.candidate!.acts.flat()),
+  );
+  expect(trims[1]).toEqual({ shot: 4, start: 345, end: 360, join: 330 });
+});
+
+test.each([
+  "open mic with overlay",
+  "marked laughter",
+  "muted voice",
+  "music pause",
+  "joining two pauses",
+  "joining two microphones",
+] as const)(
+  "a matching video stays when removing it would disturb %s",
+  (reason) => {
+    const p = familyAlbum();
+    const acts = clean(p.edl!);
+    const clips = p.catalog!.clips.map((c) =>
+      ["one", "again", "essential"].includes(c.clipId)
+        ? {
+            ...c,
+            photo: false,
+            hasAudio: true,
+            sourceHash: hash(c.clipId === "again" ? "one" : c.clipId),
+            ...(c.clipId === "again" && reason === "muted voice"
+              ? { voice: [{ inFrame: 5, outFrame: 10 }] }
+              : {}),
+            ...(c.clipId === "again" && reason === "marked laughter"
+              ? { laughter: [{ inFrame: 5, outFrame: 10 }] }
+              : {}),
+          }
+        : c,
+    );
+    if (reason === "open mic with overlay")
+      acts[1][2] = {
+        ...acts[1][2],
+        keepOriginalAudio: true,
+        cutawayPhotoId: "unique",
+      };
+    if (reason === "music pause")
+      acts[1][2] = { ...acts[1][2], muteMusic: true };
+    for (const i of [1, 3]) {
+      if (reason === "joining two pauses")
+        acts[1][i] = { ...acts[1][i], muteMusic: true };
+      if (reason === "joining two microphones")
+        acts[1][i] = { ...acts[1][i], keepOriginalAudio: true };
+    }
+    p.catalog = { ...p.catalog!, clips: [clips[0], ...clips.slice(1)] };
+    p.edl = compile({ acts }, p.catalog, 7);
+    expect(
+      propose(p, "Remove the repetitive shots.").candidate,
+    ).toBeUndefined();
+  },
+);
+
+test("extended stills keep their deliberate hold while shorter eligible photos can change", () => {
+  const p = familyAlbum();
+  const acts = clean(p.edl!);
+  const clips = p.catalog!.clips.map((c) =>
+    c.clipId === "again" ? { ...c, proxyId: "again-6.mp4" } : c,
+  );
+  p.catalog = { ...p.catalog!, clips: [clips[0], ...clips.slice(1)] };
+  acts[1][2] = { ...acts[1][2], outFrame: 150 };
+  p.edl = compile({ acts }, p.catalog, 7);
+  for (const message of [
+    "Remove the repetitive shots.",
+    "Make a shorter version",
+  ]) {
+    const next = propose(p, message);
+    expect(next.candidate?.acts.flat()).toContainEqual(acts[1][2]);
+  }
+});
+
+test("a shorter, less repetitive version lists each original position once and declines an unverified repetition", () => {
+  const p = familyAlbum();
+  const next = propose(p, "Make a shorter, less repetitive version.");
+  expect(next.changes.map((line) => line.match(/^Toma (\d+)/)?.[1])).toEqual([
+    "3",
+    "4",
+    "6",
+  ]);
+  expect(
+    next.candidate?.acts.flat().map((c) => [c.clipId, c.outFrame]),
+  ).toEqual([
+    ["talk", 70],
+    ["middle", 70],
+    ["one", 105],
+    ["essential", 120],
+    ["unique", 105],
+    ["end", 70],
+    ["talk", 100],
+  ]);
+  expect(
+    propose(p, "Quita las tomas repetidas y haz una versión más corta")
+      .candidate,
+  ).toEqual(next.candidate);
+  expect(
+    propose(p, "Haz una versión más breve y menos repetitiva").candidate,
+  ).toEqual(next.candidate);
+  const again = propose(
+    p,
+    "Make a shorter, less repetitive version.",
+    1,
+    next.candidate,
+  );
+  expect(again.candidate).toBeUndefined();
+});
+
+test("legacy brightness, equal-brightness colors and locally different details cannot authorize a removal", () => {
+  for (const variant of ["legacy", "color", "detail"]) {
+    const p = familyAlbum();
+    const clips = p.catalog!.clips.map((c) => {
+      const pixels = Buffer.alloc(1728);
+      for (let i = 0; i < pixels.length; i += 3)
+        pixels[i + (variant === "color" && c.clipId === "again" ? 1 : 0)] = 255;
+      if (variant === "detail" && c.clipId === "again") pixels[0] = 0;
+      return {
+        ...c,
+        photoRgb: variant === "legacy" ? undefined : pixels.toString("base64"),
+      };
+    });
+    p.catalog = { ...p.catalog!, clips: [clips[0], ...clips.slice(1)] };
+    p.edl = {
+      ...compile({ acts: clean(p.edl!) }, p.catalog, 7),
+      keptMoment: p.edl!.keptMoment,
+    };
+    for (const message of [
+      "Remove the repetitive shots.",
+      "Quita las tomas repetidas.",
+    ])
+      expect(propose(p, message).candidate).toBeUndefined();
+  }
+});
+test("removed frames map through an independent extension and mix adjustment but decline a reorder", () => {
+  const before = [shot("a"), shot("b"), shot("c")];
+  const after = [
+    { ...before[0], outFrame: 75, muteMusic: true },
+    { ...before[1], outFrame: 55 },
+    before[2],
+  ];
+  expect(removedIntervals(indexTimeline(before), indexTimeline(after))).toEqual(
+    [{ shot: 2, start: 105, end: 120, join: 110 }],
+  );
+  expect(
+    removedIntervals(
+      indexTimeline(before),
+      indexTimeline([after[1], after[0], after[2]]),
+    ),
+  ).toEqual([]);
 });

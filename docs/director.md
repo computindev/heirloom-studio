@@ -87,3 +87,15 @@ OpenAI [retiró `gpt-5-mini` el 11 de diciembre de 2026](https://developers.open
 En navegadores con WebMCP, UI SDK ofrece las acciones `open`, `selectShot` (desde 1) y `prepareLocal` en el componente `heirloom-director`. Su estado contiene la revisión, el número de tomas y la posición elegida, con indicadores de disponibilidad, borrador y propuesta. El puente deja las claves, la autorización de envío, los mensajes y la aceptación fuera del componente. El agente solo prepara una prueba local cuando el chat está disponible, en modo local y sin texto en curso.
 
 Para una herramienta externa, incluida una instalación sin WebMCP, usa la [guía MCP y CLI](agentes-cli.md). El modo predeterminado es de lectura. Con `--propose-only` un agente puede dejar una propuesta y la persona puede aprobarla en la pantalla del proyecto. Con `--write` también puede aceptar y exportar.
+
+## Comparar una versión más corta
+
+«Haz una versión más corta sin perder los momentos importantes» conserva todas las imágenes. Acorta hasta medio segundo algunas fotos del interior de cada acto y deja al menos tres segundos por foto editada. Puede aplicar el mismo margen a un fragmento de vídeo si la toma anterior ya contiene sus fotogramas del mismo original. También funciona “Make a shorter version without losing the important moments.”
+
+«Quita las tomas repetitivas» o “Remove the repetitive shots” busca coincidencias **con la toma anterior que se conserva en el mismo acto**. Para un vídeo comprueba la huella del archivo y el intervalo original. Para fotos también puede sugerir quitar una imagen con una firma visual muy parecida. Dos fotos parecidas pueden mostrar gestos distintos. Puedes proteger la que quieres conservar en **Montaje**. El director mantiene las tomas con micrófono abierto, conversación, risa o gesto marcado, las fotos sobre grabaciones, las pausas musicales, las fotos de más de cuatro segundos y los extremos de cada acto. Una versión guardada puede incluir una pausa de tres o cuatro segundos sin indicar quién eligió esa duración. Protege esa toma si quieres mantener el tiempo exacto. Si el director no encuentra una opción, conserva la versión actual.
+
+«Haz una versión más corta y menos repetitiva» combina ambas operaciones en una prueba. Si no encuentra una repetición que pueda quitar, puedes pedir solo la versión más corta.
+
+El chat identifica cada toma por su número antes de la petición y los fotogramas que retiraría. En **Comparar cortes y sonido** elige el recorte. **Ver fragmento retirado** lleva al primer fotograma afectado de la versión guardada. **Ver unión en la propuesta** lleva al corte correspondiente de la película más breve. Puedes deshacer la prueba antes de pasarla a revisión. Una frase posterior puede referirse a números distintos después de retirar tomas. Pide los cambios de tomas concretas en otro turno.
+
+Un agente externo que solicite cualquiera de estas dos propuestas necesita `--labels` y `--transcripts`, porque la selección usa los intervalos de voz y los gestos marcados. El chat con clave propia calcula las coincidencias y los recortes en el equipo.
