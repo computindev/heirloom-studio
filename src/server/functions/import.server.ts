@@ -29,6 +29,10 @@ export async function receive(request: Request) {
     !request.headers.get("content-type")?.startsWith("multipart/form-data")
   )
     return new Response(null, { status: 400 });
+  if (request.headers.get("x-heirloom-voice-note") === "1") {
+    const { receiveVoiceNote } = await import("../family/voice-note");
+    return receiveVoiceNote(request);
+  }
   const tmp = await mkdtemp(join(imports, ".ingest-"));
   const family = request.headers.get("x-heirloom-family") === "1";
   const familyFiles: string[] = [];

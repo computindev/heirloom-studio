@@ -1,3 +1,5 @@
+import { voiceSilence } from "./voice-note";
+import { VoiceNoteForm } from "./voice-note-form";
 import { GoogleConnections } from "./google-connections";
 import { DirectorChat } from "./agent/director-chat";
 import { projectSignal } from "./agent/project-signal";
@@ -176,6 +178,7 @@ function Create({
   close: () => void;
   settings: () => void;
 }) {
+  const [voiceNote, selectVoiceNote] = useState(false);
   const gemini = configured(data.google.gemini);
   const { submit, busy, error } = useCommand();
   const [mode, setMode] = useState<NonNullable<Project["mode"]>>("manual");
@@ -337,6 +340,17 @@ function Create({
   useEffect(() => {
     if (unavailable) resetConsent();
   }, [unavailable]);
+  if (voiceNote)
+    return (
+      <Modal
+        blocked={importing}
+        close={() => {
+          if (!importing) close();
+        }}
+      >
+        <VoiceNoteForm onBusy={setImporting} />
+      </Modal>
+    );
   return (
     <Modal
       close={() => {
@@ -344,6 +358,12 @@ function Create({
       }}
     >
       <h2>Nuevo proyecto</h2>
+      <button
+        disabled={busy || importing}
+        onClick={() => selectVoiceNote(true)}
+      >
+        Crear con una nota de voz y fotos
+      </button>
       <form
         className="stack"
         onSubmit={(e) => {
@@ -1418,7 +1438,11 @@ export function ProjectView({
                 p.engine ??
                 "ffmpeg"}
             </p>
-            <small>{data?.music.find((x) => x.id === p.musicId)?.label}</small>
+            <small>
+              {p.musicId === voiceSilence
+                ? "Sin música"
+                : data?.music.find((x) => x.id === p.musicId)?.label}
+            </small>
             {p.evidence && (
               <small>
                 {Object.values(p.evidence).filter((x) => x.transfer).length}{" "}
@@ -1527,8 +1551,15 @@ export function ProjectView({
                 })
               }
             >
+              {p.voiceNote && p.musicId !== voiceSilence && (
+                <option value={voiceSilence}>Sin música</option>
+              )}
               {!data.music.some((m) => m.id === p.musicId) && (
-                <option value={p.musicId}>Pista del proyecto</option>
+                <option value={p.musicId}>
+                  {p.musicId === voiceSilence
+                    ? "Sin música"
+                    : "Pista del proyecto"}
+                </option>
               )}
               {data?.music.map((m) => (
                 <option key={m.id} value={m.id}>
