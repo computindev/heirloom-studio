@@ -247,6 +247,64 @@ async function meter(file: string, filter: string, signal: AbortSignal) {
 
 const aac = ["-ar", "48000", "-ac", "2", "-c:a", "aac", "-b:a", "192k"];
 
+type Reading = { level: number; peak: number };
+
+// A small gain increase can change which transients AAC reconstructs.
+// If the two measurements miss opposite limits, try one interior value.
+// All trims are absolute changes from the same PCM master.
+export function nextRecordingTrim(
+  first: Reading,
+  second?: Reading & { trim: number },
+) {
+  const { level, peak } = first;
+  if (
+    !Number.isFinite(level) ||
+    !Number.isFinite(peak) ||
+    mixPasses(level, peak)
+  )
+    return;
+  const min = Math.max(-0.5, -15 - level);
+  const max = Math.min(0.5, -13 - level, -1 - peak);
+  if (min > max) return;
+  if (second) {
+    if (
+      !Number.isFinite(second.level) ||
+      !Number.isFinite(second.peak) ||
+      mixPasses(second.level, second.peak)
+    )
+      return;
+    if (!(
+      (second.trim > 0 && level < -15 && second.peak > -1) ||
+      (second.trim < 0 && peak > -1 && second.level < -15)
+    ))
+      return;
+    const edge = second.trim > 0 ? min : max;
+    const attempt = Number(((edge + second.trim) / 2).toFixed(2));
+    if (
+      attempt <= min ||
+      attempt >= max ||
+      attempt === second.trim ||
+      attempt === 0
+    )
+      return;
+    return attempt;
+  }
+  // Gating can raise the integrated loudness when a quiet interval
+  // disappears below the relative threshold.
+  const correction =
+    level < -15 ? -14.8 - level : level > -13 ? -13.2 - level : 0;
+  const trim = Number(
+    Math.max(-0.5, Math.min(0.5, correction, -1.25 - peak)).toFixed(2),
+  );
+  if (trim && Math.abs(level + trim + 14) <= 1 && peak + trim <= -1)
+    return trim;
+  // A headroom preference can fall outside a narrow but valid interval.
+  // Only the remeasured AAC can establish whether this attempt passes.
+  const midpoint = Number(((min + max) / 2).toFixed(2));
+  if (midpoint && Math.abs(level + midpoint + 14) <= 1 && peak + midpoint <= -1)
+    return midpoint;
+}
+
 export async function encodeMix(
   mix: string,
   dest: string,
@@ -268,7 +326,8 @@ export async function encodeMix(
     filter +
     ",pan=stereo|c0=c2|c1=c3,volume=80dB";
   let trim = 0;
-  for (let pass = 0; pass < 2; pass++) {
+  let first: Reading | undefined;
+  for (let pass = 0; pass < 3; pass++) {
     const filters = bus + (trim ? ",volume=" + trim + "dB" : "") + "[out]";
     await ff(
       [
@@ -289,18 +348,13 @@ export async function encodeMix(
     const level = Number(m.input_i),
       peak = Number(m.input_tp);
     if (mixPasses(level, peak)) return;
-    if (!Number.isFinite(peak) || !Number.isFinite(level)) break;
-    // Leave the rest of the film within half a dB. Never relax either
-    // delivery check or switch to a new dynamic gain curve on retry.
-    // Gating can also raise the measured loudness when a quiet interval
-    // disappears below the relative threshold.
-    const correction =
-      level < -15 ? -14.8 - level : level > -13 ? -13.2 - level : 0;
-    trim = Number(
-      Math.max(-0.5, Math.min(0.5, correction, -1.25 - peak)).toFixed(2),
-    );
-    if (trim === 0 || Math.abs(level + trim + 14) > 1 || peak + trim > -1)
-      break;
+    if (pass === 2) break;
+    const next = first
+      ? nextRecordingTrim(first, { level, peak, trim })
+      : nextRecordingTrim({ level, peak });
+    if (next === undefined) break;
+    first ??= { level, peak };
+    trim = next;
   }
   throw Error(
     "No puedo bajar esa toma sin cambiar demasiado el resto de la película. En Montaje prueba una reducción menor o vuelve a 0 dB. Se conserva la exportación anterior.",

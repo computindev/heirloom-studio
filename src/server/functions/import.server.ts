@@ -1,4 +1,10 @@
 import { albumLimit, mixedAlbumLimit } from "../../album";
+import {
+  familyFileBytes,
+  familyLimit,
+  familyManifestBytes,
+} from "../../family-contribution";
+import { FamilyMediaError, publishFamily } from "../family/publish";
 import Busboy from "@fastify/busboy";
 import { createWriteStream } from "node:fs";
 import { mkdtemp, rename, rm, link, unlink } from "node:fs/promises";
@@ -24,7 +30,10 @@ export async function receive(request: Request) {
   )
     return new Response(null, { status: 400 });
   const tmp = await mkdtemp(join(imports, ".ingest-"));
-  const label = "Heirloom " + crypto.randomUUID().slice(0, 12);
+  const family = request.headers.get("x-heirloom-family") === "1";
+  const familyFiles: string[] = [];
+  let manifest = "";
+  let label = "Heirloom " + crypto.randomUUID().slice(0, 12);
   let media = 0,
     music = "",
     photos = false,
@@ -37,21 +46,34 @@ export async function receive(request: Request) {
     const parser = new Busboy({
       headers: { "content-type": request.headers.get("content-type")! },
       limits: {
-        fields: 0,
-        files: mixedAlbumLimit + 1,
-        fileSize: 8 * 1024 ** 3,
+        fields: family ? 1 : 0,
+        fieldSize: familyManifestBytes,
+        files: family ? familyLimit : mixedAlbumLimit + 1,
+        fileSize: family ? familyFileBytes + 1 : 8 * 1024 ** 3,
       },
     });
     const reject = () => {
       invalid = true;
     };
     parser.on("filesLimit", reject).on("fieldsLimit", reject);
+    parser.on("field", (name, value, keyTruncated, truncated) => {
+      if (
+        !family ||
+        name !== "manifest" ||
+        keyTruncated ||
+        truncated ||
+        manifest
+      )
+        reject();
+      else manifest = value;
+    });
     parser.on("file", (name, file, filename) => {
       const ext = extname(filename || "").toLowerCase();
       const track = [".wav", ".mp3"].includes(ext);
       const photo = [".jpg", ".jpeg", ".png", ".webp"].includes(ext);
       if (
         name !== "media" ||
+        (family && track) ||
         (track
           ? !!music
           : media >= mixedAlbumLimit ||
@@ -68,7 +90,10 @@ export async function receive(request: Request) {
         ? "track"
         : String(++media).padStart(3, "0") +
           "-" +
-          filename.replace(/[^\p{L}\p{N} _.-]/gu, "_").slice(-60);
+          (family
+            ? "original" + ext
+            : filename.replace(/[^\p{L}\p{N} _.-]/gu, "_").slice(-60));
+      if (family) familyFiles.push(out);
       file.on("limit", reject);
       writes.push(
         pipeline(
@@ -96,13 +121,17 @@ export async function receive(request: Request) {
       linked = true;
       await unlink(join(tmp, "track"));
     }
-    if (media) await rename(tmp, join(imports, label));
+    if (family)
+      label = await publishFamily(tmp, imports, familyFiles, manifest, signal);
+    else if (media) await rename(tmp, join(imports, label));
     return Response.json({
       folderId: media ? hash(label) : null,
       musicId: music ? hash(music) : null,
       photos,
     });
-  } catch {
+  } catch (error) {
+    if (error instanceof FamilyMediaError)
+      return Response.json({ invalidIndex: error.index }, { status: 400 });
     if (linked) await unlink(join(imports, music)).catch(() => {});
     return new Response(
       "No se pudo copiar la selección. Comprueba formatos, tamaño y espacio disponible.",

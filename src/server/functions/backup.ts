@@ -7,6 +7,7 @@ export type BackupChoice = {
   originals: boolean;
   transcripts: boolean;
   notesRevision?: number;
+  familyRevision?: number;
 };
 export type StoryCopy = { projectId: string; expectedVersion: number };
 export const backupStory = createServerFn({ method: "POST" })
@@ -39,6 +40,8 @@ export const backupFilm = createServerFn({ method: "POST" })
       v.revision < 1 ||
       typeof v.originals !== "boolean" ||
       typeof v.transcripts !== "boolean" ||
+      (v.familyRevision !== undefined &&
+        (!Number.isSafeInteger(v.familyRevision) || v.familyRevision < 1)) ||
       (v.notesRevision !== undefined &&
         (!Number.isSafeInteger(v.notesRevision) || v.notesRevision < 1))
     )
@@ -50,6 +53,7 @@ export const backupFilm = createServerFn({ method: "POST" })
       originals: v.originals,
       transcripts: v.transcripts,
       notesRevision: v.notesRevision,
+      familyRevision: v.familyRevision,
     };
   })
   .handler(async ({ data }) => {

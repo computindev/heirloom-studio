@@ -40,6 +40,7 @@ const Clip = S.Struct({
   moments: S.optional(Moments),
   motion: S.optional(Score),
   signature: S.optional(S.String),
+  photoRgb: S.optional(S.String),
   focusFrame: S.optional(Frame),
   photo: S.optional(S.Boolean),
   transcript: S.NullOr(S.Array(Segment)),

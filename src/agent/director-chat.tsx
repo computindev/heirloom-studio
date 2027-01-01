@@ -21,7 +21,7 @@ import { DirectorTarget, useDirectorTools } from "./target";
 import "./director-chat.css";
 import { agentModels, type Candidate, type Provider, type Turn } from "./types";
 
-import { remember, messageContext, type Entry } from "./history";
+import { remember, messageContext, undoLastEdit, type Entry } from "./history";
 type ChatProps = {
   p: Project;
   busy: boolean;
@@ -431,7 +431,7 @@ export function DirectorChat({
                     type="button"
                     disabled={blocked || log[candidateIndex].boundary}
                     onClick={() => {
-                      setLog((old) => old.slice(0, candidateIndex));
+                      setLog(undoLastEdit);
                       inform("");
                     }}
                   >
@@ -495,8 +495,12 @@ export function DirectorChat({
                   }}
                 >
                   <option value="local">Local · sin clave</option>
-                  <option value="gemini">Gemini</option>
-                  <option value="openai">OpenAI</option>
+                  <option value="gemini" disabled={p.familyLocal}>
+                    Gemini
+                  </option>
+                  <option value="openai" disabled={p.familyLocal}>
+                    OpenAI
+                  </option>
                 </select>
               </label>
               {clip?.keyframeIds[1] && !outdated && (

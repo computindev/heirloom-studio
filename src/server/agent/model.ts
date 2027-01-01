@@ -7,7 +7,7 @@ import {
   geminiSetting,
   parseAgentKey,
 } from "../google/credentials";
-import { localPlan } from "./local";
+import { localPlan, reviewMovement } from "./local";
 import { proposedEdit } from "./proposal";
 
 const instructions = [
@@ -184,6 +184,8 @@ export async function remotePlan(p: Project, turn: Turn, signal: AbortSignal) {
       turn.shot,
       (turn.previous?.acts ?? p.edl!.acts).flat().length,
     );
+    if (plan.actions.length && expected.reply === reviewMovement)
+      throw Error("unconfirmed move target");
     // Check the complete request when changing duration or recording levels.
     // A film-wide proposal cannot substitute another edit or target.
     const scopeSensitive = (actions: typeof plan.actions) =>

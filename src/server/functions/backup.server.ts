@@ -79,11 +79,13 @@ export async function saveBackup(choice: BackupChoice) {
       originals: choice.originals,
       transcripts: choice.transcripts,
       notes: choice.notesRevision !== undefined,
+      contributions: choice.familyRevision !== undefined,
       progress,
       expected: {
         revision: choice.revision,
         outputId: choice.outputId,
         notesRevision: choice.notesRevision,
+        familyRevision: choice.familyRevision,
       },
     });
     written = true;
@@ -246,6 +248,7 @@ export async function backupSummary(folder: string) {
     originals: m.originals?.length ?? 0,
     transcripts: m.includeTranscripts,
     notes: m.notes?.length ?? 0,
+    contributions: m.contributions?.length ?? 0,
   };
 }
 

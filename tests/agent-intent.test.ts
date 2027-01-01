@@ -17,6 +17,7 @@ import { proposedEdit } from "../src/server/agent/proposal";
 import { cutawayWindow } from "../src/cutaway";
 import { clean } from "../src/arrange";
 import {
+  undoLastEdit,
   remember,
   messageContext,
   undoDepth,
@@ -116,6 +117,16 @@ test("las preguntas no se comen las pruebas y el contexto remoto sigue limitado"
       ...(edit ? { candidate } : {}),
     });
   }
+  submit("antigua", true, "openai");
+  for (let i = 0; i < 30; i++) submit("estado", false);
+  submit("otro", true, "openai");
+  for (let i = 0; i < 30; i++) submit("estado", false);
+  log = undoLastEdit(log);
+  expect(log).toMatchObject([{ message: "antigua" }]);
+  expect(messageContext(log, "openai", 1)).toEqual([]);
+  submit("después", false, "openai");
+  expect(messageContext(log, "openai", 1)).toEqual(["después"]);
+  log = [];
   submit("primer borrador", true, "openai");
   submit("segundo borrador", true, "gemini");
   for (let i = 0; i < 60; i++) submit("¿Cuánto dura?", false);
@@ -173,6 +184,35 @@ test("los siguientes cambios de la misma frase conservan la toma indicada", () =
   ).toEqual([3, 2]);
 });
 
+test("al cambiar una toma y bajar su audio no se cambia toda la mezcla", () => {
+  for (const message of [
+    "Hold shot 2 and lower the original sound by 6 dB",
+    "Deja respirar la segunda toma y baja el audio original en 6 dB",
+  ])
+    expect(localPlan(message, 1, 3).actions.at(-1)).toEqual({
+      op: "shotGain",
+      shot: 2,
+      amount: 6,
+      text: "",
+    });
+  expect(
+    localPlan(
+      "Baja la música 6 dB y baja el audio original 6 dB",
+      1,
+      3,
+    ).actions.at(-1)?.op,
+  ).toBe("gain");
+  // 12 dB is available for the film, never as an automatic fallback
+  // for an edit of one shot.
+  const p = project({ hasAudio: true }, { hasAudio: true });
+  expect(() => propose(p, "Hold shot 2 and lower the voice by 12 dB")).toThrow(
+    /0, 6 o 9 dB/,
+  );
+  expect(
+    localPlan("Hold shot 2; lower the voice by 12 dB", 1, 3).actions.at(-1)?.op,
+  ).toBe("gain");
+});
+
 test("no uses la antigua posición de una toma movida para editar otra grabación", () => {
   const p = project({ hasAudio: true }, { hasAudio: true });
   for (const text of [
@@ -181,6 +221,20 @@ test("no uses la antigua posición de una toma movida para editar otra grabació
     "Mueve la primera toma al final; toma 1 sin música",
   ])
     expect(() => propose(p, text), text).toThrow(/posición anterior/);
+  for (const text of [
+    "Move shot 1 to the end and lower the original audio of shot 2 by 6 dB",
+    "Mueve la toma 3 al inicio y acorta la toma 2 en 3 fotogramas",
+  ])
+    expect(() => propose(p, text), text).toThrow(/posición anterior/);
+  for (const focus of [1, 2, 3]) {
+    const ambiguous = localPlan(
+      "Move shot 1 to the end; lower the crowd by 9 dB",
+      focus,
+      3,
+    );
+    expect(ambiguous.actions).toEqual([]);
+    expect(ambiguous.reply).toMatch(/nuevo orden/);
+  }
   const r = propose(
     p,
     "Mueve la toma 2 al inicio; alarga la primera toma en 0,5 segundos",
@@ -596,6 +650,47 @@ test("los planes estructurados reciben los mismos límites y no confunden un man
   expect(() => ask("toma 2 sin música")).toThrow();
   expect(() => ask("con audio y otra toma")).toThrow();
   expect(() => ask("con audio\x00")).toThrow();
+});
+
+test("con gente hablando al fondo, la pausa automática deja sitio a una respuesta cercana", () => {
+  function scene(levels?: string) {
+    const p = project({
+      frames: 400,
+      voice: [
+        { inFrame: 30, outFrame: 133 },
+        { inFrame: 141, outFrame: 159 },
+        { inFrame: 265, outFrame: 364 },
+      ],
+    });
+    p.edl = compile(
+      { acts: [[shot("talk", true, 0, 217)], [shot("middle")], [shot("end")]] },
+      p.catalog!,
+      p.revision,
+    );
+    if (levels)
+      p.evidence = {
+        talk: {
+          levels,
+          sampleFrames: [],
+          sampling: "local",
+          audioOffsetSamples: 0,
+          provider: "local",
+        },
+      };
+    return p;
+  }
+  const crowd = scene("5".repeat(72) + "5666665577655" + "4".repeat(48));
+  const result = propose(crowd, "Let this scene breathe.");
+  expect(result.candidate?.acts[0][0].outFrame).toBe(226);
+  expect(result.answer).toMatch(/respuesta/);
+  expect(
+    propose(crowd, "Alarga la toma 1 en 24 fotogramas").candidate?.acts[0][0]
+      .outFrame,
+  ).toBe(241);
+  for (const p of [scene(), scene("1".repeat(134))])
+    expect(
+      propose(p, "Deja respirar esta escena.").candidate?.acts[0][0].outFrame,
+    ).toBe(241);
 });
 
 test("dar aire conserva las otras tomas y termina antes de otra voz o de un gesto parcial", () => {
@@ -1372,6 +1467,17 @@ test("speech overlays skip pauses and reject timing changes that move the photo 
     hasUnconfirmedRequests: true,
   });
   expect(propose(pause, phrase).candidate).toBeUndefined();
+  const two = make(
+    [
+      { inFrame: 50, outFrame: 65 },
+      { inFrame: 183, outFrame: 190 },
+    ],
+    240,
+  );
+  const original = propose(two, phrase).candidate!;
+  expect(() => propose(two, "Let this scene breathe.", 1, original)).toThrow(
+    /foto fuera de la voz/,
+  );
   const left = make([{ inFrame: 42, outFrame: 72 }], 240);
   const beforeHold = propose(left, phrase).candidate!;
   expect(beforeHold.acts[0][0].cutawayPhotoId).toBe("photo");
@@ -1406,10 +1512,15 @@ test("an alternate can move two intact passages when rotation would reverse an a
 
 function familyAlbum() {
   const signature = "0a".repeat(108);
+  const photoRgb = Buffer.alloc(1728, 48).toString("base64");
   const images = [
-    clip("one", { photo: true, signature }),
-    clip("again", { photo: true, signature: "0b" + signature.slice(2) }),
-    clip("essential", { photo: true, signature }),
+    clip("one", { photo: true, photoRgb, signature }),
+    clip("again", {
+      photo: true,
+      photoRgb,
+      signature: "0b" + signature.slice(2),
+    }),
+    clip("essential", { photo: true, photoRgb, signature }),
     clip("unique", { photo: true }),
   ];
   const p = project({}, {}, images);
@@ -1665,4 +1776,47 @@ test("a shorter, less repetitive version lists each original position once and d
     next.candidate,
   );
   expect(again.candidate).toBeUndefined();
+});
+
+test("legacy brightness, equal-brightness colors and locally different details cannot authorize a removal", () => {
+  for (const variant of ["legacy", "color", "detail"]) {
+    const p = familyAlbum();
+    const clips = p.catalog!.clips.map((c) => {
+      const pixels = Buffer.alloc(1728);
+      for (let i = 0; i < pixels.length; i += 3)
+        pixels[i + (variant === "color" && c.clipId === "again" ? 1 : 0)] = 255;
+      if (variant === "detail" && c.clipId === "again") pixels[0] = 0;
+      return {
+        ...c,
+        photoRgb: variant === "legacy" ? undefined : pixels.toString("base64"),
+      };
+    });
+    p.catalog = { ...p.catalog!, clips: [clips[0], ...clips.slice(1)] };
+    p.edl = {
+      ...compile({ acts: clean(p.edl!) }, p.catalog, 7),
+      keptMoment: p.edl!.keptMoment,
+    };
+    for (const message of [
+      "Remove the repetitive shots.",
+      "Quita las tomas repetidas.",
+    ])
+      expect(propose(p, message).candidate).toBeUndefined();
+  }
+});
+test("removed frames map through an independent extension and mix adjustment but decline a reorder", () => {
+  const before = [shot("a"), shot("b"), shot("c")];
+  const after = [
+    { ...before[0], outFrame: 75, muteMusic: true },
+    { ...before[1], outFrame: 55 },
+    before[2],
+  ];
+  expect(removedIntervals(indexTimeline(before), indexTimeline(after))).toEqual(
+    [{ shot: 2, start: 105, end: 120, join: 110 }],
+  );
+  expect(
+    removedIntervals(
+      indexTimeline(before),
+      indexTimeline([after[1], after[0], after[2]]),
+    ),
+  ).toEqual([]);
 });

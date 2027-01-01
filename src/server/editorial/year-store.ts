@@ -6,6 +6,7 @@ import {
   openSync,
   realpathSync,
 } from "node:fs";
+import { familyCredit, type FamilyEntry } from "../../family-contribution";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { Schema as S } from "effect";
@@ -96,24 +97,109 @@ export function readRow(projectId: string, db?: DatabaseSync) {
   }
 }
 
+const creditTable = "family_credit_overrides";
+function hasFolderCredits(db: DatabaseSync, schema: "main" | "notebook") {
+  return db
+    .prepare(
+      `SELECT 1 FROM ${schema}.sqlite_schema WHERE type='table' AND name=?`,
+    )
+    .get(creditTable);
+}
+
+// The only cross-project field is the active name for this exact submitted claim.
+export function applyFolderCredits(
+  db: DatabaseSync | undefined,
+  schema: "main" | "notebook",
+  folderId: string,
+  entries: readonly FamilyEntry[] | undefined,
+) {
+  if (!entries?.length || !db || !hasFolderCredits(db, schema)) return entries;
+  const lookup = db.prepare(
+    `SELECT credit FROM ${schema}.family_credit_overrides WHERE folder=? AND source_hash=? AND submitted_credit=?`,
+  );
+  return entries.map((entry) => {
+    const submitted = entry.submittedCredit ?? entry.credit;
+    const row = lookup.get(folderId, entry.sourceHash, submitted);
+    if (!row) return entry;
+    return {
+      ...entry,
+      credit: S.decodeUnknownSync(familyCredit)(row.credit),
+      submittedCredit: submitted,
+    };
+  });
+}
+
+// A project's private edits cannot serve as the baseline for another
+// project. Reconstruct that baseline from the submitted names first.
+export function currentFolderCredits(
+  db: DatabaseSync | undefined,
+  folderId: string,
+  entries: readonly FamilyEntry[],
+): Record<string, string> {
+  const claims = entries.map((e) => ({
+    sourceHash: e.sourceHash,
+    credit: e.submittedCredit ?? e.credit,
+    context: "",
+  }));
+  const effective = applyFolderCredits(db, "main", folderId, claims) ?? [];
+  return Object.fromEntries(effective.map((e) => [e.sourceHash, e.credit]));
+}
+
+export function setFolderCredit(
+  db: DatabaseSync,
+  folderId: string,
+  entry: FamilyEntry,
+  submitted: string,
+) {
+  if (entry.credit === submitted) {
+    if (hasFolderCredits(db, "main"))
+      db.prepare(
+        "DELETE FROM family_credit_overrides WHERE folder=? AND source_hash=? AND submitted_credit=?",
+      ).run(folderId, entry.sourceHash, submitted);
+    return;
+  }
+  db.exec(`CREATE TABLE IF NOT EXISTS family_credit_overrides(
+    folder TEXT NOT NULL, source_hash TEXT NOT NULL, submitted_credit TEXT NOT NULL, credit TEXT NOT NULL,
+    PRIMARY KEY(folder,source_hash,submitted_credit))`);
+  db.prepare(
+    `INSERT INTO family_credit_overrides VALUES(?,?,?,?)
+    ON CONFLICT(folder,source_hash,submitted_credit) DO UPDATE SET credit=excluded.credit`,
+  ).run(folderId, entry.sourceHash, submitted, entry.credit);
+}
+
 // Use the library's connection for both inserts. The registration callback
 // runs synchronously in its ordinary transaction, including project views.
 // A collision or failed insert must never replace an owner's notebook.
-export function withRecoveryNotes(
+export function withRecoveryNotes<A>(
   root: string,
   db: DatabaseSync,
   id: string,
   entries: readonly YearNote[] | undefined,
-  register: (insertNotes: () => void) => void,
+  register: (insertNotes: () => void) => A,
+  contributions?: readonly FamilyEntry[],
+  resolveCredits?: (
+    attached?: DatabaseSync,
+  ) => readonly FamilyEntry[] | undefined,
 ) {
-  if (!entries?.length) return register(() => {});
+  if (!entries?.length && !contributions?.length)
+    return register(() => {
+      resolveCredits?.();
+    });
   db.prepare("ATTACH DATABASE ? AS notebook").run(privateFile(root, true)!);
   try {
-    register(() => {
+    return register(() => {
+      const credits = resolveCredits ? resolveCredits(db) : contributions;
       db.exec(`CREATE TABLE IF NOT EXISTS notebook.memories${columns}`);
       db.prepare(
         "INSERT INTO notebook.memories(project,revision,data) VALUES (?,1,?)",
-      ).run(id, JSON.stringify({ ...emptyNotes, entries }));
+      ).run(
+        id,
+        JSON.stringify({
+          ...emptyNotes,
+          entries: entries ?? [],
+          ...(credits?.length ? { contributions: credits } : {}),
+        }),
+      );
     });
   } finally {
     db.exec("DETACH DATABASE notebook");
