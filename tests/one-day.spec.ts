@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Route } from "@playwright/test";
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import {
@@ -189,9 +189,12 @@ test("descubrir un día, quitar una foto y ver solo los originales aprobados", a
   await expect(page.getByText(/1 nota privada/)).toBeVisible();
   await page.getByText("Recuerdos entre años", { exact: true }).click();
   const before = [...localPosts];
-  const scanResponse = page.waitForResponse(
-    (r) => r.request().method() === "POST" && /_serverFn/.test(r.url()),
-  );
+  const scanResponse = page.waitForResponse((r) => {
+    const req = r.request();
+    if (req.method() !== "POST" || !r.url().includes("_serverFn")) return false;
+    const data = req.postData();
+    return !!data?.includes('"projectId"') && data.includes(p.id);
+  });
   await search.click();
   const scan = await scanResponse;
   expect(scan.headers()["cache-control"]).toContain("no-store");
@@ -239,6 +242,16 @@ test("descubrir un día, quitar una foto y ver solo los originales aprobados", a
       digest(readFileSync(join(sourceDir, n))) === digest(selected[0].buffer),
   )!;
   const path = join(sourceDir, name);
+  const attempted = page.waitForRequest((request) => {
+    const data = request.postData();
+    return (
+      request.method() === "POST" &&
+      request.url().includes("_serverFn") &&
+      !!data?.includes(p.id) &&
+      data.includes('"notesRevision"') &&
+      data.includes('"day"')
+    );
+  });
   writeFileSync(path, files[5].buffer);
   try {
     await approve.click();
@@ -256,17 +269,17 @@ test("descubrir un día, quitar una foto y ver solo los originales aprobados", a
     release = resolve;
   });
   let started = false;
-  await page.route(
-    /_serverFn/,
-    async (route) => {
-      if (route.request().method() === "POST") {
-        started = true;
-        await held;
-      }
-      await route.fallback();
-    },
-    { times: 1 },
-  );
+  // Library polling and unrelated Home requests can race a click. Hold
+  // only the second submission to the same server function we just exercised.
+  const approvalUrl = (await attempted).url();
+  const holdApproval = async (route: Route) => {
+    if (route.request().method() === "POST") {
+      started = true;
+      await held;
+    }
+    await route.fallback();
+  };
+  await page.route(approvalUrl, holdApproval);
   try {
     await approve.click();
     await expect.poll(() => started).toBe(true);
@@ -281,6 +294,7 @@ test("descubrir un día, quitar una foto y ver solo los originales aprobados", a
     ).not.toBeChecked();
   } finally {
     release();
+    await page.unroute(approvalUrl, holdApproval);
   }
   await page.getByRole("link", { name: "Ver la exportación" }).click();
   const player = page.locator("video[controls]").first();
