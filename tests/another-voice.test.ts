@@ -156,7 +156,35 @@ test("a changed publication or newly excluded recording invalidates an outstandi
   expect(readVoiceIdea()).toMatchObject({ suggestion: null, another: null });
 });
 
-test("an older digest-only dismissal stays private, can advance on an exact match and can be undone if the old passage is no longer identifiable", () => {
+test("a new edit including a dismissal can only surface the next recording on an explicit request", () => {
+  choose();
+  const paused = dismiss();
+  const baseline = p.edl!;
+  p.edl = {
+    ...baseline,
+    acts: [
+      baseline.acts[0],
+      baseline.acts[1],
+      [{ ...baseline.acts[2][0], inFrame: 200, outFrame: 390 }],
+    ],
+  };
+  p.output = { ...p.output!, id: "revised.mp4" };
+  expect(act("restore", paused.version, paused.hidden!)).toBeNull();
+  const later = readVoiceIdea();
+  expect(later).toMatchObject({
+    version: paused.version,
+    hidden: null,
+    paused: true,
+    another: expect.any(String),
+    suggestion: null,
+  });
+  act("another", later.version, later.another!);
+  expect(readVoiceIdea().suggestion?.at).toBe(750);
+  p.edl = baseline;
+  expect(readVoiceIdea().suggestion?.at).toBe(750);
+});
+
+test("an older digest-only dismissal stays private and can advance only on an exact match", () => {
   const key = hash([p.id, original, 210, 387]);
   writeStore(root, (db) => {
     db.exec(
@@ -193,13 +221,16 @@ test("an older digest-only dismissal stays private, can advance on an exact matc
   };
   expect(readVoiceIdea()).toMatchObject({
     suggestion: null,
-    hidden: key,
+    hidden: null,
     another: null,
+    paused: true,
   });
   expect(act("another", old.version, old.another!)).toBeNull();
-  act("restore", old.version, key);
-  expect(readVoiceIdea().suggestion).not.toBeNull();
+  expect(act("restore", old.version, key)).toBeNull();
+  expect(readVoiceIdea().suggestion).toBeNull();
   p.edl = baseline;
+  act("restore", old.version, key);
+  expect(readVoiceIdea().suggestion?.key).toBe(key);
   const paused = dismiss();
   act("another", paused.version, paused.another!);
   writeStore(root, (db) => clearVoiceSuggestion(db, p.id));

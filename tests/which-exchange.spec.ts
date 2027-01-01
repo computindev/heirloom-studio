@@ -529,10 +529,56 @@ test("comparar las voces de una grabación y exportar la conversación elegida",
     name: "Una voz para el montaje",
   });
   await expect(secondOffer).toContainText("Después de la toma 3");
-  await from.selectOption("");
+  await page
+    .getByRole("button", { name: "Buscar recuerdos en mis proyectos" })
+    .click();
+  const form = page.getByRole("search", {
+    name: "Buscar en la biblioteca local",
+  });
+  await form
+    .getByRole("checkbox", {
+      name: "Escuchar la misma frase en distintos años",
+    })
+    .check();
+  const phrase = form.getByRole("searchbox");
+  await phrase.fill("que empiece el viaje");
+  await phrase.press("Enter");
+  const privateResult = page.getByText(
+    /No encontramos la frase en grabaciones distintas/,
+  );
+  await expect(privateResult).toBeVisible();
+  // Even if the owner's Home refetch stalls, tell the other tab promptly.
+  let paused = false;
+  let unlock!: () => void;
+  const waiting = new Promise<void>((resolve) => {
+    unlock = resolve;
+  });
+  const freeze = async (route: import("@playwright/test").Route) => {
+    const request = route.request();
+    if (
+      request.method() === "POST" &&
+      !request.postData()?.includes("choose")
+    ) {
+      paused = true;
+      await waiting;
+    }
+    await route.continue().catch(() => {});
+  };
+  await page.route("**/*", freeze);
+  try {
+    await from.selectOption("");
+    await expect.poll(() => paused).toBe(true);
+    await expect(secondOffer).toContainText("ya no están disponibles", {
+      timeout: 4500,
+    });
+  } finally {
+    unlock();
+    await page.unroute("**/*", freeze);
+  }
   await expect(home).toHaveCount(0);
   await expect(from).toHaveValue("");
-  await expect(secondOffer).toContainText("ya no están disponibles");
+  await expect(privateResult).toBeVisible();
+  await expect(page.getByText(/Han cambiado las notas de año/)).toHaveCount(0);
   await expect(
     secondOffer.getByRole("button", { name: "Añadir al borrador" }),
   ).toHaveCount(0);
