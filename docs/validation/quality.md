@@ -74,6 +74,13 @@ No human preference or long-term use was measured.
 | Recovery | 8 | 8 | M · high for process failure. Restored a fresh library in Studio and another by CLI. A stale database copy cannot reclaim a film published by its original process. Loss of power and media failure remain untested. |
 | Television usability | 6 | 6 | M · medium. A [restored screening](caption-language.md) kept its English captions and the legacy fallback stayed explicit. A browser on the same host provides no assurance about a physical remote or another home. |
 
+## One recording · 1 January
+
+| Outcome | Before | Now | Evidence and limit |
+| --- | ---: | ---: | --- |
+| Audio preservation | 8 | 8 | M+A · high for the measured passages. The [crowd](recording-level.md) entered 8.56 dB lower and preserved the opening syllables. The return to piano is still conspicuous. Check on a TV before recommending a starting level. |
+| Creative control | 8 | 8 | M+A · high for this one adjustment. Select a shot, compare, change the level, undo, request the same edit by name and recover a rejected render. No separation of background from voice. |
+
 ## What to ask a family
 
 With consent, let the family choose a scene and a viewer. Have them try the controls without prompts. Ask what felt missing, what they would take out, whether the voice sounded right and what should stay private. Invite them to keep a copy. Record voluntary replay or a request for another chapter only if they choose to tell us. No background analytics or automatic messages.
