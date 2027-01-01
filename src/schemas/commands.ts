@@ -125,7 +125,7 @@ export const AgentCommand = S.Union([
   }),
   S.Struct({
     ...base,
-    action: S.Literals(["cancel", "retry"]),
+    action: S.Literals(["cancel", "retry", "reopenStories"]),
     runId: Id,
   }),
   S.Struct({
@@ -183,18 +183,20 @@ export type Run = {
   attempt?: string;
   lease?: number;
 };
+type StoryExcerpt = {
+  clipId: string;
+  inFrame: number;
+  outFrame: number;
+  clipSnapshot: string;
+};
 export type StoryOption = {
   id: string;
-  kind: "sequence" | "voice" | "photos" | "pulse" | "years";
+  kind: "sequence" | "voice" | "ambience" | "photos" | "pulse" | "years";
   title: string;
   detail: string;
   edl: Edl;
-  voiceExcerpt?: {
-    clipId: string;
-    inFrame: number;
-    outFrame: number;
-    clipSnapshot: string;
-  };
+  voiceExcerpt?: StoryExcerpt;
+  soundExcerpt?: StoryExcerpt;
 };
 export type Project = {
   voiceNote?: {
@@ -208,6 +210,7 @@ export type Project = {
   discover?: boolean;
   speechLanguage?: "es" | "en";
   stories?: StoryOption[];
+  firstStoryExport?: { runId: string; edlHash: string; options: StoryOption[] };
   chosenStory?: StoryOption["kind"];
   fromGooglePhotos?: boolean;
   localAssembly?: boolean;

@@ -245,6 +245,14 @@ export function previewNeedsReview(
 
 // Use the same source clock in the library and beside a long recording.
 // For short clips keep both endpoints in seconds, including the unit.
+export function sourceTime(value: string) {
+  const match = /^(?:(\d+):)?(\d+)(?:[.,](\d{1,3}))?$/.exec(value.trim());
+  if (!match || (match[1] !== undefined && Number(match[2]) >= 60)) return;
+  const seconds = Number(match[1] ?? 0) * 60 + Number(match[2]);
+  const ms = Number((match[3] ?? "").padEnd(3, "0"));
+  const result = seconds * 30 + Math.round((ms * 30) / 1000);
+  return Number.isSafeInteger(result) ? result : undefined;
+}
 export function cueTime(frame: number) {
   const seconds = frame / 30;
   return `${Math.floor(seconds / 60)}:${(seconds % 60).toFixed(2).padStart(5, "0").replace(".", ",")}`;
