@@ -20,7 +20,7 @@ import { clean, type Sequence } from "./arrange";
 import type { Project } from "./schemas/commands";
 import { Preview } from "./workbench";
 import type { RecordingLevelChange } from "./proposal-review";
-import type { LevelPassage } from "./level-audition";
+import type { LevelPassage } from "./passage-media";
 import { momentAt } from "./kept-moment";
 import { timecode } from "./trim";
 

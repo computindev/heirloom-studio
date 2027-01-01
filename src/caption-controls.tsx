@@ -53,6 +53,8 @@ export function CaptionControls({
   language,
   source = "studio",
   film,
+  onCue,
+  ready = true,
 }: {
   video: RefObject<HTMLVideoElement | null>;
   cues: readonly FilmCue[];
@@ -60,6 +62,8 @@ export function CaptionControls({
   language?: "en" | "es";
   source?: CaptionSource;
   film?: string;
+  onCue?: () => boolean;
+  ready?: boolean;
 }) {
   const panel = useId();
   const [enabled, enable] = useState(false);
@@ -115,7 +119,7 @@ export function CaptionControls({
 
   function seek(cue?: FilmCue) {
     const player = video.current;
-    if (!player || !cue) return;
+    if (!player || !cue || !ready || onCue?.() === false) return;
     // Land inside the frame even when WebVTT rounds its time up to a millisecond.
     player.currentTime = Math.ceil((cue.inFrame * 1000) / 30) / 1000;
     setFrame(cue.inFrame);
@@ -129,6 +133,7 @@ export function CaptionControls({
       <div className="captionActions">
         <button
           aria-pressed={enabled}
+          disabled={!ready}
           onClick={() => {
             setError(false);
             enable(!enabled);
@@ -173,14 +178,14 @@ export function CaptionControls({
               />
               <button
                 aria-label="Frase anterior"
-                disabled={!previous}
+                disabled={!ready || !previous}
                 onClick={() => seek(previous)}
               >
                 <SkipBack aria-hidden />
               </button>
               <button
                 aria-label="Frase siguiente"
-                disabled={!next}
+                disabled={!ready || !next}
                 onClick={() => seek(next)}
               >
                 <SkipForward aria-hidden />
@@ -198,6 +203,7 @@ export function CaptionControls({
                 {results.map((cue) => (
                   <li key={[cue.inFrame, cue.outFrame, cue.text].join("/")}>
                     <button
+                      disabled={!ready}
                       onClick={() => seek(cue)}
                       aria-current={
                         cue.inFrame <= frame && frame < cue.outFrame

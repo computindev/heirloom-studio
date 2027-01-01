@@ -60,21 +60,40 @@ export function HistoricalCaptionPlayer({
   projectId,
   output,
   src,
+  video,
+  visible,
+  onCue,
+  ready,
+  inspect,
+  children,
   archivedTrack,
 }: {
   projectId: string;
   output: NonNullable<Project["output"]>;
   src: string;
+  video: Player;
+  visible: boolean;
+  onCue: () => boolean;
+  ready: boolean;
+  inspect: boolean;
+  children?: React.ReactNode;
   archivedTrack?: string;
 }) {
   const edition = publishedCaptionEdition(projectId, output);
   const [opened, setOpened] = useState(false);
-  const video = useRef<HTMLVideoElement>(null);
   const { data } = useSavedCaptions(edition, opened, true);
   const track = opened && !data.isError && data.data?.track;
   return (
     <>
-      <video ref={video} controls playsInline muted src={src}>
+      <video
+        aria-label={"Otra exportación · Versión " + output.revision}
+        ref={video}
+        controls={!inspect}
+        playsInline
+        preload="metadata"
+        hidden={!visible}
+        src={src}
+      >
         {archivedTrack && !track && (
           <track
             kind="captions"
@@ -83,6 +102,7 @@ export function HistoricalCaptionPlayer({
           />
         )}
       </video>
+      {visible && children}
       {edition && (
         <details
           className="localCaptions"
@@ -109,6 +129,8 @@ export function HistoricalCaptionPlayer({
                 cues={track.cues}
                 language={track.language}
                 source="local"
+                onCue={onCue}
+                ready={ready}
                 film={edition.sha256}
               />
             ) : (

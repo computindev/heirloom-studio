@@ -1,0 +1,79 @@
+.exportComparison,
+.currentScreening,
+.exportComparison label,
+.exportComparison select {
+  min-width: 0;
+  max-width: 100%;
+}
+.exportComparison {
+  grid-template-columns: minmax(0, 1fr);
+}
+.exportComparison [hidden] {
+  display: none;
+}
+.exportChoices {
+  display: grid;
+  gap: 8px;
+}
+.exportChoices small {
+  line-height: 1.35;
+}
+.editionButtons {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr)) auto;
+  gap: 6px;
+}
+.editionButtons button {
+  justify-content: center;
+  min-height: 44px;
+  padding: 8px;
+  font-variant-numeric: tabular-nums;
+}
+.editionButtons button[aria-pressed="true"] {
+  background: #27322c;
+  border-color: #27322c;
+  color: white;
+}
+.editionButtons button:focus-visible {
+  outline: 3px solid #bc3813;
+  outline-offset: 2px;
+}
+.editionButtons button:last-child {
+  min-width: 44px;
+}
+@media (max-width: 450px) {
+  .editionButtons button {
+    font-size: 13px;
+    padding: 6px 4px;
+  }
+}
+.comparisonTools {
+  display: grid;
+  align-items: center;
+  gap: 12px;
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+.comparisonTools button {
+  min-height: 44px;
+  font-size: 13px;
+  padding: 6px 10px;
+}
+.comparisonTools button[aria-pressed="true"] {
+  background: #e7efe9;
+}
+.comparisonDownload {
+  font-variant-numeric: tabular-nums;
+}
+@media (max-width: 600px) {
+  .comparisonTools {
+    gap: 6px;
+  }
+  .comparisonTools button {
+    padding: 4px 6px;
+    font-size: 12px;
+    max-width: 111px;
+  }
+  .editionButtons button:last-child {
+    gap: 3px;
+  }
+}

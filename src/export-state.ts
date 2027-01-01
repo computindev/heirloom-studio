@@ -1,5 +1,10 @@
 import type { Project } from "./schemas/commands";
 
+export const frameClock = (frames: number) =>
+  [Math.floor(frames / 1800), Math.floor(frames / 30) % 60]
+    .map((x) => String(x).padStart(2, "0"))
+    .join(":");
+
 // A new edit and its finished film arrive separately. Even re-exporting
 // the same revision can leave an older file in the player for a while.
 export function exportStatus(p: Project, drafting: boolean) {

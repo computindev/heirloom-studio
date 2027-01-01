@@ -190,6 +190,25 @@ export function searchClips(
   };
 }
 
+export function momentUrl(
+  src: string,
+  clipId: string,
+  from: number,
+  to: number,
+  reviewed?: boolean,
+) {
+  return (
+    src +
+    "?" +
+    new URLSearchParams({
+      moment: clipId,
+      from: String(from),
+      to: String(to),
+      ...(reviewed && { reviewed: "1" }),
+    })
+  );
+}
+
 // A sampled gesture is only evidence for one frame. Give viewers context
 // without changing the timestamps or the evidence stored in the catalog.
 export function previewRange(
