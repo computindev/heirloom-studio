@@ -1919,6 +1919,31 @@ details.usage small {
   white-space: normal;
 }
 
+.privateDraft > .stack {
+  margin: 14px 0 18px;
+  max-width: 62rem;
+}
+.privateDraft p,
+.privateDraft ul {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.privateDraft .check {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+.privateDraft .check input {
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
+}
+.privateDraft input[type="file"] {
+  max-width: 32rem;
+  height: auto;
+  padding: 10px;
+}
+
 .recordingWindow {
   min-width: 0;
   border-block: 1px solid var(--line);
