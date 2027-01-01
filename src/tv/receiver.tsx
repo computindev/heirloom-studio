@@ -428,7 +428,7 @@ function Neutral({
   mode,
   resume,
 }: {
-  mode: Exclude<Mode, "active">;
+  mode: Exclude<Mode, "active"> | "offline";
   resume: () => void;
 }) {
   useRemote(mode, () => {});
@@ -440,6 +440,16 @@ function Neutral({
         <p role="status">Desvinculando…</p>
       ) : (
         <>
+          {mode === "offline" && (
+            <>
+              <h1>Sin conexión</h1>
+              <p>
+                Comprueba la conexión de la TV. Pide a quien compartió la
+                película que mantenga su equipo encendido con Heirloom TV
+                abierto. Volveremos a conectar automáticamente.
+              </p>
+            </>
+          )}
           {mode === "unconfirmed" && (
             <p role="alert">
               No se pudo confirmar la desvinculación. Comprueba la conexión o
@@ -519,26 +529,13 @@ function Receiver() {
         resume={mode === "rest" ? resume : () => void exit(true)}
       />
     );
-  if (session === "waiting" || session === "offline")
+  if (session === "offline") return <Neutral mode="offline" resume={retry} />;
+  if (session === "waiting")
     return (
       <main className="neutral">
         <Night />
         <Brand />
-        {session === "waiting" ? (
-          <p>Conectando…</p>
-        ) : (
-          <>
-            <h1>Sin conexión</h1>
-            <p>
-              Comprueba la conexión de la TV. Pide a quien compartió la película
-              que mantenga su equipo encendido con Heirloom TV abierto.
-              Volveremos a conectar automáticamente.
-            </p>
-            <button autoFocus onClick={retry}>
-              Reintentar
-            </button>
-          </>
-        )}
+        <p>Conectando…</p>
       </main>
     );
   if (session.state === "pair") return <Pair data={session} />;
