@@ -741,6 +741,81 @@ async function activeLibrary(name: string) {
   return { db, api };
 }
 
+test("an older continuation retained only in a legacy receipt survives an isolated restore", async () => {
+  const { db, api } = await activeLibrary("earlier-continuation");
+  const [next, first] = chapters;
+  const projectId = first.projectId;
+  const newer = db.get(next.projectId).output!;
+  expect(newer.revision).toBeGreaterThan(next.revision);
+  expect(newer.id).not.toBe(next.movieId);
+
+  // An upgraded library may have one same-revision alternate only in
+  // the archive inventory of a completed checkpoint.
+  const sql = new DatabaseSync(join(db.root, "jobs.sqlite"));
+  try {
+    const receipt = sql
+      .prepare(
+        "SELECT data FROM published_films WHERE project=? AND rev=? AND movie=?",
+      )
+      .get(next.projectId, next.revision, next.movieId)!;
+    sql
+      .prepare(
+        "UPDATE revisions SET data=json_set(data,'$.archive.films',json_array(json(?))) WHERE project=? AND rev=?",
+      )
+      .run(receipt.data, next.projectId, next.revision);
+    sql
+      .prepare(
+        "DELETE FROM published_films WHERE project=? AND rev=? AND movie=?",
+      )
+      .run(next.projectId, next.revision, next.movieId);
+  } finally {
+    sql.close();
+  }
+  const draft = await proposeChapter(db.root, {
+    projectId,
+    expectedVersion: 0,
+    first,
+    next,
+  });
+  expect(
+    await sha256(
+      await resolveChapter(db.root, projectId, 1, draft.proposal!.id),
+    ),
+  ).toBe(next.sha256);
+  await decideChapter(db.root, {
+    projectId,
+    expectedVersion: draft.version,
+    proposalId: draft.proposal!.id,
+    decision: "approve",
+  });
+  const dest = join(temp, "legacy-edition-backup");
+  await api.exportStory(projectId, dest, { work: db.root, inputs: db.imports });
+  expect(await sha256(join(dest, movie(next)))).toBe(next.sha256);
+  expect(await api.verifyStory(dest)).toBe(2);
+  const fresh = join(temp, "legacy-edition-restored");
+  const result = cli("restore", dest, fresh);
+  expect(result.status, result.stderr).toBe(0);
+  const restoredId = result.stdout.match(
+    /Proyecto de apertura · ([a-f0-9-]+)/,
+  )?.[1];
+  expect(restoredId).toBeDefined();
+  const library = join(fresh, "workspace");
+  const restored = readStory(library, restoredId!);
+  for (const [i, original] of [first, next].entries()) {
+    const recovered = restored.chapters[i];
+    expect(recovered.projectId).not.toBe(original.projectId);
+    expect(recovered).toEqual({ ...original, projectId: recovered.projectId });
+    expect(await sha256(await resolveChapter(library, restoredId!, i))).toBe(
+      original.sha256,
+    );
+  }
+  expect(
+    publishedChoices(library, restored.chapters[1].projectId).some(
+      (film) => film.revision === newer.revision && film.movieId === newer.id,
+    ),
+  ).toBe(true);
+});
+
 test("concurrent active-library recoveries keep originals, edit history, approved pins and credit independent", async () => {
   const { db, api } = await activeLibrary("active");
   const before = db.projects();

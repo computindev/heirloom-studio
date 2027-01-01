@@ -215,7 +215,7 @@ function ChapterWorkspacePanel({ projectId, title }: Props) {
             </div>
           )}
           {!draft &&
-            (workspace.canPropose && workspace.available.length ? (
+            (workspace.available.length ? (
               <ChapterForm
                 key={story.version}
                 workspace={workspace}
@@ -226,9 +226,9 @@ function ChapterWorkspacePanel({ projectId, title }: Props) {
             ) : (
               <div className="chapterHelp">
                 <p>
-                  {workspace.canPropose
+                  {workspace.opening.length
                     ? "Exporta otra película en un proyecto distinto para añadirla como capítulo."
-                    : "Termina de exportar la versión actual de este proyecto para añadir capítulos."}
+                    : "Exporta una película en este proyecto para añadir capítulos."}
                 </p>
                 <a href="/">Mis proyectos</a>
                 <button disabled={busy} onClick={() => void query.refetch()}>
@@ -269,9 +269,15 @@ function ChapterForm({
   // Exporting an unchanged edit can reuse a movie from a different revision.
   const keyOf = (film: ChapterWorkspace["opening"][number]) =>
     film.revision + "-" + film.movieId;
-  const current = opening.find((film) => film.current);
+  const initial =
+    opening.find((film) => film.current) ??
+    (opening.length === 1 ? opening[0] : undefined);
+  const [openingKey, setOpening] = useState(initial ? keyOf(initial) : "");
   const fresh = story.chapters.length === 0;
   const [next, change] = useState("");
+  const [edition, choose] = useState("");
+  const item = available.find((x) => x.projectId === next);
+  const selected = item?.choices.find((f) => keyOf(f) === edition);
   const [error, say] = useState("");
   const read = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -281,9 +287,13 @@ function ChapterForm({
       title: field(k),
       ...(field(k + "-credit") ? { credit: field(k + "-credit") } : {}),
     });
-    const first = opening.find((x) => keyOf(x) === field("first"));
-    const item = available.find((x) => x.projectId === next);
-    if ((fresh && (!first || !field("start"))) || !item || !field("next")) {
+    const first = opening.find((x) => keyOf(x) === openingKey);
+    if (
+      (fresh && (!first || !field("start"))) ||
+      !item ||
+      !selected ||
+      !field("next")
+    ) {
       say("Elige las exportaciones y completa los títulos de los capítulos.");
       return;
     }
@@ -303,8 +313,8 @@ function ChapterForm({
         : {}),
       next: {
         projectId: item.projectId,
-        revision: item.revision,
-        movieId: item.movieId,
+        revision: selected.revision,
+        movieId: selected.movieId,
         ...edited("next"),
       },
     });
@@ -318,9 +328,11 @@ function ChapterForm({
             Exportación de apertura
             <select
               name="first"
-              defaultValue={current && keyOf(current)}
+              value={openingKey}
+              onChange={(e) => setOpening(e.target.value)}
               required
             >
+              {!initial && <option value="">Elige una exportación</option>}
               {opening.map((x) => (
                 <option key={keyOf(x)} value={keyOf(x)}>
                   {x.label}
@@ -350,31 +362,49 @@ function ChapterForm({
           <select
             value={next}
             required
-            onChange={(e) => change(e.target.value)}
+            onChange={(e) => {
+              const id = e.target.value;
+              change(id);
+              const choices = available.find(
+                (x) => x.projectId === id,
+              )?.choices;
+              choose(choices?.length === 1 ? keyOf(choices[0]) : "");
+            }}
           >
             <option value="">Elige una película</option>
             {available.map((x, i) => (
               <option key={x.projectId} value={x.projectId}>
-                {x.name} · Versión {x.revision}
-                {available.some(
-                  (y) =>
-                    y !== x && y.name === x.name && y.revision === x.revision,
-                )
+                {x.name}
+                {available.some((y) => y !== x && y.name === x.name)
                   ? " · Proyecto " + (i + 1)
                   : ""}
               </option>
             ))}
           </select>
         </label>
+        {item && (
+          <label>
+            Exportación del capítulo
+            <select
+              value={edition}
+              required
+              onChange={(e) => choose(e.target.value)}
+            >
+              <option value="">Elige una exportación</option>
+              {item.choices.map((film) => (
+                <option key={keyOf(film)} value={keyOf(film)}>
+                  {film.label}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
         <label>
           Título del capítulo
           <input
             key={next}
             name="next"
-            defaultValue={
-              available.find((x) => x.projectId === next)?.name.slice(0, 120) ??
-              ""
-            }
+            defaultValue={item?.name.slice(0, 120) ?? ""}
             maxLength={120}
             required
           />
@@ -514,7 +544,7 @@ function ChapterPlayer({
               <span>
                 {entry.title}
                 <small>
-                  Versión {entry.revision}
+                  {entry.edition}
                   {entry.credit && " · Aporte de " + entry.credit}
                 </small>
               </span>

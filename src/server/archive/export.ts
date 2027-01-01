@@ -32,7 +32,11 @@ import {
   textHash,
 } from "./files";
 
-function snapshots(path: string, id: string, chapterRevision?: number) {
+function snapshots(
+  path: string,
+  id: string,
+  chapterOutput?: Project["output"],
+) {
   const db = new DatabaseSync(path, { readOnly: true });
   try {
     db.exec("BEGIN");
@@ -43,7 +47,7 @@ function snapshots(path: string, id: string, chapterRevision?: number) {
     // failed edit often carries the previous MP4 alongside unapproved cuts.
     // Recover the whole saved snapshot, never the failed edit's metadata.
     if (
-      chapterRevision !== undefined &&
+      chapterOutput !== undefined &&
       current.id === id &&
       (current.run?.status === "failed" || current.run?.status === "cancelled")
     ) {
@@ -56,7 +60,7 @@ function snapshots(path: string, id: string, chapterRevision?: number) {
         AND json_extract(data,'$.output.revision')=rev
         ORDER BY rev DESC LIMIT 1`,
         )
-        .get(id, chapterRevision, current.revision);
+        .get(id, chapterOutput.revision, current.revision);
       requireArchive(
         prior,
         "Falta una edición terminada para recuperar el capítulo. Conserva el MP4 aprobado y recupera el proyecto desde otra copia.",
@@ -104,7 +108,7 @@ function snapshots(path: string, id: string, chapterRevision?: number) {
         saved.id === id && saved.revision === row.rev,
         "Una revisión guardada no corresponde al proyecto.",
       );
-      if (chapterRevision !== undefined && saved.run?.status !== "succeeded")
+      if (chapterOutput !== undefined && saved.run?.status !== "succeeded")
         continue;
       for (const o of saved.history ?? []) collect(o);
       collect(saved.output);
@@ -117,6 +121,9 @@ function snapshots(path: string, id: string, chapterRevision?: number) {
     }
     for (const o of current.archive?.films ?? []) collect(o);
     for (const o of current.history ?? []) collect(o);
+    // A pinned alternate can exist only in a legacy checkpoint's archive.
+    // Include its exact validated receipt even when the comparison history omits it.
+    collect(chapterOutput);
     if (current.output) films.delete(key(current.output));
     return {
       data: [...previous, current],
@@ -188,7 +195,7 @@ export async function exportProject(
     originals: boolean;
     notes?: boolean;
     contributions?: boolean;
-    chapterRevision?: number;
+    chapterOutput?: Project["output"];
     expected?: {
       revision: number;
       outputId: string;
@@ -203,7 +210,7 @@ export async function exportProject(
   const { data, history } = snapshots(
     await regular(work, "jobs.sqlite"),
     id,
-    options.chapterRevision,
+    options.chapterOutput,
   );
   const current = data.at(-1)!;
   if (options.expected)

@@ -1759,7 +1759,7 @@ export function ProjectView({
       )}
       {view === "preview" && p.output && (
         <StoryChapters
-          key={p.id + p.output.id}
+          key={p.id}
           projectId={p.id}
           title={p.name}
         />
