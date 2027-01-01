@@ -119,7 +119,7 @@ test("el dueño lleva una edición de un aporte a otra historia y elige el créd
   const originalExport = await request.get(sourceUrl);
   expect(originalExport.ok()).toBe(true);
   const exported = digest(await originalExport.body());
-  const edition = sourceUrl.split("/").at(-1);
+  const edition = new URL(sourceUrl, source).pathname.split("/").at(-1);
   await expect(handoff).toBeVisible({ timeout: 4000 });
   await page.setViewportSize({ width: 375, height: 812 });
   const choose = async (beforeNavigation?: () => Promise<void>) => {

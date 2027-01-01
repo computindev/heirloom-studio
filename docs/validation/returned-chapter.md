@@ -36,3 +36,13 @@ pnpm exec playwright test tests/returned-chapter.spec.ts --workers=1
 ```
 
 Playwright saves the destination picker and chapter form screenshots in its test output. The chapter tests also exercise an altered file, a mismatched digest, an unfinished destination, an incompatible publication, and prospective chapters already under review in another story. The earlier exercises cover the invitation and the recovery of an approved sequence. [Family return slips](family-contributions.md) · [Story recovery](chapters.md)
+
+## A real handheld recording
+
+A second reviewer brought [Bird in Lamar Valley](https://commons.wikimedia.org/wiki/File:LamarValley3-10Am140626.webm) by ערן ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)) through an invitation in a clean local library. The review slip and opening colour bars were synthetic. The portrait film trims and re-encodes the recording. It keeps the calls and wind, with the test bed muted. The original and imported WebM both hashed to `fadbd869e91eb608719471c37bdcae6e0d12c2a2dea875bb95e2cb3bf50beefa`.
+
+At 390 pixels the owner selected the destination and the second edition. The public attribution started empty. Only the credit written during review travelled to the viewing guide and offline player. A single changed byte blocked approval. Restoring the file enabled approval. Both chapters played with sound in Chromium and the offline reader made zero HTTP requests. The first run needed a longer wait for export. The same project resumed without another upload.
+
+This trial uncovered camera coordinates in the direct chapter download. [The delivery check](location.md) now covers the same approved edition after upgrading. The chapter and project downloads both matched the original family viewing copy byte for byte. All 24 sampled pictures matched and the original compressed sound survived, including the old 7 ms microphone offset. Listening to the 11 seconds revealed a distinct whistle above strong wind. Keep the attribution with the film when sharing it. A standalone MP4 carries neither the viewing guide nor the approved credit.
+
+The returned chapter test now identifies an edition using the path of its download link. A cache parameter used for private viewing must never become part of the saved edition ID. The complete browser exercise passed after this correction. No physical television or family assessment has been conducted.
