@@ -1,4 +1,5 @@
 import type { YearNote } from "./server/editorial/years";
+import { isConfirmedNote } from "./year-date";
 
 export type CameraPhoto = {
   sourceHash: string;
@@ -12,8 +13,7 @@ export type CameraPhoto = {
 export function fitsNote(photo: CameraPhoto, note?: YearNote) {
   return (
     !note ||
-    (!note.exclude &&
-      !note.approximate &&
+    (isConfirmedNote(note) &&
       note.year === photo.year &&
       (!note.month || note.month === photo.month) &&
       (!note.day || note.day === photo.day))

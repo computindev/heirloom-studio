@@ -17,6 +17,11 @@ import {
 } from "lucide-react";
 import type { Project } from "./schemas/commands";
 import type { Catalog } from "./schemas/contracts";
+import {
+  isConfirmedNote,
+  noteDateLabel,
+  type ConfirmedNote,
+} from "./year-date";
 import type { YearIdea, YearNote, YearUpdate } from "./server/editorial/years";
 import {
   albumTradition,
@@ -190,22 +195,7 @@ export function ReturnIdea({ projects }: { projects: Project[] }) {
   );
 }
 
-function date(note: Pick<YearNote, "year" | "month" | "day" | "approximate">) {
-  const value = new Date(
-    Date.UTC(note.year, (note.month ?? 1) - 1, note.day ?? 1),
-  );
-  return (
-    (note.approximate ? "Aprox. " : "") +
-    value.toLocaleDateString("es", {
-      timeZone: "UTC",
-      day: note.day ? "numeric" : undefined,
-      month: note.month ? "long" : undefined,
-      year: "numeric",
-    })
-  );
-}
-
-type Support = { clip: Clip; note: YearNote; number: number };
+type Support = { clip: Clip; note: ConfirmedNote; number: number };
 
 function hasDraft(p: Project) {
   try {
@@ -503,7 +493,7 @@ function Connection({
               ({ clip, note, number }) => (
                 <figure key={note.sourceHash}>
                   <img src={image(p, clip)} alt={"Clip " + number} />
-                  <figcaption>{date(note)}</figcaption>
+                  <figcaption>{noteDateLabel(note)}</figcaption>
                 </figure>
               ),
             )}
@@ -532,7 +522,7 @@ function Connection({
               >
                 <img src={image(p, clip)} alt="" loading="lazy" />
                 <span>
-                  {date(note)} · Clip {number}
+                  {noteDateLabel(note)} · Clip {number}
                   <small>{note.evidence}</small>
                 </span>
               </button>
@@ -832,7 +822,7 @@ function PhotoDates({
                     />
                     <img src={image(p, clip)} loading="lazy" alt="" />
                     <span>
-                      {date(candidate)}
+                      {noteDateLabel(candidate)}
                       <small>Clip {number} · Fecha de cámara</small>
                     </span>
                   </label>
@@ -882,15 +872,22 @@ function PhotoDates({
 }
 
 function noteFields(note?: YearNote) {
+  const interval = typeof note?.year === "object" ? note.year : undefined;
   return {
-    year: note ? String(note.year) : "",
+    precision: interval
+      ? "interval"
+      : note?.approximate
+        ? "approximate"
+        : "single",
+    year: typeof note?.year === "number" ? String(note.year) : "",
+    from: interval ? String(interval.from) : "",
+    to: interval ? String(interval.to) : "",
     month: note?.month ? String(note.month) : "",
     day: note?.day ? String(note.day) : "",
     event: note?.event ?? "",
     subject: note?.subject ?? "",
     place: note?.place ?? "",
     evidence: note?.evidence ?? "",
-    approximate: note?.approximate ?? false,
     exclude: note?.exclude ?? false,
   };
 }
@@ -929,6 +926,12 @@ function NoteForm({
   const draft = drafts.get(sourceHash);
   const fields = draft?.fields ?? saved;
   const conflict = !!draft && draft.base !== savedKey;
+  const interval = fields.precision === "interval";
+  const reversed =
+    interval &&
+    fields.from !== "" &&
+    fields.to !== "" &&
+    Number(fields.from) >= Number(fields.to);
   const { busy, edit } = editing;
   function discard() {
     setDrafts((previous) => {
@@ -961,13 +964,15 @@ function NoteForm({
         const place = fields.place.trim();
         const entry: YearNote = {
           sourceHash,
-          year: Number(fields.year),
-          ...(fields.month && { month: Number(fields.month) }),
-          ...(fields.day && { day: Number(fields.day) }),
+          year: interval
+            ? { from: Number(fields.from), to: Number(fields.to) }
+            : Number(fields.year),
+          ...(!interval && fields.month && { month: Number(fields.month) }),
+          ...(!interval && fields.day && { day: Number(fields.day) }),
           ...(event && { event }),
           ...(subject && { subject }),
           ...(place && { place }),
-          ...(fields.approximate && { approximate: true }),
+          ...(fields.precision === "approximate" && { approximate: true }),
           ...(fields.exclude && { exclude: true }),
           evidence: fields.evidence.trim(),
         };
@@ -987,7 +992,7 @@ function NoteForm({
               const n = notes.get(c.sourceHash);
               return (
                 <option key={c.sourceHash} value={c.sourceHash}>
-                  Clip {i + 1} · {n && date(n) + " · "}
+                  Clip {i + 1} · {n && noteDateLabel(n) + " · "}
                   {n?.exclude && "Excluido · "}
                   {drafts.has(c.sourceHash) && "Borrador · "}
                   {c.description || (c.photo ? "Foto" : "Vídeo")}
@@ -996,6 +1001,9 @@ function NoteForm({
             })}
           </select>
         </label>
+        {note && typeof note.year !== "number" && (
+          <p>Fecha guardada · {noteDateLabel(note)}</p>
+        )}
         <details>
           <summary>Huella SHA-256 del original</summary>
           <code>{current.sourceHash}</code>
@@ -1011,7 +1019,7 @@ function NoteForm({
               <details>
                 <summary>Ver nota guardada</summary>
                 <small>
-                  {date(note)}
+                  {noteDateLabel(note)}
                   {note.exclude && " · Excluida de las ideas"}
                 </small>
                 {note.event && <small>Evento · {note.event}</small>}
@@ -1038,58 +1046,108 @@ function NoteForm({
             </button>
           </div>
         )}
-        <div className="yearDate">
-          <label>
-            Año
-            <input
-              name="year"
-              required
-              type="number"
-              min={1000}
-              max={9999}
-              placeholder="1998"
-              value={fields.year}
-              disabled={busy}
-              onChange={(e) => update("year", e.target.value)}
-            />
-          </label>
-          <label>
-            Mes
-            <input
-              name="month"
-              type="number"
-              min={1}
-              max={12}
-              placeholder="MM"
-              value={fields.month}
-              disabled={busy}
-              onChange={(e) => update("month", e.target.value)}
-            />
-          </label>
-          <label>
-            Día
-            <input
-              name="day"
-              type="number"
-              min={1}
-              max={31}
-              placeholder="DD"
-              value={fields.day}
-              disabled={busy}
-              onChange={(e) => update("day", e.target.value)}
-            />
-          </label>
-        </div>
-        <label className="consent">
-          <input
-            type="checkbox"
-            name="approximate"
-            checked={fields.approximate}
+        <label>
+          Precisión de la fecha
+          <select
+            name="precision"
+            value={fields.precision}
             disabled={busy}
-            onChange={(e) => update("approximate", e.target.checked)}
-          />
-          Fecha aproximada · Se excluye de las ideas
+            onChange={(e) => update("precision", e.target.value)}
+          >
+            <option value="single">Fecha documentada</option>
+            <option value="approximate">Fecha aproximada</option>
+            <option value="interval">Intervalo probable de años</option>
+          </select>
         </label>
+        {interval ? (
+          <>
+            <div className="yearDate yearInterval">
+              <label>
+                Año inicial
+                <input
+                  type="number"
+                  name="from"
+                  required
+                  min={1000}
+                  max={9998}
+                  value={fields.from}
+                  disabled={busy}
+                  onChange={(e) => update("from", e.target.value)}
+                />
+              </label>
+              <label>
+                Año final
+                <input
+                  type="number"
+                  name="to"
+                  required
+                  min={Math.max(1001, Number(fields.from) + 1)}
+                  max={9999}
+                  aria-invalid={reversed || undefined}
+                  aria-describedby={
+                    reversed ? "year-interval-error" : undefined
+                  }
+                  value={fields.to}
+                  disabled={busy}
+                  onChange={(e) => update("to", e.target.value)}
+                />
+              </label>
+            </div>
+            {reversed && (
+              <small id="year-interval-error">
+                El año final debe ser posterior al inicial.
+              </small>
+            )}
+          </>
+        ) : (
+          <div className="yearDate">
+            <label>
+              Año
+              <input
+                name="year"
+                required
+                type="number"
+                min={1000}
+                max={9999}
+                placeholder="1998"
+                value={fields.year}
+                disabled={busy}
+                onChange={(e) => update("year", e.target.value)}
+              />
+            </label>
+            <label>
+              Mes
+              <input
+                name="month"
+                type="number"
+                min={1}
+                max={12}
+                placeholder="MM"
+                value={fields.month}
+                disabled={busy}
+                onChange={(e) => update("month", e.target.value)}
+              />
+            </label>
+            <label>
+              Día
+              <input
+                name="day"
+                type="number"
+                min={1}
+                max={31}
+                placeholder="DD"
+                value={fields.day}
+                disabled={busy}
+                onChange={(e) => update("day", e.target.value)}
+              />
+            </label>
+          </div>
+        )}
+        {fields.precision !== "single" && (
+          <small>
+            Las fechas inciertas se excluyen de las ideas entre años.
+          </small>
+        )}
         <p>
           Indica un evento, un tema o un lugar. Si reconoces el lugar, escribe
           el mismo nombre en las tomas de otros años y explica en la fuente cómo
@@ -1227,7 +1285,7 @@ function AlbumComparison({
               />
             )}
             <figcaption>
-              <strong>{date(source)}</strong>
+              <strong>{noteDateLabel(source)}</strong>
               <small>
                 {source.album} · Clip {source.clipNumber}
               </small>
@@ -1292,7 +1350,7 @@ function AlbumTraditions({
   const [open, setOpen] = useState(false);
   const client = useQueryClient();
   const eligible = entries.flatMap((note) => {
-    if (!note.event || note.approximate || note.exclude) return [];
+    if (!note.event || !isConfirmedNote(note)) return [];
     const i = p.catalog!.clips.findIndex(
       (c) => c.sourceHash === note.sourceHash,
     );
@@ -1342,7 +1400,7 @@ function AlbumTraditions({
                     })
                   }
                 />
-                {note.event} · {date(note)} · Clip {number}
+                {note.event} · {noteDateLabel(note)} · Clip {number}
               </label>
             ))}
           </fieldset>
@@ -1406,7 +1464,7 @@ function YearNotebook({
       editor.current.open = true;
       editor.current.scrollIntoView({ block: "nearest" });
       editor.current
-        .querySelector<HTMLInputElement>('[name="year"]')
+        .querySelector<HTMLSelectElement>('[name="precision"]')
         ?.focus({ preventScroll: true });
     }
     followNote();
@@ -1436,7 +1494,9 @@ function YearNotebook({
   const sources = (idea?.sources ?? []).flatMap((key) => {
     const original = catalog.get(key);
     const note = notes.get(key);
-    return original && note ? [{ ...original, note }] : [];
+    return original && note && isConfirmedNote(note)
+      ? [{ ...original, note }]
+      : [];
   });
   function correct(hash: string) {
     document.dispatchEvent(new Event("heirloom:pause"));
@@ -1445,7 +1505,9 @@ function YearNotebook({
     // Focus as part of the action. A deferred focus can steal the next
     // keystroke from someone already editing another field.
     editor.current!.scrollIntoView({ block: "nearest" });
-    editor.current!.querySelector<HTMLInputElement>('[name="year"]')?.focus();
+    editor
+      .current!.querySelector<HTMLSelectElement>('[name="precision"]')
+      ?.focus();
   }
   return (
     <div className="yearBook">
@@ -1474,7 +1536,7 @@ function YearNotebook({
               <p>
                 Anota el mismo evento, tema o lugar en dos años distintos para
                 ver los recuerdos juntos. Usa la fecha de la toma. Si solo
-                conoces la del escaneo, deja la foto sin fechar.
+                conoces la del escaneo, deja el original sin fechar.
               </p>
             )
           )}
@@ -1624,7 +1686,7 @@ function YearNotebook({
           .map((n) => (
             <div key={n.sourceHash} className="actions">
               <small>
-                Fuera del catálogo · {date(n)} · {n.evidence}
+                Fuera del catálogo · {noteDateLabel(n)} · {n.evidence}
               </small>
               <button
                 disabled={busy}
@@ -1668,7 +1730,10 @@ function YearNotebook({
         <p>
           El mes (month) y el día (day) son opcionales. Puedes indicar un tema
           (subject) o un lugar confirmado (place), con o sin evento. Marca la
-          fecha como aproximada con approximate en true.
+          fecha como aproximada con approximate en true. Para un intervalo
+          probable, usa <code>{'"year": {"from": 1925, "to": 1927}'}</code>e
+          indica la fuente en evidence. Omite month, day y approximate en ese
+          caso.
         </p>
         {revision > 0 && (
           <button

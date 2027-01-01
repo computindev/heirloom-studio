@@ -147,9 +147,26 @@ test("la consulta usa el contenido exacto del proyecto y nunca publica ni guarda
   const noDates = { ...result, candidates: [] };
   expect(await scan()).toEqual(noDates);
   expect(years.getYearNotes(projectId).entries).toEqual([entry]);
+  const range = {
+    sourceHash: entry.sourceHash,
+    year: { from: 1971, to: 1973 },
+    event: entry.event,
+    evidence: "Catálogo, fecha probable",
+  };
   years.editYears({
     projectId,
     expectedRevision: 1,
+    action: { kind: "save", entry: range },
+  });
+  expect(await scan()).toEqual(noDates);
+  expect(await years.captureForDay(projectId)).toMatchObject({
+    status: "scanned",
+    candidates: [],
+  });
+  expect(years.getYearNotes(projectId).entries).toEqual([range]);
+  years.editYears({
+    projectId,
+    expectedRevision: 2,
     action: { kind: "remove", sourceHash: entry.sourceHash },
   });
   writeFileSync(join(originals, "1911.jpg"), other);
@@ -361,6 +378,19 @@ test("camera dates respect corrections, uncertainty and exclusion in an existing
     { approximate: true },
   ])
     expect(fitsNote(original, { ...note, ...correction })).toBe(false);
+});
+
+test("a likely range cannot confirm a camera day even at its bounds", () => {
+  const note = {
+    sourceHash: "archivo",
+    year: { from: 1925, to: 1927 },
+    subject: "Baile",
+    evidence: "Catálogo",
+  };
+  for (const year of [1925, 1926, 1927, 2020])
+    expect(
+      fitsNote({ ...photo(note.sourceHash, 8, "12:00:00", 0), year }, note),
+    ).toBe(false);
 });
 
 test("la aprobación comprueba cada huella y vuelve a comprobar el original al guardar", async () => {

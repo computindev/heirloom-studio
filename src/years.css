@@ -241,6 +241,9 @@
   grid-template-columns: minmax(0, 1.3fr) repeat(2, minmax(0, 1fr));
   gap: 8px;
 }
+.yearInterval {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
 @media (max-width: 900px) {
   .yearReturn,
   .yearNote,

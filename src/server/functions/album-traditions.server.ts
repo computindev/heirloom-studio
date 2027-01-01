@@ -3,6 +3,7 @@ import { Schema as S } from "effect";
 import { hash } from "../editorial/bounds";
 import { initialized, readRow, readStore } from "../editorial/year-store";
 import { NoteError, ProjectId, yearLabel } from "../editorial/years";
+import { isConfirmedNote } from "../../year-date";
 import { get, root } from "../jobs/db";
 
 function participatingAlbum(id: string, db: DatabaseSync) {
@@ -13,12 +14,7 @@ function participatingAlbum(id: string, db: DatabaseSync) {
   if (!catalog || catalog.projectId !== id) return;
   const allowed = new Set(state.albumEvents);
   const notes = state.entries.flatMap((note) => {
-    if (
-      !note.event ||
-      note.exclude ||
-      note.approximate ||
-      !allowed.has(note.sourceHash)
-    )
+    if (!note.event || !isConfirmedNote(note) || !allowed.has(note.sourceHash))
       return [];
     const index = catalog.clips.findIndex(
       (clip) => clip.sourceHash === note.sourceHash,

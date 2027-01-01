@@ -16,6 +16,7 @@ import { suggestScene } from "../src/server/editorial/story";
 import type { Project } from "../src/schemas/commands";
 import { matchingIdeas, readSidecar } from "../src/server/editorial/years";
 import type { Catalog } from "../src/schemas/contracts";
+import { noteDateLabel } from "../src/year-date";
 
 function source(n: number) {
   return {
@@ -105,6 +106,97 @@ test("solo las fechas documentadas de fuentes distintas respaldan una idea", () 
   expect(
     matchingIdeas([a, { ...topic[1], subject: a.event }], catalog),
   ).toEqual([]);
+});
+
+test("year labels keep the precision of older notes as well as ranges", () => {
+  const single = entry(1, 1912);
+  expect(noteDateLabel(single)).toBe("1912");
+  expect(noteDateLabel({ ...single, approximate: true })).toBe("Aprox. 1912");
+  expect(noteDateLabel({ ...single, month: 3 })).toBe("marzo de 1912");
+  expect(noteDateLabel({ ...single, month: 3, day: 2 })).toBe(
+    "2 de marzo de 1912",
+  );
+  expect(noteDateLabel({ year: { from: 1925, to: 1927 } })).toBe(
+    "Probablemente entre 1925 y 1927",
+  );
+});
+
+test("a probable filming interval survives a private note round trip without becoming a confirmed year", async () => {
+  const { p, other, years, read, change } = await setup();
+  const { invoke } = await import("../src/server/agent/headless");
+  const publicCatalog = () =>
+    invoke(
+      "catalog",
+      { projectId: p.id },
+      { labels: true, transcripts: true, write: false, allowExternal: false },
+    );
+  const baseline = await publicCatalog();
+  expect(baseline.ok).toBe(true);
+  const interval = {
+    ...entry(1, 1925),
+    year: { from: 1925, to: 1927 },
+    event: "Baile en la plaza",
+    evidence:
+      "Catálogo: probablemente entre 1925 y 1927. Posiblemente en Irlanda.",
+  };
+  expect(readSidecar(json(interval))).toEqual([interval]);
+  for (const invalid of [
+    { year: { from: 1927, to: 1925 } },
+    { year: { from: 1925, to: 1925 } },
+    { year: { from: 1925 } },
+    { year: { from: 999, to: 1927 } },
+    { year: { from: 1925, to: 10000 } },
+    { year: { from: 1925.5, to: 1927 } },
+    { year: { from: 1925, to: "1927" } },
+    { month: 1 },
+    { day: 1 },
+    { approximate: false },
+    { approximate: true },
+  ])
+    expect(() => readSidecar(json({ ...interval, ...invalid }))).toThrow();
+  const exact = { ...entry(2, 1928), event: interval.event };
+  change({ kind: "import", json: json(interval, exact) });
+  change({ kind: "home", show: true });
+  expect(read().entries).toEqual([interval, exact]);
+  expect(read().ideas).toEqual([]);
+  expect(years.featuredYearIdea()).toBeNull();
+  expect(() =>
+    change({
+      kind: "albumEvent",
+      sourceHash: interval.sourceHash,
+      enabled: true,
+    }),
+  ).toThrow(/confirmada/);
+  const confirmed = { ...interval, year: 1925 };
+  change({ kind: "save", entry: confirmed });
+  expect(read().ideas[0]?.years).toEqual([1925, 1928]);
+  change({
+    kind: "albumEvent",
+    sourceHash: confirmed.sourceHash,
+    enabled: true,
+  });
+  years.editYears({
+    projectId: other.id,
+    expectedRevision: 0,
+    action: { kind: "save", entry: exact },
+  });
+  years.editYears({
+    projectId: other.id,
+    expectedRevision: 1,
+    action: { kind: "albumEvent", sourceHash: exact.sourceHash, enabled: true },
+  });
+  expect(
+    years.firstAlbumTradition(p.id)?.sources.map((source) => source.year),
+  ).toEqual([1925, 1928]);
+  change({ kind: "save", entry: interval });
+  expect(years.firstAlbumTradition(p.id)).toBeNull();
+  expect(read().albumEvents).toEqual([]);
+  const exported = json(...read().entries);
+  change({ kind: "clear" });
+  change({ kind: "import", json: exported });
+  expect(read().entries).toEqual([interval, exact]);
+  expect(read().ideas).toEqual([]);
+  expect(await publicCatalog()).toEqual(baseline);
 });
 
 test("un día requiere un mes y las fechas imposibles, duplicados y datos extra se rechazan", () => {

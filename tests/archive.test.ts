@@ -1041,12 +1041,11 @@ test("private notes require separate consent, matching project and bytes, and re
   // but was removed before any preserved publication.
   const entries = old.catalog!.clips.map((c, i) => ({
     sourceHash: c.sourceHash,
-    year: 1996 + i,
-    month: 7,
-    day: 1,
+    ...(i
+      ? { year: { from: 1925, to: 1927 }, exclude: true }
+      : { year: 1996, month: 7, day: 1 }),
     event: "Feria ficticia",
     evidence: "PRIVATE-NOTE-" + i,
-    ...(i ? { exclude: true, approximate: true } : {}),
   }));
   const foreign = {
     ...entries[0],

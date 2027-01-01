@@ -32,6 +32,7 @@ import {
 } from "../jobs/db";
 import { photoInput } from "../media/photo";
 import { verifiedFile } from "../media/verified";
+import { isConfirmedNote } from "../../year-date";
 import { cameraDays, fitsNote } from "../../one-day";
 import {
   DateReviewChanged,
@@ -231,7 +232,7 @@ async function scanProjectDates(
   const wanted = new Set(
     photos.filter((source) => {
       const note = saved.get(source);
-      return oneDay ? !note?.exclude && !note?.approximate : !note;
+      return !note || (oneDay && isConfirmedNote(note));
     }),
   );
   if (project.archive?.originals === false)

@@ -14,6 +14,7 @@ import {
 import { exchangePauseFrames } from "../../dialogue";
 import type { Project } from "../../schemas/commands";
 import type { Catalog } from "../../schemas/contracts";
+import { isConfirmedNote } from "../../year-date";
 import type { YearNote } from "./years";
 
 type Clip = Catalog["clips"][number];
@@ -212,8 +213,7 @@ export function findMemories<A extends SavedProject>(
     if (!speechOnly && input.includeYearNotes && loadNotes) {
       try {
         for (const note of loadNotes(id))
-          if (!note.exclude && !note.approximate)
-            notes.set(note.sourceHash, note);
+          if (isConfirmedNote(note)) notes.set(note.sourceHash, note);
       } catch {
         response.notesUnavailable = true;
       }
