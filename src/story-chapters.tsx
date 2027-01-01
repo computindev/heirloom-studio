@@ -1,4 +1,10 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type FormEvent,
+  type ReactNode,
+} from "react";
 import { flushSync } from "react-dom";
 import { keepPreviousData, useMutation, useQuery } from "@tanstack/react-query";
 import { Bookmark, Download, Play } from "lucide-react";
@@ -87,7 +93,7 @@ function ChapterWorkspacePanel({ projectId, title, projects }: Props) {
   });
   const workspace = query.data?.ok ? query.data.value : null;
   useNotebookChanges(() => query.refetch(), !!workspace?.notebook);
-  const [note, notify] = useState("");
+  const [note, notify] = useState<ReactNode>("");
   const [opened, expand] = useState(
     () =>
       typeof window !== "undefined" &&
@@ -107,7 +113,24 @@ function ChapterWorkspacePanel({ projectId, title, projects }: Props) {
       if ("decision" in request) {
         const approved = request.decision === "approve";
         expand(approved);
-        notify(approved ? "Capítulo aprobado." : "Propuesta descartada.");
+        const expired =
+          !approved &&
+          workspace?.notebook === "expired" &&
+          workspace.story.proposal;
+        notify(
+          expired ? (
+            <>
+              Vista previa caducada descartada.{" "}
+              <a href={`/projects/${expired.next.projectId}/catalog#recuerdos`}>
+                Volver al cuaderno de fotos
+              </a>
+            </>
+          ) : approved ? (
+            "Capítulo aprobado."
+          ) : (
+            "Propuesta descartada."
+          ),
+        );
       } else expand(false);
       await query.refetch();
     },

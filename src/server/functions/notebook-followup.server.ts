@@ -42,10 +42,12 @@ function currentFilm(album: Album): ChapterFilm | undefined {
   return film;
 }
 
-function openingOf(album: Album) {
+function openingOf(album: Album, surface: "home" | "clips") {
   const film = currentFilm(album);
   if (!film) return;
-  const { story, last } = library(root, false, (db) => read(db, album.id));
+  const { story, last, expiredNotebookDismissal } = library(root, false, (db) =>
+    read(db, album.id),
+  );
   if (story.proposal) return;
   const first = story.chapters[0];
   if (
@@ -63,7 +65,14 @@ function openingOf(album: Album) {
       .catalog!.clips.filter((c) => clipIds.has(c.clipId))
       .map((c) => c.sourceHash),
   );
-  return { album, film, story, originals, last };
+  // Clearing an expired preview allows an explicit new review. Home still
+  // retires this pair, and a valid rejection suppresses it on both surfaces.
+  const dismissed =
+    last?.decision === "dismiss" &&
+    (surface === "home" || !expiredNotebookDismissal)
+      ? last
+      : undefined;
+  return { album, film, story, originals, dismissed };
 }
 
 function* suggestions(
@@ -71,7 +80,7 @@ function* suggestions(
   next: Album,
   wantedId?: string,
 ) {
-  const { album, film, story, originals } = opening;
+  const { album, film, story, originals, dismissed } = opening;
   if (
     !album.home ||
     !next.home ||
@@ -143,16 +152,15 @@ function* suggestions(
           }),
           next: { ...nextFilm, title: next.project.name.slice(0, 120) },
         };
-        const last = opening.last;
-        if (last?.decision === "dismiss") {
+        if (dismissed) {
           const films = [
             ...(proposal.first ? [proposal.first] : story.chapters),
             proposal.next,
           ];
           if (
             library(root, false, (db) =>
-              previewId(db, last.expectedVersion, films),
-            ) === last.proposalId
+              previewId(db, dismissed.expectedVersion, films),
+            ) === dismissed.proposalId
           )
             continue;
         }
@@ -209,7 +217,7 @@ function* availableFollowups(db: DatabaseSync, target?: Album) {
     if (target?.id === album.id) continue;
     let opening;
     try {
-      opening = openingOf(album);
+      opening = openingOf(album, target ? "clips" : "home");
     } catch {
       continue;
     }
@@ -253,7 +261,7 @@ function resolve(db: DatabaseSync, key: FollowupKey) {
   const album = participatingAlbum(key.openingId, db);
   const next = participatingAlbum(key.projectId, db);
   if (!album?.home || !next?.home) return;
-  const opening = openingOf(album);
+  const opening = openingOf(album, "clips");
   return opening && suggestions(opening, next, key.id).next().value;
 }
 

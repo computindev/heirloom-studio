@@ -259,6 +259,7 @@ test("desde Inicio se revisan solo las fotos documentadas y se aprueba el capít
         name: "Preparar vista previa del capítulo",
       }),
     ).toBeVisible({ timeout: 120000 });
+    const reviewUrl = home.url();
     await home.reload();
     await review
       .getByRole("button", { name: "Preparar vista previa del capítulo" })
@@ -311,6 +312,36 @@ test("desde Inicio se revisan solo las fotos documentadas y se aprueba el capít
       room.getByRole("button", { name: "Aprobar capítulo" }),
     ).toHaveCount(0);
     expect((await request.get(preview!)).status()).toBe(404);
+    await room.getByRole("button", { name: "Descartar propuesta" }).click();
+    await room
+      .getByRole("link", { name: "Volver al cuaderno de fotos" })
+      .click();
+    await expect(home).toHaveURL(new RegExp(nextId + "/catalog#recuerdos$"));
+    await expect(home.getByText(/2 notas privadas/)).toBeVisible();
+    const saved = home.getByRole("link", {
+      name: /Revisar la continuación de Mesa de 1991/,
+    });
+    await expect(saved).toHaveCount(0);
+    await permit.click();
+    await expect(permit).toBeChecked();
+    await expect(saved).toBeVisible();
+    await home.goto(reviewUrl);
+    await expect(review.locator("figure")).toHaveCount(3);
+    await review
+      .getByRole("button", { name: "Preparar vista previa del capítulo" })
+      .click();
+    await expect(room.locator("video")).toHaveCount(1);
+    const freshPreview = await room.locator("video").getAttribute("src");
+    expect(freshPreview).not.toBe(preview);
+    expect((await request.get(preview!)).status()).toBe(404);
+    expect(await (await request.get(freshPreview!)).body()).toEqual(
+      readFileSync(path),
+    );
+    await permit.click();
+    await expect(permit).not.toBeChecked();
+    await expect(room.getByRole("alert")).toContainText(
+      "permisos de los cuadernos",
+    );
     await room.getByRole("button", { name: "Descartar propuesta" }).click();
     await room.getByLabel("Película de otro proyecto").selectOption(nextId);
     await room

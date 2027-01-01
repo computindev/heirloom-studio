@@ -330,7 +330,8 @@ test("stale decisions fail, dismissal survives another read, and only reviewed p
   await expect(api.previewFollowup(stale)).rejects.toThrow();
   allow(b, 1);
   await expect(api.previewFollowup(stale)).rejects.toThrow();
-  await api.previewFollowup(decision());
+  const firstSelection = decision();
+  await api.previewFollowup(firstSelection);
   const pending = chapters.readStory(db.root, a.id);
   expect(pending.chapters).toEqual([]);
   expect(pending.proposal?.first?.movieId).toBe(a.output!.id);
@@ -379,13 +380,44 @@ test("stale decisions fail, dismissal survives another read, and only reviewed p
   await expect(
     chapters.decideChapter(db.root, approvePending),
   ).rejects.toThrow();
+  allow(b, 1, false);
+  const cleanup = { ...approvePending, decision: "dismiss" as const };
+  const cleared = await chapters.decideChapter(db.root, cleanup);
+  expect(cleared.chapters).toEqual([]);
+  expect(api.reviewFollowup(key)).toBeNull();
+  expect(years.getYearNotes(b.id, true).followups).toEqual([]);
+  allow(b, 1);
+  expect(await chapters.decideChapter(db.root, cleanup)).toEqual(cleared);
+  expect(years.getYearNotes(b.id, true).followups).toMatchObject([
+    { id: key.id, openingId: a.id },
+  ]);
+  expect(current().proposal?.next.movieId).toBe(queued.output!.id);
+  await expect(api.previewFollowup(firstSelection)).rejects.toThrow();
+  expect(api.featuredFollowup()).toBeNull(); // A fresh review is available explicitly in Clips.
+  await expect(
+    chapters.resolveChapter(db.root, a.id, 1, pending.proposal!.id),
+  ).rejects.toThrow();
+  await expect(
+    chapters.decideChapter(db.root, approvePending),
+  ).rejects.toThrow();
+  await api.previewFollowup(decision());
+  const fresh = chapters.readStory(db.root, a.id);
+  expect(fresh.proposal!.id).not.toBe(pending.proposal!.id);
+  expect(fresh.chapters).toEqual([]);
+  expect(
+    await chapters.resolveChapter(db.root, a.id, 1, fresh.proposal!.id),
+  ).toBe(db.artifact(queued, queued.output!.id));
   await chapters.decideChapter(db.root, {
     projectId: a.id,
-    expectedVersion: pending.version,
-    proposalId: pending.proposal!.id,
+    expectedVersion: fresh.version,
+    proposalId: fresh.proposal!.id,
     decision: "dismiss",
   });
-  expect(api.featuredFollowup()).toBeNull(); // Don't immediately repeat a dismissed pair of editions.
+  allow(b, 1, false);
+  allow(b, 1);
+  expect(api.reviewFollowup(key)).toBeNull(); // A valid rejection of these editions persists.
+  expect(years.getYearNotes(b.id, true).followups).toEqual([]);
+  expect(api.featuredFollowup()).toBeNull();
 
   const reexport = (p: Project, copy: string) => {
     db.command({

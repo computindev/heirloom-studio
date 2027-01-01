@@ -78,19 +78,23 @@ function guarded<T>(
   );
 }
 
+function notebookStatus(
+  work: string,
+  story: LivingStory,
+  notebookCheck?: string,
+) {
+  if (!notebookCheck) return;
+  try {
+    return guarded(work, story, notebookCheck, () => "active" as const);
+  } catch {
+    return "expired" as const;
+  }
+}
+
 export function reviewStatus(work: string, id: string) {
   return library(work, false, (db) => {
     const { story, notebookCheck } = read(db, id);
-    let notebook: "active" | "expired" | undefined;
-    if (notebookCheck) {
-      try {
-        guarded(work, story, notebookCheck, () => {});
-        notebook = "active";
-      } catch {
-        notebook = "expired";
-      }
-    }
-    return { story, notebook };
+    return { story, notebook: notebookStatus(work, story, notebookCheck) };
   });
 }
 
@@ -134,8 +138,7 @@ export async function proposeChapter(
       return save(
         db,
         { ...story, version, proposal },
-        undefined,
-        notebookCheck && hash([id, notebookCheck]),
+        { notebookCheck: notebookCheck && hash([id, notebookCheck]) },
       );
     });
   return recheckSelection
@@ -176,13 +179,15 @@ export async function decideChapter(
     approve ? current.notebookCheck : undefined,
     () =>
       library(work, true, (db) => {
-        const { story, last } = read(db, projectId);
+        const { story, last, notebookCheck } = read(db, projectId);
         if (isDeepStrictEqual(last, command)) return story;
         const orderedFilms = check(story);
         if (recheck) {
           ensure(previewId(db, story.version, orderedFilms) === proposalId);
           recheck();
         }
+        const expired =
+          !approve && notebookStatus(work, story, notebookCheck) === "expired";
         return save(
           db,
           {
@@ -190,7 +195,7 @@ export async function decideChapter(
             version: story.version + 1,
             chapters: approve ? orderedFilms : story.chapters,
           },
-          command,
+          { last: command, expiredNotebookDismissal: expired || undefined },
         );
       }),
   );
