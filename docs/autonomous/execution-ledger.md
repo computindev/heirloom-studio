@@ -4,7 +4,7 @@ Read [current state](../product/current-state.md) before resuming. Reconcile the
 
 Each row has a stable ID. Priority follows the job, not row order. A row inherits the dated branch and owner in its heading unless stated. COMPLETE requires the contract, integrated checks and stated evidence. A technical pass cannot establish family preference.
 
-## 2027-01-01 15:23 UTC · Studio maintainer · per-row branches
+## 2027-01-01 15:43 UTC · Studio maintainer · per-row branches
 
 | ID · priority · job | User story and acceptance contract | Dependency, files and responsible role | State, evidence, uncertainty and next action |
 | --- | --- | --- | --- |
@@ -101,14 +101,14 @@ Each row has a stable ID. Priority follows the job, not row order. A row inherit
 | H91 · P2 · 02, 06, 10 | Let an owner preserve the silence of archival film. Guard ordinary exports against lost sound. | H90, H37. Render, QA, TV and backups. | COMPLETE on PR 74 (f3d2c94). [Silent films](../validation/archival-silence.md). Both scans verified through offline playback and paired browser TV. Damaged AAC blocked with FFmpeg 6, 7 and 8. |
 | H92 · P0 · 02, 06 | Use only the visible pixels in a picture. Match the reviewed orientation. | H44, H89. Photo import and normalization. | COMPLETE on PR 71 (4f116ef). [Use visible pixels](../validation/visible-photographs.md). 216 uncompressed cells matched. A mixed-generation repair stopped before replacing old photos. |
 | H93 · P1 · 03, 05 | Keep consecutive pieces of one continuous recording together in proposed edits. | H91. Director recipes and protected shots. | COMPLETE on PR 74 (f3d2c94). [Keep a passage together](../validation/continuous-recipes.md). Reviewed both orders of a protected shot with a continuous recording. |
-| H94 · P2 · 01, 03 | Choose a calm moment from a long handheld clip without a loud handling noise. | H53, H87. Recording review and discovery. | REVIEW on codex/listen-to-the-place. [A field recording](../validation/listen-to-the-place.md). Four 420-frame edits. A half second let the final call finish. |
-| H95 · P1 · 03, 12 | Return to the first story choices after a failed or cancelled render. | H87. Source checks, jobs and revision control. | REVIEW on codex/listen-to-the-place. [Choose again](../validation/choose-again.md). Two returns to the same options offline with a stopped worker. Approved the other film. |
-| H96 · P1 · 02, 05 | Move a whole passage to a new start, with a way back. | H93. Recording preview and editing. | IN_PROGRESS on codex/start-here. The owner moved all 312 frames from a leader to the people at the tree. Agent, chat, undo, redo and truncated previews passed. |
+| H94 · P2 · 01, 03 | Choose a calm moment from a long handheld clip without a loud handling noise. | H53, H87. Recording review and discovery. | COMPLETE on PR 75 (5033d66). [A field recording](../validation/listen-to-the-place.md). Four 420-frame edits. A half second let the final call finish. |
+| H95 · P1 · 03, 12 | Return to the first story choices after a failed or cancelled render. | H87. Source checks, jobs and revision control. | COMPLETE on PR 75 (5033d66). [Choose again](../validation/choose-again.md). Two returns to the same options offline with the worker stopped. Approved the other film. |
+| H96 · P1 · 02, 05 | Move a whole passage to a new start, with a way back. | H93. Recording preview and editing. | REVIEW on codex/start-here. [Choose the passage](../validation/start-here.md). Replaced leader with the three-shot passage at 1:09.40, including agent, undo and incomplete proxy checks. |
 | H97 · P0 · 09, 12 | Reject changes while verifying a private copy. | H57. Project, chapter and original checks. | IN_PROGRESS on codex/verified-copy. Rejected 13 live mutations, including earlier chapters. Repeated against an actual 49-file backup. |
 | H98 · P0 · 02, 12 | Reuse a narrated film from concurrent submissions. | H89. Family intake and private original. | COMPLETE on PR 73 (8f539ff). [Two tabs](../validation/photo-detail.md). Repeated identical submissions retained the 845-frame film. |
 | H99 · P0 · 09, 12 | Catch a valid replacement master or microphone track on backup, even after recovery. | H97. Editing files and restoration. | IN_PROGRESS on codex/original-checks. Same-length replacements now fail. Cache repair and a 1,150-file recheck passed. |
-| H100 · P2 · 03, 05 | Keep the piano low when the final photo follows an ambient recording. | H76. Quiet ending and local mix. | IN_PROGRESS. In the ten-second trial a note eclipsed the calf. Compare the final chord without changing earlier pictures or the microphone. |
-| H101 · P2 · 04, 10 | Offer a possible continuation from two separately authorized notebooks. | H72, H77. Owner-only evidence. | READY. Approve a second photo film separately and review both pinned chapters. |
+| H100 · P2 · 03, 05 | Keep the piano low when the final photo follows an ambient recording. | H76. Quiet ending and local mix. | IN_PROGRESS on codex/quiet-last-photo. The preferred blind sample kept a little of the chord. The new edition matched its track exactly. Restored all six versions. |
+| H101 · P2 · 04, 10 | Offer a possible continuation from two separately authorized notebooks. | H72, H77. Owner-only evidence. | IN_PROGRESS on codex/notebook-followup. Two separately approved local renders. Independent QA found a stale chapter approval after withdrawal. Added a second check during approval. |
 
 ## Merge and verification
 

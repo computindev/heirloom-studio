@@ -1917,3 +1917,60 @@ details.usage small {
   height: auto;
   white-space: normal;
 }
+
+.recordingWindow {
+  min-width: 0;
+  border-block: 1px solid var(--line);
+  padding-block: 0.75rem;
+}
+.recordingWindow > summary {
+  font-weight: 600;
+}
+.windowEditor {
+  display: grid;
+  gap: 0.65rem;
+  margin-top: 0.7rem;
+}
+.windowViewer {
+  position: relative;
+  display: grid;
+  place-items: center;
+  background: #191a17;
+  border-radius: 0.65rem;
+  overflow: hidden;
+  color: #fff;
+}
+.windowViewer > span {
+  position: absolute;
+}
+.windowViewer video {
+  display: block;
+  width: 100%;
+  height: clamp(115px, 23vh, 235px);
+  object-fit: contain;
+}
+.windowControls {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+}
+.windowControls button {
+  flex: auto;
+  padding: 0.45rem 0.6rem;
+  min-width: 44px;
+}
+.windowControls button[aria-pressed="true"] {
+  background: var(--ink, #292a27);
+  color: white;
+}
+.recipes .windowControls input {
+  padding: 0.5rem 0;
+  min-width: 0;
+  margin: 0;
+  accent-color: var(--accent);
+}
+.recipes .windowEditor input[type="text"] {
+  font-size: 1rem;
+  padding: 0.55rem;
+  font-variant-numeric: tabular-nums;
+}
