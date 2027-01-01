@@ -4,7 +4,7 @@ Read [current state](../product/current-state.md) before resuming. Reconcile the
 
 Each row has a stable ID. Priority follows the job, not row order. A row inherits the dated branch and owner in its heading unless stated. COMPLETE requires the contract, integrated checks and stated evidence. A technical pass cannot establish family preference.
 
-## 2027-01-01 21:00 UTC · Studio maintainer · per-row branches
+## 2027-01-01 21:19 UTC · Studio maintainer · per-row branches
 
 | ID · priority · job | User story and acceptance contract | Dependency, files and responsible role | State, evidence, uncertainty and next action |
 | --- | --- | --- | --- |
@@ -118,15 +118,15 @@ Each row has a stable ID. Priority follows the job, not row order. A row inherit
 | H107 · P5 · 08, 10 | Return a relative’s contribution film to the right story. | H28, H101. Contribution review and chapter forms. | COMPLETE on PR 88 (f0504dc). [A returned chapter](../validation/returned-chapter.md) retained its chosen edition and public credit. The approved player waits for the saved story before opening. |
 | H108 · P2 · 01, 03 | Listen to the sound of a short phone recording before choosing the film. | H94. Story selection and local audio. | COMPLETE on PR 89 (8dbfb33). [Choosing the sound](../validation/phone-recording.md) worked before committing to the story. Family preference pending. |
 | H109 · P0 · 02, 03 | Align the microphone on a phone clip without changing existing edits. | H108. Source preparation. | COMPLETE on PR 89 (8dbfb33). [Fresh Opus timing](../validation/phone-recording.md) matched five microphone windows at zero lag. Old edits retained their clock. |
-| H110 · P2 · 03, 05 | Compare the wind and the calls without changing the original. | H108, H109. Sound and director. | REVIEW on codex/less-wind. [The whistle](../validation/wind.md) survived worker loss, shortening, history review and a restored backup. Both choices rejected a swapped WAV. |
+| H110 · P2 · 03, 05 | Compare the wind and the calls without changing the original. | H108, H109. Sound and director. | COMPLETE on PR 90 (9269de7). [The whistle](../validation/wind.md) survived worker loss, shortening, old versions and restore. Both mixes rejected a swapped track. |
 | H111 · P3 · 01, 03, 05 | Bring a missed reply into the edit after hearing it. | H106. Home and Montaje. | IN_PROGRESS on codex/keep-the-reply. Two restores preserved the revised 3 min 4.37 s film, four editions and the original source digests. |
 | H112 · P0 · 07, 08, 10 | Keep embedded GPS and camera details out of family downloads and local paired TV. | H107 exposed the problem. Independent from chapter navigation. | COMPLETE on PR 87 (c426ceb). [Removing camera tags](../validation/location.md) preserved both packet hashes and [paired playback](../validation/private-tv.md). Download older films again. Original files and private backups may keep the location. |
-| H113 · P2 · 05 | Ask the Director to soften the wind or return to the microphone. | H110. Local and agent commands. | IN_PROGRESS on codex/direct-the-wind. Tested the same microphone in a recovered portrait film and a complete reversal through the agent. Repeat the staged change after the worker fix. |
+| H113 · P2 · 05 | Ask the Director to soften the wind or return to the microphone. | H110. Local and agent commands. | REVIEW on codex/direct-the-wind. [Chat](../validation/direct-wind.md) matched the downloaded audio on Bloodshot and a restored FFmpeg project. Discard and reversal preserved prior versions. |
 | H114 · P3 · 04 | Look for a third documented year of a possible tradition. | H77. Private year notes. | IN_PROGRESS on codex/another-year. Helsinki photographs from 1930, 1931 and 1938 appeared in order. Withdrawing the middle note preserved the other two. |
 | H115 · P3 · 04 | Watch three winters together before committing to a film. | H114. Chronological photo review. | IN_PROGRESS on codex/three-winters. 864 frames matched the 1930, 1931 and 1938 photos. A collapsed player retained the save receipt. Both editing projects restored. Exercise editing again on an isolated copy. |
-| H116 · P3 · 03, 11 | Hear the same phrase from at least two distinct confirmed years, on request only. | H67, H77. Finder and year notebook. | IN_PROGRESS on codex/hear-the-years. Synthetic speech timings and private years passed separately from archival speech. A local transcription missed a genuine repeated word. Check owner corrections and withdrawal. |
+| H116 · P3 · 03, 11 | Hear the same phrase from at least two distinct confirmed years, on request only. | H67, H77. Finder and year notebook. | IN_PROGRESS on codex/hear-the-years. Two missions missed by local transcription returned distinct passages after owner marking. |
 | H117 · P0 · 02, 03 | Deliver the source track heard by the owner. Reject a changed microphone during a new delivery or cache lookup. | H109. Worker and render cache. | COMPLETE on PR 89 (8dbfb33). [Delivery](../validation/phone-recording.md) refused a substituted WAV and preserved the earlier film. Retry recovered the same bytes. |
-| H118 · P3 · 03, 11 | Mark an actual line a transcriber missed and find it again by year without publishing the words. | H116. Owner notebook. | IN_PROGRESS on codex/hear-the-years. Marked and heard a word in both archived transmissions. Verify withdrawal from a second browser profile before integration. |
+| H118 · P3 · 03, 11 | Mark an actual line a transcriber missed and find it again by year without publishing the words. | H116. Owner notebook. | IN_PROGRESS on codex/hear-the-years. Withdrawing either year now invalidates a fresh request for the other in an isolated browser profile. Data already received cannot be recalled. |
 
 ## Merge and verification
 
