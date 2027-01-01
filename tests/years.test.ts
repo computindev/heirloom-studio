@@ -324,3 +324,25 @@ test("el agente no ve notas ni acciones y las ideas disponibles se agotan sin re
   );
   expect(read().entries).toHaveLength(4);
 });
+
+test("un lugar confirmado conecta años independientemente del evento o tema", () => {
+  const a = { ...entry(1, 1976), place: "Patio del Olmo" };
+  const b = { ...entry(2, 1989), place: "patio  del olmo" };
+  const c = { ...entry(3, 1992), place: "Patio del Pino" };
+  const d = { ...entry(4, 1995), place: a.place, approximate: true };
+  const group = (entries: unknown[]) =>
+    matchingIdeas(readSidecar(json(...entries)), catalog);
+  const place = group([d, c, b, a]).find((idea) => idea.kind === "place");
+  expect(place).toMatchObject({
+    label: a.place,
+    years: [1976, 1989],
+    sources: [a.sourceHash, b.sourceHash],
+  });
+  expect(group([a, b]).map((idea) => idea.kind)).toEqual(["event", "place"]);
+  const onlyPlace = { ...b, subject: undefined, event: undefined };
+  expect(group([a, onlyPlace])).toEqual([place]);
+  expect(group([a, { ...onlyPlace, exclude: true }])).toEqual([]);
+  expect(group([a, { ...onlyPlace, place: c.place }])).toEqual([]);
+  expect(group([a, { ...onlyPlace, year: a.year }])).toEqual([]);
+  expect(group([a, { ...onlyPlace, sourceHash: hash(90) }])).toEqual([]);
+});

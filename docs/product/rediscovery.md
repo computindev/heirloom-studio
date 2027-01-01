@@ -108,3 +108,9 @@ A desktop and 375-pixel Chromium review found that the explanation fell below th
 **31 December 2026 · Local candidate.** Type checking, the production build and formatting checks passed. The private note, discovery and agent suites passed 24 tests in total. The final isolated Chromium scenario took 46.7 seconds including startup. A separate synthetic 230-entry import exercise returned five groups of 46 originals spanning 23 distinct years each. These checks establish local behavior on controlled inputs. A separate [archival trial](../validation/decade.md) uses documented years from a real collection. We have no family reactions.
 
 The camera-date addition passed the type check, production build, formatting check and 26 tests across the year notes, date reader, agent tools and discovery suites. Both Chromium stories passed using generated media. The final camera-date scenario also passed separately at desktop and 375-pixel widths. A JPEG independently generated with Pillow contained three different timestamps for original capture, digitization and modification. The reader returned only the original capture day.
+
+## A named place across years · H34 acceptance contract
+
+- The owner can confirm a place and its source on an original, including one already documented for an event or subject. Two distinct documented years at that named place open a chronological comparison. A different place, an uncertain year, an excluded note or a missing original cannot support it.
+- From Clips or a Director shortcut, the owner can see the dated images, read the evidence, correct a mistaken connection, dismiss it or restore it. The comparison invites the viewer to look for change without claiming a building, landscape or relationship changed.
+- The notebook keeps place labels local. Home requires its existing opt-in. A private note download includes the place. A film uses the existing preview and explicit approval path.
