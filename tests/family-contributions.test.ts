@@ -668,7 +668,7 @@ test("two photo accounts keep separate consent through withdrawal and opt-in off
   const { randomUUID } = await import("node:crypto");
   const { existsSync } = await import("node:fs");
   const { photoAccountPermission } = await import("../src/photo-accounts");
-  const { getYearNotes, editYears } =
+  const { getFamilyNotes, getYearNotes, editYears } =
     await import("../src/server/functions/years.server");
   const { exportProject, backupNoteCount } =
     await import("../src/server/archive/export");
@@ -754,7 +754,7 @@ test("two photo accounts keep separate consent through withdrawal and opt-in off
   siblingState.catalog = { ...published.catalog!, projectId: sibling };
   db.update(siblingState, "succeeded");
   expect(() => submit(sibling, ana.account)).toThrow(/otro proyecto/);
-  expect(getYearNotes(sibling).photoAccounts).toEqual([]);
+  expect(getFamilyNotes(sibling).photoAccounts).toEqual([]);
   const original = join(
     inputs,
     db.sources().folders.find((f) => f.id === folderId)!.label,
@@ -771,7 +771,10 @@ test("two photo accounts keep separate consent through withdrawal and opt-in off
   expect(() => submit(owner, { ...ana.withdrawal, key: randomUUID() })).toThrow(
     /no corresponde/,
   );
-  const records = getYearNotes(owner).photoAccounts;
+  const records = getFamilyNotes(owner).photoAccounts;
+  expect(JSON.stringify(getYearNotes(owner, true))).not.toMatch(
+    /photoAccounts|barca|Inés|Mateo/,
+  );
   const { photoAccountLimit, readPhotoSlip } =
     await import("../src/photo-accounts");
   const full = {
@@ -863,7 +866,7 @@ test("two photo accounts keep separate consent through withdrawal and opt-in off
     dir,
     createHash("sha256").update(manifestText).digest("hex"),
   );
-  expect(getYearNotes(fork).photoAccounts).toEqual(records);
+  expect(getFamilyNotes(fork).photoAccounts).toEqual(records);
   expect(getYearNotes(fork).contributions).toEqual([]);
   expect(
     readFileSync(
@@ -872,8 +875,8 @@ test("two photo accounts keep separate consent through withdrawal and opt-in off
     ),
   ).not.toMatch(/barca|Inés|Mateo/);
   submit(fork, teo.withdrawal);
-  expect(getYearNotes(owner).photoAccounts).toEqual(records);
-  expect(getYearNotes(fork).photoAccounts).toEqual([
+  expect(getFamilyNotes(owner).photoAccounts).toEqual(records);
+  expect(getFamilyNotes(fork).photoAccounts).toEqual([
     records[0],
     { sourceHash, id: teo.account.id, withdrawn: true },
   ]);
@@ -898,7 +901,7 @@ test("two photo accounts keep separate consent through withdrawal and opt-in off
     { sourceHash, id: ana.account.id, withdrawn: true },
     records[1],
   ];
-  expect(getYearNotes(owner).photoAccounts).toEqual(remaining);
+  expect(getFamilyNotes(owner).photoAccounts).toEqual(remaining);
   expect(submit(owner, ana.withdrawal)).toBe(getYearNotes(owner).revision);
   expect(() => submit(owner, ana.account)).toThrow(/se retiró/);
   const compact = join(base, "one-account");
@@ -951,7 +954,7 @@ test.each(["cancelled reimport", "historical edits-only restore"] as const)(
   async (scenario) => {
     const { randomUUID } = await import("node:crypto");
     const { photoAccountPermission } = await import("../src/photo-accounts");
-    const { getYearNotes, editYears } =
+    const { getFamilyNotes, getYearNotes, editYears } =
       await import("../src/server/functions/years.server");
     const { exportProject } = await import("../src/server/archive/export");
     const { duplicateProject } = await import("../src/server/archive/restore");
@@ -1071,7 +1074,7 @@ test.each(["cancelled reimport", "historical edits-only restore"] as const)(
         createHash("sha256").update(manifest).digest("hex"),
       );
     }
-    expect(getYearNotes(target).photoAccounts).toEqual(
+    expect(getFamilyNotes(target).photoAccounts).toEqual(
       narrators.map((n) => n.account),
     );
     const revision = getYearNotes(target).revision;
@@ -1134,7 +1137,7 @@ test.each(["cancelled reimport", "historical edits-only restore"] as const)(
       { sourceHash, id: firstNarrator.account.id, withdrawn: true },
       otherNarrator.account,
     ];
-    expect(getYearNotes(target).photoAccounts).toEqual(expected);
+    expect(getFamilyNotes(target).photoAccounts).toEqual(expected);
     if (scenario === "cancelled reimport") {
       const cancelled = db.get(owner);
       db.command({

@@ -220,6 +220,7 @@ test("la revisión del álbum se limita a la carpeta visible y caduca si cambia 
   ])
     expect(() => albumPreview(hash(unavailable))).toThrow();
   rmSync(dir, { recursive: true });
+  rmSync(join(root, ".ingest-prueba"), { recursive: true });
   expect(() => albumPreview(id)).toThrow();
 });
 
@@ -246,6 +247,10 @@ test("ni una selección excesiva ni una pista sobrante dejan copias parciales", 
 });
 
 test("cancelar durante la copia elimina los archivos preparados", async () => {
+  // A second import can already be preparing a selection in the same root.
+  const other = join(root, ".ingest-!previous");
+  mkdirSync(other);
+  writeFileSync(join(other, "source"), "unrelated");
   const before = readdirSync(root);
   const controller = new AbortController();
   const body = new ReadableStream<Uint8Array>({
@@ -273,8 +278,8 @@ test("cancelar durante la copia elimina los archivos preparados", async () => {
   );
   try {
     await vi.waitFor(() => {
-      const pending = readdirSync(root).find((name) =>
-        name.startsWith(".ingest-"),
+      const pending = readdirSync(root).find(
+        (name) => name.startsWith(".ingest-") && !before.includes(name),
       );
       expect(pending && readdirSync(join(root, pending))).toContain("track");
     });
@@ -283,6 +288,8 @@ test("cancelar durante la copia elimina los archivos preparados", async () => {
   }
   expect((await response).status).toBe(400);
   expect(readdirSync(root)).toEqual(before);
+  expect(readFileSync(join(other, "source"), "utf8")).toBe("unrelated");
+  rmSync(other, { recursive: true });
 });
 
 test("un álbum anterior conserva el orden y los lotes de Google conservan sus límites", async () => {
@@ -302,6 +309,29 @@ test("un álbum anterior conserva el orden y los lotes de Google conservan sus l
   for (let i = 0; i < 200; i++) writeFileSync(join(dir, i + ".jpg"), "foto");
   expect(() => selectionFiles(dir, true)).toThrow("230");
 });
+
+// Stand in for the decoder only. The worker still checks and publishes the
+// master, proxy and posters before making any provider request.
+const prepareTestPhoto: typeof import("../src/server/media/photo").indexPhoto =
+  async (_input, _filter, clipId, temp) => {
+    const proxyId = clipId + "-6.mp4";
+    const keyframeIds = [1, 2, 3].map((i) => clipId + "-6-" + i + ".jpg");
+    for (const id of [clipId + "-still.mkv", proxyId, ...keyframeIds])
+      writeFileSync(temp(id), id);
+    return {
+      frames: 120,
+      proxyId,
+      keyframeIds,
+      sampleFrames: [1, 2, 3],
+      encoder: "ffv1",
+      motion: 0,
+      signature: "0",
+      photoRgb: "",
+      focusFrame: 60,
+      wavId: null,
+      audioOffsetSamples: 0,
+    };
+  };
 
 test("un duplicado se prepara una vez y una duración imposible se rechaza antes de analizar", async () => {
   const db = await import("../src/server/jobs/db");
@@ -347,6 +377,8 @@ test("un duplicado se prepara una vez y una duración imposible se rechaza antes
         hasAudioStream: !isPhoto,
         seconds: 10,
         containerSeconds: 10,
+        chapterCount: 0,
+        tags: undefined,
         fps: 30,
         streams,
         video: isPhoto ? stream : undefined,
@@ -361,19 +393,9 @@ test("un duplicado se prepara una vez y una duración imposible se rechaza antes
     onsets: [],
     confidence: null,
   }));
-  const prepare = vi.spyOn(photo, "indexPhoto").mockResolvedValue({
-    frames: 120,
-    proxyId: "mock.mp4",
-    keyframeIds: ["a", "b", "c"],
-    sampleFrames: [1, 2, 3],
-    encoder: "ffv1",
-    motion: 0,
-    signature: "0",
-    photoRgb: "",
-    focusFrame: 60,
-    wavId: null,
-    audioOffsetSamples: 0,
-  });
+  const prepare = vi
+    .spyOn(photo, "indexPhoto")
+    .mockImplementation(prepareTestPhoto);
   const paid = vi.spyOn(index, "indexClips").mockImplementation(() => {
     throw Error("analysis started");
   });
@@ -616,6 +638,8 @@ test("acortar o reintentar una actualización fallida usa el álbum actual", asy
         hasAudioStream: !isPhoto,
         seconds: 10,
         containerSeconds: 10,
+        chapterCount: 0,
+        tags: undefined,
         fps: 30,
         streams,
         video: isPhoto ? stream : undefined,
@@ -630,19 +654,7 @@ test("acortar o reintentar una actualización fallida usa el álbum actual", asy
     onsets: [],
     confidence: null,
   }));
-  vi.spyOn(photo, "indexPhoto").mockResolvedValue({
-    frames: 120,
-    proxyId: "mock.mp4",
-    keyframeIds: ["a", "b", "c"],
-    sampleFrames: [1, 2, 3],
-    encoder: "ffv1",
-    motion: 0,
-    signature: "0",
-    photoRgb: "",
-    focusFrame: 60,
-    wavId: null,
-    audioOffsetSamples: 0,
-  });
+  vi.spyOn(photo, "indexPhoto").mockImplementation(prepareTestPhoto);
   const indexed = vi.spyOn(index, "indexClips").mockImplementation((p, clips) =>
     Effect.succeed({
       clips: [...clips],

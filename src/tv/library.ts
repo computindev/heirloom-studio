@@ -1,3 +1,4 @@
+import { matchesAudioDelivery, mixIdentity } from "../server/render/identity";
 import { DatabaseSync } from "node:sqlite";
 import { randomUUID } from "node:crypto";
 import {
@@ -28,11 +29,12 @@ import {
   root,
   mediaFile,
 } from "../server/jobs/db";
-import { hash } from "../server/editorial/bounds";
 import { published } from "../server/chapters/films";
 import { readOwnerCaptionTrack } from "../server/owner-captions";
 import { fingerprint } from "../server/media/ingest";
-import { ff, probe } from "../server/media/process";
+import { ff } from "../server/media/process";
+import { viewingMovie } from "../server/media/delivery";
+import { privateTags } from "../server/media/metadata";
 import { CaptionReviewChanged } from "./contract";
 import type {
   Candidate,
@@ -123,7 +125,8 @@ function checkpoint(live: Project, output: Output) {
     !edl ||
     !grid ||
     !output.receipt ||
-    output.receipt.mixId !== hash([grid.musicHash, edl.acts]) ||
+    !matchesAudioDelivery(p.musicId, output.receipt.final) ||
+    output.receipt.mixId !== mixIdentity(p.musicId, grid.musicHash, edl.acts) ||
     edl.revision !== output.revision ||
     edl.fps !== 30 ||
     Math.abs(edl.durationFrames - output.frames) > 1
@@ -314,12 +317,7 @@ async function thumbnails(
         "0:V:0",
         "-frames:v",
         "1",
-        "-map_metadata",
-        "-1",
-        "-map_metadata:s",
-        "-1",
-        "-map_chapters",
-        "-1",
+        ...privateTags,
         "-vf",
         "scale=" +
           size +
@@ -483,6 +481,7 @@ export async function prepare<T extends Edition>(
 }
 
 export { root as studioRoot };
+export { delivery } from "../server/media/delivery";
 export const outbox = join(root, "Para otra casa");
 
 // Prepare against the same verified Studio checkpoint as an ordinary TV grant.
@@ -542,48 +541,11 @@ export async function writeViewingCopy(
     return await newDirectory(target, async (stage) => {
       const video = join(dir, "film.mp4");
       await enoughSpace(stage, statSync(video).size);
-      const original = await probe(video, signal);
-      if (!original.video || original.audio?.codec_name !== "aac")
-        throw Error();
       // Preserve encoded picture and sound, omit other tracks, container tags
       // and chapter metadata. Only the separately chosen labels travel.
       const dest = join(stage, "film.mp4");
-      await ff(
-        [
-          "-xerror",
-          "-protocol_whitelist",
-          "file,pipe",
-          "-i",
-          video,
-          "-map",
-          "0:" + original.video.index,
-          "-map",
-          "0:" + original.audio.index,
-          "-map_metadata",
-          "-1",
-          "-map_metadata:s",
-          "-1",
-          "-map_chapters",
-          "-1",
-          "-c",
-          "copy",
-          "-movflags",
-          "+faststart",
-          dest,
-        ],
-        signal,
-      );
+      await viewingMovie(video, dest, signal);
       await chmod(dest, 0o600);
-      const delivered = await probe(dest, signal);
-      if (
-        delivered.streams.length !== 2 ||
-        delivered.fps !== 30 ||
-        delivered.video?.codec_name !== "h264" ||
-        delivered.audio?.codec_name !== "aac" ||
-        delivered.video.nb_frames !== original.video.nb_frames ||
-        Math.abs(delivered.seconds - original.seconds) > 1 / 30
-      )
-        throw Error();
       const files = [];
       for (const name of payloadNames(grant.film)) {
         const path = join(stage, name);

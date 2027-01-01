@@ -482,6 +482,13 @@ progress {
   width: 100%;
   margin-top: 8px;
 }
+.importsOffline {
+  flex-wrap: wrap;
+  font-size: 0.9rem;
+}
+.importsOffline > span {
+  flex: 1 1 24rem;
+}
 .notice > div {
   flex: 1;
 }
@@ -999,7 +1006,7 @@ dialog:has(.drop) .drop {
 .monitor[data-tone="sun"] :is(video, .cutawayStill) {
   filter: sepia(0.13) saturate(1.15) contrast(1.03);
 }
-.monitor strong {
+.monitor strong:not(.openingTitle) {
   position: absolute;
   top: 73%;
   left: 5%;
@@ -1472,6 +1479,7 @@ dialog:has(.drop) form .audition {
   gap: 5px;
   font-size: 13px;
 }
+.storyNote label.ambienceCheck,
 .mixControl label.ambienceCheck {
   display: flex;
   align-items: center;
@@ -1515,10 +1523,10 @@ dialog:has(.drop) form .audition {
   width: min(100%, 240px);
   margin: auto;
 }
-.monitor[data-format="portrait"] strong {
+.monitor[data-format="portrait"] strong:not(.openingTitle) {
   font-size: 16px;
 }
-.monitor strong {
+.monitor strong:not(.openingTitle) {
   overflow-wrap: anywhere;
   line-height: 1.05;
 }
@@ -1909,4 +1917,86 @@ details.usage small {
   min-height: 44px;
   height: auto;
   white-space: normal;
+}
+
+.privateDraft > .stack {
+  margin: 14px 0 18px;
+  max-width: 62rem;
+}
+.privateDraft p,
+.privateDraft ul {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.privateDraft .check {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+.privateDraft .check input {
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
+}
+.privateDraft input[type="file"] {
+  max-width: 32rem;
+  height: auto;
+  padding: 10px;
+}
+
+.recordingWindow {
+  min-width: 0;
+  border-block: 1px solid var(--line);
+  padding-block: 0.75rem;
+}
+.recordingWindow > summary {
+  font-weight: 600;
+}
+.windowEditor {
+  display: grid;
+  gap: 0.65rem;
+  margin-top: 0.7rem;
+}
+.windowViewer {
+  position: relative;
+  display: grid;
+  place-items: center;
+  background: #191a17;
+  border-radius: 0.65rem;
+  overflow: hidden;
+  color: #fff;
+}
+.windowViewer > span {
+  position: absolute;
+}
+.windowViewer video {
+  display: block;
+  width: 100%;
+  height: clamp(115px, 23vh, 235px);
+  object-fit: contain;
+}
+.windowControls {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+}
+.windowControls button {
+  flex: auto;
+  padding: 0.45rem 0.6rem;
+  min-width: 44px;
+}
+.windowControls button[aria-pressed="true"] {
+  background: var(--ink, #292a27);
+  color: white;
+}
+.recipes .windowControls input {
+  padding: 0.5rem 0;
+  min-width: 0;
+  margin: 0;
+  accent-color: var(--accent);
+}
+.recipes .windowEditor input[type="text"] {
+  font-size: 1rem;
+  padding: 0.55rem;
+  font-variant-numeric: tabular-nums;
 }

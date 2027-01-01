@@ -1,15 +1,25 @@
 import { createServerFn } from "@tanstack/react-start";
 
-export type BackupChoice = {
-  projectId: string;
-  revision: number;
+export type LastVerified = {
+  scope?: "history" | "edition";
+  runId: string;
+  liveRevision: number;
+  outputRevision: number;
   outputId: string;
-  originals: boolean;
-  transcripts: boolean;
-  notesRevision?: number;
-  familyRevision?: number;
-  accountsRevision?: number;
+  sha256: string;
 };
+export type BackupChoice =
+  | { projectId: string; lastVerified: LastVerified }
+  | {
+      projectId: string;
+      revision: number;
+      outputId: string;
+      originals: boolean;
+      transcripts: boolean;
+      notesRevision?: number;
+      familyRevision?: number;
+      accountsRevision?: number;
+    };
 export type StoryCopy = { projectId: string; expectedVersion: number };
 export const backupStory = createServerFn({ method: "POST" })
   .validator((v: StoryCopy) => {
@@ -32,7 +42,41 @@ export const backupStory = createServerFn({ method: "POST" })
   });
 
 export const backupFilm = createServerFn({ method: "POST" })
-  .validator((v: BackupChoice) => {
+  .validator((v: BackupChoice): BackupChoice => {
+    if (v && typeof v === "object" && "lastVerified" in v) {
+      const pin = v.lastVerified;
+      if (
+        typeof v.projectId !== "string" ||
+        typeof pin?.runId !== "string" ||
+        (pin.scope !== undefined &&
+          pin.scope !== "history" &&
+          pin.scope !== "edition") ||
+        !pin.runId.length ||
+        pin.runId.length > 100 ||
+        !Number.isSafeInteger(pin.liveRevision) ||
+        !Number.isSafeInteger(pin.outputRevision) ||
+        pin.outputRevision < 1 ||
+        pin.outputRevision > pin.liveRevision ||
+        typeof pin.outputId !== "string" ||
+        !/^[a-f0-9]{64}\.mp4$/.test(pin.outputId) ||
+        typeof pin.sha256 !== "string" ||
+        !/^[a-f0-9]{64}$/.test(pin.sha256)
+      )
+        throw Error("Revisa la última película verificada.");
+      const { scope, runId, liveRevision, outputRevision, outputId, sha256 } =
+        pin;
+      return {
+        projectId: v.projectId,
+        lastVerified: {
+          scope,
+          runId,
+          liveRevision,
+          outputRevision,
+          outputId,
+          sha256,
+        },
+      };
+    }
     if (
       typeof v?.projectId !== "string" ||
       typeof v.outputId !== "string" ||

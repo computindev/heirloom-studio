@@ -1,6 +1,7 @@
 import { createReadStream, statSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { join } from "node:path";
+import type { delivery } from "../server/media/delivery";
 import type { House } from "./house";
 
 export function range(header: string | undefined, size: number) {
@@ -16,7 +17,10 @@ export function range(header: string | undefined, size: number) {
 export class Streams {
   private active = new Map<ServerResponse, { screen: string; film: string }>();
 
-  constructor(private house: House) {}
+  constructor(
+    private house: House,
+    private studioDelivery: typeof delivery | undefined,
+  ) {}
 
   interrupt() {
     for (const [res, { screen, film }] of this.active) {
@@ -30,7 +34,7 @@ export class Streams {
     }
   }
 
-  send(req: IncomingMessage, res: ServerResponse, token: string) {
+  async send(req: IncomingMessage, res: ServerResponse, token: string) {
     const match =
       /^\/watch\/([a-f0-9-]+)\/(film\.mp4|[012]\.jpg|captions\.vtt)$/.exec(
         req.url!,
@@ -38,9 +42,10 @@ export class Streams {
     const screen = this.house.authenticate(token);
     if (!match || !screen) throw Error();
     const [, id, name] = match;
-    const film = screen.grants.find((g) => g.film.id === id)?.film;
+    const grant = screen.grants.find((g) => g.film.id === id);
+    if (!grant) throw Error();
+    const { film } = grant;
     if (
-      !film ||
       (name === "captions.vtt" && !film.subtitles) ||
       (name.endsWith(".jpg") &&
         name !== `${film.cover}.jpg` &&
@@ -49,12 +54,33 @@ export class Streams {
       throw Error();
     // The v1 file on disk has a historical name. It carries no language
     // information. The track's label comes from the approved edit.
-    const file = join(
-        this.house.root,
-        film.id,
-        name === "captions.vtt" ? "es.vtt" : name,
-      ),
-      size = statSync(file).size;
+    let file = join(
+      this.house.root,
+      film.id,
+      name === "captions.vtt" ? "es.vtt" : name,
+    );
+    if (name === "film.mp4" && this.studioDelivery) {
+      // A grant can outlive Studio's source and the version that issued it.
+      // Pin the bytes already entrusted to this screen, including light copies.
+      const controller = new AbortController();
+      const cancel = () => controller.abort();
+      res.once("close", cancel);
+      try {
+        file = await this.studioDelivery(
+          file,
+          grant.rendition?.sha256 ?? grant.sha256,
+          controller.signal,
+        );
+        controller.signal.throwIfAborted();
+        if (
+          !this.house.authenticate(token)?.grants.some((g) => g.film.id === id)
+        )
+          throw Error();
+      } finally {
+        res.off("close", cancel);
+      }
+    }
+    const size = statSync(file).size;
     const bytes = range(req.headers.range, size);
     res.setHeader("Accept-Ranges", "bytes");
     if (!bytes) {

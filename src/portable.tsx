@@ -12,6 +12,7 @@ import {
 } from "./server/functions/backup";
 import type { BackupProgress } from "./backup-progress";
 import type { Project } from "./schemas/commands";
+import { editionLabel } from "./export-state";
 import "./portable.css";
 
 const noteCount = (n: number) =>
@@ -38,8 +39,22 @@ export function Portable({ p }: { p: Project }) {
   const [originals, includeSources] = useState(false);
   const [transcripts, includeSpeech] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [scope, chooseScope] = useState<"history" | "edition">("history");
   const ready =
     p.output?.revision === p.revision && p.run.status === "succeeded";
+  const lastVerified =
+    (p.run.status === "failed" || p.run.status === "cancelled") &&
+    p.output?.receipt?.final.passed
+      ? {
+          scope,
+          runId: p.run.id,
+          liveRevision: p.revision,
+          outputRevision: p.output.revision,
+          outputId: p.output.id,
+          sha256: p.output.receipt.final.sha256,
+        }
+      : undefined;
+  const edition = p.output && editionLabel(p.output.revision, p.output.id);
   const [opened, setOpened] = useState(false);
   const [approvedRevision, includeNotes] = useState<number>();
   const [accountsRevision, includeAccounts] = useState<number>();
@@ -61,16 +76,18 @@ export function Portable({ p }: { p: Project }) {
   const action = useMutation({
     mutationFn: () =>
       backupFilm({
-        data: {
-          projectId: p.id,
-          revision: p.revision,
-          outputId: p.output!.id,
-          originals,
-          transcripts,
-          ...(consent ? { notesRevision: approvedRevision } : {}),
-          ...(familyConsent ? { familyRevision } : {}),
-          ...(accountsConsent ? { accountsRevision } : {}),
-        },
+        data: lastVerified
+          ? { projectId: p.id, lastVerified }
+          : {
+              projectId: p.id,
+              revision: p.revision,
+              outputId: p.output!.id,
+              originals,
+              transcripts,
+              ...(consent ? { notesRevision: approvedRevision } : {}),
+              ...(familyConsent ? { familyRevision } : {}),
+              ...(accountsConsent ? { accountsRevision } : {}),
+            },
       }),
     retry: false,
     onSettled() {
@@ -103,121 +120,195 @@ export function Portable({ p }: { p: Project }) {
       }}
     >
       <summary>Guardar una copia privada</summary>
-      {ready ? (
+      {ready || lastVerified ? (
         <section aria-label="Copia privada">
-          <small>
-            Solo este proyecto. Para copiar una historia con varios capítulos,
-            abre Capítulos y elige «Guardar historia aprobada».
-          </small>
-          <small>
-            Incluye las películas, el montaje y todo el material de edición,
-            incluso voces y tomas que no aparecen en la película. La carpeta se
-            guarda sin cifrar en este equipo.
-          </small>
-          <fieldset
-            disabled={isPending}
-            onChange={() => {
-              action.reset();
-              setCopied(false);
-            }}
-          >
-            <label className="consent">
-              <input
-                type="checkbox"
-                checked={originals}
-                disabled={p.archive?.originals === false}
-                onChange={(e) => includeSources(e.target.checked)}
-              />
-              Incluir los archivos importados
-            </label>
-            {p.archive?.originals === false && (
-              <small>Esta recuperación solo tiene las copias de edición.</small>
-            )}
-            <label className="consent">
-              <input
-                type="checkbox"
-                checked={transcripts}
-                onChange={(e) => includeSpeech(e.target.checked)}
-              />
-              Incluir subtítulos y transcripciones completas de los clips que se
-              escuchan en alguna versión
-            </label>
-            {!!available?.contributions && (
-              <>
-                <label className="consent">
-                  <input
-                    type="checkbox"
-                    checked={familyConsent}
-                    onChange={(e) =>
-                      includeFamily(
-                        e.target.checked ? available.revision : undefined,
-                      )
-                    }
-                  />
-                  Incluir créditos y relatos de los aportes familiares (
-                  {available.contributions})
-                </label>
-                <small>
-                  La copia privada guardará sin cifrar el crédito, el relato y
-                  las aclaraciones de cada original aportado.
-                </small>
-              </>
-            )}
-            {available?.photoAccounts && (
-              <>
-                <label className="consent">
-                  <input
-                    type="checkbox"
-                    checked={accountsConsent}
-                    onChange={(e) =>
-                      includeAccounts(
-                        e.target.checked ? available.revision : undefined,
-                      )
-                    }
-                  />
-                  Incluir los relatos privados de las fotos y sus retiradas
-                </label>
-                <small>
-                  {photoAccountSummary(available.photoAccounts)}. La copia
-                  guarda las palabras y los nombres sin cifrar. Cada retirada
-                  conserva solo su referencia.
-                </small>
-              </>
-            )}
-            {available && available.count > 0 && (
-              <>
-                <label className="consent">
-                  <input
-                    type="checkbox"
-                    checked={consent}
-                    onChange={(e) =>
-                      includeNotes(
-                        e.target.checked ? available.revision : undefined,
-                      )
-                    }
-                  />
-                  Incluir {noteCount(available.count)} de Recuerdos entre años
-                </label>
-                <small>
-                  Se copiarán sin cifrar las fechas, los temas, los eventos y
-                  sus fuentes de todas las versiones guardadas, incluso las
-                  notas excluidas de las sugerencias. Al recuperar, las
-                  sugerencias en Inicio quedarán desactivadas.
-                </small>
-              </>
-            )}
-            {(notebook.isError || available === null) && (
+          {lastVerified ? (
+            <>
+              <p>
+                Última película verificada · {edition}. Se omiten los cambios
+                del intento interrumpido.
+              </p>
               <small>
-                No se pudieron consultar las notas privadas. La copia se
-                guardará sin ellas.
+                Esta es la película A del proyecto, incluso si estás viendo B en
+                la comparación u otra película en Capítulos.
               </small>
-            )}
-          </fieldset>
+              <fieldset
+                disabled={isPending}
+                onChange={() => {
+                  action.reset();
+                  setCopied(false);
+                }}
+              >
+                <legend>Qué quieres guardar</legend>
+                <label className="consent">
+                  <input
+                    type="radio"
+                    name={"rescue-" + p.id}
+                    aria-describedby={"backup-history-" + p.id}
+                    checked={scope === "history"}
+                    onChange={() => chooseScope("history")}
+                  />
+                  Con el historial de ediciones
+                </label>
+                <small id={"backup-history-" + p.id}>
+                  Incluye los montajes y las exportaciones guardados hasta esta
+                  versión. Se necesitan sus películas y sus materiales de
+                  edición.
+                </small>
+                <label className="consent">
+                  <input
+                    type="radio"
+                    name={"rescue-" + p.id}
+                    aria-describedby={"backup-edition-" + p.id}
+                    checked={scope === "edition"}
+                    onChange={() => chooseScope("edition")}
+                  />
+                  Solo esta exportación y su montaje
+                </label>
+                <small id={"backup-edition-" + p.id}>
+                  Omite los otros montajes, los materiales exclusivos de ellos y
+                  todas las demás exportaciones, incluso las de la misma
+                  versión.
+                </small>
+              </fieldset>
+            </>
+          ) : (
+            <small>
+              Película del proyecto · {edition}. En una comparación, el montaje
+              actual corresponde a A. Para copiar una historia con varios
+              capítulos, abre Capítulos y elige «Guardar historia aprobada».
+            </small>
+          )}
+          <small>
+            {lastVerified && scope === "edition"
+              ? "Incluye esta película, su montaje y todo su material de edición."
+              : "Incluye las películas, los montajes y todo su material de edición."}{" "}
+            Se guardan también las voces y las tomas sin usar. La carpeta se
+            guarda sin cifrar en este equipo. Los archivos antiguos pueden
+            conservar la ubicación de la cámara.
+          </small>
+          {lastVerified ? (
+            <small>
+              Se excluyen los archivos importados, las notas privadas, los
+              relatos y créditos familiares, los subtítulos, las transcripciones
+              y los permisos de TV.
+            </small>
+          ) : (
+            <fieldset
+              disabled={isPending}
+              onChange={() => {
+                action.reset();
+                setCopied(false);
+              }}
+            >
+              <label className="consent">
+                <input
+                  type="checkbox"
+                  checked={originals}
+                  disabled={p.archive?.originals === false}
+                  onChange={(e) => includeSources(e.target.checked)}
+                />
+                Incluir los archivos importados
+              </label>
+              {p.archive?.originals === false && (
+                <small>
+                  Esta recuperación solo tiene las copias de edición.
+                </small>
+              )}
+              <label className="consent">
+                <input
+                  type="checkbox"
+                  checked={transcripts}
+                  onChange={(e) => includeSpeech(e.target.checked)}
+                />
+                Incluir subtítulos y transcripciones completas de los clips que
+                se escuchan en alguna versión
+              </label>
+              {!!available?.contributions && (
+                <>
+                  <label className="consent">
+                    <input
+                      type="checkbox"
+                      checked={familyConsent}
+                      onChange={(e) =>
+                        includeFamily(
+                          e.target.checked ? available.revision : undefined,
+                        )
+                      }
+                    />
+                    Incluir créditos y relatos de los aportes familiares (
+                    {available.contributions})
+                  </label>
+                  <small>
+                    La copia privada guardará sin cifrar el crédito, el relato y
+                    las aclaraciones de cada original aportado.
+                  </small>
+                </>
+              )}
+              {available?.photoAccounts && (
+                <>
+                  <label className="consent">
+                    <input
+                      type="checkbox"
+                      checked={accountsConsent}
+                      onChange={(e) =>
+                        includeAccounts(
+                          e.target.checked ? available.revision : undefined,
+                        )
+                      }
+                    />
+                    Incluir los relatos privados de las fotos y sus retiradas
+                  </label>
+                  <small>
+                    {photoAccountSummary(available.photoAccounts)}. La copia
+                    guarda las palabras y los nombres sin cifrar. Cada retirada
+                    conserva solo su referencia.
+                  </small>
+                </>
+              )}
+              {available && available.count > 0 && (
+                <>
+                  <label className="consent">
+                    <input
+                      type="checkbox"
+                      checked={consent}
+                      onChange={(e) =>
+                        includeNotes(
+                          e.target.checked ? available.revision : undefined,
+                        )
+                      }
+                    />
+                    Incluir {noteCount(available.count)} de Recuerdos entre años
+                  </label>
+                  <small>
+                    Se copiarán sin cifrar las fechas, los temas, los eventos y
+                    sus fuentes de todas las versiones guardadas, incluso las
+                    notas excluidas de las sugerencias. Al recuperar, las
+                    sugerencias en Inicio quedarán desactivadas.
+                  </small>
+                </>
+              )}
+              {(notebook.isError || available === null) && (
+                <small>
+                  No se pudieron consultar las notas privadas. La copia se
+                  guardará sin ellas.
+                </small>
+              )}
+            </fieldset>
+          )}
           {data && "path" in data ? (
             <div className="receipt">
               <strong role="status">
                 <Check aria-hidden="true" /> Copia verificada
               </strong>
+              {lastVerified && (
+                <small>
+                  {scope === "edition"
+                    ? "Solo esta exportación y su montaje"
+                    : "Con el historial de ediciones"}{" "}
+                  · {edition}
+                </small>
+              )}
               <small>
                 {data.revisions === 1
                   ? "1 versión"
@@ -268,7 +359,11 @@ export function Portable({ p }: { p: Project }) {
               <Archive aria-hidden="true" />
               {isPending
                 ? "Guardando y verificando…"
-                : "Crear copia en este equipo"}
+                : lastVerified
+                  ? (scope === "edition"
+                      ? "Guardar sin historial · "
+                      : "Guardar con historial · ") + edition
+                  : "Crear copia en este equipo"}
             </button>
           )}
           {counter && (
@@ -358,7 +453,8 @@ export function CopyApprovedStory({
         <small>
           La carpeta se guarda sin cifrar en este equipo. Incluye todas las
           exportaciones guardadas de cada proyecto, la música y el material de
-          edición, incluso voces y tomas sin usar.
+          edición, incluso voces y tomas sin usar. Los archivos antiguos pueden
+          conservar la ubicación de la cámara.
         </small>
         <small>
           Se excluyen las propuestas pendientes, las notas privadas, los
@@ -584,7 +680,7 @@ function RecoveryPanel() {
           ) : (
             <>
               <strong>
-                {info.name} · Versión {info.revision}
+                {info.name} · {editionLabel(info.revision, info.outputId)}
               </strong>
               <small>
                 {info.revisions === 1

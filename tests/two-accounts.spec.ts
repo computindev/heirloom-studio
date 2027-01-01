@@ -240,7 +240,26 @@ test("dos familiares cuentan lo que recuerdan y retiran su relato por separado",
   expect(restoredId).not.toBe(originalId);
   await showAccounts();
   await expect(accounts.locator("blockquote")).toHaveCount(2);
+  // A second owner tab has this withdrawal open for review. Its copy of
+  // the words and author must disappear when the first tab accepts it.
+  const other = await page.context().newPage();
+  await other.goto(page.url());
+  await other.getByText("Aportes familiares", { exact: true }).click();
+  const otherAccounts = other.getByRole("region", {
+    name: "Relatos privados de la foto 1",
+  });
+  await otherAccounts
+    .getByLabel("Ficha de relato o retirada")
+    .setInputFiles(returns[0].withdrawal);
+  await expect(otherAccounts.getByRole("group")).toContainText(
+    storytellers[0].text,
+  );
   await acceptFile(returns[0].withdrawal, "withdrawal");
+  await expect(otherAccounts.locator("blockquote")).toHaveCount(1);
+  await expect(otherAccounts).not.toContainText(storytellers[0].author);
+  await expect(otherAccounts).not.toContainText(storytellers[0].text);
+  await expect(otherAccounts).toContainText(storytellers[1].text);
+  await other.close();
   await expect(accounts.locator("blockquote")).toHaveCount(1);
   await expect(accounts).not.toContainText("Inés");
   await expect(accounts.locator("blockquote")).toContainText(

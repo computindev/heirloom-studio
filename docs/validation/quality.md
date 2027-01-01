@@ -128,6 +128,18 @@ This is a new assessment of all 18 definitions above, using the last reported sc
 | Recovery | 8 | 8 | M · high for current format. A [new library](chapter-progress.md) opened the earlier approved chapter and the continuation after restoring both. | Beyond the same-build recovery, test a saved older archive with a newer release. |
 | Long-term durability | — | — | M · pending. Human-readable instructions, digests and distinct playback files are prerequisites. | A round trip today cannot establish future compatibility. Keep a versioned migration fixture and schedule a future human recheck. |
 
+## Update · [See the smile and read the title](read-the-title.md)
+
+1 January 2027. Compare editions 6 and 7 of the park films. The scale and all other estimates above carry forward. Assess with a family before interpreting these scores as preferences.
+
+| Dimension | Previous | Now | Evidence, method and confidence | Next check |
+| --- | ---: | ---: | --- | --- |
+| Visual quality | 7 | 8 | M+A · medium. The smile stays visible in a 384 px preview. Two openings and all 45 joins were inspected against the saved edit. | A low subject or a very short hold can still compete with the card. |
+| Audio preservation | 8 | 8 | M · high. Identical decoded audio after each title change. Seven and two recording windows remain aligned. | Listen on living-room speakers. |
+| Accessibility | 7 | 7 | M+A · medium. Both titles cleared the TV caption line during playback. Tab brings the controls back. | Check paused readability with native controls, zoom and an actual remote. |
+| Television usability | 6 | 6 | M+A · medium in Chromium. Opening overlays concealed the new title in both films. Rechecking after the fix showed no obstruction at four times on each. | Screen size, physical input and family use remain open. |
+| Performance | 5 | 5 | M · high for this host. Both standalone films finished. A 38 ms wait and 109 dropped frames in the longer one warrant another trial under less load. | Compare on the intended viewing device. |
+
 ## What to ask a family
 
 With consent, let the family choose a scene and a viewer. Have them try the controls without prompts. Ask what felt missing, what they would take out, whether the voice sounded right and what should stay private. Invite them to keep a copy. Record voluntary replay or a request for another chapter only if they choose to tell us. No background analytics or automatic messages.

@@ -2,9 +2,9 @@
 
 Read the [job ledger](execution-ledger.md) for states, the [product inventory](../product/current-state.md) for boundaries and the [quality review](../validation/quality.md) for evidence and confidence. Keep this page short enough to resume after a lost session. Confirm the active branch and remote checks before starting another run.
 
-## Daily briefing · 10:26 UTC
+## Daily briefing · 21:00 UTC
 
-- Main reached 2593f07. PRs 23–62 passed both merge gates. Main passed after PR 61. Check [first start](../validation/first-start.md) if either runtime fails on a new library. The [editable cost model](../product/unit-economics.md) separates the streaming subscription from full-resolution storage.
+- Main reached 8dbfb33. PRs 23–89 passed both merge gates. Main passed after PR 88. Check [first start](../validation/first-start.md) if either runtime fails on a new library. The [editable cost model](../product/unit-economics.md) separates the streaming subscription from full-resolution storage.
 - After the host changed, the [new showcase](../validation/rehearsal.md) produced five downloadable cuts, a stand-alone player, a verified editable project and a source kit. Use its hashes for the current downloads. No media or credentials belong in the repository.
 - Restoring the first five cuts enabled [scene protection](../validation/protected-shot.md). The following [two edits](../validation/laughter.md) moved a reaction and lowered the chord just before it. Compare the evening close and the returning laugh. Audience response remains unknown.
 - [The second collection](../validation/decade.md) covers museum photographs, recurring birthdays, readable dates, six recovered edits and two renderers. [A separate recording](../validation/hidden-voice.md) exercises a late voice in a long fictional scene.
@@ -15,7 +15,34 @@ Read the [job ledger](execution-ledger.md) for states, the [product inventory](.
 - [The viewing copy](../validation/chapter-viewing.md) played for 3:42 on a phone-sized browser with Studio offline. The receiving service resumed with the source disk absent. The four delivered files matched the ZIP. Reviews identified a misleading host instruction and a permission ambiguity. Both changed and passed a second focused trial. No living-room hardware has been verified.
 - [Two local album trials](../validation/large-local.md) covered 1,150 uploads apiece. Three defects found during review now have failing and passing controls, including a disk-full case that still reached automatic analysis. No real credentials used.
 - [A hard stop](../validation/job-scratch.md) left the first fifty completed items intact and let the next worker recover temporary disk space. Keep removable-volume testing open.
-- The revised openings left the same question, laugh and final sounds intact. The new title cleared the smile in a narrow frame. TV controls still covered it at playback start, so the follow-up trial cleared the controls and moved early captions. Both openings passed a second browser check. Review H68, H69, H75 and H80 on the integrated path.
+- The [revised openings](../validation/other-cut.md) left the same question, laugh and final sounds intact. The new title cleared the smile in a narrow frame. TV controls still covered it at playback start, so the follow-up trial cleared the controls and moved early captions. Both openings passed a second browser check. The offline comparison switches without moving the playhead. [Read the title](../validation/read-the-title.md) documents the two exports. Compare the older title and check the saved edition link on return to Montaje. A separate five-item trial switched to local editing after a simulated image failure. The 18 s Bloodshot export made no more provider requests. A new link takes the owner back to the missing selection. [Repairing a picture](../validation/visible-photographs.md) uncovered an older proxy and film mismatch. Preserve the old edition and start a new project from the originals.
+- [Choose the files first](../validation/album-start.md) shows the local selection above the music controls. [Reopening the folder](../validation/reopen-album.md) retained the intended 1,150 items. The Google denial, cancellation and success paths ran with synthetic responses.
+
+- [Compare two approved films](../validation/compare-exports.md) in the same player. One browser trial caught the wrong download action on a narrow screen. Another exposed old text over the other cut. Check that only the edition on screen owns the download and captions. A larger album has since suggested two distinct days. The owner could correct the list before opening the first film.
+
+- [Listen to a search result](../validation/finder-listen.md) before opening the full recording. The browser now receives only the chosen passage during that first listen. Use [one project](../validation/finder-scope.md) when an older film falls outside the recent scans. Search terms stay off URLs.
+
+- [Finish here](../validation/finish-here.md) let the owner switch to local editing after a partial provider response. Repeated the test through a private backup. The [last unanswered question](../validation/missing-choice.md) is reachable at 320 px. [The flowers](../validation/photo-detail.md) survived two recoveries. The owner could preview the [last Spanish reply](../validation/which-exchange.md) and choose it for the export. [Two silent films](../validation/archival-silence.md) retained digital silence. The [protected dance](../validation/continuous-recipes.md) stayed in its original order.
+- A [field recording](../validation/listen-to-the-place.md) suggested a 14-second passage. Reopened the choices twice with the import disconnected. The final call finished before the cut.
+- [Choose a different passage](../validation/start-here.md) moves a whole section on the film clock. The 1912 California scan starts on the tree after the change. Its earlier cut on grey leader is still available.
+- [Private backup checks](../validation/original-checks.md) now exercise same-length substitutions and changes during verification. Older editing files without a prior identity remain a separate case.
+- [Recovery after a failed edit](../validation/last-good-copy.md) kept all four editions. In a second rehearsal with an earlier film missing, the owner rescued the last complete edit. An [earlier approved chapter](../validation/keep-edition.md) continued to play in order after both recoveries.
+- The first museum film stopped at 70% on the built-in Nostalgia track. [The AAC rehearsal](../validation/piano-headroom.md) reproduced the failure on two FFmpeg versions. The same project now produces the full eight-second film with its requested soundtrack.
+- [Compare expressions](../validation/favorite-expression.md) before accepting the opening picture. The new [last-photo audition](../validation/quiet-photograph.md) keeps a piano chord from jumping out when the field recording ends. The start of that passage measured 11.81 dB lower over 160 ms.
+- [Late camera dates](../validation/date-pages.md) and [two notebooks](../validation/family-tradition.md) let the owner compare one event in separate years. The mixed folder needs an explicit media choice before scanning. Only individually marked notes can cross albums.
+- [A day in one folder](../validation/one-day.md) checks the photographs with the family before making a film. The [likely years](../validation/year-interval.md) of an archival scan travel with the owner’s explanation and stay out of precise date matches.
+
+- [A later year](../validation/notebook-followup.md) brings Irma from the sled to the water. The Home idea concealed the private theme. Playback stopped on withdrawal. A fresh proposal was approved and both masters survived offline recovery.
+
+- [A sled and a pool](../validation/read-the-photo.md) exposed a caption hiding the subject. Try the higher position on a paused image and in the second film. The [paired TV](../validation/screen-captions.md) has its own subtitle preference.
+
+- [A short program](../validation/family-night.md) played both museum films in the agreed order with the chosen captions. Removing the first grant ended a replay and left the second film accessible. Only the paired browser was tested.
+
+- The [missing exchange](../validation/unheard.md) played only after a request on Home. The owner can dismiss it. A separate phone trial exposed GPS in a direct FFmpeg chapter download. [Checked both downloads](../validation/location.md) and a [paired screen](../validation/private-tv.md) without GPS. Keep the original and editing archives private.
+
+- [A return from a relative](../validation/returned-chapter.md) reached an existing story. A delayed refresh had opened the older player during approval. A repeat browser check followed all three approved chapters in order. [The phone microphone](../validation/phone-recording.md) revealed an Opus timing offset and a second recording substituted after review. Both are now exercised before publication.
+
+- [A field recording](../validation/phone-recording.md) kept the microphone the owner chose. [The whistle](../validation/wind.md) sounded clearer after reducing the low wind. Prefer the original if a lower voice or the wind itself is part of the memory.
 
 ## Resume in order of dependency
 

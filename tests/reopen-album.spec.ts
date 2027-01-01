@@ -156,7 +156,14 @@ test("una carpeta solo de fotos exige elegirlas y confirma otra vez si cambia", 
     await expect(status).toContainText("1 foto · 0 vídeos");
     await expect(photos).not.toBeChecked();
     await expect(create).toBeDisabled();
+    const jump = page.getByRole("button", {
+      name: "Revisar la selección de fotos",
+    });
+    await jump.click({ timeout: 2000 });
+    await expect(photos).toBeFocused();
+    await expect(photos).not.toBeChecked();
     await photos.check();
+    await expect(jump).toHaveCount(0);
     await page.getByLabel("Nombre del proyecto").fill("Retrato");
     await page.getByLabel("Pista musical").selectOption("walzer-tender");
     await page
@@ -170,11 +177,13 @@ test("una carpeta solo de fotos exige elegirlas y confirma otra vez si cambia", 
     await expect(photos).not.toBeChecked();
     await expect(share).not.toBeChecked();
     await expect(create).toBeDisabled();
+    await expect(jump).toBeVisible();
     await folder.selectOption({ label: basename(empty) });
     await expect(status).toContainText(
       "Esta carpeta no contiene fotos ni vídeos compatibles.",
     );
     await expect(create).toBeDisabled();
+    await expect(jump).toHaveCount(0);
   } finally {
     rmSync(only, { recursive: true, force: true });
     rmSync(empty, { recursive: true, force: true });
@@ -225,7 +234,27 @@ for (const [width, height] of [
           timeout: 3000,
         });
         await expect(photos).not.toBeChecked();
-        await photos.check();
+        const jump = dlg.getByRole("button", {
+          name: "Decidir si incluir las fotos",
+        });
+        const submit = dlg.getByRole("button", { name: "Crear montaje" });
+        await submit.scrollIntoViewIfNeeded();
+        await expect(submit).toBeDisabled();
+        await expect(jump).toBeInViewport({ ratio: 1, timeout: 2000 });
+        await expect(submit).toHaveAccessibleDescription(
+          "Decidir si incluir las fotos",
+        );
+        await jump.focus();
+        await page.keyboard.press("Enter");
+        await expect(photos).toBeFocused();
+        await expect(photos).toBeInViewport({ ratio: 1 });
+        await expect(videos).toBeInViewport({ ratio: 1 });
+        await expect(photos).not.toBeChecked();
+        await expect(videos).not.toBeChecked();
+        await expect(submit).toBeDisabled();
+        await page.keyboard.press("Space");
+        await expect(jump).toHaveCount(0);
+        await expect(submit).toHaveAccessibleDescription("");
         await expect(photos).toBeChecked();
         await expect(videos).not.toBeChecked();
         await page.keyboard.press("ArrowDown");

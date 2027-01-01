@@ -3,7 +3,14 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, onTestFinished, test, vi } from "vitest";
-import { creditLayout, creditTiming, finalImageFrames } from "../src/credit";
+import {
+  creditLayout,
+  creditTiming,
+  finalImageFrames,
+  openingTiming,
+  openingLayout,
+  retitle,
+} from "../src/credit";
 import { formats } from "../src/schemas/formats";
 import type { Project } from "../src/schemas/commands";
 import type { RenderPlan } from "../src/schemas/contracts";
@@ -336,7 +343,7 @@ test("turning off quiet return finds the verified legacy export with an absent f
   const { findRender, keepMovie, publishRender } =
     await import("../src/server/render/cache");
   const { artifact } = await import("../src/server/jobs/db");
-  const { mkdirSync, writeFileSync } = await import("node:fs");
+  const { mkdirSync } = await import("node:fs");
   const { fingerprint } = await import("../src/server/media/ingest");
   const p = { id: "quiet-legacy", run: { effective: "ffmpeg" } } as Project;
   const signal = new AbortController().signal;
@@ -344,7 +351,26 @@ test("turning off quiet return finds the verified legacy export with an absent f
   Object.assign(changed.edl.acts[0][0], { muteMusic: true });
   mkdirSync(artifact(p, ""), { recursive: true });
   const movie = artifact(p, "synthetic.mp4");
-  writeFileSync(movie, "previous approved bytes");
+  execFileSync(process.env.FFMPEG_PATH || "ffmpeg", [
+    "-v",
+    "error",
+    "-y",
+    "-f",
+    "lavfi",
+    "-i",
+    "color=s=160x90:r=30:d=1",
+    "-f",
+    "lavfi",
+    "-i",
+    "sine=d=1:r=48000",
+    "-c:v",
+    "libx264",
+    "-threads",
+    "1",
+    "-c:a",
+    "aac",
+    movie,
+  ]);
   await findRender(p, changed, signal);
   const key = p.run.renderKey;
   const id = await keepMovie(p, movie, signal);
@@ -429,4 +455,224 @@ test("music bridge cache preserves ordinary mix and picture keys across edits", 
       }
     }
   }
+});
+
+test("only a visible change in opening treatment invalidates an earlier export", async () => {
+  const { captionProject } = await import("./caption-project");
+  const { findRender, pictureKey } = await import("../src/server/render/cache");
+  const p = captionProject(null);
+  const signal = new AbortController().signal;
+  const receipt = async (title: string, lowerTitle?: boolean) => {
+    p.finish = {
+      ...look,
+      title,
+      ...(lowerTitle === undefined ? {} : { lowerTitle }),
+    };
+    await findRender(p, plan, signal);
+    return [p.run.renderKey, pictureKey(plan.edl, p.finish)];
+  };
+  const first = await receipt("Juntos");
+  expect(await receipt("Juntos", false)).toEqual(first);
+  const newLook = await receipt("Juntos", true);
+  expect(newLook[0]).not.toBe(first[0]);
+  expect(newLook[1]).not.toBe(first[1]);
+  expect(await receipt("", true)).toEqual(await receipt(""));
+  expect(await receipt("", false)).toEqual(await receipt(""));
+});
+
+test("opening holds through a continuous take and leaves before the photographic insert", () => {
+  const a = { clipId: "a", inFrame: 0, outFrame: 30 },
+    tail = { ...a, inFrame: 30, outFrame: 150 };
+  expect(openingTiming(600, [a, tail], () => undefined, true)).toMatchObject({
+    length: 120,
+  });
+  expect(
+    openingTiming(600, [a, { ...tail, inFrame: 31 }], () => undefined, true)
+      .length,
+  ).toBeLessThan(30);
+  expect(
+    openingTiming(
+      600,
+      [a, { ...tail, cutawayPhotoId: "still" }],
+      () => 120,
+      true,
+    ).length,
+  ).toBeLessThan(60);
+  expect(
+    openingTiming(45, [{ ...a, outFrame: 15 }], () => undefined, true).length,
+  ).toBeLessThan(15);
+  expect(openingTiming(45, [a], () => undefined).length).toBe(18);
+  expect(retitle(look, "Tarde")).toMatchObject({ lowerTitle: true });
+  expect(
+    retitle({ ...look, title: "Anterior" }, "Otra tarde"),
+  ).not.toHaveProperty("lowerTitle");
+  const blank = retitle({ ...look, title: "Título aprobado" }, "");
+  expect(retitle(blank, "Revisado")).toMatchObject({ lowerTitle: false });
+  expect(retitle({ ...look, lowerTitle: false }, "Tarde")).toMatchObject({
+    lowerTitle: false,
+  });
+  for (const { width, height } of Object.values(formats)) {
+    for (const large of [true, false]) {
+      const card = openingLayout(spanish, width, height, large, true)!;
+      expect(card.text.split("\n").join(" ")).toBe(spanish);
+      expect(card.bottom).toBe(Math.round(height * 0.1));
+      expect(card.size).toBeGreaterThanOrEqual(
+        width > height ? height * 0.066 : width * 0.054,
+      );
+    }
+  }
+});
+test("a lower opening gets room to read without covering a later photograph or the first reply", () => {
+  const dir = scratch();
+  const { width, height } = formats.wide;
+  const title = "Yellowstone · Distintos años";
+  const finish = { ...look, title, lowerTitle: true };
+  const picture = {
+    ...plan,
+    edl: {
+      ...plan.edl,
+      durationFrames: 5400,
+      acts: [
+        [{ clipId: "opening", inFrame: 0, outFrame: 135 }],
+        [{ clipId: "answer", inFrame: 0, outFrame: 240 }],
+        [{ clipId: "end", inFrame: 0, outFrame: 5025 }],
+      ],
+    },
+  } as unknown as RenderPlan;
+  const graph = finishFilters(finish, picture, dir);
+  expect(graph).toContain(":box=1:boxcolor=black@0.66:");
+  expect(graph).toContain(":fontsize=84:");
+  expect(graph).toContain(":y=h-");
+  expect(graph).toContain("(120-n)");
+  const legacy = finishFilters({ ...look, title }, picture, dir);
+  expect(legacy).not.toContain(":box=1");
+  expect(legacy).toContain("(86-n)");
+  expect(legacy).not.toContain(":fontsize=84:");
+  const studio = execFileSync("ffmpeg", [
+    "-v",
+    "error",
+    "-filter_threads",
+    "1",
+    "-f",
+    "lavfi",
+    "-i",
+    `color=white:size=${width}x${height}:r=30`,
+    "-vf",
+    graph + ",select='eq(n,99)+eq(n,120)',scale=320:180,format=gray",
+    "-fps_mode",
+    "passthrough",
+    "-frames:v",
+    "2",
+    "-f",
+    "rawvideo",
+    "-",
+  ]);
+  const frame = 320 * 180;
+  const ink = Array.from(studio.subarray(0, frame).keys()).filter(
+    (i) => studio[i] < 128,
+  );
+  expect(ink.length).toBeGreaterThan(900);
+  expect(Math.min(...ink)).toBeGreaterThan(frame * 0.76);
+  expect(Math.max(...ink)).toBeLessThan(frame * 0.92);
+  expect(studio.subarray(frame).length).toBe(frame);
+  expect(studio.subarray(frame).every((v) => v > 230)).toBe(true);
+});
+
+test("older tagged exports lose embedded labels without changing approved packets", async () => {
+  const base = scratch();
+  const file = join(base, "viejo.mp4");
+  const marker = join(base, "titles.txt");
+  const { writeFileSync, chmodSync, appendFileSync } = await import("node:fs");
+  const { sha256 } = await import("../src/server/archive/files");
+  const { delivery } = await import("../src/server/media/delivery");
+  const { probe } = await import("../src/server/media/process");
+  const { viewingTags } = await import("../src/server/media/metadata");
+  const ff = (...args: string[]) =>
+    execFileSync(process.env.FFMPEG_PATH || "ffmpeg", ["-v", "error", ...args]);
+  writeFileSync(
+    marker,
+    ";FFMETADATA1\n" +
+      Array.from(
+        { length: 400 },
+        (_, i) =>
+          "[CHAPTER]\nTIMEBASE=1/1000\nSTART=" +
+          i * 5 +
+          "\nEND=" +
+          (i + 1) * 5 +
+          "\ntitle=PRIVATE CHAPTER " +
+          "x".repeat(1024) +
+          "\n",
+      ).join(""),
+  );
+  ff(
+    "-f",
+    "lavfi",
+    "-i",
+    "color=s=160x90:r=30:d=2",
+    "-f",
+    "lavfi",
+    "-i",
+    "sine=d=2:r=48000",
+    "-i",
+    marker,
+    "-map",
+    "0:v",
+    "-map",
+    "1:a",
+    "-map_chapters",
+    "2",
+    "-metadata",
+    "location=+01.0000+002.0000/",
+    "-metadata:s:a",
+    "handler_name=PRIVATE AUDIO",
+    "-metadata",
+    "comment=PRIVATE FILM",
+    "-c:v",
+    "libx264",
+    "-threads",
+    "1",
+    "-c:a",
+    "aac",
+    file,
+  );
+  const packet = (path: string, track: string) =>
+    ff(
+      "-i",
+      path,
+      "-map",
+      "0:" + track,
+      "-c",
+      "copy",
+      "-f",
+      "hash",
+      "-hash",
+      "sha256",
+      "-",
+    )
+      .toString()
+      .trim();
+  const approved = await sha256(file);
+  const ctrl = new AbortController();
+  const view = () => delivery(file, approved, ctrl.signal);
+  const before = await probe(file);
+  expect(before.chapterCount).toBeGreaterThan(0);
+  expect(JSON.stringify(before)).toMatch(/PRIVATE/);
+  expect(viewingTags(before)).toBe(false);
+  const [a, b] = await Promise.all([view(), view()]);
+  expect(a).toBe(b);
+  expect(a).not.toBe(file);
+  const after = await probe(a);
+  expect(viewingTags(after)).toBe(true);
+  expect(
+    JSON.stringify([after.tags, ...after.streams.map((s) => s.tags)]),
+  ).not.toMatch(/PRIVATE|location/i);
+  expect(after.video?.nb_frames).toBe("60");
+  for (const s of ["a", "v"]) expect(packet(a, s)).toBe(packet(file, s));
+  const clean = await sha256(a);
+  chmodSync(a, 0o600);
+  writeFileSync(a, readFileSync(file));
+  expect(await sha256(await view())).toBe(clean);
+  expect(await sha256(file)).toBe(approved);
+  appendFileSync(file, "changed");
+  await expect(view()).rejects.toThrow();
 });

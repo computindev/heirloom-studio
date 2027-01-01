@@ -1,6 +1,15 @@
-import { useEffect, useId, useMemo, useState, type RefObject } from "react";
+import {
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type RefObject,
+} from "react";
 import {
   Captions,
+  Check,
+  ArrowUp,
   ChevronDown,
   Download,
   SkipBack,
@@ -53,6 +62,8 @@ export function CaptionControls({
   language,
   source = "studio",
   film,
+  onCue,
+  ready = true,
 }: {
   video: RefObject<HTMLVideoElement | null>;
   cues: readonly FilmCue[];
@@ -60,9 +71,13 @@ export function CaptionControls({
   language?: "en" | "es";
   source?: CaptionSource;
   film?: string;
+  onCue?: () => boolean;
+  ready?: boolean;
 }) {
   const panel = useId();
   const [enabled, enable] = useState(false);
+  const [above, moveUp] = useState(false);
+  const native = useRef<HTMLTrackElement | null>(null);
   const [error, setError] = useState(false);
   const [open, expand] = useState(false);
   const [query, search] = useState("");
@@ -86,6 +101,7 @@ export function CaptionControls({
       setError(true);
       enable(false);
     };
+    native.current = track;
     player.append(track);
     track.track.mode = "showing";
     function sync() {
@@ -94,11 +110,26 @@ export function CaptionControls({
     player.textTracks.addEventListener("change", sync);
     return () => {
       player.textTracks.removeEventListener("change", sync);
+      native.current = null;
       track.onerror = null;
       track.remove();
       URL.revokeObjectURL(track.src);
     };
   }, [video, cues, enabled, language]);
+
+  // Position only this temporary track. Keep the saved text, downloadable
+  // files and native video controls independent of the viewer's choice.
+  useEffect(() => {
+    const track = native.current;
+    if (!track) return;
+    const position = () => {
+      for (const cue of Array.from(track.track.cues ?? []))
+        if ("line" in cue) cue.line = above ? 1 : "auto";
+    };
+    track.addEventListener("load", position);
+    position();
+    return () => track.removeEventListener("load", position);
+  }, [above, video, cues, enabled, language]);
 
   useEffect(() => {
     const player = video.current;
@@ -115,7 +146,7 @@ export function CaptionControls({
 
   function seek(cue?: FilmCue) {
     const player = video.current;
-    if (!player || !cue) return;
+    if (!player || !cue || !ready || onCue?.() === false) return;
     // Land inside the frame even when WebVTT rounds its time up to a millisecond.
     player.currentTime = Math.ceil((cue.inFrame * 1000) / 30) / 1000;
     setFrame(cue.inFrame);
@@ -129,6 +160,7 @@ export function CaptionControls({
       <div className="captionActions">
         <button
           aria-pressed={enabled}
+          disabled={!ready}
           onClick={() => {
             setError(false);
             enable(!enabled);
@@ -136,6 +168,16 @@ export function CaptionControls({
         >
           <Captions aria-hidden /> Subtítulos
         </button>
+        {enabled && (
+          <button
+            type="button"
+            aria-pressed={above}
+            onClick={() => moveUp(!above)}
+          >
+            {above ? <Check aria-hidden /> : <ArrowUp aria-hidden />}
+            Subtítulos arriba
+          </button>
+        )}
         <button
           aria-expanded={open}
           aria-controls={panel}
@@ -173,14 +215,14 @@ export function CaptionControls({
               />
               <button
                 aria-label="Frase anterior"
-                disabled={!previous}
+                disabled={!ready || !previous}
                 onClick={() => seek(previous)}
               >
                 <SkipBack aria-hidden />
               </button>
               <button
                 aria-label="Frase siguiente"
-                disabled={!next}
+                disabled={!ready || !next}
                 onClick={() => seek(next)}
               >
                 <SkipForward aria-hidden />
@@ -198,6 +240,7 @@ export function CaptionControls({
                 {results.map((cue) => (
                   <li key={[cue.inFrame, cue.outFrame, cue.text].join("/")}>
                     <button
+                      disabled={!ready}
                       onClick={() => seek(cue)}
                       aria-current={
                         cue.inFrame <= frame && frame < cue.outFrame

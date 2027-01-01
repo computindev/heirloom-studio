@@ -17,27 +17,43 @@ import {
 } from "lucide-react";
 import type { Project } from "./schemas/commands";
 import type { Catalog } from "./schemas/contracts";
+import {
+  isConfirmedNote,
+  noteDateLabel,
+  type ConfirmedNote,
+} from "./year-date";
 import type { YearIdea, YearNote, YearUpdate } from "./server/editorial/years";
 import {
+  albumAnotherYear,
+  albumTradition,
   approveYearFilm,
   changeYears,
+  familyProjectNotes,
   homeYears,
   projectYears,
   reviewYearDates,
 } from "./server/functions/years";
 import type { ReviewSide } from "./comparison";
 import { CompareEdits } from "./compare";
+import { mixedAlbumLimit } from "./album";
 import { recoveryKey } from "./draft";
 import { scoreFor } from "./scores";
 import { choosingFirstFilm, photoFilm, savedPhotoPreview } from "./year-film";
 import { Preview } from "./workbench";
 import { PhotoAccountsPanel } from "./photo-accounts-panel";
+import {
+  announceNotebookChange,
+  useNotebookChanges,
+} from "./notebook-notifications";
+import { VoiceMarkEditor } from "./voice-mark-editor";
+import type { VoiceMark } from "./server/editorial/years";
+import { AlbumFilm } from "./album-film";
 import "./years.css";
 
 type Clip = Catalog["clips"][number];
 const image = (p: Project, c: Clip) =>
   "/api/media/" + p.id + "/" + c.keyframeIds[1];
-const privateQuery = {
+export const privateQuery = {
   gcTime: 0,
   retry: false,
   networkMode: "always",
@@ -102,6 +118,7 @@ function useNotes(
         warn(result.error);
         return false;
       }
+      announceNotebookChange();
       await refresh();
       report(success);
       return true;
@@ -188,22 +205,7 @@ export function ReturnIdea({ projects }: { projects: Project[] }) {
   );
 }
 
-function date(note: Pick<YearNote, "year" | "month" | "day" | "approximate">) {
-  const value = new Date(
-    Date.UTC(note.year, (note.month ?? 1) - 1, note.day ?? 1),
-  );
-  return (
-    (note.approximate ? "Aprox. " : "") +
-    value.toLocaleDateString("es", {
-      timeZone: "UTC",
-      day: note.day ? "numeric" : undefined,
-      month: note.month ? "long" : undefined,
-      year: "numeric",
-    })
-  );
-}
-
-type Support = { clip: Clip; note: YearNote; number: number };
+type Support = { clip: Clip; note: ConfirmedNote; number: number };
 
 function hasDraft(p: Project) {
   try {
@@ -214,28 +216,36 @@ function hasDraft(p: Project) {
   }
 }
 
-function FilmProposal({
+export function FilmProposal({
   p,
-  idea,
+  sources,
+  evidence,
   revision,
   busy,
+  onApproving,
 }: {
   p: Project;
-  idea: YearIdea;
+  sources: readonly string[];
+  onApproving?: (busy: boolean) => void;
+  evidence:
+    | { ideaId: string }
+    | { day: string; positions: number[] }
+    | { followup: { openingId: string; id: string; review: string } };
   revision: number;
   busy: boolean;
 }) {
   const client = useQueryClient();
   const [slow, setSlow] = useState(false);
-  const longVersion = useMemo(
-    () => photoFilm(p, idea.sources, true),
-    [p, idea],
-  );
-  const standard = useMemo(() => photoFilm(p, idea.sources), [p, idea]);
+  const longVersion = useMemo(() => photoFilm(p, sources, true), [p, sources]);
+  const standard = useMemo(() => photoFilm(p, sources), [p, sources]);
   const extended = slow && !!longVersion.acts;
   const identity = [
     revision,
-    idea.id,
+    "ideaId" in evidence
+      ? evidence.ideaId
+      : "followup" in evidence
+        ? evidence.followup.review
+        : evidence.day,
     extended,
     p.revision,
     p.run.id,
@@ -272,6 +282,7 @@ function FilmProposal({
     if (saving || busy || !onProposal || !film.acts) return;
     if (hasDraft(p)) return warn(draftWarning);
     save(true);
+    onApproving?.(true);
     warn("");
     document.dispatchEvent(new Event("heirloom:pause"));
     try {
@@ -280,14 +291,14 @@ function FilmProposal({
           projectId: p.id,
           revision: p.revision,
           notesRevision: revision,
-          ideaId: idea.id,
+          ...evidence,
           runId: p.run.id,
           outputId: p.output?.id ?? null,
           catalogHash: (p.edl ?? p.stories![0].edl).catalogHash,
           musicHash: p.grid!.musicHash,
           frames: film.frames,
           slow: extended,
-          clips: idea.sources.map(
+          clips: sources.map(
             (hash) =>
               p.catalog!.clips.find((c) => c.sourceHash === hash)!.clipId,
           ),
@@ -302,18 +313,22 @@ function FilmProposal({
       );
     } finally {
       save(false);
+      onApproving?.(false);
     }
   }
   return (
     <section className="yearFilm" aria-label="Propuesta de película">
       <strong>
         {first ? "Tu primera película" : "Crear una versión"} con estas{" "}
-        {idea.sources.length} fotos · {seconds(film.frames)}
+        {sources.length} fotos · {seconds(film.frames)}
       </strong>
       <small>
-        Solo estas fotos en orden de fecha, con la música del proyecto y cortes
-        directos. Sin audio de cámara, fechas impresas, títulos ni créditos. Las
-        notas siguen privadas.
+        Solo estas fotos{" "}
+        {"followup" in evidence
+          ? "en el orden de la lista"
+          : "en orden de " + ("day" in evidence ? "hora de cámara" : "fecha")}
+        , con la música del proyecto y cortes directos. Sin audio de cámara,
+        fechas impresas, títulos ni créditos. Las notas siguen privadas.
       </small>
       {longVersion.acts && (
         <label className="yearPace">
@@ -497,7 +512,7 @@ function Connection({
               ({ clip, note, number }) => (
                 <figure key={note.sourceHash}>
                   <img src={image(p, clip)} alt={"Clip " + number} />
-                  <figcaption>{date(note)}</figcaption>
+                  <figcaption>{noteDateLabel(note)}</figcaption>
                 </figure>
               ),
             )}
@@ -526,7 +541,7 @@ function Connection({
               >
                 <img src={image(p, clip)} alt="" loading="lazy" />
                 <span>
-                  {date(note)} · Clip {number}
+                  {noteDateLabel(note)} · Clip {number}
                   <small>{note.evidence}</small>
                 </span>
               </button>
@@ -545,7 +560,13 @@ function Connection({
           Descartar esta idea
         </button>
       </div>
-      <FilmProposal p={p} idea={idea} revision={revision} busy={busy} />
+      <FilmProposal
+        p={p}
+        sources={idea.sources}
+        evidence={{ ideaId: idea.id }}
+        revision={revision}
+        busy={busy}
+      />
     </section>
   );
 }
@@ -585,6 +606,8 @@ function PhotoDates({
 }) {
   const [review, show] = useState<DateReview | null>(null);
   const [loading, search] = useState(false);
+  const request = useRef<AbortController | null>(null);
+  useEffect(() => () => request.current?.abort(), []);
   const [selected, select] = useState<Set<string>>(new Set());
   const [name, label] = useState("");
   const saved = new Set(entries.map((n) => n.sourceHash));
@@ -592,14 +615,44 @@ function PhotoDates({
     .catalog!.clips.map((clip, index) => ({ clip, number: index + 1 }))
     .filter(({ clip }) => clip.photo && !saved.has(clip.sourceHash));
   if (!photos.length) return null;
-  async function scan() {
+  async function scan(after?: string) {
+    if (request.current) return;
+    const controller = new AbortController();
+    request.current = controller;
     search(true);
     try {
-      show(await reviewYearDates({ data: p.id }));
+      const page = await reviewYearDates({
+        data: after ? { projectId: p.id, after } : { projectId: p.id },
+        signal: controller.signal,
+      });
+      if (controller.signal.aborted) return;
+      if (page.status === "scanned" && after && review?.status === "scanned") {
+        const found = new Map(
+          [...review.candidates, ...page.candidates].map((c) => [
+            c.sourceHash,
+            c,
+          ]),
+        );
+        show({
+          ...page,
+          candidates: [...found.values()],
+          limited: review.limited || page.limited,
+        });
+      } else {
+        select(new Set());
+        label("");
+        show(page);
+      }
     } catch {
-      editing.warn("No se pudieron consultar las fotos. Vuelve a intentarlo.");
+      if (!controller.signal.aborted)
+        editing.warn(
+          "No se pudieron consultar las fotos. Vuelve a intentarlo.",
+        );
     } finally {
-      search(false);
+      if (request.current === controller) {
+        request.current = null;
+        search(false);
+      }
     }
   }
   if (p.archive?.originals === false || review?.status === "not-included")
@@ -615,10 +668,16 @@ function PhotoDates({
       </div>
     );
 
-  if (!review || review.status === "unavailable")
+  if (!review || review.status === "unavailable" || review.status === "changed")
     return (
       <div className="yearScan">
-        {review && (
+        {review?.status === "changed" && (
+          <p role="status">
+            Las fotos cambiaron durante la búsqueda. Vuelve a empezar para
+            revisar la carpeta actual.
+          </p>
+        )}
+        {review?.status === "unavailable" && (
           <p role="status">
             No se pudo abrir la carpeta de originales. Vuelve a conectar el
             disco o devuelve la carpeta a su ubicación y reintenta la búsqueda.
@@ -664,6 +723,9 @@ function PhotoDates({
         a.number - b.number,
     );
   const chosen = rows.filter(({ clip }) => selected.has(clip.sourceHash));
+  const tooMany = chosen.length + entries.length > mixedAlbumLimit;
+  const canSave =
+    chosen.length > 0 && !!name.trim() && !tooMany && !loading && !editing.busy;
   const groups = new Map<number, typeof rows>();
   for (const row of rows) {
     const key = row.candidate.month * 100 + row.candidate.day;
@@ -679,6 +741,9 @@ function PhotoDates({
     }))
     .sort((a, b) => b.years - a.years || a.key - b.key);
   function close() {
+    request.current?.abort();
+    request.current = null;
+    search(false);
     show(null);
     select(new Set());
     label("");
@@ -694,23 +759,31 @@ function PhotoDates({
           Cerrar revisión
         </button>
       </div>
+      <p role="status">
+        {review.checked}{" "}
+        {review.checked === 1
+          ? "archivo JPEG revisado"
+          : "archivos JPEG revisados"}{" "}
+        en esta carpeta.
+        {review.next && " Quedan fotos por revisar."}
+      </p>
       {review.limited && (
         <small>
-          La búsqueda alcanzó el límite de lectura. Puede haber más fotos con
-          fecha.
+          Algunos archivos superan el límite de lectura. Puedes anotar sus
+          fechas a mano.
         </small>
       )}
       {!rows.length ? (
         <p>
-          No encontramos fechas de cámara en los JPEG que pudimos leer. Puedes
-          añadir una nota si conoces la fecha.
+          No quedan fechas de cámara por confirmar entre las fotos revisadas.
+          Puedes añadir una nota si conoces la fecha.
         </p>
       ) : (
         <form
           onSubmit={async (e) => {
             e.preventDefault();
-            if (!chosen.length || !name.trim()) return;
-            const entries = chosen.map(({ candidate }) => ({
+            if (!canSave) return;
+            const confirmed = chosen.map(({ candidate }) => ({
               ...candidate,
               [placesOnly ? "place" : "event"]: name.trim(),
               evidence:
@@ -723,9 +796,9 @@ function PhotoDates({
               await editing.edit(
                 {
                   kind: "import",
-                  json: JSON.stringify({ version: 1, entries }),
+                  json: JSON.stringify({ version: 1, entries: confirmed }),
                 },
-                entries.length === 1 ? "Nota guardada." : "Notas guardadas.",
+                confirmed.length === 1 ? "Nota guardada." : "Notas guardadas.",
               )
             ) {
               select(new Set());
@@ -768,7 +841,7 @@ function PhotoDates({
                     />
                     <img src={image(p, clip)} loading="lazy" alt="" />
                     <span>
-                      {date(candidate)}
+                      {noteDateLabel(candidate)}
                       <small>Clip {number} · Fecha de cámara</small>
                     </span>
                   </label>
@@ -791,30 +864,49 @@ function PhotoDates({
               }
             />
           </label>
-          <button
-            className="primary"
-            disabled={editing.busy || !chosen.length || !name.trim()}
-          >
+          {tooMany && (
+            <small>
+              En este proyecto caben {mixedAlbumLimit} notas. Marca menos fotos
+              o elimina una nota guardada.
+            </small>
+          )}
+          <button className="primary" disabled={!canSave}>
             {chosen.length === 1
               ? "Guardar 1 nota"
               : "Guardar " + chosen.length + " notas"}
           </button>
         </form>
       )}
+      {review.next && (
+        <button
+          type="button"
+          disabled={loading || editing.busy}
+          onClick={() => void scan(review.next)}
+        >
+          {loading ? "Buscando fechas…" : "Buscar en más fotos"}
+        </button>
+      )}
     </section>
   );
 }
 
 function noteFields(note?: YearNote) {
+  const interval = typeof note?.year === "object" ? note.year : undefined;
   return {
-    year: note ? String(note.year) : "",
+    precision: interval
+      ? "interval"
+      : note?.approximate
+        ? "approximate"
+        : "single",
+    year: typeof note?.year === "number" ? String(note.year) : "",
+    from: interval ? String(interval.from) : "",
+    to: interval ? String(interval.to) : "",
     month: note?.month ? String(note.month) : "",
     day: note?.day ? String(note.day) : "",
     event: note?.event ?? "",
     subject: note?.subject ?? "",
     place: note?.place ?? "",
     evidence: note?.evidence ?? "",
-    approximate: note?.approximate ?? false,
     exclude: note?.exclude ?? false,
   };
 }
@@ -831,11 +923,15 @@ type DraftEditor = {
 function NoteForm({
   p,
   entries,
+  voiceMarks,
+  voiceKeys,
   editor,
   editing,
 }: {
   p: Project;
   entries: readonly YearNote[];
+  voiceMarks: readonly VoiceMark[];
+  voiceKeys: Record<string, string>;
   editor: DraftEditor;
   editing: Editing;
 }) {
@@ -848,11 +944,18 @@ function NoteForm({
     clips[0];
   const { sourceHash } = current;
   const note = notes.get(sourceHash);
+  const voiceMark = voiceMarks.find((m) => m.sourceHash === sourceHash);
   const saved = noteFields(note);
   const savedKey = JSON.stringify(saved);
   const draft = drafts.get(sourceHash);
   const fields = draft?.fields ?? saved;
   const conflict = !!draft && draft.base !== savedKey;
+  const interval = fields.precision === "interval";
+  const reversed =
+    interval &&
+    fields.from !== "" &&
+    fields.to !== "" &&
+    Number(fields.from) >= Number(fields.to);
   const { busy, edit } = editing;
   function discard() {
     setDrafts((previous) => {
@@ -873,7 +976,7 @@ function NoteForm({
       return next;
     });
   }
-  return (
+  const noteForm = (
     <form
       className="yearNote"
       autoComplete="off"
@@ -885,16 +988,25 @@ function NoteForm({
         const place = fields.place.trim();
         const entry: YearNote = {
           sourceHash,
-          year: Number(fields.year),
-          ...(fields.month && { month: Number(fields.month) }),
-          ...(fields.day && { day: Number(fields.day) }),
+          year: interval
+            ? { from: Number(fields.from), to: Number(fields.to) }
+            : Number(fields.year),
+          ...(!interval && fields.month && { month: Number(fields.month) }),
+          ...(!interval && fields.day && { day: Number(fields.day) }),
           ...(event && { event }),
           ...(subject && { subject }),
           ...(place && { place }),
-          ...(fields.approximate && { approximate: true }),
+          ...(fields.precision === "approximate" && { approximate: true }),
           ...(fields.exclude && { exclude: true }),
           evidence: fields.evidence.trim(),
         };
+        if (
+          voiceMark &&
+          !window.confirm(
+            "Si modificas esta nota se quitará la frase marcada. ¿Guardar los cambios?",
+          )
+        )
+          return;
         if (await edit({ kind: "save", entry }, "Nota guardada.")) discard();
       }}
     >
@@ -911,7 +1023,7 @@ function NoteForm({
               const n = notes.get(c.sourceHash);
               return (
                 <option key={c.sourceHash} value={c.sourceHash}>
-                  Clip {i + 1} · {n && date(n) + " · "}
+                  Clip {i + 1} · {n && noteDateLabel(n) + " · "}
                   {n?.exclude && "Excluido · "}
                   {drafts.has(c.sourceHash) && "Borrador · "}
                   {c.description || (c.photo ? "Foto" : "Vídeo")}
@@ -920,6 +1032,9 @@ function NoteForm({
             })}
           </select>
         </label>
+        {note && typeof note.year !== "number" && (
+          <p>Fecha guardada · {noteDateLabel(note)}</p>
+        )}
         <details>
           <summary>Huella SHA-256 del original</summary>
           <code>{current.sourceHash}</code>
@@ -935,7 +1050,7 @@ function NoteForm({
               <details>
                 <summary>Ver nota guardada</summary>
                 <small>
-                  {date(note)}
+                  {noteDateLabel(note)}
                   {note.exclude && " · Excluida de las ideas"}
                 </small>
                 {note.event && <small>Evento · {note.event}</small>}
@@ -962,58 +1077,108 @@ function NoteForm({
             </button>
           </div>
         )}
-        <div className="yearDate">
-          <label>
-            Año
-            <input
-              name="year"
-              required
-              type="number"
-              min={1000}
-              max={9999}
-              placeholder="1998"
-              value={fields.year}
-              disabled={busy}
-              onChange={(e) => update("year", e.target.value)}
-            />
-          </label>
-          <label>
-            Mes
-            <input
-              name="month"
-              type="number"
-              min={1}
-              max={12}
-              placeholder="MM"
-              value={fields.month}
-              disabled={busy}
-              onChange={(e) => update("month", e.target.value)}
-            />
-          </label>
-          <label>
-            Día
-            <input
-              name="day"
-              type="number"
-              min={1}
-              max={31}
-              placeholder="DD"
-              value={fields.day}
-              disabled={busy}
-              onChange={(e) => update("day", e.target.value)}
-            />
-          </label>
-        </div>
-        <label className="consent">
-          <input
-            type="checkbox"
-            name="approximate"
-            checked={fields.approximate}
+        <label>
+          Precisión de la fecha
+          <select
+            name="precision"
+            value={fields.precision}
             disabled={busy}
-            onChange={(e) => update("approximate", e.target.checked)}
-          />
-          Fecha aproximada · Se excluye de las ideas
+            onChange={(e) => update("precision", e.target.value)}
+          >
+            <option value="single">Fecha documentada</option>
+            <option value="approximate">Fecha aproximada</option>
+            <option value="interval">Intervalo probable de años</option>
+          </select>
         </label>
+        {interval ? (
+          <>
+            <div className="yearDate yearInterval">
+              <label>
+                Año inicial
+                <input
+                  type="number"
+                  name="from"
+                  required
+                  min={1000}
+                  max={9998}
+                  value={fields.from}
+                  disabled={busy}
+                  onChange={(e) => update("from", e.target.value)}
+                />
+              </label>
+              <label>
+                Año final
+                <input
+                  type="number"
+                  name="to"
+                  required
+                  min={Math.max(1001, Number(fields.from) + 1)}
+                  max={9999}
+                  aria-invalid={reversed || undefined}
+                  aria-describedby={
+                    reversed ? "year-interval-error" : undefined
+                  }
+                  value={fields.to}
+                  disabled={busy}
+                  onChange={(e) => update("to", e.target.value)}
+                />
+              </label>
+            </div>
+            {reversed && (
+              <small id="year-interval-error">
+                El año final debe ser posterior al inicial.
+              </small>
+            )}
+          </>
+        ) : (
+          <div className="yearDate">
+            <label>
+              Año
+              <input
+                name="year"
+                required
+                type="number"
+                min={1000}
+                max={9999}
+                placeholder="1998"
+                value={fields.year}
+                disabled={busy}
+                onChange={(e) => update("year", e.target.value)}
+              />
+            </label>
+            <label>
+              Mes
+              <input
+                name="month"
+                type="number"
+                min={1}
+                max={12}
+                placeholder="MM"
+                value={fields.month}
+                disabled={busy}
+                onChange={(e) => update("month", e.target.value)}
+              />
+            </label>
+            <label>
+              Día
+              <input
+                name="day"
+                type="number"
+                min={1}
+                max={31}
+                placeholder="DD"
+                value={fields.day}
+                disabled={busy}
+                onChange={(e) => update("day", e.target.value)}
+              />
+            </label>
+          </div>
+        )}
+        {fields.precision !== "single" && (
+          <small>
+            Las fechas inciertas se excluyen de las ideas entre años.
+          </small>
+        )}
         <p>
           Indica un evento, un tema o un lugar. Si reconoces el lugar, escribe
           el mismo nombre en las tomas de otros años y explica en la fuente cómo
@@ -1077,7 +1242,9 @@ function NoteForm({
                 onClick={() => {
                   if (
                     window.confirm(
-                      "¿Eliminar esta nota y quitar el original de la idea?",
+                      voiceMark
+                        ? "¿Eliminar la nota junto con su frase marcada?"
+                        : "¿Eliminar esta nota y quitar el original de la idea?",
                     )
                   )
                     void edit(
@@ -1093,6 +1260,329 @@ function NoteForm({
         </div>
       </div>
     </form>
+  );
+  return (
+    <>
+      {noteForm}
+      {!draft &&
+        note &&
+        isConfirmedNote(note) &&
+        current.hasAudio &&
+        !current.photo &&
+        !current.reservedVoice?.length &&
+        p.mode !== "fixture" &&
+        p.evidence?.[current.clipId]?.provider !== "fixture" &&
+        !Object.hasOwn(p.indexErrors ?? {}, current.clipId) && (
+          <VoiceMarkEditor
+            key={[voiceKeys[sourceHash], current.frames].join("/")}
+            clip={current}
+            saved={voiceMark}
+            projectId={p.id}
+            year={note.year}
+            busy={busy}
+            edit={edit}
+          />
+        )}
+    </>
+  );
+}
+
+function AlbumComparison({
+  projectId,
+  revision,
+  editing,
+  correct,
+}: {
+  projectId: string;
+  revision: number;
+  editing: Editing;
+  correct: (hash: string) => void;
+}) {
+  const [lookup, setLookup] = useState<{
+    peer: string;
+    id: string;
+    review: string;
+    after?: string;
+  } | null>(null);
+  const resultTarget = useRef<HTMLElement | null>(null);
+  const trackResult = (element: HTMLElement | null) => {
+    resultTarget.current = element;
+  };
+  const focusResult = useRef(false);
+  const query = useQuery<Awaited<ReturnType<typeof albumAnotherYear>>>({
+    ...privateQuery,
+    queryKey: ["albumTradition", projectId, revision, lookup],
+    queryFn: ({ signal }) =>
+      lookup
+        ? albumAnotherYear({ data: { projectId, ...lookup }, signal })
+        : albumTradition({ data: projectId, signal }),
+  });
+  useEffect(() => {
+    if (focusResult.current && !query.isFetching && resultTarget.current) {
+      if (document.activeElement === document.body)
+        resultTarget.current.focus();
+      focusResult.current = false;
+    }
+  }, [query.isFetching, query.data, query.isError]);
+  function search(next: typeof lookup) {
+    focusResult.current = true;
+    setLookup(next);
+  }
+  const back = (
+    <button type="button" onClick={() => search(null)}>
+      Volver a comparar dos álbumes
+    </button>
+  );
+  if (query.isFetching)
+    return <small role="status">Comparando las notas autorizadas…</small>;
+  if (query.isError || !query.data?.ok)
+    return (
+      <p role="alert" ref={trackResult} tabIndex={-1}>
+        No se pudo consultar el otro álbum.{" "}
+        <button
+          onClick={() => {
+            focusResult.current = true;
+            void query.refetch();
+          }}
+        >
+          Reintentar comparación
+        </button>
+        {lookup && back}
+      </p>
+    );
+  const idea = query.data.value;
+  if (!idea)
+    return (
+      <div>
+        <p role="status" ref={trackResult} tabIndex={-1}>
+          {lookup
+            ? "Las notas de la comparación original han cambiado."
+            : "No hay comparaciones disponibles con las notas marcadas."}
+        </p>
+        {lookup && back}
+      </div>
+    );
+  const looking = Boolean(lookup);
+  const noThirdYear = looking && idea.sources.length === 2;
+  const pairYears = idea.sources
+    .filter((s) => s.projectId === projectId || s.projectId === idea.peer)
+    .map((s) => s.year)
+    .join(" y ");
+  const nextAfter =
+    "nextAfter" in idea && typeof idea.nextAfter === "string"
+      ? idea.nextAfter
+      : undefined;
+  const dismissPair = async () => {
+    const saved = await editing.edit(
+      {
+        kind: "dismissAlbumEvent",
+        id: idea.id,
+        peer: idea.peer,
+        review: idea.review,
+      },
+      `Comparación de ${pairYears} descartada. Puedes restaurarla desde este álbum.`,
+    );
+    if (saved && lookup) search(null);
+    else if (!saved) await query.refetch();
+  };
+  return (
+    <section
+      className="yearTradition"
+      aria-label="Posible tradición entre álbumes"
+    >
+      <small>Posible tradición entre álbumes</small>
+      <h3 tabIndex={-1} ref={noThirdYear ? undefined : trackResult}>
+        {idea.label}
+      </h3>
+      <p>
+        Las notas usan el mismo nombre en{" "}
+        {idea.sources.length === 3 ? "tres" : "dos"} años distintos. ¿Podría ser
+        una tradición?
+      </p>
+      <p>
+        Las fechas proceden de las notas. En una foto escaneada, la fecha de
+        cámara puede corresponder a la digitalización. Revisa la fuente de cada
+        año.
+      </p>
+      <div
+        className={
+          idea.sources.length === 3
+            ? "yearAlbumSources yearThreeSources"
+            : "yearAlbumSources"
+        }
+      >
+        {idea.sources.map((source) => (
+          <figure key={source.projectId}>
+            {source.thumbnail && (
+              <img
+                src={`/api/media/${source.projectId}/${source.thumbnail}`}
+                alt={`Clip ${source.clipNumber} de ${source.album}`}
+              />
+            )}
+            <figcaption>
+              <strong>{noteDateLabel(source)}</strong>
+              <small>
+                {source.album} · Clip {source.clipNumber}
+              </small>
+              <p>{source.evidence}</p>
+              {source.projectId === projectId ? (
+                <button
+                  type="button"
+                  onClick={() => correct(source.sourceHash)}
+                >
+                  Revisar nota
+                </button>
+              ) : (
+                <a
+                  href={`/projects/${source.projectId}/catalog#nota-${source.sourceHash}`}
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  Revisar nota en {source.album} (otra pestaña)
+                </a>
+              )}
+            </figcaption>
+          </figure>
+        ))}
+      </div>
+      {idea.film && lookup && (
+        <AlbumFilm
+          key={idea.film.filmReview}
+          stamp={{
+            projectId,
+            peer: idea.peer,
+            id: idea.id,
+            review: idea.review,
+            ...idea.film,
+          }}
+          sources={idea.sources}
+          busy={editing.busy}
+        />
+      )}
+      {noThirdYear && (
+        <p role="status" ref={trackResult} tabIndex={-1}>
+          {nextAfter
+            ? "No se encontró otro año en este grupo de álbumes."
+            : "No se encontró otro año en los álbumes consultados."}
+        </p>
+      )}
+      <div className="actions">
+        {lookup ? (
+          <>
+            {nextAfter && (
+              <button
+                type="button"
+                onClick={() => search({ ...lookup, after: nextAfter })}
+              >
+                Buscar en más álbumes
+              </button>
+            )}
+            {back}
+          </>
+        ) : (
+          <button
+            type="button"
+            onClick={() =>
+              search({ peer: idea.peer, id: idea.id, review: idea.review })
+            }
+          >
+            Buscar un tercer año
+          </button>
+        )}
+        <button
+          type="button"
+          disabled={editing.busy}
+          onClick={() => void dismissPair()}
+        >
+          {lookup
+            ? `Descartar solo la comparación de ${pairYears}`
+            : "Descartar esta comparación"}
+        </button>
+      </div>
+    </section>
+  );
+}
+
+function AlbumTraditions({
+  p,
+  entries,
+  allowed,
+  revision,
+  editing,
+  correct,
+}: {
+  p: Project;
+  entries: readonly YearNote[];
+  allowed: readonly string[];
+  revision: number;
+  editing: Editing;
+  correct: (hash: string) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const client = useQueryClient();
+  const eligible = entries.flatMap((note) => {
+    if (!note.event || !isConfirmedNote(note)) return [];
+    const i = p.catalog!.clips.findIndex(
+      (c) => c.sourceHash === note.sourceHash,
+    );
+    return i < 0 ? [] : [{ note, number: i + 1 }];
+  });
+  const enabled =
+    open && eligible.some(({ note }) => allowed.includes(note.sourceHash));
+  useNotebookChanges(
+    () => client.resetQueries({ queryKey: ["albumTradition", p.id] }),
+    open,
+  );
+  if (!eligible.length) return null;
+  return (
+    <details
+      className="yearAlbums"
+      open={open}
+      onToggle={(e) => {
+        if (e.currentTarget === e.target) setOpen(e.currentTarget.open);
+      }}
+    >
+      <summary>Comparar un evento entre álbumes</summary>
+      {open && (
+        <>
+          <p>
+            Elige qué notas pueden mostrar su fecha, miniatura y fuente en otros
+            álbumes de este estudio. Marca también una nota en el otro álbum. Si
+            corriges una nota, tendrás que volver a marcarla. Si activas las
+            ideas de Inicio en ambos álbumes, estas notas también pueden sugerir
+            una continuación de una película.
+          </p>
+          <fieldset>
+            <legend>Notas de este álbum</legend>
+            {eligible.map(({ note, number }) => (
+              <label className="consent" key={note.sourceHash}>
+                <input
+                  type="checkbox"
+                  checked={allowed.includes(note.sourceHash)}
+                  disabled={editing.busy}
+                  onChange={(e) =>
+                    void editing.edit({
+                      kind: "albumEvent",
+                      sourceHash: note.sourceHash,
+                      enabled: e.target.checked,
+                    })
+                  }
+                />
+                {note.event} · {noteDateLabel(note)} · Clip {number}
+              </label>
+            ))}
+          </fieldset>
+          {enabled && (
+            <AlbumComparison
+              projectId={p.id}
+              revision={revision}
+              editing={editing}
+              correct={correct}
+            />
+          )}
+        </>
+      )}
+    </details>
   );
 }
 
@@ -1119,10 +1609,37 @@ function YearNotebook({
     queryFn: () => projectYears({ data: p.id }),
   });
   const data = query.data?.ok ? query.data.value : undefined;
+  useNotebookChanges(() => query.refetch());
   const editing = useNotes(p.id, data?.revision ?? 0, query.refetch);
   const { busy, edit, status, warn } = editing;
   const { drafts, select } = draftEditor;
   const editor = useRef<HTMLDetailsElement>(null);
+  const [missingSource, setMissingSource] = useState(false);
+  const ready = !!data;
+  useEffect(() => {
+    if (!ready) return;
+    function followNote() {
+      const source = /^#nota-([a-f0-9]{64})$/.exec(location.hash)?.[1];
+      const missing =
+        !!source &&
+        !p.catalog!.clips.some((clip) => clip.sourceHash === source);
+      setMissingSource(missing);
+      if (!source || !editor.current) return;
+      if (missing) {
+        editor.current.open = false;
+        return;
+      }
+      select(source);
+      editor.current.open = true;
+      editor.current.scrollIntoView({ block: "nearest" });
+      editor.current
+        .querySelector<HTMLSelectElement>('[name="precision"]')
+        ?.focus({ preventScroll: true });
+    }
+    followNote();
+    window.addEventListener("hashchange", followNote);
+    return () => window.removeEventListener("hashchange", followNote);
+  }, [ready, p.catalog, select]);
   if (query.isError || query.data?.ok === false)
     return (
       <p role="alert">
@@ -1146,7 +1663,9 @@ function YearNotebook({
   const sources = (idea?.sources ?? []).flatMap((key) => {
     const original = catalog.get(key);
     const note = notes.get(key);
-    return original && note ? [{ ...original, note }] : [];
+    return original && note && isConfirmedNote(note)
+      ? [{ ...original, note }]
+      : [];
   });
   function correct(hash: string) {
     document.dispatchEvent(new Event("heirloom:pause"));
@@ -1155,7 +1674,9 @@ function YearNotebook({
     // Focus as part of the action. A deferred focus can steal the next
     // keystroke from someone already editing another field.
     editor.current!.scrollIntoView({ block: "nearest" });
-    editor.current!.querySelector<HTMLInputElement>('[name="year"]')?.focus();
+    editor
+      .current!.querySelector<HTMLSelectElement>('[name="precision"]')
+      ?.focus();
   }
   return (
     <div className="yearBook">
@@ -1184,7 +1705,7 @@ function YearNotebook({
               <p>
                 Anota el mismo evento, tema o lugar en dos años distintos para
                 ver los recuerdos juntos. Usa la fecha de la toma. Si solo
-                conoces la del escaneo, deja la foto sin fechar.
+                conoces la del escaneo, deja el original sin fechar.
               </p>
             )
           )}
@@ -1201,8 +1722,40 @@ function YearNotebook({
           Sugerir en Inicio con fechas y miniaturas
         </label>
       </div>
+      {!placesOnly && data.followups.length > 0 && (
+        <section aria-label="Continuaciones de películas">
+          <h3>Posibles continuaciones</h3>
+          <ul>
+            {data.followups.map((item) => (
+              <li key={item.id}>
+                <a href={`#continuacion-${item.openingId}.${item.id}`}>
+                  Revisar la continuación de {item.openingName} ·{" "}
+                  {item.olderYear} y {item.newerYear}
+                </a>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+      {!placesOnly && (
+        <AlbumTraditions
+          p={p}
+          entries={entries}
+          allowed={data.albumEvents}
+          revision={revision}
+          editing={editing}
+          correct={correct}
+        />
+      )}
       <PhotoDates
-        key={placesOnly ? "place" : "event"}
+        key={[
+          p.id,
+          p.run.id,
+          placesOnly,
+          ...p
+            .catalog!.clips.filter((clip) => clip.photo)
+            .map((clip) => clip.sourceHash),
+        ].join("/")}
         placesOnly={placesOnly}
         p={p}
         entries={entries}
@@ -1297,6 +1850,11 @@ function YearNotebook({
         )}
       </div>
       {status}
+      {missingSource && (
+        <p role="status">
+          El original de este enlace ya no está en el catálogo.
+        </p>
+      )}
       <details ref={editor} className="yearEditor">
         <summary>
           Fechas y fuentes de los originales <DraftCount drafts={drafts} />
@@ -1304,6 +1862,8 @@ function YearNotebook({
         <NoteForm
           p={p}
           entries={entries}
+          voiceMarks={data.voiceMarks}
+          voiceKeys={data.voiceKeys}
           editing={editing}
           editor={draftEditor}
         />
@@ -1312,7 +1872,7 @@ function YearNotebook({
           .map((n) => (
             <div key={n.sourceHash} className="actions">
               <small>
-                Fuera del catálogo · {date(n)} · {n.evidence}
+                Fuera del catálogo · {noteDateLabel(n)} · {n.evidence}
               </small>
               <button
                 disabled={busy}
@@ -1356,8 +1916,18 @@ function YearNotebook({
         <p>
           El mes (month) y el día (day) son opcionales. Puedes indicar un tema
           (subject) o un lugar confirmado (place), con o sin evento. Marca la
-          fecha como aproximada con approximate en true.
+          fecha como aproximada con approximate en true. Para un intervalo
+          probable, usa <code>{'"year": {"from": 1925, "to": 1927}'}</code>e
+          indica la fuente en evidence. Omite month, day y approximate en ese
+          caso.
         </p>
+        {!!data.voiceMarks.length && (
+          <p>
+            Las frases marcadas se guardan solo en este estudio. El JSON y la
+            copia del proyecto no incluyen ese texto. El audio original puede
+            escucharse en las grabaciones y las películas.
+          </p>
+        )}
         {revision > 0 && (
           <button
             disabled={busy}
@@ -1405,11 +1975,12 @@ export function FamilyCredits({ p }: { p: Project }) {
   }>();
   const query = useQuery({
     ...privateQuery,
-    queryKey: ["privateNotes", p.id, clips.map((c) => c.sourceHash)],
+    queryKey: ["familyNotes", p.id, clips.map((c) => c.sourceHash)],
     enabled: open,
-    queryFn: () => projectYears({ data: p.id }),
+    queryFn: () => familyProjectNotes({ data: p.id }),
   });
   const data = query.data?.ok ? query.data.value : undefined;
+  useNotebookChanges(() => query.refetch(), open);
   const previousPhotos = [
     ...new Set(data?.photoAccounts.map((r) => r.sourceHash)),
   ].filter((sum) => !clips.some((c) => c.photo && c.sourceHash === sum));
@@ -1616,6 +2187,7 @@ export function FamilyCredits({ p }: { p: Project }) {
                     )}
                     {p.familyLocal && clip.photo && (
                       <PhotoAccountsPanel
+                        key={data.revision}
                         projectId={p.id}
                         sourceHash={clip.sourceHash}
                         number={index + 1}
@@ -1639,7 +2211,7 @@ export function FamilyCredits({ p }: { p: Project }) {
                   </p>
                   {previousPhotos.map((sourceHash, index) => (
                     <PhotoAccountsPanel
-                      key={sourceHash}
+                      key={sourceHash + data.revision}
                       projectId={p.id}
                       sourceHash={sourceHash}
                       number={index + 1}
@@ -1678,7 +2250,13 @@ export function ProjectYears({ p }: { p: Project }) {
       const places = location.hash === "#lugares";
       setPlacesOnly(places);
       choose(bookmark);
-      if (bookmark || places || location.hash === "#recuerdos") toggle(true);
+      if (
+        bookmark ||
+        places ||
+        /^#nota-[a-f0-9]{64}$/.test(location.hash) ||
+        location.hash === "#recuerdos"
+      )
+        toggle(true);
       if (places) {
         const notebook = document.getElementById("recuerdos");
         notebook?.scrollIntoView();

@@ -1,4 +1,7 @@
+import { privateTags, viewingTags } from "../media/metadata";
+import { completeSilentSamples } from "../../archival-silence";
 import {
+  closingMix,
   ambientEdge,
   connectedRecording,
   photoRuns,
@@ -16,7 +19,14 @@ import {
 } from "../../mix";
 import { pictureCuts } from "../../cutaway";
 import { finishFilters } from "./finish";
-import { findRender, sampleHit, keepMovie, previousPicture } from "./cache";
+import { validateAudioPlan } from "./identity";
+import {
+  findRender,
+  sampleHit,
+  sampleInput,
+  keepMovie,
+  previousPicture,
+} from "./cache";
 import { Layer, Effect } from "effect";
 import { renameSync, existsSync } from "node:fs";
 import { join } from "node:path";
@@ -400,7 +410,10 @@ async function master(
     ceiling = -2.1;
   let reuse: { envelope: string; gain: number } | undefined;
   let inputLevel: number | undefined;
-  for (let pass = 0; pass < 3; pass++) {
+  // The third attempt can be the first to leave enough headroom for a
+  // measured trim. Complete that one pending correction from PCM. No
+  // new loudness target or repeated trim may extend the retry budget.
+  for (let pass = 0; pass < 3 || (pass === 3 && reuse); pass++) {
     let envelope: string;
     if (reuse) envelope = reuse.envelope;
     else if (pass && frames <= 90 && inputLevel !== undefined) {
@@ -463,80 +476,51 @@ async function master(
     "La mezcla AAC no alcanza el nivel de entrega. Revisa la pista y el sonido original.",
   );
 }
-export function FfmpegEngineLive(p: Project, tmp: string, picture?: string) {
+function concat(kind: "a" | "r" | "v", segments: readonly unknown[]) {
+  return (
+    segments.map((_, i) => "[" + kind + i + "]").join("") +
+    "concat=n=" +
+    segments.length
+  );
+}
+
+export function trackEncoder(p: Project, tmp: string) {
   const file = (id: string) => artifact(p, id);
-  async function still(plan: RenderPlan, frame: number, signal: AbortSignal) {
-    for (const c of pictureCuts(plan.edl.acts.flat(), plan.sources)) {
-      const length = c.outFrame - c.inFrame;
-      if (frame < length) {
-        const id =
-          hash([
-            c.clipId,
-            frame + c.inFrame,
-            "still4",
-            p.evidence?.[c.clipId]?.encoder,
-          ]) + ".jpg";
-        if (!sampleHit(p, existsSync(file(id)))) {
-          await ff(
-            [
-              "-ss",
-              String((c.inFrame + frame) / 30),
-              "-i",
-              file(c.sourceId),
-              "-frames:v",
-              "1",
-              "-q:v",
-              "3",
-              join(tmp, id),
-            ],
-            signal,
-          );
-          renameSync(join(tmp, id), file(id));
-        }
-        return id;
-      }
-      frame -= length;
-    }
-    throw Error("Frame fuera de rango");
-  }
-  async function render(plan: RenderPlan, signal: AbortSignal) {
+  return encodeTrack;
+  async function encodeTrack(
+    plan: Pick<RenderPlan, "edl" | "musicId" | "archivalSilence">,
+    track: string,
+    signal: AbortSignal,
+  ) {
     const cuts = plan.edl.acts.flat(),
       total = plan.edl.durationFrames;
-    if (!picture) {
-      const cached = await findRender(p, plan, signal);
-      if (cached) return cached;
+    if (plan.archivalSilence) {
+      // Only the checked private PCM bed can enter this delivery. Keep its
+      // exact sample endpoint in the MP4 edit list, including fractional seconds.
+      await ff(
+        [
+          "-i",
+          file(plan.musicId),
+          "-map",
+          "0:a:0",
+          "-af",
+          "atrim=end_sample=" + total * 1600,
+          ...aac,
+          "-movie_timescale",
+          "48000",
+          track,
+        ],
+        signal,
+      );
+      return;
     }
-    const id = hash([p.run.renderKey, p.run.backend]) + ".mp4";
-    const video: string[] = [],
-      audio: string[] = [],
-      vg: string[] = [],
+    const audio: string[] = [],
       ag: string[] = [],
       audible: boolean[] = [],
       softened: boolean[] = [];
     const reducedMic = cuts.some(
       (c) => c.keepOriginalAudio && c.originalReduction,
     );
-    const pictures = pictureCuts(cuts, plan.sources);
-    for (const [i, c] of pictures.entries()) {
-      const length = c.outFrame - c.inFrame;
-      video.push(
-        "-ss",
-        String(c.inFrame / 30),
-        "-threads",
-        "1",
-        "-i",
-        file(c.sourceId),
-      );
-      vg.push(
-        "[" +
-          i +
-          ":v]trim=end_frame=" +
-          length +
-          ",setpts=PTS-STARTPTS[v" +
-          i +
-          "]",
-      );
-    }
     for (const [i, c] of cuts.entries()) {
       const length = c.outFrame - c.inFrame;
       const ambient =
@@ -650,28 +634,42 @@ export function FfmpegEngineLive(p: Project, tmp: string, picture?: string) {
           )
         : [];
     if (curves.length) score = `min(${score},${bridgeCeiling(curves, depth)})`;
+    const closing = closingMix(p.finish, cuts, p.catalog?.clips ?? []);
+    const tail =
+      closing && audible[closing.before] && !softened[closing.before]
+        ? closing
+        : undefined;
+    // Retain the existing bridges and returns in the mastering reference.
+    // Dropping them too can make the edited track miss the loudness window
+    // and a second master can undo the quieter chord.
+    const referenceScore = tail ? score : usualScore;
+    if (tail) {
+      const { start, end, level, lift } = tail;
+      const phase = `clip((t-${start / 30})/${(end - start) / 30},0,1)`;
+      const ceiling = `if(lt(t,${start / 30}),1,${level}+${lift}*pow(sin(PI*${phase}),2))`;
+      score = `min(${score},${ceiling})`;
+    }
     const anchorBed =
       !reducedMic &&
-      (curves.length > 0 ||
+      (tail ||
+        curves.length > 0 ||
         (p.finish?.quietReturn && firstReturnShot(cuts) >= 0));
     const reference =
       reducedMic || anchorBed ? join(tmp, "reference.wav") : undefined;
-    const concat = (k: "v" | "a" | "r") => {
-      const segments = k === "v" ? pictures : cuts;
-      return (
-        segments.map((_, i) => "[" + k + i + "]").join("") +
-        "concat=n=" +
-        segments.length
-      );
-    };
     const original =
-      ":v=0:a=1,volume=" + attenuation(p.finish?.sourceReduction ?? 0);
+      ":v=0:a=1,volume=" +
+      attenuation(p.finish?.sourceReduction ?? 0) +
+      // Keep filter state across technical act boundaries. Only the
+      // original recording enters this filter, before mixing and mastering.
+      (p.finish?.reduceWind
+        ? ",aformat=sample_fmts=fltp,highpass=f=220:p=2"
+        : "");
     ag.push(
-      concat("a") +
+      concat("a", cuts) +
         original +
         (anchorBed ? ",asplit=2[orig][baseline]" : "[orig]"),
     );
-    if (reducedMic) ag.push(concat("r") + original + "[baseline]");
+    if (reducedMic) ag.push(concat("r", cuts) + original + "[baseline]");
     audio.push("-i", file(plan.musicId));
     const source =
       "[" +
@@ -691,11 +689,11 @@ export function FfmpegEngineLive(p: Project, tmp: string, picture?: string) {
       (total * 1600 - tailSamples) +
       ":ns=" +
       tailSamples;
-    if (anchorBed) {
+    if (anchorBed || tail) {
       ag.push(
         source + ",asplit=2[editedBed][usualBed]",
         "[editedBed]" + music(score) + "[music]",
-        "[usualBed]" + music(usualScore) + "[score]",
+        "[usualBed]" + music(referenceScore) + "[score]",
       );
     } else {
       ag.push(
@@ -728,7 +726,40 @@ export function FfmpegEngineLive(p: Project, tmp: string, picture?: string) {
       ],
       signal,
     );
-    const track = join(tmp, "encoded.m4a");
+    if (p.finish?.reduceWind && !reference) {
+      // A gust can be much louder than the sound underneath it. Use a
+      // sample-compensated limiter on this single recording, keeping the
+      // same 48 kHz timeline. Accept only the decoded delivery levels.
+      const input = await meter(mix, loud, signal);
+      const level = Number(input.input_i);
+      if (Number.isFinite(level)) {
+        let gain = -14.5 - level;
+        for (let attempt = 0; attempt < 2; attempt++) {
+          const filter =
+            "volume=" +
+            gain.toFixed(2) +
+            "dB," +
+            "aresample=192000,alimiter=limit=0.82:attack=5:release=60:level=false:latency=true," +
+            "aresample=48000,apad,atrim=end_sample=" +
+            total * 1600 +
+            ",asetpts=N/SR/TB";
+          await ff(["-i", mix, "-af", filter, ...aac, track], signal);
+          const result = await meter(track, loud, signal);
+          if (mixPasses(Number(result.input_i), Number(result.input_tp)))
+            return;
+          const measured = Number(result.input_i);
+          if (
+            !Number.isFinite(measured) ||
+            measured >= -15 ||
+            Number(result.input_tp) > -1
+          )
+            break;
+          // Compensate only the measured deficit. Avoid pumping a quiet
+          // recording through a series of increasingly hard limiters.
+          gain += Math.min(3, -14 - measured);
+        }
+      }
+    }
     try {
       await encodeMix(mix, track, total, signal, reference);
     } catch (error) {
@@ -738,11 +769,111 @@ export function FfmpegEngineLive(p: Project, tmp: string, picture?: string) {
       // cannot deliver it. The stricter per-recording contract never falls back.
       await encodeMix(mix, track, total, signal);
     }
+  }
+}
+
+// An RMS thumbnail cannot tell an even sound from a train of very short
+// peaks. Run the same bounded soundtrack through AAC before promising it.
+// The worker owns tmp and releases both the PCM and the trial on exit.
+export async function canDeliverRecording(
+  p: Project,
+  tmp: string,
+  edl: Edl,
+  musicId: string,
+  signal: AbortSignal,
+) {
+  try {
+    await trackEncoder(p, tmp)(
+      { edl, musicId },
+      join(tmp, "audition.m4a"),
+      signal,
+    );
+    return true;
+  } catch (error) {
+    signal.throwIfAborted();
+    if (error instanceof MixLevelError) return false;
+    throw error;
+  }
+}
+
+export function FfmpegEngineLive(p: Project, tmp: string, picture?: string) {
+  const file = (id: string) => artifact(p, id);
+  async function still(plan: RenderPlan, frame: number, signal: AbortSignal) {
+    for (const c of pictureCuts(plan.edl.acts.flat(), plan.sources)) {
+      const length = c.outFrame - c.inFrame;
+      if (frame < length) {
+        const id =
+          hash([
+            c.clipId,
+            frame + c.inFrame,
+            "still4",
+            ...sampleInput(p, c.clipId, c.sourceId),
+            p.evidence?.[c.clipId]?.encoder,
+          ]) + ".jpg";
+        if (!sampleHit(p, existsSync(file(id)))) {
+          await ff(
+            [
+              "-ss",
+              String((c.inFrame + frame) / 30),
+              "-i",
+              file(c.sourceId),
+              "-frames:v",
+              "1",
+              "-q:v",
+              "3",
+              join(tmp, id),
+            ],
+            signal,
+          );
+          renameSync(join(tmp, id), file(id));
+        }
+        return id;
+      }
+      frame -= length;
+    }
+    throw Error("Frame fuera de rango");
+  }
+  async function render(plan: RenderPlan, signal: AbortSignal) {
+    const cuts = plan.edl.acts.flat(),
+      total = plan.edl.durationFrames;
+    if (picture) validateAudioPlan(p, plan);
+    else {
+      const cached = await findRender(p, plan, signal);
+      if (cached) return cached;
+    }
+    const id = hash([p.run.renderKey, p.run.backend]) + ".mp4";
+    const video: string[] = [],
+      vg: string[] = [];
+    const pictures = pictureCuts(cuts, plan.sources);
+    for (const [i, c] of pictures.entries()) {
+      const length = c.outFrame - c.inFrame;
+      video.push(
+        "-ss",
+        String(c.inFrame / 30),
+        "-threads",
+        "1",
+        "-i",
+        file(c.sourceId),
+      );
+      vg.push(
+        "[" +
+          i +
+          ":v]trim=end_frame=" +
+          length +
+          ",setpts=PTS-STARTPTS[v" +
+          i +
+          "]",
+      );
+    }
+    const track = join(tmp, "encoded.m4a");
+    await trackEncoder(p, tmp)(plan, track, signal);
     const prior = picture ? undefined : await previousPicture(p, plan, signal);
     const master = picture ?? prior;
     p.run.pictureReuse = !!prior;
     const look = prior ? "" : finishFilters(p.finish, plan, tmp);
-    vg.push(concat("v") + ":v=1:a=0" + (look ? "," + look : "") + "[out]");
+    vg.push(
+      concat("v", pictures) + ":v=1:a=0" + (look ? "," + look : "") + "[out]",
+    );
     const onFrame = frameProgress(total, (done) => {
       p.run.frameProgress = { done, total };
       p.run.progress = 70 + Math.floor((21 * done) / total);
@@ -778,6 +909,8 @@ export function FfmpegEngineLive(p: Project, tmp: string, picture?: string) {
             : ["-c:v", "copy"]),
           "-c:a",
           "copy",
+          ...(plan.archivalSilence ? ["-movie_timescale", "48000"] : []),
+          ...privateTags,
           "-movflags",
           "+faststart",
           join(tmp, id),
@@ -811,6 +944,8 @@ export function FfmpegEngineLive(p: Project, tmp: string, picture?: string) {
           "yuv420p",
           "-r",
           "30",
+          ...(plan.archivalSilence ? ["-movie_timescale", "48000"] : []),
+          ...privateTags,
           "-movflags",
           "+faststart",
           join(tmp, id),
@@ -839,39 +974,119 @@ export async function verify(
   path: string,
   expected: number,
   signal?: AbortSignal,
-  target: { width: number; height: number } = { width: 1920, height: 1080 },
+  target: {
+    width: number;
+    height: number;
+    archivalSilence?: true;
+    checkMetadata?: boolean;
+  } = {
+    width: 1920,
+    height: 1080,
+  },
   notify?: (frame: number) => void,
 ) {
-  const { video, audio, fps } = await probe(path, signal);
+  const info = await probe(path, signal);
+  if (target.checkMetadata && !viewingTags(info))
+    throw Error("La película contiene datos de origen. Vuelve a exportar.");
+  const { video, audio, fps, streams } = info;
   if (!video) throw Error("No se encontró imagen.");
-  const m = metrics(
-    (
-      await ff(
-        ["-xerror", "-i", path, "-af", loud, "-f", "null", "-"],
-        signal,
-        notify ? frameProgress(expected, notify) : undefined,
-      )
-    ).err,
-  );
-  const lufs = Number(m.input_i),
-    peakDbtp = Number(m.input_tp),
-    frames = Number(video.nb_frames);
   const { width, height, codec_name: codec } = video;
-  const passed =
+  const frames = Number(video.nb_frames);
+  const compatible =
     codec === "h264" &&
     audio?.codec_name === "aac" &&
     audio.channels === 2 &&
     audio.sample_rate === "48000" &&
     video.pix_fmt === "yuv420p" &&
-    Math.abs(Number(video.start_time) - Number(audio.start_time)) <= 1 / 30 &&
-    Math.abs(Number(video.duration) - Number(audio.duration)) <= 1 / 30 &&
-    Number.isFinite(peakDbtp) &&
     fps === 30 &&
     width === target.width &&
-    height === target.height &&
-    Math.abs(frames - expected) <= 1 &&
-    Math.abs(Number(audio.duration) - expected / 30) < 0.034 &&
-    mixPasses(lufs, peakDbtp);
+    height === target.height;
+  const progress = notify ? frameProgress(expected, notify) : undefined;
+  let passed = false;
+  let lufs: number | null = null;
+  let peakDbtp: number | null = null;
+  let silenceCheck;
+  if (target.archivalSilence) {
+    let digitalZero = false,
+      samplesPerChannel = 0;
+    if (compatible && streams.length === 2) {
+      // Compare native decoded samples before any quantisation or downmix.
+      // Channel 1 flags any nonzero input on either channel. Channel 2 flags
+      // gaps/overlaps relative to the continuous 48 kHz presentation clock.
+      const filter =
+        "aeval=exprs='1-eq(val(0),0)*eq(val(1),0)|gte(abs(n-t*s),0.5)':c=stereo," +
+        "astats=measure_perchannel=Max_level:measure_overall=Number_of_samples";
+      const { err, out } = await ff(
+        [
+          "-xerror",
+          "-err_detect",
+          "explode",
+          "-i",
+          path,
+          "-map",
+          "0:" + video.index,
+          "-map",
+          "0:" + audio.index,
+          "-af",
+          filter,
+          "-fps_mode",
+          "passthrough",
+          "-f",
+          "null",
+          "-",
+        ],
+        signal,
+        progress ?? (() => {}),
+      );
+      const flags = [
+        ...err.matchAll(/^\[Parsed_astats_\d+ @ [^\]]+\] Max level: (\S+)$/gm),
+      ].map((m) => Number(m[1]));
+      samplesPerChannel = Number(
+        err.match(
+          /^\[Parsed_astats_\d+ @ [^\]]+\] Number of samples: (\d+)$/m,
+        )?.[1] ?? 0,
+      );
+      digitalZero =
+        flags.length === 2 && flags[0] === 0 && samplesPerChannel > 0;
+      const decodedFrames = Number(
+        [...out.matchAll(/^frame=\s*(\d+)$/gm)].at(-1)?.[1],
+      );
+      const samples = expected * 1600;
+      passed =
+        digitalZero &&
+        flags[1] === 0 &&
+        decodedFrames === expected &&
+        frames === expected &&
+        video.start_pts === 0 &&
+        audio.start_pts === 0 &&
+        Math.abs(Number(video.duration) - expected / 30) < 0.000001 &&
+        audio.time_base === "1/48000" &&
+        audio.duration_ts === samples &&
+        completeSilentSamples(samplesPerChannel, frames);
+    }
+    silenceCheck = { digitalZero, samplesPerChannel };
+  } else {
+    const m = metrics(
+      (
+        await ff(
+          ["-xerror", "-i", path, "-af", loud, "-f", "null", "-"],
+          signal,
+          progress,
+        )
+      ).err,
+    );
+    const level = Number(m.input_i),
+      peak = Number(m.input_tp);
+    lufs = Number.isFinite(level) ? level : null;
+    peakDbtp = Number.isFinite(peak) ? peak : null;
+    passed =
+      compatible &&
+      Math.abs(Number(video.start_time) - Number(audio.start_time)) <= 1 / 30 &&
+      Math.abs(Number(video.duration) - Number(audio.duration)) <= 1 / 30 &&
+      Math.abs(frames - expected) <= 1 &&
+      Math.abs(Number(audio.duration) - expected / 30) < 0.034 &&
+      mixPasses(level, peak);
+  }
   return {
     sha256: await fingerprint(path, signal),
     frames,
@@ -880,7 +1095,8 @@ export async function verify(
     fps,
     codec,
     hasAudio: !!audio,
-    decoded: true,
+    decoded: !target.archivalSilence || !!silenceCheck?.samplesPerChannel,
+    ...(silenceCheck ? { archivalSilence: silenceCheck } : {}),
     lufs,
     peakDbtp,
     passed,

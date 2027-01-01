@@ -1,3 +1,5 @@
+import { canCompareWind } from "../wind";
+import { archivalSilence } from "../archival-silence";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
@@ -18,7 +20,7 @@ import type { ReviewSide } from "../comparison";
 import { CompareEdits } from "../compare";
 import { albumPhotos, canIllustrate } from "../cutaway";
 import { clean } from "../arrange";
-import { photoRuns } from "../music-bridge";
+import { closingPhotos, photoRuns } from "../music-bridge";
 import { firstReturnShot } from "../mix";
 import { review } from "../cutting";
 import type { Project } from "../schemas/commands";
@@ -29,7 +31,13 @@ import { placeHistoryLanguage, placeHistoryReply } from "./place-history";
 import "./director-chat.css";
 import { agentModels, type Candidate, type Provider, type Turn } from "./types";
 
-import { remember, messageContext, undoLastEdit, type Entry } from "./history";
+import {
+  isEdit,
+  remember,
+  messageContext,
+  undoLastEdit,
+  type Entry,
+} from "./history";
 type ChatProps = {
   p: Project;
   busy: boolean;
@@ -57,7 +65,9 @@ export function DirectorChat({
   const bottom = useRef<HTMLDivElement>(null);
   const active = useRef<AbortController | null>(null);
   const [open, show] = useState(false);
-  const [provider, choose] = useState<Provider>("local");
+  const [selectedProvider, choose] = useState<Provider>("local");
+  const localOnly = p.familyLocal || p.localOnly;
+  const provider = localOnly ? "local" : selectedProvider;
   const [remote, authorize] = useState(false);
   const [useAnalysisKey, reuse] = useState(false);
   const [session, switchSession] = useState(0);
@@ -86,8 +96,9 @@ export function DirectorChat({
   });
   const edit = JSON.stringify([p.id, p.revision, p.run.id, p.edl!.catalogHash]);
   const outdated = log.some((entry) => entry.base !== edit);
-  const candidateIndex = log.findLastIndex((entry) => entry.candidate);
+  const candidateIndex = log.findLastIndex(isEdit);
   const candidate = outdated ? undefined : log[candidateIndex]?.candidate;
+  const mix = candidate?.finish ?? p.finish;
   const cuts = (candidate?.acts ?? p.edl!.acts).flat();
   const selected = Math.min(shot, cuts.length);
   const clip = p.catalog!.clips.find(
@@ -396,21 +407,44 @@ export function DirectorChat({
                 <div className="actions">
                   {[
                     "Revisa el montaje",
-                    "Quita la música",
-                    ...(p.finish?.quietEnding
-                      ? ["Recupera la música del final"]
-                      : ["Un final más tranquilo"]),
-                    ...(p.finish?.quietReturn
-                      ? ["Recupera la entrada habitual de la música"]
-                      : firstReturnShot(cuts) >= 0
-                        ? ["Suaviza la vuelta de la música"]
-                        : []),
-                    ...((candidate?.finish ?? p.finish)?.musicBridge
-                      ? ["Recupera la música habitual entre las tomas"]
-                      : (candidate?.finish ?? p.finish)?.duckDb !== 0 &&
-                          photoRuns(cuts, p.catalog!.clips).length
-                        ? ["Suaviza la música entre las tomas"]
-                        : []),
+                    ...(canCompareWind(p, p.edl!.acts, mix, !!p.edl!.keptMoment)
+                      ? [
+                          mix?.reduceWind
+                            ? "Deja el sonido original sin filtro"
+                            : "Reduce el viento",
+                        ]
+                      : []),
+                    ...(p.musicId === archivalSilence
+                      ? []
+                      : [
+                          "Quita la música",
+                          ...(mix?.quietEnding
+                            ? [
+                                ...(!mix.photoEnding &&
+                                closingPhotos(
+                                  cuts,
+                                  p.catalog!.clips,
+                                  mix.duckDb,
+                                )
+                                  ? [
+                                      "Mantener la música baja al pasar a las fotos",
+                                    ]
+                                  : []),
+                                "Recupera la música del final",
+                              ]
+                            : ["Un final más tranquilo"]),
+                          ...(mix?.quietReturn
+                            ? ["Recupera la entrada habitual de la música"]
+                            : firstReturnShot(cuts) >= 0
+                              ? ["Suaviza la vuelta de la música"]
+                              : []),
+                          ...(mix?.musicBridge
+                            ? ["Recupera la música habitual entre las tomas"]
+                            : mix?.duckDb !== 0 &&
+                                photoRuns(cuts, p.catalog!.clips).length
+                              ? ["Suaviza la música entre las tomas"]
+                              : []),
+                        ]),
                     ...(photos.some(
                       ({ c }) =>
                         !cuts.some(
@@ -486,16 +520,18 @@ export function DirectorChat({
                 </div>
               )}
             </div>
-            {candidate && !inProgress && (
+            {!outdated && candidateIndex >= 0 && !inProgress && (
               <div className="chatCandidate">
-                <CompareEdits
-                  key={log[candidateIndex].number}
-                  p={p}
-                  acts={candidate.acts}
-                  finish={candidate.finish}
-                  cursor={{ shot: selected, request, focus }}
-                  onReview={reviewSide}
-                />
+                {candidate && (
+                  <CompareEdits
+                    key={log[candidateIndex].number}
+                    p={p}
+                    acts={candidate.acts}
+                    finish={candidate.finish}
+                    cursor={{ shot: selected, request, focus }}
+                    onReview={reviewSide}
+                  />
+                )}
                 <div className="actions">
                   <button
                     type="button"
@@ -507,15 +543,17 @@ export function DirectorChat({
                   >
                     <Undo2 /> Deshacer cambio
                   </button>
-                  <button
-                    type="button"
-                    disabled={blocked || viewingSaved}
-                    className="primary"
-                    onClick={present}
-                  >
-                    <Check />
-                    {staging ? "Preparando…" : "Pasar a revisión"}
-                  </button>
+                  {candidate && (
+                    <button
+                      type="button"
+                      disabled={blocked || viewingSaved}
+                      className="primary"
+                      onClick={present}
+                    >
+                      <Check />
+                      {staging ? "Preparando…" : "Pasar a revisión"}
+                    </button>
+                  )}
                 </div>
                 {log[candidateIndex].boundary && (
                   <small>
@@ -524,11 +562,13 @@ export function DirectorChat({
                     guardada.
                   </small>
                 )}
-                <small>
-                  {viewingSaved
-                    ? "Vuelve a Propuesta para pasarla a revisión."
-                    : "Podrás aceptar o descartar la propuesta antes de exportar."}
-                </small>
+                {candidate && (
+                  <small>
+                    {viewingSaved
+                      ? "Vuelve a Propuesta para pasarla a revisión."
+                      : "Podrás aceptar o descartar la propuesta antes de exportar."}
+                  </small>
+                )}
               </div>
             )}
             <div ref={bottom} />
@@ -564,11 +604,13 @@ export function DirectorChat({
                     inform("");
                   }}
                 >
-                  <option value="local">Local · sin clave</option>
-                  <option value="gemini" disabled={p.familyLocal}>
+                  <option value="local">
+                    {p.localOnly ? "Local" : "Local · sin clave"}
+                  </option>
+                  <option value="gemini" disabled={localOnly}>
                     Gemini
                   </option>
-                  <option value="openai" disabled={p.familyLocal}>
+                  <option value="openai" disabled={localOnly}>
                     OpenAI
                   </option>
                 </select>
@@ -690,7 +732,9 @@ export function DirectorChat({
                 placeholder={
                   problem
                     ? "P. ej. Muéstrame cómo ha cambiado este lugar con los años."
-                    : "P. ej. Conserva su voz y quita la música"
+                    : p.musicId === archivalSilence
+                      ? "P. ej. Deja más tiempo para la última foto."
+                      : "P. ej. Conserva su voz y quita la música"
                 }
                 ref={input}
                 value={waiting ? "" : message}

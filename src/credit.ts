@@ -56,7 +56,7 @@ export function creditLayout(
   raw: string,
   width: number,
   height: number,
-  large: boolean | "title" = false,
+  large: boolean | "title" | "opening" = false,
 ) {
   const text = raw.replace(/\s+/gu, " ").trim();
   if (!text) return;
@@ -64,7 +64,11 @@ export function creditLayout(
   const target = Math.floor(
     large === "title"
       ? height * 0.098
-      : (wide ? height * 0.069 : width * 0.055) * (large ? 1.4 : 1),
+      : large === "opening"
+        ? wide
+          ? height * 0.078
+          : width * 0.075
+        : (wide ? height * 0.069 : width * 0.055) * (large ? 1.4 : 1),
   );
   const fit = (lines: string[]) =>
     Math.min(
@@ -133,6 +137,77 @@ export function finalImageFrames(
       break;
   }
   return frames;
+}
+
+export function openingLayout(
+  title: string,
+  width: number,
+  height: number,
+  large?: boolean,
+  lower?: boolean,
+) {
+  if (!lower && !large) return;
+  const card = creditLayout(title, width, height, large ? "title" : "opening");
+  return lower && card ? { ...card, bottom: Math.round(height * 0.1) } : card;
+}
+
+// An opening can cross technical act boundaries without a change of
+// picture. End the new treatment before the first different image.
+type OpeningPiece = Pick<
+  Edl["acts"][number][number],
+  "clipId" | "inFrame" | "outFrame" | "cutawayPhotoId"
+>;
+export function openingTiming(
+  total: number,
+  cuts: readonly OpeningPiece[],
+  photoFrames: (id: string) => number | undefined,
+  lower?: boolean,
+) {
+  const first = cuts[0];
+  if (!lower)
+    return {
+      length: Math.min(
+        86,
+        Math.floor(total * 0.42),
+        Math.max(50, first.outFrame - first.inFrame - 5),
+      ),
+      fade: 6,
+    };
+  let frames = 0;
+  for (let i = 0; i < cuts.length; i++) {
+    const shot = cuts[i],
+      prev = cuts[i - 1];
+    if (prev && (prev.clipId !== shot.clipId || prev.outFrame !== shot.inFrame))
+      break;
+    const insert =
+      shot.cutawayPhotoId &&
+      cutawayWindow(shot, photoFrames(shot.cutawayPhotoId));
+    frames += insert ? insert.start : shot.outFrame - shot.inFrame;
+    if (insert) break;
+  }
+  const length = Math.max(
+    1,
+    Math.min(
+      120,
+      Math.floor(total * 0.42),
+      frames - Math.min(5, Math.floor(frames / 8)),
+    ),
+  );
+  return { length, fade: Math.max(1, Math.min(6, Math.floor(length / 5))) };
+}
+
+// Existing editions, including a deliberate return to the previous style,
+// retain their typography when the family changes the words.
+export function retitle<T extends { title: string; lowerTitle?: boolean }>(
+  look: T,
+  title: string,
+) {
+  const next = { ...look, title };
+  if (look.lowerTitle !== undefined) return next;
+  if (!look.title.trim() && title.trim()) return { ...next, lowerTitle: true };
+  // Clearing a legacy heading is also the first step of typing a new one.
+  if (look.title.trim() && !title.trim()) return { ...next, lowerTitle: false };
+  return next;
 }
 
 export function creditTiming(total: number, lastShot: number) {
