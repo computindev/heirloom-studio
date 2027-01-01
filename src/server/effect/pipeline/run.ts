@@ -1,3 +1,5 @@
+import { familyLocalNotice } from "../../../family-contribution";
+import { isFamilyDirectory, stageFamilyOriginals } from "../../family/source";
 import { selectionFiles } from "../../jobs/selection";
 import { clean, ideas } from "../../../arrange";
 import { proposedEdit } from "../../agent/proposal";
@@ -175,6 +177,8 @@ export async function processJob(p: Project, stop = new AbortController()) {
     const willIndex =
       recoveredIngest || !p.catalog || operation === "index" || retryIndex;
     const dir = willIndex && !retryIndex ? sourceDirectory(p) : undefined;
+    if (dir && isFamilyDirectory(dir) && !p.familyLocal)
+      throw Error(familyLocalNotice);
     if (dir) p.fromGooglePhotos = !!p.fromGooglePhotos || fromGoogle(dir);
     if (
       p.mode === "automatic" &&
@@ -194,6 +198,10 @@ export async function processJob(p: Project, stop = new AbortController()) {
       } else {
         stage("Preparando clips", 5);
         let files = selectionFiles(dir, p.photos, p);
+        // Decode exactly the bytes we checked, even if the shared folder changes mid-run.
+        const mediaDir = p.familyLocal
+          ? stageFamilyOriginals(dir, tmp, files, stop.signal)
+          : dir;
         if (p.archive && p.catalog) {
           // Originals in a recovery are named by digest, not album order.
           // Preserve the verified catalog, speech windows and private captions
@@ -214,7 +222,7 @@ export async function processJob(p: Project, stop = new AbortController()) {
             if (
               !name ||
               (yield* Effect.promise((signal) =>
-                fingerprint(join(dir, name), signal),
+                fingerprint(join(mediaDir, name), signal),
               )) !== c.sourceHash
             )
               throw Error(
@@ -235,7 +243,7 @@ export async function processJob(p: Project, stop = new AbortController()) {
           for (const name of files) {
             if (included.has(name)) continue;
             const digest = yield* Effect.promise((signal) =>
-              fingerprint(join(dir, name), signal),
+              fingerprint(join(mediaDir, name), signal),
             );
             if (!known.has(digest)) incoming.push(name);
           }
@@ -267,7 +275,7 @@ export async function processJob(p: Project, stop = new AbortController()) {
               ),
             { concurrency: limits.media },
           );
-        }).pipe(Effect.provide(MediaProbeLive(p, dir, tmp)));
+        }).pipe(Effect.provide(MediaProbeLive(p, mediaDir, tmp)));
         for (const a of assets)
           if (a)
             evidence[a.clipId] = {

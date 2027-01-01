@@ -1,3 +1,4 @@
+import { familyLocalNotice } from "../../family-contribution";
 import { Effect } from "effect";
 import type { Turn, AssistantReply, Plan } from "../../agent/types";
 import { containsKey, readPlan, readTurn } from "./contract";
@@ -56,6 +57,8 @@ export async function askStudio(
       catch: () => failure("Proyecto no disponible."),
     });
     if (!p) return failure(changed);
+    if (p.familyLocal && turn.provider !== "local")
+      return failure(familyLocalNotice);
     if (p.proposal)
       return failure(
         "Acepta o descarta la propuesta pendiente antes de pedir otro cambio.",

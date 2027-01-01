@@ -1,0 +1,61 @@
+# Family contributions from another home
+
+An aunt has a photo and a recording the organizer has never seen. She can return only those originals with her credit and recollection. The organizer can inspect each one, decline either, and later record a factual correction without rewriting her account.
+
+## Two offline homes
+
+1. In **Nuevo proyecto → Aportes familiares**, download the HTML invitation and give it to the relative on a private medium of the family's choosing. The page contains no project details, credentials, library address or tracking code.
+2. Open the downloaded file in a full browser. Select up to eight JPG, PNG or WebP photos or MP4, M4V, MOV, WebM or MKV videos, each at most 32 MiB. Videos must have at least 1.5 seconds of picture. A voice can travel in its original video. Standalone voice recordings and live recording are outside this workflow.
+3. Write a name or nickname and optionally a recollection for each item. Confirm the local family use and save the JSON return slip. Give the organizer the slip **and the same selected originals**. A name change with the same extension is fine. Transcoding or exporting a new copy changes the content. Generate a new slip for that copy. The invitation can also regenerate a corrected slip before acceptance.
+4. In the organizer's **Aportes familiares** panel, open the returned slips and originals together. Several relatives can contribute to the same new project. The review shows each supplied name, credit and recollection. Open an original to inspect a picture or play a video with sound. All checkboxes start empty. Missing or conflicting originals are unavailable. An extra file never becomes an implicit selection.
+5. **Añadir seleccionados** commits the checked originals to a local source folder and selects it in the normal project form. **Cancelar revisión** discards the selection before that step. The folder persists if the organizer subsequently closes the project form. Create the project in manual mode. After indexing, **Clips → Aportes familiares** shows the credit and original account. Use **Corregir el aporte** to change a mistaken credit or attach a clarification. The Clips view displays the current credit and identifies the name originally supplied.
+6. Under **Guardar una copia privada**, explicitly select **Incluir créditos y relatos de los aportes familiares** to preserve the credit, supplied account and clarification. **Incluir los archivos importados** is an independent choice. On the CLI, use `--include-contributions` and optionally `--include-originals`. Recovery reinstates the private notebook in the new project. The ordinary shareable film does not acquire an onscreen credit or a private text track.
+
+## Matching, permissions and recovery
+
+The version 1 return format requires a named local-family permission and a SHA-256, byte length and display basename for each item. This binds the account to a recording's contents. It does not authenticate the sender or attest authorship. Confirm that with the relative through the family's own channel.
+
+The browser hashes one bounded file at a time. Only explicitly checked bytes and their corresponding claims go to the existing loopback import endpoint. It stages the selection, verifies every actual digest and the media streams locally, and then publishes the whole folder by rename. Storage names come from verified digests and allowed extensions. Equal submissions reuse a verified existing batch, including after a lost response. Different claims for the same bytes in one review require the organizer to resolve the discrepancy. A file can pass the stream check and still fail later decoding during indexing.
+
+When a family folder is selected again, the new-project form lists its approved originals in the order of the first successful acceptance. The organizer can uncheck individual photos or videos. A shorter selection updates the suggested duration. Repeating the same acceptance in another order keeps the existing folder and sequence. Legacy batches retain the order recorded by that build.
+
+Project creation checks the selected files against their approved digests and records the exact selection. The worker reads only those originals and decodes a private temporary snapshot of the verified bytes. Extra files in a shared source directory cannot enter a new project or reindex. A changed or missing selected original needs to be restored or left out of a new project. A recovered source folder keeps the local-only restriction even if its receipt goes missing.
+
+A credit correction belongs to the current project's private notebook by default. In an original accepted folder, check **Usar también este crédito en proyectos nuevos de esta carpeta** to carry the active name into future projects made from this folder. A later project preserves the submitted name alongside that correction and starts with the account supplied on the return slip. Existing projects, other folders and project-specific clarifications keep their own values. To restore the submitted name for future projects, enter it and check the same option. This setting lives in the owner's private notebook database, separately from the immutable slip. A picker left open across a credit change asks the organizer to review the refreshed credit before creating a project. The local folder setting stays on the owner's computer when a project is archived. A recovered folder starts from the credits explicitly included in its own backup.
+
+The contribution source folder and its recovered versions carry the local-use marker. Managed projects use local analysis and the local director. Private credit, recollection and clarification stay outside normal project views and TV payloads. Source credit is stored in the existing private project notebook, with revision checks for corrections and private backup consent. The optional `contributions` field in the project archive contains only entries belonging to its published catalogs. Older archives remain readable. Compact chapter backups omit contributions. Their recovered projects retain the local-use restriction.
+
+The receiving family controls the transfer medium, and the original media may itself carry location, other people or conversations. Return slips and opted-in backups contain plain text. Ask before forwarding. Before sending, a relative can cancel or choose different files. After delivery, corrections or withdrawal require contact with the recipient. Studio cannot recall copies on someone else's storage. The organizer can keep a proposed source out of the project by leaving it unchecked.
+
+A new project starts on an ordinary album when one is available. A family return can otherwise be the first alphabetic folder, which would implicitly select the family's files and disable external modes for an unrelated new film. Selecting a returned folder explicitly clears any earlier external consent. If the only available album is a family return, the local controls still work.
+
+A recovery without original files keeps the local-use marker with an empty inventory and the edits-only flag. The recovered film remains available. The new-project selector hides the folder because there are no approved originals to preview or reuse. With original files included the selector can offer the recovered folder again.
+
+## Verification
+
+- `pnpm exec vitest run tests/family-contributions.test.ts` checks version and permission validation, altered or missing bytes, extra files, conflicts, failure cleanup, racing submissions, local-only project creation and private corrections with generated media.
+- `pnpm exec playwright test tests/family-contributions.spec.ts` opens the downloaded invitation in a disconnected browser, makes a real return slip, cancels a review, accepts two of three originals, previews a recording, creates a local project and recovers a private account and correction through the owner UI.
+- Desktop Chromium supports the tested file workflow. In-app attachment previews or mobile browsers may restrict local scripts or downloads. Desktop browser support for playing a particular codec can differ from Studio's local decoder.
+
+In the controlled Chromium run, the offline invitation returned a JPEG and two MP4 records. The organizer previewed the video with sound controls, accepted the JPEG and one MP4, and left the other MP4 out. The accepted MP4 matched its original bytes. Both the invitation and the owner review fit a 375-pixel viewport. The default backup retained the local-use restriction and omitted the private accounts. A second, opted-in backup restored both credits, the original recollection and its later clarification. The media were generated fixtures with a test audio signal. The transfer and recovery paths passed. Native mobile attachment viewers and a listening session with a family remain untested.
+
+A follow-up browser pass reopened the mixed folder after closing the dialog, saved a corrected active credit and its original spelling, recovered the originals, and created a three-second photo-only project by deselecting the video. A missing recovered receipt kept external analysis unavailable. Controlled byte-replacement tests also exercised the worker after project creation.
+
+## Antes del agua · two contributions, two edits
+
+REAL_MEDIA_VERIFIED · VISUALLY_INSPECTED · AUDIO_VERIFIED · HUMAN_VALIDATION_PENDING
+
+Two independent offline browser sessions acted as fictional relatives. Their portraits and recollections were never inferred from images. The originals were public-domain Yellowstone material from the [showcase](rehearsal.md). The two slips referenced photographs 33, 39 and 44 and the videos at positions 32, 38 and 36 in that album. The organizer renamed one JPEG, previewed a laugh with the sound on, accepted three photographs and two recordings, and left the sixth item out before upload. The five accepted inputs retained their hashes. These were separate browser contexts and local folders on one host.
+
+The organizer corrected three deliberately misspelled credits to NPS / Jim Peaco. Two more were credited to NPS / Neal Herbert. One project kept a private clarification. Open the folder again, inspect a photo and play the recording before choosing it. Only an explicitly reused credit carries a correction into a new project. The original account remains intact and that clarification stays with the first project. If another project changed the shared credit after the form opened, review the latest value before saving a replacement. An ordinary archive omitted all five private entries. With explicit inclusion, offline recovery preserved all five and the clarification.
+
+Both exports use H.264 at 1920 × 1080, 30 fps, 720 frames with stereo 48 kHz AAC. To repeat the revision in order, ask the local Director for “Solo sonido original en la toma 4”, “Con sonido original en la toma 5”, “Mueve la toma 4 al inicio”, “Mueve la toma 5 a la 3” and “Un final más tranquilo”. Each request refers to the current order.
+
+| Cut | Integrated loudness | True peak | SHA-256 |
+| --- | --- | --- | --- |
+| Three photos, laugh, eruption | −14.65 LUFS | −2.04 dBTP | `2bea55f77fb098207f9eecf7f933a232f9a259e31be1c6cbba7e62cffb158687` |
+| Laugh, still, eruption, two stills | −14.69 LUFS | −2.06 dBTP | `bed7800b036192197e72c2832895129515cd964c17cabc3fd1ec087a80f49561` |
+
+We inspected 25 picture samples and all four joins in each film. The lowest sampled image correlation with its intended frame was 0.999954. Every retained recording had a best measured lag of zero samples. The opening laugh in isolation sounded nearer and the eruption had a real place in the sequence again. The quieter last pair of stills felt long. These are editorial judgments, pending a family viewing.
+
+The two standalone exports and an extracted offline comparison both played to 24 seconds in Chromium without an external request. Chromium reported two and one dropped display frames respectively in direct playback and ten and eighteen through the bundled player under load. Both files decoded completely. This run establishes the transfer and edit path. It cannot establish the reliability of a particular phone, a relative's digital literacy or emotional impact.
