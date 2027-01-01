@@ -19,14 +19,17 @@ function renderKey(p: Project, plan: RenderPlan, version: string) {
   // option back off or when the final pause runs through the credits.
   const { quietReturn, ...look } = p.finish ?? {};
   const cuts = plan.edl.acts.flat();
+  const reducedMic = cuts.some(
+    (c) => c.originalReduction && c.keepOriginalAudio,
+  );
   const returnChangesMix = quietReturn && firstReturnShot(cuts) >= 0;
   return hash([
     "export-9",
-    ...(cuts.some((c) => c.originalReduction && c.keepOriginalAudio)
-      ? ["relative-mic-1"]
-      : []),
+    ...(reducedMic ? ["relative-mic-1"] : []),
     ...(p.finish ? ["finish-4", look] : []),
-    ...(returnChangesMix ? ["quiet-return-1"] : []),
+    ...(returnChangesMix
+      ? [reducedMic ? "quiet-return-1" : "quiet-return-2"]
+      : []),
     ...(p.finish?.quietEnding &&
     cuts.at(-1)?.muteMusic &&
     hasScoredEnding(plan.edl.durationFrames, musicPauses(cuts))

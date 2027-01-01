@@ -27,3 +27,11 @@ pnpm typecheck
 ```
 
 The browser contract registers a local test project with the bundled piano, a silent stereo recording and its AAC proxy. At the exposed entrance the player reaches 0.32 with the option selected and 0.80 with the saved mix. A separate CPU test distinguishes digital silence from a stereo signal with opposite polarity on the two channels. It checks the editor switch, undo, first-entrance audition, preserved microphone, and saved/proposed playhead and playback gain. The experiment and regression fixtures do not establish preference across unrelated scores or speaker systems.
+
+## Listen to the decoded AAC
+
+In the three-minute rehearsal, mastering the edited mix independently partly reversed the requested change. The first 1.5 seconds of two entrances measured only −3.75 and −4.59 dB relative to the approved C master. A later piano passage rose 1.83 dB. The CPU gain on the isolated score had passed.
+
+For an active return, the mixer now also builds the ordinary music entrance with the same recording, ducking, closing ceiling and pause edges. The two mixes share the ordinary version's loudness envelope and limiter. Only the edited stereo pair is encoded for delivery. The encoder measures decoded AAC and checks any small constant trim against the existing −14 ± 1 LUFS and −1 dBTP limits. Where an editor has set a per-shot recording reduction, its existing reference and stricter acceptance rules take precedence. Such a film can still show some compensation for a changed music return.
+
+A 45-second CPU film with two return passages and a longer stretch of uninterrupted piano exposed a −4.05 dB entrance before this change. The regression checks both 1.5-second entrances between −10 and −6.3 dB after encoding, and checks the live recording, ducked recording and recovered piano within 1 dB of the usual mix. A separate 15-second cut consists largely of returns and a quiet ending. Applying its usual envelope produced −18.34 LUFS with a −2.10 dBTP peak. Reaching even −15 LUFS by constant gain would use 3.34 dB when only 1.10 dB of headroom is available. In this case ordinary mastering of the edited PCM produces the delivery. The test verifies its AAC bytes against that independently encoded fallback. Listen to the contrast in short or densely paused films, where meeting delivery levels can soften it.

@@ -250,7 +250,7 @@ test("la interrupción detiene FFmpeg durante una decodificación real", async (
   }
 });
 
-import type { Edl } from "../src/schemas/contracts";
+import type { Edl, RenderPlan } from "../src/schemas/contracts";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 test("la pista cae a cero entre cortes y vuelve después, también entre bloques de audio", async () => {
@@ -668,21 +668,29 @@ test("quiet return in the CPU mix preserves the dry microphone, duck and ending 
       quietEnding: true,
     };
     p.run.effective = "ffmpeg";
-    async function render(name: string) {
+    async function render(
+      name: string,
+      delivery: RenderPlan = plan,
+      slate = picture,
+    ) {
       const tmp = join(dir, name);
       mkdirSync(tmp);
-      await findRender(p, plan, signal);
+      await findRender(p, delivery, signal);
       const id = await Effect.runPromise(
         Effect.gen(function* () {
-          return yield* (yield* RenderEngine).render(plan);
-        }).pipe(Effect.provide(FfmpegEngineLive(p, tmp, picture))),
+          return yield* (yield* RenderEngine).render(delivery);
+        }).pipe(Effect.provide(FfmpegEngineLive(p, tmp, slate))),
       );
       expect(
-        (await verify(join(dir, id), total, signal, { width: 64, height: 48 }))
-          .passed,
+        (
+          await verify(join(dir, id), delivery.edl.durationFrames, signal, {
+            width: 64,
+            height: 48,
+          })
+        ).passed,
       ).toBe(true);
       // Measure the float mix before programme loudness normalization and AAC.
-      return ff("-i", join(tmp, "mix.wav"), "-f", "f32le", "-");
+      return ff("-i", join(tmp, "mix.wav"), "-t", "15", "-f", "f32le", "-");
     }
     const saved = await render("old");
     p.finish = { ...p.finish, quietReturn: true };
@@ -726,6 +734,75 @@ test("quiet return in the CPU mix preserves the dry microphone, duck and ending 
         "frame " + frame,
       ).toBeCloseTo(expected, 5);
     }
+    // The short film spends most of its running time in a return or its
+    // quiet ending. The approved envelope is too quiet to pass delivery.
+    const { encodeMix } = await import("../src/server/render/ffmpeg");
+    const fallback = join(dir, "ordinary-master.m4a");
+    await encodeMix(join(dir, "new", "mix.wav"), fallback, total, signal);
+    const audioHash = (file: string) =>
+      ff(
+        "-i",
+        file,
+        "-map",
+        "0:a",
+        "-c:a",
+        "copy",
+        "-f",
+        "hash",
+        "-",
+      ).toString();
+    expect(audioHash(join(dir, "new", "encoded.m4a"))).toBe(
+      audioHash(fallback),
+    );
+
+    // Two entrances followed by 30 s of uninterrupted score, as in the
+    // rehearsal. Read the first 15 s from each AAC at the original playhead.
+    const longSlate = join(dir, "long.mp4");
+    ff("-stream_loop", "2", "-i", picture, "-c:v", "copy", longSlate);
+    ff(
+      "-stream_loop",
+      "2",
+      "-i",
+      join(dir, plan.musicId),
+      "-c:a",
+      "copy",
+      join(dir, "long-piano.wav"),
+    );
+    const longPlan = {
+      ...plan,
+      musicId: "long-piano.wav",
+      edl: {
+        ...edl,
+        durationFrames: 1350,
+        acts: [edl.acts[0], edl.acts[1], [edl.acts[2][0], cut("last", 1160)]],
+      },
+    } as const;
+    p.finish = { ...p.finish, quietReturn: false };
+    await render("long-old", longPlan, longSlate);
+    p.finish = { ...p.finish, quietReturn: true };
+    await render("long-new", longPlan, longSlate);
+    const decoded = (name: string) =>
+      ff("-i", join(dir, name, "encoded.m4a"), "-t", "15", "-f", "f32le", "-");
+    const oldAac = decoded("long-old"),
+      newAac = decoded("long-new");
+    const changeDb = (start: number, end: number) =>
+      20 *
+      Math.log10(
+        rms(excerpt(newAac, start, end)) / rms(excerpt(oldAac, start, end)),
+      );
+    for (const [start, end] of [
+      [60, 105],
+      [190, 235],
+    ]) {
+      expect(changeDb(start, end)).toBeGreaterThan(-10);
+      expect(changeDb(start, end)).toBeLessThan(-6.3);
+    }
+    for (const [start, end] of [
+      [33, 58],
+      [130, 152],
+      [425, 445],
+    ])
+      expect(Math.abs(changeDb(start, end))).toBeLessThan(1);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

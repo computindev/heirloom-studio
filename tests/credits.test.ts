@@ -357,3 +357,39 @@ test("turning off quiet return finds the verified legacy export with an absent f
   p.finish = { ...p.finish, duckDb: 7 };
   expect(await findRender(p, changed, signal)).toBeUndefined();
 });
+
+test("quiet return mastering retires only receipts with an effective return and no per-shot reduction", async () => {
+  const { findRender } = await import("../src/server/render/cache");
+  for (const reduced of [false, true]) {
+    const changed = structuredClone(plan);
+    Object.assign(changed.edl.acts[0][0], {
+      muteMusic: true,
+      keepOriginalAudio: true,
+      ...(reduced ? { originalReduction: 6 } : {}),
+    });
+    const p = {
+      id: "return-receipts",
+      run: { effective: "ffmpeg" },
+      finish: { ...look, quietReturn: true },
+    } as Project;
+    await findRender(p, changed, new AbortController().signal);
+    const version = p.run.engineVersion;
+    const previous = hash([
+      "export-9",
+      ...(reduced ? ["relative-mic-1"] : []),
+      "finish-4",
+      look,
+      "quiet-return-1",
+      changed.edl.acts,
+      plan.musicId,
+      plan.mixId,
+      plan.width,
+      plan.height,
+      "ffmpeg",
+      version,
+      version,
+      [],
+    ]);
+    expect(p.run.renderKey === previous).toBe(reduced);
+  }
+});
