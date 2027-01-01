@@ -10,6 +10,7 @@ import {
   listBackups,
   openBackup,
 } from "./server/functions/backup";
+import type { BackupProgress } from "./backup-progress";
 import type { Project } from "./schemas/commands";
 import "./portable.css";
 
@@ -65,7 +66,8 @@ export function Portable({ p }: { p: Project }) {
     retry: false,
     gcTime: 0,
   });
-  const counter = isPending && status.data;
+  const counter =
+    isPending && status.data?.kind === "project" && status.data.items;
   return (
     <details
       className="portable"
@@ -269,23 +271,35 @@ export function CopyApprovedStory({
     mutationFn: () =>
       backupStory({ data: { projectId, expectedVersion: version } }),
     retry: false,
+    onSettled() {
+      void client.invalidateQueries({
+        queryKey: ["story-copy-progress", projectId],
+      });
+    },
     onSuccess(data) {
       if ("folder" in data)
         void client.invalidateQueries({ queryKey: ["private-backups"] });
     },
   });
   const { data, isPending } = save;
+  const [opened, setOpened] = useState(false);
   const progress = useQuery({
-    queryKey: ["backup-progress", projectId, save.submittedAt],
+    queryKey: ["story-copy-progress", projectId],
     queryFn: () => checkBackup({ data: projectId }),
-    enabled: isPending,
-    refetchInterval: isPending ? 1200 : false,
+    enabled: opened,
+    refetchInterval: (query) =>
+      opened && (isPending || query.state.data) ? 1200 : false,
     retry: false,
     gcTime: 0,
   });
-  const reading = isPending && progress.data;
+  const reading = progress.data;
+  const busy = isPending || !!reading;
+  const checking = !busy && (!opened || progress.isFetching);
   return (
-    <details className="portable">
+    <details
+      className="portable"
+      onToggle={(e) => setOpened(e.currentTarget.open)}
+    >
       <summary>Guardar historia aprobada</summary>
       <section aria-label="Copia de la historia">
         <p>
@@ -302,7 +316,7 @@ export function CopyApprovedStory({
           archivos originales, los subtítulos, las transcripciones y los
           permisos de TV. Conserva los originales por separado.
         </small>
-        {data && "folder" in data ? (
+        {data && "folder" in data && !busy ? (
           <div className="receipt" role="status">
             <strong>
               <Check aria-hidden="true" />
@@ -317,35 +331,20 @@ export function CopyApprovedStory({
         ) : (
           <button
             type="button"
-            disabled={isPending}
+            disabled={busy || checking}
             onClick={() => save.mutate()}
           >
             <Archive aria-hidden="true" />
-            {isPending
-              ? "Guardando y comprobando…"
-              : "Guardar los " + count + " capítulos"}
+            {busy
+              ? reading?.kind === "project"
+                ? "Copia de un proyecto en curso"
+                : "Copia de la historia en curso"
+              : checking
+                ? "Consultando copias en curso…"
+                : "Guardar los " + count + " capítulos"}
           </button>
         )}
-        {isPending && (
-          <div role="status">
-            {reading && (
-              <>
-                <small>
-                  {reading.stage} capítulo {reading.completed} de{" "}
-                  {reading.total}
-                </small>
-                <progress
-                  max={reading.total}
-                  value={reading.completed}
-                  aria-label={reading.stage}
-                />
-              </>
-            )}
-            <small>
-              Deja conectado el disco y espera a que termine la comprobación.
-            </small>
-          </div>
-        )}
+        {busy && <StoryBackupStatus reading={reading} />}
         {data && "error" in data && <p role="alert">{data.error}</p>}
         {save.isError && (
           <p role="alert">
@@ -355,6 +354,57 @@ export function CopyApprovedStory({
         )}
       </section>
     </details>
+  );
+}
+
+function StoryBackupStatus({
+  reading,
+}: {
+  reading: BackupProgress | null | undefined;
+}) {
+  const chapter = reading?.chapter;
+  const items = reading?.items;
+  const step =
+    items?.stage ??
+    (chapter?.stage === "Verificando"
+      ? "Revisando el índice"
+      : "Preparando los archivos");
+  const label = chapter
+    ? chapter.stage +
+      " capítulo " +
+      chapter.position +
+      " de " +
+      chapter.total +
+      " · " +
+      step
+    : step;
+  const units = {
+    "Copiando archivos": "archivos copiados",
+    "Comprobando tomas": "tomas comprobadas",
+    "Verificando la copia": "archivos verificados",
+  };
+  const amount =
+    items && items.completed + " de " + items.total + " " + units[items.stage];
+  return (
+    <div>
+      <small role="status">{label}</small>
+      {items && (
+        <>
+          <div>
+            <small>{amount}</small>
+          </div>
+          <progress
+            max={items.total}
+            value={items.completed}
+            aria-label={label}
+            aria-valuetext={amount}
+          />
+        </>
+      )}
+      <small>
+        Deja conectado el disco y espera a que termine la comprobación.
+      </small>
+    </div>
   );
 }
 

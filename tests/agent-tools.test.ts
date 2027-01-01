@@ -151,6 +151,84 @@ function cli(env: Record<string, string>, args: string[], input: unknown = {}) {
 const rejected = (code: string) => ({ ok: false, error: { code } });
 const privateData = /privad|directorio|huella|proxy|api_key/i;
 
+test("the agent can recover from a blocked recording without receiving its contents", async () => {
+  const { db, p, projectId, env, publish } = await workspace();
+  p.musicId = "recorded-score";
+  p.musicFrames = 90;
+  const withWords = (id: string, text: string) => ({
+    ...clip(id),
+    transcript: [{ inFrame: 3, outFrame: 40, text }],
+  });
+  p.catalog = {
+    ...p.catalog!,
+    clips: [
+      withWords("alpha", "Diálogo privado"),
+      withWords("beta", "No me grabes."),
+    ],
+  };
+  const shot = (clipId: string, start: number, end: number, audio = false) => ({
+    clipId,
+    inFrame: start,
+    outFrame: end,
+    keepOriginalAudio: audio,
+  });
+  const draft = (first: string, length: number, audio: boolean) => ({
+    acts: [
+      [shot(first, 0, length, audio)],
+      [shot(first === "alpha" ? "beta" : "alpha", 40, 65)],
+      [shot("beta", 65, 85)],
+    ],
+  });
+  p.edl = compile(draft("alpha", 45, false), p.catalog!, p.revision);
+  publish();
+  const { send } = await connect(env, "--propose-only");
+  const order = (id: string, first: string, frames: number) => ({
+    projectId,
+    expectedRevision: p.revision,
+    expectedCatalogHash: p.edl!.catalogHash,
+    commandId: id,
+    action: "propose",
+    draft: draft(first, frames, true),
+  });
+  const before = db.get(projectId);
+  const clipped = order("clipped", "alpha", 23);
+  const denied = await send(clipped);
+  expect(denied).toMatchObject({
+    ok: false,
+    error: { code: "rejected", message: expect.stringContaining("Montaje") },
+    recovery: {
+      effect: "unchanged",
+      next: { kind: "review_in_studio", readProject: false, askHuman: true },
+      project: { revision: p.revision, proposalId: null },
+    },
+  });
+  expect(denied).toEqual(cli(env, ["command", "--propose-only"], clipped));
+  expect(denied).toEqual(await send(order("reserved", "beta", 45)));
+  expect(JSON.stringify(denied)).not.toMatch(privateData);
+  expect(JSON.stringify(denied)).not.toMatch(
+    /alpha|beta|grabes|delicad|inFrame|outFrame|transcript/i,
+  );
+  const tooLong = order("too-long", "alpha", 46);
+  const excess = await send(tooLong);
+  expect(excess).toEqual(cli(env, ["command", "--write"], tooLong));
+  expect(excess).toMatchObject({
+    error: { code: "rejected", message: expect.stringContaining("pista") },
+    recovery: {
+      effect: "unchanged",
+      next: { kind: "revise_request", askHuman: false },
+    },
+  });
+  expect(db.get(projectId)).toEqual(before);
+  expect(await send(order("complete", "alpha", 45))).toMatchObject({
+    ok: true,
+  });
+  expect(db.get(projectId)).toMatchObject({
+    revision: before.revision,
+    edl: before.edl,
+    proposalId: expect.any(String),
+  });
+});
+
 test("MCP de solo lectura descubre el esquema, pagina y notifica cambios de otro cliente", async () => {
   const { db, p, env, projectId } = await workspace();
   db.update(p, "succeeded");
