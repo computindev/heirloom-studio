@@ -209,6 +209,61 @@ for (const provider of ["gemini", "openai"] as const) {
   const tokens = provider === "gemini" ? 20 : 24;
   test(
     provider +
+      " leaves grandparents edit decisions and card text on this device",
+    async () => {
+      const message = "Make a version for the grandparents.";
+      transport.mockResolvedValueOnce(
+        stream(
+          provider,
+          JSON.stringify({
+            reply: "",
+            actions: [{ op: "grandparents", shot: 2, amount: 0, text: "" }],
+          }),
+        ),
+      );
+      const reply = await ask({ provider, message });
+      const local = await ask({ provider: "local", remote: false, message });
+      expect(reply).toEqual({ ...local, tokens });
+      expect(reply.candidate?.finish).toMatchObject({
+        largeCards: true,
+        title: "PRIVADO-borrador",
+      });
+      expect(await new Request(...transport.mock.calls[0]).text()).not.toMatch(
+        /PRIVADO|sourceHash|inFrame/,
+      );
+      expect(db.get(p.id)).toEqual(p);
+    },
+  );
+  test.each([
+    ["Remove the repetitive shots.", "deduplicate"],
+    [
+      "Make a shorter version without losing the important moments.",
+      "shorterFilm",
+    ],
+  ] as const)(
+    provider + " leaves evidence checks on the local cut · %s",
+    async (message, op) => {
+      transport.mockResolvedValueOnce(
+        stream(
+          provider,
+          JSON.stringify({
+            reply: "",
+            actions: [{ op, shot: 2, amount: 0, text: "" }],
+          }),
+        ),
+      );
+      const result = await ask({ provider, message });
+      const local = await ask({ provider: "local", remote: false, message });
+      expect(result).toEqual({ ...local, tokens });
+      expect(result).toMatchObject({
+        hasUnconfirmedRequests: true,
+        changes: [],
+      });
+      expect(JSON.stringify(result)).not.toContain("PRIVADO");
+    },
+  );
+  test(
+    provider +
       " acepta el nivel solicitado sin cambiar otras tomas ni abrir otro micrófono",
     async () => {
       const draft = turn().previous!;
@@ -242,8 +297,26 @@ for (const provider of ["gemini", "openai"] as const) {
     ["Lower the original sound of shot 2 by 6 dB", "shotGain", 2, 9],
     ["Restaura el nivel original de la toma 1", "gain", 1, 0],
     ["Baja la música en 6 dB", "shotGain", 1, 6],
+    ["Remove the repetitive shots.", "shorterFilm", 1, 0],
+    [
+      "Make a shorter version without losing the important moments.",
+      "shorten",
+      1,
+      15,
+    ],
+    ["Color cálido", "deduplicate", 1, 0],
+    ["Make a version for the grandparents.", "shorterFilm", 2, 0],
+    ["Color cálido", "grandparents", 2, 0],
     ["No bajes la voz de la toma 2", "shotGain", 2, 6],
     ["Apaga el sonido original de la toma 2", "gain", 1, 12],
+    ["Move shot 1 to the end; lower the crowd by 9 dB", "shotGain", 2, 9],
+    ["Hold shot 2 and lower the original sound by 6 dB", "gain", 2, 6],
+    [
+      "Include more photographs and lower the original sound by 6 dB",
+      "shotGain",
+      2,
+      6,
+    ],
   ] as const)(
     provider + " mantiene el alcance y los decibelios · %s · %s · %i · %i",
     async (message, op, shot, amount) => {
@@ -456,6 +529,30 @@ for (const provider of ["gemini", "openai"] as const) {
       expect(result.answer).toContain("propuesta válida");
     },
   );
+  test(
+    provider + " no cambia el micrófono para ilustrar la voz existente",
+    async () => {
+      transport.mockResolvedValueOnce(
+        stream(
+          provider,
+          JSON.stringify({
+            reply: "",
+            actions: [
+              { op: "scene", amount: 0, text: "con audio", shot: 2 },
+              { op: "photos", amount: 0, text: "", shot: 2 },
+            ],
+          }),
+        ),
+      );
+      const result = await ask({
+        provider,
+        message: "Conserva la voz original mientras muestras las fotos.",
+        shot: 2,
+      });
+      expect(result).toMatchObject({ error: true, changes: [], tokens });
+      expect(result.candidate).toBeUndefined();
+    },
+  );
   test.each([
     [
       "Pon la foto 6 en la toma 2; pon la foto 17 en la toma 3",
@@ -542,6 +639,31 @@ test("la edición local y las órdenes sin consentimiento, inválidas o desactua
     expect((await ask(patch)).error).toBe(true);
   expect(transport).not.toHaveBeenCalled();
 });
+test.each([
+  "Show how this place has changed over the years.",
+  "Muéstrame cómo ha cambiado este lugar con los años.",
+  "¿Cómo ha cambiado este sitio con el paso de los años?",
+  "Enséñame cómo cambió este lugar a lo largo de los años",
+])(
+  "el cuaderno se ofrece en local aunque se haya elegido un proveedor: %s",
+  async (message) => {
+    const before = db.get(p.id);
+    const reply = await ask({ message, provider: "openai", remote: false });
+    expect(reply).toEqual({
+      answer: expect.stringMatching(/^(Compare images|Compara imágenes)/),
+      changes: [],
+      nextStep: {
+        kind: "open_place_history",
+        href: "/projects/" + p.id + "/catalog#lugares",
+        requiresConfirmation: true,
+        readOnly: true,
+      },
+    });
+    expect(transport).not.toHaveBeenCalled();
+    expect(db.get(p.id)).toEqual(before);
+  },
+);
+
 test("si la edición cambia durante la consulta se descarta la respuesta y se muestran los tokens", async () => {
   transport.mockImplementationOnce(async () => {
     db.command({

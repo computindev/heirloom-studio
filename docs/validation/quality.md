@@ -93,6 +93,16 @@ No human preference or long-term use was measured.
 
 Emotional relevance and willingness to recommend remain unscored. A screen grant can be withdrawn. The receiving household owns its copy.
 
+## [A version for the grandparents](grandparents.md) · 1 January
+
+| Outcome | Before | Now | Evidence and limit |
+| --- | ---: | ---: | --- |
+| Accessibility | 7 | 7 | M+A · medium in Studio. Both cards fit in the approved film and phone comparison. Full-width copy and reading time still need an owner check on a television. |
+| Audio preservation | 8 | 8 | M+A · high for timing, 11/11 audible recordings aligned. The extra ducking changes the balance. Listen to the piano returns with a family. |
+| Photo integration | 7 | 7 | M+A · medium. Four stills ease into longer holds in one block. Pacing at the crowd stays the same. Check unequal narration-led holds. |
+| Creative control | 8 | 8 | M · high in this rehearsal. Spanish and English requests, numeric override, undo, approved edit and 12 revisions recovered. Check if listeners would choose the result without prompting. |
+| Emotional relevance | — | — | H · pending. Neither the export nor a simulated living room provides a family's reaction. |
+
 ## What to ask a family
 
 With consent, let the family choose a scene and a viewer. Have them try the controls without prompts. Ask what felt missing, what they would take out, whether the voice sounded right and what should stay private. Invite them to keep a copy. Record voluntary replay or a request for another chapter only if they choose to tell us. No background analytics or automatic messages.

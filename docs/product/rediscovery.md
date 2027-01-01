@@ -18,6 +18,8 @@ The existing [first film](../validation/first-film.md) uses audio, visual and se
 
 In **Clips → Recuerdos entre años**, select **Buscar fechas en mis fotos**. The studio checks JPEGs in the project’s local import folder against the content fingerprints of indexed photos without notes. The review shows dated thumbnails with no selection. Photos taken on the same calendar day in different years appear together first. A calendar coincidence alone cannot identify an event, a person or a tradition.
 
+For a place comparison, first select **Comparar un lugar entre años**, then **Buscar fechas en mis fotos**. Select only images where you recognize the named place, confirm its name and check the camera dates. The resulting notes credit the reviewer for the place and the camera for the date.
+
 Check the dates against what you know, particularly for a scan or a camera with an incorrect clock. Select photos you recognize, enter their event once, and choose **Guardar … notas**. Each saved note attributes its date to the original JPEG’s EXIF `DateTimeOriginal` and its event to the reviewer. The ordinary note editor can correct or remove it. **Cerrar revisión** discards the current selection. Closing the notebook or reloading discards the proposals. Existing notes are skipped, and a conflicting save uses the existing notebook revision and import checks.
 
 The reader accepts the original capture timestamp in the JPEG’s EXIF subdirectory and only returns its local civil year, month and day. It checks the full timestamp and Gregorian date. It never reads GPS fields, follows thumbnail directories or falls back to file dates, names, digitization timestamps or TIFF modification time. Compatible JPEGs can be renamed within the project folder. Missing or changed originals, videos, unsupported metadata and dates beyond the reader’s limits can still be documented by hand.
@@ -54,7 +56,7 @@ Example with a fictional note and placeholder fingerprint. Replace the fingerpri
 }
 ```
 
-Use UTF-8 JSON. Supply a year from 1000 to 9999, a nonblank source attribution of up to 500 characters, and at least one of `event` and `subject` (up to 100 characters each). Month is optional. A day needs a month. Set `approximate` to `true` for an uncertain date. Omit unknown fields. Use the date of the recorded event or photograph. Keep digitization details in the evidence.
+Use UTF-8 JSON. Supply a year from 1000 to 9999, a nonblank source attribution of up to 500 characters, and at least one of `event`, `subject` and `place` (up to 100 characters each). Month is optional. A day needs a month. Set `approximate` to `true` for an uncertain date. Omit unknown fields. Use the date of the recorded event or photograph. Keep digitization details in the evidence.
 
 Use 1–230 entries per file and a maximum size of 1 MiB. The schema rejects unknown keys. A note with `exclude: true` remains in the owner's copy but cannot support a suggestion. Use this when two events have the same name and the dates are accurate. The setting can be reversed in the note editor. Both boolean fields default to false.
 
@@ -85,7 +87,7 @@ The loopback-only approval handler reads the notebook again, verifies both revis
 
 Only explicit notes on originals in the current catalog qualify. The same bytes can have different notes in separate projects. A rename or reordering leaves a note attached to the same source. Replacing the original with different bytes cannot transfer the association. A missing source no longer contributes, and its note can be removed under **Fechas y fuentes de los originales**.
 
-Each note contributes to one group. The event label takes priority over a subject when both are supplied. Text comparison uses Unicode NFC normalization, collapsed whitespace and lowercase. It preserves accents. A shared event creates a possible tradition. A subject alone invites comparison without implying that people, places or relationships are the same. At least two distinct documented years must remain after excluding uncertain or opted-out notes. An event ranks ahead of a subject, then more distinct years and more supporting originals rank first. Within a year, less precise dates sort before dates with a month or day. When dates overlap, Clips explains that they cannot establish which photo came first.
+Each note may support an event or subject group, and independently a confirmed place group. The event label takes priority over a subject when both are supplied. A subject or event named for a place stays in its original group until the owner fills in **Lugar confirmado**. Text comparison uses Unicode NFC normalization, collapsed whitespace and lowercase. It preserves accents. A shared event creates a possible tradition. A subject alone invites comparison without implying that people, places or relationships are the same. At least two distinct documented years must remain after excluding uncertain or opted-out notes. All ideas sort by kind (event, place, subject), then by the number of distinct years and supporting originals. Within a year, less precise dates sort before dates with a month or day. When dates overlap, Clips explains that they cannot establish which photo came first.
 
 ## Privacy and recovery
 
@@ -108,3 +110,25 @@ A desktop and 375-pixel Chromium review found that the explanation fell below th
 **31 December 2026 · Local candidate.** Type checking, the production build and formatting checks passed. The private note, discovery and agent suites passed 24 tests in total. The final isolated Chromium scenario took 46.7 seconds including startup. A separate synthetic 230-entry import exercise returned five groups of 46 originals spanning 23 distinct years each. These checks establish local behavior on controlled inputs. A separate [archival trial](../validation/decade.md) uses documented years from a real collection. We have no family reactions.
 
 The camera-date addition passed the type check, production build, formatting check and 26 tests across the year notes, date reader, agent tools and discovery suites. Both Chromium stories passed using generated media. The final camera-date scenario also passed separately at desktop and 375-pixel widths. A JPEG independently generated with Pillow contained three different timestamps for original capture, digitization and modification. The reader returned only the original capture day.
+
+## A named place across years · H34 acceptance contract
+
+- The owner can confirm a place and its source on an original, including one already documented for an event or subject. Two distinct documented years at that named place open a chronological comparison. A different place, an uncertain year, an excluded note or a missing original cannot support it.
+- From Clips or a Director shortcut, the owner can see the dated images, read the evidence, correct a mistaken connection, dismiss it or restore it. The comparison invites the viewer to look for change without claiming a building, landscape or relationship changed.
+- The notebook keeps place labels local. Home requires its existing opt-in. A private note download includes the place. A film uses the existing preview and explicit approval path.
+
+Open **Clips → Recuerdos entre años → Comparar un lugar entre años**. **Añadir nota** or **Revisar notas** lets you enter a place and explain what confirms both the location and the date. When two years qualify, compare the first and last dated images together, select an individual source for a closer look, or play the sequence. Correcting or clearing a place recomputes the comparison immediately. The other fields on that original remain editable. Approximate dates, shared subjects, similar images and GPS do not establish a place connection.
+
+The local bookmark is `/projects/<projectId>/catalog#lugares`. It contains no label, source attribution or location data. The **Ver todas las ideas** link returns to events and subjects alongside places. Local Home search can match a place name only when the owner includes private notes (a matching public description can surface independently).
+
+### Director shortcut acceptance contract
+
+- “Show how this place has changed over the years.” and “Muéstrame cómo ha cambiado este lugar con los años.” offer a local link to compare dates, images and sources. The answer leaves the question of physical change to the viewer.
+- Submitting the question reads no private notes, sends nothing to the selected provider and creates no editing proposal. Selecting the clearly labeled link opens the place notebook in a new tab so the current draft and conversation remain available.
+- CLI and MCP return a structured local Studio link in read-only mode. The response carries only the project route and user confirmation metadata.
+
+In the Director, submit either question and select **Comparar lugares entre años (abre en otra pestaña)** or its English equivalent. Focus moves to **Recuerdos entre años** in the new tab. If a confirmed place is available, its dated comparison appears there. Otherwise the notebook explains how to add the supporting notes. Return to the original tab to continue editing.
+
+For CLI and MCP, use the project's current revision and catalog hash with the `director` request. A match returns a `nextStep` of kind `open_place_history` with a relative `href`, `requiresConfirmation: true` and `readOnly: true`. Show the link to the person for confirmation in their local Studio. Following it opens the existing notebook. Any edits to notes still require the notebook's save controls.
+
+See the [two summers rehearsal](../validation/place-history.md) for the four public-domain records, correction, review in a second tab and playback results.

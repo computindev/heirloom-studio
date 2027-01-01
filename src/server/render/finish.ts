@@ -44,7 +44,15 @@ export function finishFilters(
     }
   }
   for (const [i, raw] of [look.title, look.credit].entries()) {
-    const credit = i ? creditLayout(raw, plan.width, plan.height) : undefined;
+    const credit =
+      i || look.largeCards
+        ? creditLayout(
+            raw,
+            plan.width,
+            plan.height,
+            i ? look.largeCards : "title",
+          )
+        : undefined;
     const text = credit?.text ?? raw.replace(/\s+/gu, " ").trim();
     if (!text) continue;
     const path = join(tmp, "caption-" + i + ".txt");
@@ -59,7 +67,7 @@ export function finishFilters(
       "drawtext=expansion=none:textfile='" +
       safe +
       "':font=Serif:fontcolor=white";
-    if (credit) {
+    if (i && credit) {
       const last = finalImageFrames(
         plan.edl.acts.flat(),
         (id) => plan.sources.find((s) => s.clipId === id)?.photoFrames,
@@ -80,14 +88,20 @@ export function finishFilters(
       Math.floor(total * 0.42),
       Math.max(50, frames - 5),
     );
-    const size = Math.floor(
-      Math.min(
-        plan.height * 0.078,
-        (plan.width * 0.86) / Math.max(1, Array.from(text).length),
-      ),
-    );
+    const size =
+      credit?.size ??
+      Math.floor(
+        Math.min(
+          plan.height * 0.078,
+          (plan.width * 0.86) / Math.max(1, Array.from(text).length),
+        ),
+      );
     filters.push(
       draw +
+        (credit
+          ? `:box=1:boxcolor=black@0.66:boxborderw=${credit.padding}` +
+            (text.includes("\n") ? ":text_align=C" : "")
+          : "") +
         ":shadowcolor=black@0.82:shadowx=2:shadowy=2:bordercolor=black@0.56:borderw=" +
         Math.max(1, Math.round(size / 36)) +
         ":fontsize=" +

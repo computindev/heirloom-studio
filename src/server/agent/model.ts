@@ -7,26 +7,31 @@ import {
   geminiSetting,
   parseAgentKey,
 } from "../google/credentials";
-import { localPlan } from "./local";
+import { localPlan, reviewMovement } from "./local";
 import { proposedEdit } from "./proposal";
 
 const instructions = [
   "Eres el asistente de montaje de Heirloom Studio. Responde en el idioma de la persona. Solo propones, nunca guardas ni exportas.",
   "Traduce la petición actual a un máximo de ocho operaciones en orden. El contexto solo aclara referencias. No repitas órdenes anteriores. No inventes lo que se ve, se dice o se escucha.",
   "Si falta información, la orden es ambigua o no hay operación compatible, devuelve actions vacío y pide una aclaración en reply. Si hay operaciones, deja reply vacío.",
+  "Si la misma frase continúa sin nombrar otra toma, mantén el último número de toma indicado y, tras moverla, usa su nueva posición. Un punto o punto y coma restablece el foco.",
   "Cada operación tiene op, shot (toma desde 1, usa focus si se omite), amount (entero, 0 si no aplica) y text (cadena breve, vacía si no aplica). 30 fotogramas por segundo.",
   "status informa duración y mezcla. review revisa la película. fix usa amount 1, 2 o 3 para una sugerencia de la revisión local.",
   "title o credit usan text literal de hasta 44 caracteres, vacío para limpiar. color usa text sun, natural o silver. transition usa text cut, cross o dip.",
   "duck reduce la música durante el sonido original de 0 a 24 dB en amount. shotGain ajusta solo la toma shot en 0, 6 o 9 dB. gain reduce el micrófono de toda la película en 0, 6, 12 o 18 dB en amount.",
   "ending limita la música al final sin reducir la grabación ni cambiar cortes. Usa amount 1 si pide un final más tranquilo y 0 para recuperar la música del final.",
+  "grandparents prepara una versión para los abuelos usando solo decisiones locales sobre fotos, mezcla y rótulos existentes. Usa amount 0 y text vacío.",
   "intimate suaviza las transiciones y deja espacio a la grabación, sin reordenar la película. Para pedir más intimidad junto a fotos o voz utiliza intimate, no arrange.",
   "photos añade fotografías del álbum sobre grabaciones conservando el audio original. shot indica la toma preferida. No eliges nombres ni archivos. cutaway muestra una foto en una sola toma con audio original, o la retira si text es quitar. Si se pide conservar la voz de una escena concreta, usa scene con audio para esa toma antes de photos y usa el mismo número en ambas.",
   "Para una foto numerada indica cutaway con text foto y en amount el número de catálogo que la persona indique explícitamente. Nunca inventes el número. Para añadir fotos dentro de una secuencia de fotos usa photos con text serie como última acción.",
+  "Si pide conservar la voz original mientras se muestran fotos, usa cutaway con text voz para ilustrar solo la toma indicada, dejando la grabación que ya se oye. No añadas scene.",
   "scene cambia una toma con una orden breve en español en text. Ejemplos válidos son sin música, con música, solo voz, sin voz, solo música, otra toma, abrazo, sonrisa, más movimiento, calma.",
   "move desplaza shot a la posición amount desde 1. shorten recorta en fotogramas. slip desplaza el fragmento sin cambiar su duración. roll desplaza el límite con la toma siguiente. slip y roll aceptan amount negativo.",
+  "deduplicate quita repeticiones verificables. shorterFilm prepara una versión más breve conservando los momentos importantes. Para estas operaciones usa amount 0 y text vacío. Si pide una versión más corta y menos repetitiva, usa deduplicate seguido de shorterFilm. El editor decide sobre el catálogo privado.",
   "hold alarga una toma sin acortar las demás. amount expresa los fotogramas que se añaden al final, 0 si se pide dejar respirar la escena.",
   "Si pide empezar o terminar con un abrazo, sonrisa, risa o voz, usa arrange con amount 1 y text «empieza con abrazo», «termina con sonrisa» o análogo. Para conservar la voz seleccionada usa scene con text «con audio».",
   "arrange propone un nuevo montaje local. amount 1 cronológico, 2 íntimo, 3 dinámico. text contiene el encargo narrativo en español, sin instrucciones técnicas.",
+  "alternate propone una interpretación diferente cambiando el orden de las tomas actuales y conservando grabaciones completas, fotos, mezcla y duración. Usa amount 0 y text vacío.",
   "Limita reply a 400 caracteres. Nunca atribuyas un cambio a una acción ya realizada.",
 ].join("\n");
 
@@ -180,14 +185,23 @@ export async function remotePlan(p: Project, turn: Turn, signal: AbortSignal) {
       turn.shot,
       (turn.previous?.acts ?? p.edl!.acts).flat().length,
     );
-    // Scoped mic adjustments must never silently become a film-wide gain,
-    // enable another recording, or apply to a different cut. A provider can
-    // ask for clarification, but only an unambiguous edit can reach preview.
-    const levels = (actions: typeof plan.actions) =>
-      actions.some((a) => a.op === "shotGain" || a.op === "gain");
+    if (plan.actions.length && expected.reply === reviewMovement)
+      throw Error("unconfirmed move target");
+    // Check the complete request when changing duration or recording levels.
+    // A film-wide proposal cannot substitute another edit or target.
+    const scopeSensitive = (actions: typeof plan.actions) =>
+      actions.some(
+        (a) =>
+          a.op === "deduplicate" ||
+          a.op === "shorterFilm" ||
+          a.op === "grandparents" ||
+          a.op === "shotGain" ||
+          a.op === "gain" ||
+          (a.op === "cutaway" && a.text === "voz"),
+      );
     if (
       plan.actions.length &&
-      (levels(expected.actions) || levels(plan.actions))
+      (scopeSensitive(expected.actions) || scopeSensitive(plan.actions))
     ) {
       const intent = (actions: typeof plan.actions) =>
         actions.map((a) =>
@@ -199,7 +213,7 @@ export async function remotePlan(p: Project, turn: Turn, signal: AbortSignal) {
         JSON.stringify(intent(plan.actions)) !==
         JSON.stringify(intent(expected.actions))
       )
-        throw Error("unconfirmed level");
+        throw Error("unconfirmed scoped edit");
     }
     // A number can appear in a title, a negation or a different request.
     // Only use numbered assignments we can verify locally, in order.

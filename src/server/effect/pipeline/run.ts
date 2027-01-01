@@ -1,3 +1,4 @@
+import { voiceSilence, voiceRanges } from "../../../voice-note";
 import { familyLocalNotice } from "../../../family-contribution";
 import { isFamilyDirectory, stageFamilyOriginals } from "../../family/source";
 import { selectionFiles } from "../../jobs/selection";
@@ -50,10 +51,10 @@ import { analyze } from "../../media/rhythm";
 import { limits } from "../services/config";
 import { indexClips } from "./index-clips";
 import { assess, visualMethod } from "../../media/visual";
-import { probe } from "../../media/process";
+import { ff, probe } from "../../media/process";
 import { discoverStories } from "../../editorial/discovery";
 import { storyDraft, protectSound } from "../../editorial/story";
-import { validate, hash, withMoment } from "../../editorial/bounds";
+import { compile, validate, hash, withMoment } from "../../editorial/bounds";
 import { withEngine } from "../../render/bloodshot";
 import { verify } from "../../render/ffmpeg";
 
@@ -93,7 +94,26 @@ export async function processJob(p: Project, stop = new AbortController()) {
     let music = join(tmp, "score.wav");
     let tempo = p.tempo;
     const saved = p.grid?.musicHash;
-    if (mood) {
+    if (p.musicId === voiceSilence && !saved) {
+      // The render contract requires a bed. Real digital silence also keeps
+      // music-pause envelopes and later mix edits free of unexpected sound.
+      yield* Effect.promise((s) =>
+        ff(
+          [
+            "-f",
+            "lavfi",
+            "-i",
+            "anullsrc=r=48000:cl=stereo",
+            "-t",
+            String((p.targetFrames / 30).toFixed(8)),
+            "-c:a",
+            "pcm_s16le",
+            music,
+          ],
+          s,
+        ),
+      );
+    } else if (mood) {
       if (
         saved &&
         /^[a-f0-9]{64}\.wav$/.test(saved) &&
@@ -118,6 +138,10 @@ export async function processJob(p: Project, stop = new AbortController()) {
         saved && /^[a-f0-9]{64}\.(mp3|wav)$/.test(saved)
           ? artifact(p, saved)
           : undefined;
+      if (p.musicId === voiceSilence && (!pinned || !existsSync(pinned)))
+        throw Error(
+          "Falta la pista silenciosa de esta edición. Recupera una copia del proyecto.",
+        );
       music = pinned && existsSync(pinned) ? pinned : sourceTrack(p.musicId)!;
     }
     const operation = p.run.operation;
@@ -298,6 +322,7 @@ export async function processJob(p: Project, stop = new AbortController()) {
                   motion: a.motion,
                   focusFrame: a.focusFrame,
                   signature: a.signature,
+                  ...(a.photoRgb ? { photoRgb: a.photoRgb } : {}),
                   photo: a.photo,
                   clipId: a.clipId,
                   sourceHash: a.sourceHash,
@@ -305,7 +330,13 @@ export async function processJob(p: Project, stop = new AbortController()) {
                   hasAudio: !!a.wavId,
                   proxyId: a.proxyId,
                   keyframeIds: a.keyframeIds,
-                  description: automatic ? "Clip " + (i + 1) : files[i],
+                  description: p.voiceNote
+                    ? a.photo
+                      ? "Fotografía " + i
+                      : "Grabación con el álbum completo"
+                    : automatic
+                      ? "Clip " + (i + 1)
+                      : files[i],
                   transcript: null,
                   voice: null,
                   laughter: null,
@@ -420,6 +451,35 @@ export async function processJob(p: Project, stop = new AbortController()) {
       if (p.edl && (operation === "index" || retryIndex)) return;
     }
     const cat = S.decodeUnknownSync(Catalog)(p.catalog);
+    if (!p.edl && p.voiceNote) {
+      const clip = cat.clips.find((c) => !c.photo && c.hasAudio);
+      if (
+        !clip ||
+        clip.frames !== p.targetFrames ||
+        cat.clips.length !== p.voiceNote.photos + 1
+      )
+        throw Error(
+          "No se pudo preparar la grabación completa con todas sus fotos.",
+        );
+      const cuts = voiceRanges(
+        clip.frames,
+        p.voiceNote.photos,
+        p.voiceNote.cuts,
+      ).map((range) => ({
+        ...range,
+        clipId: clip.clipId,
+        muteMusic: true,
+        keepOriginalAudio: true,
+      }));
+      p.edl = {
+        ...compile(
+          { acts: [[cuts[0]], cuts.slice(1, -1), [cuts.at(-1)!]] },
+          cat,
+          p.revision,
+        ),
+        beatsHash: hash(p.grid),
+      };
+    }
     if (!p.edl || operation === "direct") {
       if (Object.keys(p.indexErrors ?? {}).length)
         throw Error("Completa el análisis de los clips antes de dirigir.");

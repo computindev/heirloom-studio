@@ -33,6 +33,112 @@ function examplePhotos() {
   return files;
 }
 
+test("las preguntas de lugar abren el cuaderno sin perder los borradores", async ({
+  page,
+  context,
+}) => {
+  test.setTimeout(180000);
+  await context.route("**/*", (route) =>
+    new URL(route.request().url()).hostname === "127.0.0.1"
+      ? route.continue()
+      : route.abort(),
+  );
+  await page.goto("/");
+  await page.getByText("Nuevo proyecto").click();
+  await page.getByLabel("Nombre del proyecto").fill("El sitio");
+  await page.getByLabel("Seleccionar archivos").setInputFiles(examplePhotos());
+  await expect(page.getByText(/Importación lista/)).toBeVisible();
+  await page.getByLabel("Duración en segundos").fill("6");
+  await page.getByLabel("Pista musical").selectOption("walzer-tender");
+  await page.getByText("Crear montaje").click();
+  await expect(page.getByText("Editar montaje")).toBeVisible({
+    timeout: 90000,
+  });
+  await page.getByRole("link", { name: "Montaje", exact: true }).click();
+  const director = page.getByRole("button", { name: "Hablar con el director" });
+  await director.click();
+  const chat = page.getByRole("dialog", { name: "El sitio" });
+  const message = chat.getByLabel("Mensaje para el director");
+  const send = chat.getByRole("button", { name: "Enviar al director" });
+  await message.fill("Título: La salida");
+  await send.click();
+  await expect(chat.getByText("Título · La salida")).toBeVisible();
+  const stage = chat.getByRole("button", { name: "Pasar a revisión" });
+  await expect(stage).toBeEnabled();
+  await chat
+    .getByRole("combobox", { name: "Director", exact: true })
+    .selectOption("openai");
+  await expect(chat.getByText(/Configura la clave/)).toBeVisible();
+  const posts: string[] = [];
+  page.on("request", (request) => {
+    if (request.method() === "POST") posts.push(request.url());
+  });
+  await message.fill("Show how this place has changed over the years.");
+  await message.press("Enter");
+  const english = chat.getByRole("link", {
+    name: "Compare places across years (opens in a new tab)",
+  });
+  await expect(english).toHaveAttribute("href", /\/catalog#lugares$/);
+  await expect(chat.getByText("Título · La salida")).toBeVisible();
+  await expect(stage).toBeEnabled();
+  expect(context.pages()).toHaveLength(1);
+  expect(posts).toEqual([]);
+  const [notebook] = await Promise.all([
+    page.waitForEvent("popup"),
+    english.press("Enter"),
+  ]);
+  await expect(notebook).toHaveURL(/\/catalog#lugares$/);
+  await expect(notebook.locator("#recuerdos > summary")).toBeFocused();
+  await expect(notebook.getByText(/Para comparar un lugar/)).toBeVisible();
+  await notebook
+    .getByRole("button", { name: "Buscar fechas en mis fotos" })
+    .click();
+  const review = notebook.getByRole("region", {
+    name: "Revisión de fechas de cámara",
+  });
+  await review.getByRole("checkbox", { name: /1934/ }).check();
+  await review.getByRole("checkbox", { name: /1939/ }).check();
+  await review
+    .getByLabel("Lugar confirmado de las fotos marcadas")
+    .fill("Patio de prueba");
+  await review.getByRole("button", { name: "Guardar 2 notas" }).click();
+  await expect(
+    notebook.getByRole("heading", { name: "Patio de prueba" }),
+  ).toBeVisible();
+  await notebook.close();
+
+  await chat.getByRole("button", { name: "Cerrar director" }).click();
+  await page.getByText("Color, fundidos y títulos").click();
+  const title = page.getByLabel("Título", { exact: true });
+  await title.fill("Montaje en curso");
+  await expect(page.getByText(/Borrador en esta pestaña/)).toBeVisible();
+  await director.click();
+  await expect(chat.getByText(/Guarda o descarta tu borrador/)).toBeVisible();
+  await message.fill("Muéstrame cómo ha cambiado este lugar con los años.");
+  await send.click();
+  const spanish = chat.getByRole("link", {
+    name: "Comparar lugares entre años (abre en otra pestaña)",
+  });
+  await expect(spanish).toHaveAttribute("href", /\/catalog#lugares$/);
+  await expect(chat).not.toContainText("Patio de prueba");
+  const [comparison] = await Promise.all([
+    page.waitForEvent("popup"),
+    spanish.click(),
+  ]);
+  await expect(
+    comparison.getByRole("heading", { name: "Patio de prueba" }),
+  ).toBeVisible();
+  await expect(
+    comparison.getByRole("link", { name: "Ver todas las ideas" }),
+  ).toBeVisible();
+  await comparison.close();
+  await chat.getByRole("button", { name: "Cerrar director" }).click();
+  await expect(title).toHaveValue("Montaje en curso");
+  await expect(page.getByText(/Borrador en esta pestaña/)).toBeVisible();
+  await expect(page).toHaveURL(/\/director$/);
+  expect(posts).toEqual([]);
+});
+
 test("dos fotos documentadas se comparan antes de aprobar una versión sin títulos privados", async ({
   page,
 }) => {

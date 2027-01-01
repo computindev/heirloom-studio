@@ -85,3 +85,37 @@ export function changedRanges(before: Timeline, after: Timeline) {
   }
   return ranges;
 }
+
+// Removed intervals have two useful coordinates: the first missing saved frame
+// and the point where playback resumes in the shorter film. A general
+// reorder or replacement needs the usual movie-time comparison. Mix changes
+// and tail extensions keep source identity and are reflected in next.end.
+export function removedIntervals(before: Timeline, after: Timeline) {
+  const removed: { shot: number; start: number; end: number; join: number }[] =
+    [];
+
+  let index = 0;
+  for (const saved of before.shots) {
+    const next = after.shots[index];
+    const a = saved.cut,
+      b = next?.cut;
+    if (b && a.clipId === b.clipId && a.inFrame === b.inFrame) {
+      if (b.outFrame < a.outFrame)
+        removed.push({
+          shot: saved.index + 1,
+          start: saved.start + lengthOf(b),
+          end: saved.end,
+          join: next.end,
+        });
+      index++;
+    } else {
+      removed.push({
+        shot: saved.index + 1,
+        start: saved.start,
+        end: saved.end,
+        join: next?.start ?? after.frames,
+      });
+    }
+  }
+  return index === after.shots.length ? removed : [];
+}

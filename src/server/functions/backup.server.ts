@@ -245,7 +245,7 @@ export async function backupSummary(folder: string) {
     name: m.name,
     revision: m.revisions.at(-1)!.edl.revision,
     revisions: m.revisions.length,
-    originals: m.originals?.length ?? 0,
+    originals: (m.originals?.length ?? 0) + (m.voiceNote?.original ? 1 : 0),
     transcripts: m.includeTranscripts,
     notes: m.notes?.length ?? 0,
     contributions: m.contributions?.length ?? 0,
