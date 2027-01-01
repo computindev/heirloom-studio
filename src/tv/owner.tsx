@@ -30,7 +30,7 @@ import type {
 import { Arrivals, Folder, PermissionDays, type Admit } from "./arrivals";
 import { sameExport } from "./selection";
 import { CaptionChoice } from "./caption-choice";
-import { Brand, clock, post, RequestError } from "./client";
+import { Brand, clock, localDate, post, RequestError } from "./client";
 import "./owner.css";
 
 type Device = Dashboard["screens"][number];
@@ -41,14 +41,6 @@ type Access = Extract<
 type Send = (input: Access) => void;
 type Delivery = Publish | Entrust | Admit;
 type ShareFilm = (input: Edition, days: Publish["days"]) => void;
-const localDate = (t: number) =>
-  new Date(t).toLocaleString("es", {
-    year: "numeric",
-    month: "short",
-    day: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
 const manage = location.pathname + "manage";
 const [project, revision, artifactId] = location.hash.slice(1).split("/");
 function fromStudio(candidates: Candidate[]) {
