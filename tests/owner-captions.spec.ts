@@ -480,6 +480,17 @@ test("explicitly load an older track from History and keep it on its exact publi
   await summary.click();
   await group.getByRole("button", { name: /Diálogo ·/ }).click();
   await expect(group.getByRole("list")).toContainText("Edición anterior");
+  await group.getByRole("button", { name: /Edición anterior/ }).click();
+  await expect(page.locator("video").last()).toBeVisible();
+  await expect
+    .poll(() =>
+      page
+        .locator("video")
+        .last()
+        .evaluate((v) => Math.floor((v as HTMLVideoElement).currentTime * 30)),
+    )
+    .toBe(8);
+  await expect(page.locator("video").first()).toBeHidden();
   const pending = page.waitForEvent("download");
   await group.getByRole("button", { name: "Descargar SRT" }).click();
   expect((await pending).suggestedFilename()).toBe(
