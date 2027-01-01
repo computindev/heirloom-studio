@@ -1789,3 +1789,30 @@ details.usage small {
   background: #282821;
   border-color: #282821;
 }
+
+.recordingCheck {
+  margin: 1rem 0;
+  padding: 1rem;
+  border: 1px solid #d7cdbd;
+  border-radius: 12px;
+  background: #f7f4ec;
+  overflow-wrap: anywhere;
+}
+.recordingCheck strong {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+.recordingCheck p {
+  margin: 0.35rem 0;
+}
+.recordingCheck .actions {
+  margin-top: 0.65rem;
+  justify-content: flex-start;
+  flex-wrap: wrap;
+}
+.recordingCheck button {
+  min-height: 44px;
+  height: auto;
+  white-space: normal;
+}
