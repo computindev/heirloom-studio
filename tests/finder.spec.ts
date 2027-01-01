@@ -1180,7 +1180,7 @@ test("una coincidencia caducada no reproduce el clip que la reemplazó", async (
   const found = await searchFor(page, "Dos cometas");
   await expect(found.getByRole("listitem")).toHaveCount(2);
   const { WORKSPACE_ROOT: root } = JSON.parse(process.env.HS_TEST_ENV!);
-  const db = new DatabaseSync(join(root, "jobs.sqlite"));
+  const db = new DatabaseSync(join(root, "jobs.sqlite"), { timeout: 5000 });
   const saved = String(
     db.prepare("SELECT data FROM projects WHERE id=?").get(lakeId)!.data,
   );
@@ -1240,7 +1240,7 @@ test("solo devuelve imágenes para una foto de 1 fps o un clip sin pista declara
   request,
 }) => {
   const { WORKSPACE_ROOT: root } = JSON.parse(process.env.HS_TEST_ENV!);
-  const db = new DatabaseSync(join(root, "jobs.sqlite"));
+  const db = new DatabaseSync(join(root, "jobs.sqlite"), { timeout: 5000 });
   const base: Project = JSON.parse(
     String(
       db.prepare("SELECT data FROM projects WHERE id=?").get(lakeId)!.data,

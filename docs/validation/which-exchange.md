@@ -51,3 +51,17 @@ A listening review found that showing 556.87 seconds made the chosen 9:17 passag
 Two short replies lost their original sound when the extra audition card had too little room. One was only 34 frames long. The other started five frames into the recording. The initial edit now keeps the previous mix when the voice is safe and whole. In a separate case, two unrelated lines 25 seconds apart accidentally formed a privacy request. Interpret the words within one timed exchange and still withhold all voice suggestions if any exchange asks for privacy. Reject inconsistent evidence and keep reserved audio closed. These three regression cases failed on the first implementation. The corrected tests include a request spanning two lines within the same exchange and an explicit privacy annotation.
 
 The short browser case now decodes the actual media received before approval and compares its waveform to the third source passage. It checks that replay advances with sound and verifies the corresponding exported samples independently. All 24 discovery cases and both recording journeys passed with the corrected selection.
+
+## A Spanish question at 9:17
+
+A separate ten-minute recording used original fictional dialogue with the two local Piper es_ES-sharvard-medium voices and 250 ms between turns. The first two questions led to a notebook and a lemon tree. The last was “¿Y la barquita de papel?” with the reply “Todavía la guardo en el cajón azul.” The voice model credits the Spanish Harvard Corpus, University of Edinburgh, CC BY 3.0, [data record](https://datashare.ed.ac.uk/handle/10283/574). No voice was attributed to a real person.
+
+The list offered passages at 0:24, 5:00 and 9:16. The browser exercise switched from the first to the last, paused the previous player and repeated the selected passage with sound. The source passage `[16699,16849)` starts at 9:16.63 and lasts five seconds. The final film starts 54 frames earlier and ends at source frame 16885 exclusive. All three cuts remain continuous with music muted. Each yellow frame came from the third section. The 390 px chooser made no external request.
+
+| Artifact | SHA-256 | Measured result |
+| --- | --- | --- |
+| barquita.mp4 | `756e1f2199e172063e9af887bdd1074308df39c5f92f3e468c944c8621a1ea36` | Unchanged ten-minute file |
+| audicion.mp4 | `6e73bd4a21d3975ccd2aa2458ea6810d328c8dcfa68d0ea35af16059dc9b48c4` | 0.99978 source correlation |
+| elegida.mp4 | `e8abbc77d8dde6104d094dbd89987e7e331f7ad1acf0cef0a9c737517656acdc` | 0.99785 source correlation, −14.73 LUFS, −2.10 dBTP |
+
+The owner kit *La barquita* includes the chosen interval, the three clips, source credits, screenshot and a checker. The checker decodes 12 kHz mono from the same source clock without searching for a better offset. The complete export played outside Studio in a disconnected Chrome browser, 1920 × 1080, 240 frames at 30 fps. The player reported four drops during capture. A full listen to the audition and export confirmed the question, pause, complete answer and silence before the end. The longer lead-in on export is audible. With the color fields held throughout each section, this is a test of timing and sound. Visual and emotional quality remain unmeasured.
