@@ -16,6 +16,7 @@ export const operations = [
   "intimate",
   "grandparents",
   "ending",
+  "quietReturn",
   "photos",
   "cutaway",
   "move",
