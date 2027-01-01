@@ -1,19 +1,19 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { voiceAudio, voicePhotos, voiceRanges, voiceLimit } from "./voice-note";
 
 function usePreview(file?: File) {
-  const [url, setUrl] = useState("");
+  const [preview, setPreview] = useState<{ file: File; url: string }>();
   useEffect(() => {
     if (!file) {
-      setUrl("");
+      setPreview(undefined);
       return;
     }
     const next = URL.createObjectURL(file);
-    setUrl(next);
+    setPreview({ file, url: next });
     return () => URL.revokeObjectURL(next);
   }, [file]);
-  return url;
+  return preview?.file === file ? preview?.url : undefined;
 }
 function Photo({ file }: { file: File }) {
   const src = usePreview(file);
@@ -32,8 +32,13 @@ export function VoiceNoteForm({
 }) {
   const [memo, setMemo] = useState<File>(),
     [photos, setPhotos] = useState<File[]>([]);
+  const [measuredFrames, setMeasuredFrames] = useState<number>();
   const [seconds, setSeconds] = useState(0),
     [at, seek] = useState(0);
+  const player = useRef<HTMLAudioElement>(null);
+  const [playing, setPlaying] = useState(false);
+  const [cuts, setCuts] = useState<number[]>();
+  const [cueError, setCueError] = useState("");
   const [title, setTitle] = useState(""),
     [credit, setCredit] = useState("");
   const [permission, allow] = useState(false),
@@ -45,9 +50,10 @@ export function VoiceNoteForm({
   // checks the actual sample count before accepting the recording.
   const estimated = Math.ceil(seconds * 30);
   const frames =
-    memo?.name.toLowerCase().endsWith(".mp3") && seconds <= 60.3
+    measuredFrames ??
+    (memo?.name.toLowerCase().endsWith(".mp3") && seconds <= 60.3
       ? Math.min(1800, estimated)
-      : estimated;
+      : estimated);
   const canReview =
     !!memo &&
     !!title.trim() &&
@@ -55,19 +61,36 @@ export function VoiceNoteForm({
     photos.length >= 3 &&
     seconds >= 2 * photos.length &&
     frames <= 1800;
-  const index = canReview
-    ? Math.max(
-        0,
-        voiceRanges(frames, photos.length).findIndex(
-          (r) => r.outFrame > Math.min(frames - 1, Math.floor(at * 30)),
-        ),
-      )
-    : 0;
+  useEffect(() => {
+    if (!review || !playing) return;
+    let raf = 0;
+    function followPlayer() {
+      if (player.current) seek(player.current.currentTime);
+      raf = requestAnimationFrame(followPlayer);
+    }
+    followPlayer();
+    return () => cancelAnimationFrame(raf);
+  }, [review, playing]);
+  const changes =
+    cuts ??
+    (canReview
+      ? voiceRanges(frames, photos.length)
+          .slice(1)
+          .map((range) => range.inFrame)
+      : []);
+  const index = changes.filter((frame) => frame <= at * 30).length;
+  const complete = cuts === undefined || cuts.length === photos.length - 1;
+  const minCue = (cuts?.at(-1) ?? 0) + 60;
+  const maxCue = frames - 60 * (photos.length - 1 - (cuts?.length ?? 0));
+  const time = (frame: number) =>
+    (frame / 30).toFixed(2).replace(".", ",") + " s";
   const create = useMutation({
     mutationFn: async () => {
       const data = new FormData();
       data.append("memo", memo!);
       photos.forEach((f) => data.append("photo", f));
+      if (cuts !== undefined) data.set("cuts", JSON.stringify(cuts));
+      else data.set("reviewFrames", String(frames));
       for (const [key, value] of Object.entries({
         name: title.trim(),
         credit: credit.trim(),
@@ -80,6 +103,22 @@ export function VoiceNoteForm({
         headers: { "x-heirloom-import": "1", "x-heirloom-voice-note": "1" },
         body: data,
       });
+      if (res.status === 409) {
+        const { reviewFrames } = await res.json();
+        if (
+          Number.isInteger(reviewFrames) &&
+          reviewFrames >= photos.length * 60 &&
+          reviewFrames <= 1800
+        ) {
+          setMeasuredFrames(reviewFrames);
+          rewind();
+          allow(false);
+          setCommandId(crypto.randomUUID());
+          throw Error(
+            "La duración comprobada en este dispositivo cambia el reparto de las fotos. Escucha de nuevo los cambios y confirma el permiso.",
+          );
+        }
+      }
       if (!res.ok) throw Error(await res.text());
       return (await res.json()).projectId as string;
     },
@@ -87,11 +126,38 @@ export function VoiceNoteForm({
     onSuccess: (id) => location.assign("/projects/" + encodeURIComponent(id)),
     onError: () => onBusy(false),
   });
-  function edit() {
-    setReview(false);
+  function changeCues(next: number[] | undefined) {
+    setCuts(next);
+    setCueError("");
     allow(false);
     create.reset();
     setCommandId(crypto.randomUUID());
+  }
+  function mark() {
+    if (!player.current || !cuts || complete) return;
+    const frame = Math.round(player.current.currentTime * 30);
+    if (!Number.isInteger(frame) || frame < minCue || frame > maxCue) {
+      setCueError(
+        "Cada foto necesita al menos 2 s. Marca este cambio entre " +
+          time(minCue) +
+          " y " +
+          time(maxCue) +
+          ".",
+      );
+      return;
+    }
+    changeCues([...cuts, frame]);
+  }
+  function rewind(to = 0) {
+    if (!player.current) return;
+    player.current.pause();
+    player.current.currentTime = to;
+    seek(to);
+  }
+  function edit() {
+    changeCues(undefined);
+    setPlaying(false);
+    setReview(false);
   }
   return (
     <section className="stack voiceStory">
@@ -127,6 +193,7 @@ export function VoiceNoteForm({
               onChange={(e) => {
                 const f = e.target.files?.[0];
                 setSeconds(0);
+                setMeasuredFrames(undefined);
                 seek(0);
                 const valid =
                   f &&
@@ -207,7 +274,11 @@ export function VoiceNoteForm({
             <strong>{title}</strong> · Voz de {credit}
           </p>
           <div className="voiceScreen">
-            <Photo file={photos[index]} />
+            {photos.map((file, i) => (
+              <div key={i} hidden={i !== index}>
+                <Photo file={file} />
+              </div>
+            ))}
           </div>
           <small className="voiceCaption">
             Foto {index + 1} de {photos.length} ·{" "}
@@ -218,7 +289,13 @@ export function VoiceNoteForm({
       {url && (
         <audio
           key={url + String(review)}
+          ref={player}
+          aria-label="Escuchar la grabación"
           controls
+          onPlay={() => setPlaying(true)}
+          onPause={() => setPlaying(false)}
+          onEnded={() => setPlaying(false)}
+          onSeeked={(e) => seek(e.currentTarget.currentTime)}
           preload="metadata"
           src={url}
           onLoadedMetadata={(e) =>
@@ -229,11 +306,12 @@ export function VoiceNoteForm({
             )
           }
           onTimeUpdate={(e) => seek(e.currentTarget.currentTime)}
-          onError={() =>
+          onError={() => {
+            setSeconds(0);
             setError(
               "No se puede escuchar este audio. Prueba con una copia WAV o MP3.",
-            )
-          }
+            );
+          }}
         />
       )}
       {seconds > 0 && !review && (
@@ -253,6 +331,7 @@ export function VoiceNoteForm({
           disabled={!canReview}
           onClick={() => {
             seek(0);
+            setPlaying(false);
             setReview(true);
           }}
         >
@@ -260,6 +339,100 @@ export function VoiceNoteForm({
         </button>
       ) : (
         <>
+          <fieldset className="voiceTiming" disabled={create.isPending}>
+            <legend>Cambios de foto</legend>
+            {cuts === undefined ? (
+              <>
+                <p>Las fotos se reparten por igual a lo largo de la voz.</p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    rewind();
+                    changeCues([]);
+                  }}
+                >
+                  Elegir cuándo cambia cada foto
+                </button>
+              </>
+            ) : (
+              <>
+                <p>
+                  Escucha la voz y marca la entrada de la siguiente foto.
+                  También puedes pausar o buscar un instante en el reproductor.
+                </p>
+                <div role="status">
+                  {complete
+                    ? "Todos los cambios están marcados. Puedes volver a escuchar la historia."
+                    : "Siguiente cambio: foto " +
+                      (cuts.length + 2) +
+                      ", entre " +
+                      time(minCue) +
+                      " y " +
+                      time(maxCue) +
+                      "."}
+                </div>
+                {cueError && <p role="alert">{cueError}</p>}
+                {!complete && (
+                  <button type="button" onClick={mark}>
+                    Marcar entrada de la foto {cuts.length + 2}
+                  </button>
+                )}
+                <ol aria-label="Entradas de las fotos">
+                  {photos.map((file, i) => (
+                    <li key={i}>
+                      {file.name} ·{" "}
+                      {i === 0
+                        ? time(0)
+                        : cuts[i - 1] === undefined
+                          ? "Por marcar"
+                          : time(cuts[i - 1])}
+                    </li>
+                  ))}
+                </ol>
+                {cuts.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      rewind(Math.max(0, cuts[cuts.length - 1] / 30 - 1));
+                      changeCues(cuts.slice(0, -1));
+                    }}
+                  >
+                    Deshacer último cambio
+                  </button>
+                )}
+                {complete && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      rewind();
+                      player.current
+                        ?.play()
+                        .catch(() =>
+                          setCueError(
+                            "Pulsa reproducir para volver a escuchar la historia.",
+                          ),
+                        );
+                    }}
+                  >
+                    Escuchar desde el principio
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    rewind();
+                    changeCues(undefined);
+                  }}
+                >
+                  Volver al reparto por igual
+                </button>
+              </>
+            )}
+          </fieldset>
+          <p>
+            La voz se conserva entera. Después de crear la película, mover una
+            toma también mueve su parte de la grabación.
+          </p>
           <p>
             Heirloom guardará una copia local de la grabación y las fotos. Al
             guardar una copia portátil, elige incluir originales para llevar
@@ -269,7 +442,7 @@ export function VoiceNoteForm({
             <input
               type="checkbox"
               checked={permission}
-              disabled={create.isPending}
+              disabled={!canReview || !complete || create.isPending}
               onChange={(e) => allow(e.target.checked)}
             />{" "}
             Tengo permiso para usar esta voz y estas fotos en una película
@@ -278,7 +451,9 @@ export function VoiceNoteForm({
           {create.isError && <p role="alert">{create.error.message}</p>}
           <button
             className="primary"
-            disabled={!permission || create.isPending}
+            disabled={
+              !canReview || !complete || !permission || create.isPending
+            }
             onClick={() => create.mutate()}
           >
             {create.isPending
@@ -286,7 +461,9 @@ export function VoiceNoteForm({
               : "Crear película local"}
           </button>
           <button disabled={create.isPending} onClick={edit}>
-            Volver a la selección
+            {cuts?.length
+              ? "Volver a la selección y borrar las marcas"
+              : "Volver a la selección"}
           </button>
         </>
       )}
