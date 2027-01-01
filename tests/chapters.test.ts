@@ -157,13 +157,28 @@ test("preview an explicit historical opening and append approved films without c
   ).rejects.toThrow(ChapterError);
 });
 
-test("reject changed work and stale decisions but allow dismissal even after media loss", async () => {
+test("review pins an older continuation across newer editions of both projects", async () => {
+  const { work, first, next, projectId, file, start, publish, decide } =
+    library();
+  publish("Another export of the same edit", 1, next.projectId);
+  publish("Later continuation", 2, next.projectId);
+  const draft = await proposeChapter(work, start);
+  publish("New opening", 2, projectId);
+  publish("Newest continuation", 3, next.projectId);
+  expect(await resolveChapter(work, projectId, 1, draft.proposal!.id)).toBe(
+    file(next),
+  );
+  expect((await decide(draft)).chapters).toEqual([first, next]);
+  expect(await resolveChapter(work, projectId, 1)).toBe(file(next));
+});
+
+test("reject missing media and stale decisions but allow dismissal even after media loss", async () => {
   const { work, first, next, projectId, file, start, publish, decide } =
     library();
   const pending = await proposeChapter(work, start);
   const newer = publish("B2", 2, next.projectId);
-  await expect(decide(pending)).rejects.toThrow(ChapterError);
   rmSync(file(next));
+  await expect(decide(pending)).rejects.toThrow(ChapterError);
   const dismissed = await decide(pending, "dismiss");
   expect(dismissed).toEqual({ projectId, version: 2, chapters: [] });
   expect(await decide(pending, "dismiss")).toEqual(dismissed);
@@ -177,18 +192,35 @@ test("reject changed work and stale decisions but allow dismissal even after med
   expect((await decide(retry)).chapters).toEqual([first, newer]);
 });
 
+test("an expired stored review can be dismissed and reviewed again", async () => {
+  const { work, sql, projectId, start, decide } = library();
+  const original = await proposeChapter(work, start);
+  const expiredId = textHash("review created by an older Studio");
+  sql
+    .prepare(
+      "UPDATE chapter_stories SET data=json_set(data,'$.story.proposal.id',?) WHERE project=?",
+    )
+    .run(expiredId, projectId);
+  const expired = readStory(work, projectId);
+  await expect(decide(expired)).rejects.toThrow(/vista previa caducó/);
+  await expect(decide(original)).rejects.toThrow(ChapterError);
+  const dismissed = await decide(expired, "dismiss");
+  const fresh = await proposeChapter(work, {
+    ...start,
+    expectedVersion: dismissed.version,
+  });
+  expect((await decide(fresh)).chapters).toEqual([start.first, start.next]);
+});
+
 test("both pending films must remain verified and local until approval", async () => {
   const { work, sql, next, projectId, file, start, decide } = library();
   const pending = await proposeChapter(work, start);
-  const update = (status: string) =>
-    sql
-      .prepare(
-        "UPDATE projects SET data=json_set(data,'$.run.status',?) WHERE id=?",
-      )
-      .run(status, projectId);
-  update("running");
+  const original = sql
+    .prepare("SELECT data FROM projects WHERE id=?")
+    .get(projectId)!;
+  sql.prepare("DELETE FROM projects WHERE id=?").run(projectId);
   await expect(decide(pending)).rejects.toThrow(ChapterError);
-  update("succeeded");
+  sql.prepare("INSERT INTO projects VALUES(?,?)").run(projectId, original.data);
   writeFileSync(file(next), "X");
   await expect(decide(pending)).rejects.toThrow(ChapterError);
   const outside = join(work, "other");
@@ -276,10 +308,13 @@ test("an interrupted approval can retry, and a replaced approved film cannot pla
   expect(await decide(pending)).toEqual(approved);
 });
 
-test("changing a project during media verification invalidates the pending write", async () => {
-  const { work, projectId, start, publish } = library();
+test("withdrawing a selected receipt during media verification invalidates the pending write", async () => {
+  const { work, sql, projectId, first, start, publish } = library();
+  publish("New opening", 2, projectId);
   const preview = proposeChapter(work, start);
-  publish("Another render", 1, projectId);
+  sql
+    .prepare("DELETE FROM published_films WHERE project=? AND movie=?")
+    .run(projectId, first.movieId);
   await expect(preview).rejects.toThrow(ChapterError);
   expect(readStory(work, projectId).version).toBe(0);
 });

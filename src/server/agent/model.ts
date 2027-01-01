@@ -28,6 +28,7 @@ const instructions = [
   "Para una foto numerada indica cutaway con text foto y en amount el número de catálogo que la persona indique explícitamente. Nunca inventes el número. Para añadir fotos dentro de una secuencia de fotos usa photos con text serie como última acción.",
   "Si pide conservar la voz original mientras se muestran fotos, usa cutaway con text voz para ilustrar solo la toma indicada, dejando la grabación que ya se oye. No añadas scene.",
   "scene cambia una toma con una orden breve en español en text. Ejemplos válidos son sin música, con música, solo voz, sin voz, solo música, otra toma, abrazo, sonrisa, más movimiento, calma.",
+  "passage desplaza la grabación completa. Solo para la orden única «Empieza la grabación en 1:09,40» o «Start the recording at 1:09.40». Usa el inicio indicado en text con formato minutos:ss,cc y amount 0. Nunca para una toma individual.",
   "move desplaza shot a la posición amount desde 1. shorten recorta en fotogramas. slip desplaza el fragmento sin cambiar su duración. roll desplaza el límite con la toma siguiente. slip y roll aceptan amount negativo.",
   "deduplicate quita repeticiones verificables. shorterFilm prepara una versión más breve conservando los momentos importantes. Para estas operaciones usa amount 0 y text vacío. Si pide una versión más corta y menos repetitiva, usa deduplicate seguido de shorterFilm. El editor decide sobre el catálogo privado.",
   "hold alarga una toma sin acortar las demás. amount expresa los fotogramas que se añaden al final, 0 si se pide dejar respirar la escena.",
@@ -75,9 +76,16 @@ export class ModelProblem extends Error {
     super(message);
   }
 }
-export async function remotePlan(p: Project, turn: Turn, signal: AbortSignal) {
+export async function remotePlan(
+  p: Project,
+  turn: Turn,
+  signal: AbortSignal,
+  canSend: () => boolean,
+) {
   const provider = turn.provider;
   if (
+    p.localOnly ||
+    p.familyLocal ||
     (provider !== "gemini" && provider !== "openai") ||
     turn.remote !== true ||
     (turn.useAnalysisKey && provider !== "gemini")
@@ -117,6 +125,9 @@ export async function remotePlan(p: Project, turn: Turn, signal: AbortSignal) {
   const transport: typeof fetch = async (input, init) => {
     until.throwIfAborted();
     if (sent) throw Error("Consulta ya enviada.");
+    // Loading the adapter is asynchronous. An older chat must recheck the
+    // project at dispatch, before giving the request to either network SDK.
+    if (!canSend()) throw Error("El proyecto cambió.");
     sent = true;
     const response = await fetch(input, {
       ...init,
@@ -195,6 +206,7 @@ export async function remotePlan(p: Project, turn: Turn, signal: AbortSignal) {
     const scopeSensitive = (actions: typeof plan.actions) =>
       actions.some(
         (a) =>
+          a.op === "passage" ||
           a.op === "deduplicate" ||
           a.op === "shorterFilm" ||
           a.op === "grandparents" ||

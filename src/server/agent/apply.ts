@@ -1,12 +1,17 @@
+import { archivalSilence, archivalSoundNotice } from "../../archival-silence";
 import { setOriginalReduction } from "../../mix";
-import { creditLayout, creditTiming, finalImageFrames } from "../../credit";
+import {
+  creditLayout,
+  creditTiming,
+  finalImageFrames,
+  retitle,
+} from "../../credit";
 import { formats } from "../../schemas/formats";
 import { editableFrames } from "../../photo-time";
 import type { Project } from "../../schemas/commands";
 import { Finish } from "../../schemas/commands";
 import {
   clean,
-  alternateOrder,
   ideas,
   lengthOf,
   move,
@@ -16,7 +21,16 @@ import {
   type Piece,
   type Sequence,
 } from "../../arrange";
-import { handles, replaceAt, review, roll, slip } from "../../cutting";
+import { cueTime, previewClock, sourceTime } from "../../clip-search";
+import {
+  handles,
+  replaceAt,
+  review,
+  roll,
+  slip,
+  shiftRecording,
+  recordingWindow,
+} from "../../cutting";
 import {
   canUseOriginalAudio,
   exchanges,
@@ -26,9 +40,10 @@ import {
 } from "../../dialogue";
 import { photoRuns } from "../../music-bridge";
 import { musicPauses, hasScoredEnding, firstReturnShot } from "../../mix";
-import { momentAt } from "../../kept-moment";
+import { momentAt, momentConflict } from "../../kept-moment";
+import { EditRequestError } from "../../edit-request-error";
 import { cutawayWindow } from "../../cutaway";
-import { scoreFor } from "../../scores";
+import { editFrameLimit } from "../../scores";
 import { edgeRequest, localPlan, normalize, shotOps } from "./local";
 import { edit } from "../editorial/bounds";
 import { suggestScene } from "../editorial/story";
@@ -42,6 +57,8 @@ import {
 import { addPhotographs, selectedImage } from "./photographs";
 import { tighterCut } from "./tighter-cut";
 import { proposedEdit } from "./proposal";
+import { findOtherCut } from "../editorial/other-cut";
+import { reviewVersion, selectionChange } from "../../proposal-review";
 import { Schema as S } from "effect";
 
 function voicesOverPhoto(
@@ -115,6 +132,7 @@ function snapshot(acts: Sequence, finish: Look) {
     !!finish.quietReturn,
     !!finish.musicBridge,
     !!finish.largeCards,
+    !!finish.title && !!finish.lowerTitle,
   ]);
 }
 const sameWindow = (a: Piece, b: Piece) =>
@@ -292,6 +310,8 @@ export function report(p: Project) {
   const cuts = p.edl.acts.flat();
   const seconds = (f: number) => (f / 30).toFixed(1).replace(".", ",");
   const duration = seconds(p.edl.durationFrames);
+  if (p.musicId === archivalSilence)
+    return `${cuts.length} tomas en ${duration} s. Toda la película conserva el silencio original.`;
   const live = seconds(
     cuts.reduce((t, c) => t + (c.keepOriginalAudio ? lengthOf(c) : 0), 0),
   );
@@ -316,9 +336,11 @@ export function applyPlan(
   p: Project,
   plan: Plan,
   previous?: Candidate,
+  editorial = true,
 ): AssistantReply {
   if (!p.edl || !p.catalog) return { answer: report(p), changes: [] };
   const catalog = p.catalog;
+  const archival = p.musicId === archivalSilence;
   const tightening = plan.actions.filter(
     ({ op }) => op === "deduplicate" || op === "shorterFilm",
   );
@@ -413,6 +435,18 @@ export function applyPlan(
   ];
   for (const a of ordered) {
     const { op, text, amount, shot } = a;
+    if (
+      archival &&
+      [
+        "duck",
+        "gain",
+        "shotGain",
+        "ending",
+        "quietReturn",
+        "musicBridge",
+      ].includes(op)
+    )
+      fail(archivalSoundNotice);
     if (shotOps.includes(op) && vacated.has(shot))
       fail(
         "La toma " +
@@ -448,6 +482,7 @@ export function applyPlan(
       request = local[0]?.text ?? text;
       const mix = mixEdits.get(request);
       if (mix) {
+        if (archival) fail(archivalSoundNotice);
         if (cut.cutawayPhotoId && mix.keepOriginalAudio === false)
           fail(
             "Quita la foto de la toma " +
@@ -508,7 +543,8 @@ export function applyPlan(
         const line = text.replace(/\s+/gu, " ").trim();
         if (line.length > 44)
           fail("Los títulos y créditos admiten hasta 44 caracteres.");
-        finish = { ...finish, [op]: line };
+        finish =
+          op === "title" ? retitle(finish, line) : { ...finish, [op]: line };
         changes.push(
           (op === "title" ? "Título" : "Crédito") +
             (line ? " · " + line : " eliminado"),
@@ -592,20 +628,20 @@ export function applyPlan(
           );
           continue;
         }
-        const next = alternateOrder(acts, saved[0]);
-        if (
-          !next ||
-          (edl.keptMoment && momentAt(next.flat(), edl.keptMoment) < 0)
-        ) {
+        const next = findOtherCut(p, acts, editorial);
+        if (!next) {
           unconfirmed = true;
           notices.push(
-            "No encontré un inicio y un cierre distintos sin partir un pasaje continuo o alterar una toma protegida.",
+            p.otherCuts?.revision === p.revision && p.otherCuts.seen.length
+              ? "Ya probaste los otros órdenes que encontré para estas tomas. Prueba con otros fragmentos."
+              : "No encontré otro orden sin partir un pasaje continuo o alterar una toma protegida.",
           );
           continue;
         }
-        acts = next;
+        const beforeOrder = reviewVersion(acts, catalog);
+        acts = clean(next);
         changes.push(
-          "Otro inicio y otro cierre con las tomas actuales. Conservé las grabaciones completas, sus fotos y ajustes de sonido, y la duración.",
+          selectionChange(beforeOrder, reviewVersion(acts, catalog)),
         );
         break;
       }
@@ -743,9 +779,7 @@ export function applyPlan(
         if (amount || text)
           fail("Pide la versión para los abuelos sin parámetros adicionales.");
         const mark = edl.keptMoment;
-        let room =
-          (scoreFor(p.musicId) ? 18000 : (p.musicFrames ?? 0)) -
-          edl.durationFrames;
+        let room = editFrameLimit(p) - edl.durationFrames;
         for (const [index, piece] of cuts.entries()) {
           const clip = catalog.clips.find((c) => c.clipId === piece.clipId)!;
           // A divided still can already span several shots. Keep deliberate
@@ -834,6 +868,13 @@ export function applyPlan(
         break;
       }
       case "intimate": {
+        if (archival) {
+          finish = { ...finish, dissolve: false, crossfade: true };
+          changes.push(
+            "Encadenados suaves entre actos. Se conserva el silencio original.",
+          );
+          break;
+        }
         finish = {
           ...finish,
           duckDb: Math.max(18, finish.duckDb ?? 14),
@@ -1064,7 +1105,7 @@ export function applyPlan(
             (result.keepOriginalAudio
               ? "sonido original"
               : "sin sonido original") +
-            (result.muteMusic ? " · sin música" : " · con música"),
+            (archival || result.muteMusic ? " · sin música" : " · con música"),
         );
         break;
       }
@@ -1107,9 +1148,7 @@ export function applyPlan(
         if (amount < 0) fail("Indica cuánto tiempo añadir a la toma.");
         const clip = catalog.clips.find((c) => c.clipId === cut.clipId)!;
         const room = handles(cuts, i, editableFrames(clip)).after;
-        const scoreRoom =
-          (scoreFor(p.musicId) ? 18000 : (p.musicFrames ?? 0)) -
-          edl.durationFrames;
+        const scoreRoom = editFrameLimit(p) - edl.durationFrames;
         const natural =
           reading(clip, cut)?.tail ??
           (i === cuts.length - 1 ? 30 : cut.keepOriginalAudio ? 24 : 18);
@@ -1188,6 +1227,34 @@ export function applyPlan(
         acts = clean(next);
         changes.push(
           "Toma " + shot + " · recorte de " + amount + " fotogramas",
+        );
+        break;
+      }
+      case "passage": {
+        const source = catalog.clips.find((c) => c.clipId === cuts[0]?.clipId);
+        const start = sourceTime(text);
+        if (amount || start === undefined || plan.actions.length !== 1)
+          fail("Indica solo el inicio de la grabación, por ejemplo 1:09,40.");
+        if (edl.keptMoment) throw Error(momentConflict);
+        const range = source && recordingWindow(acts, source);
+        if (!source || !range)
+          throw new EditRequestError(
+            "Solo puedes mover un tramo continuo de un vídeo más largo sin sonido ni fotos intercaladas.",
+          );
+        if (start === range.startFrame) break;
+        const next = shiftRecording(acts, source, start, edl.keptMoment);
+        if (!next)
+          throw new EditRequestError(
+            "El último inicio posible es " +
+              cueTime(range.lastStartFrame) +
+              ".",
+            "read_project",
+            "El inicio deja parte del tramo fuera de la grabación. Consulta recordingWindow.lastStartFrame en project.",
+          );
+        acts = next;
+        changes.push(
+          "Grabación completa · " +
+            previewClock(start, start + range.durationFrames),
         );
         break;
       }

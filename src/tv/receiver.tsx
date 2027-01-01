@@ -443,9 +443,9 @@ function Neutral({
             <>
               <h1>Sin conexión</h1>
               <p>
-                Comprueba la conexión de la TV. Pide a quien compartió la
-                película que mantenga su equipo encendido con Heirloom TV
-                abierto. Volveremos a conectar automáticamente.
+                Comprueba la conexión de la TV. El equipo donde vinculaste esta
+                pantalla debe estar encendido con Heirloom TV abierto.
+                Volveremos a conectar automáticamente.
               </p>
             </>
           )}

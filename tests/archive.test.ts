@@ -1,5 +1,6 @@
 import { beforeAll, afterAll, expect, test, vi } from "vitest";
 import {
+  appendFileSync,
   cpSync,
   existsSync,
   mkdirSync,
@@ -10,6 +11,7 @@ import {
   rmSync,
   statSync,
   symlinkSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
 import { execFileSync, spawnSync } from "node:child_process";
@@ -323,6 +325,193 @@ test("redaction preserves protection without carrying the words or accepting a d
       }),
     ).toThrow();
 });
+
+test.each([
+  "project.json",
+  "SHA256SUMS",
+  "RECUPERAR.txt",
+  "caption",
+  "film",
+  "original",
+  "linked media directory",
+  "EN-PROCESO.txt",
+])("project verification rejects a late change to %s", async (changed) => {
+  const dir = mkdtempSync(join(tmp, "verify-changing-"));
+  try {
+    cpSync(bundle, dir, { recursive: true });
+    const m = read(dir);
+    const film = filmPath(m.revisions.at(-1)!.output);
+    const names: Record<string, string> = {
+      caption: film.replace(/\.mp4$/, ".vtt"),
+      film,
+      original: "originals/" + m.originals![0],
+    };
+    const path = join(dir, names[changed] ?? changed);
+    const timestamp = new Date("2000-01-01T00:00:00Z");
+    if (changed === "film") utimesSync(path, timestamp, timestamp);
+    if (changed === "caption") expect(existsSync(path)).toBe(true);
+    let edited = false;
+    await expect(
+      verifyProject(dir, (_, completed, total) => {
+        // The last item is the second original. Every target has been read.
+        if (completed !== total - 1) return;
+        if (changed === "linked media directory") {
+          const media = join(dir, "media");
+          renameSync(media, media + "-moved");
+          symlinkSync(media + "-moved", media, "dir");
+        } else if (changed === "SHA256SUMS") {
+          cpSync(path, path + ".new", { preserveTimestamps: true });
+          renameSync(path + ".new", path);
+        } else if (changed === "film") {
+          const bytes = readFileSync(path);
+          bytes[0] ^= 1;
+          writeFileSync(path, bytes);
+          utimesSync(path, timestamp, timestamp);
+        } else {
+          appendFileSync(path, "\n");
+        }
+        edited = true;
+      }),
+    ).rejects.toThrow();
+    expect(edited).toBe(true);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("project verification follows the selected folder through completion", async () => {
+  const selected = join(tmp, "selected-folder");
+  symlinkSync(bundle, selected, "dir");
+  expect(await verifyProject(selected)).toMatchObject({ revisions: 2 });
+  let redirected = false;
+  await expect(
+    verifyProject(selected, (_, completed, total) => {
+      if (completed !== total - 1) return;
+      rmSync(selected);
+      symlinkSync(tmp, selected, "dir");
+      redirected = true;
+    }),
+  ).rejects.toThrow();
+  expect(redirected).toBe(true);
+});
+
+test("a missing photo index or poster keeps verified media, legacy caches gain no receipts", async () => {
+  const db = await import("../src/server/jobs/db");
+  const { MediaProbeLive } = await import("../src/server/media/ingest");
+  const { Effect } = await import("effect");
+  const { MediaProbe } = await import("../src/server/effect/services");
+  const c = approved.catalog!.clips.find((c) => c.photo)!;
+  const index = db.artifact(approved, c.clipId + "-5.json");
+  const still = db.artifact(approved, c.clipId + "-still.mkv");
+  const poster = db.artifact(approved, c.keyframeIds[0]);
+  const stamp = await sha256(still),
+    picture = await sha256(poster);
+  const temp = join(tmp, "rebuild");
+  mkdirSync(temp);
+  const ingest = (p: Project) =>
+    Effect.runPromise(
+      Effect.gen(function* () {
+        return yield* (yield* MediaProbe).ingest("B-privado.png");
+      }).pipe(Effect.provide(MediaProbeLive(p, album, temp))),
+    );
+  const saved = [index, still, poster].map(
+    (p) => [p, readFileSync(p)] as const,
+  );
+  try {
+    for (const path of [index, poster, still]) {
+      rmSync(path);
+      expect((await ingest(approved)).editingDigest).toBe(
+        approved.editingDigests![c.clipId],
+      );
+      expect(await sha256(still)).toBe(stamp);
+      expect(await sha256(poster)).toBe(picture);
+    }
+    writeFileSync(poster, "");
+    await expect(ingest(approved)).rejects.toMatchObject({
+      _tag: "StorageError",
+      reason: expect.stringContaining("huella"),
+    });
+    const cache = JSON.parse(readFileSync(index, "utf8"));
+    delete cache.editingDigest;
+    writeFileSync(index, JSON.stringify(cache));
+    writeFileSync(poster, saved[2][1]);
+    const legacy = { ...approved };
+    delete legacy.editingDigests;
+    expect((await ingest(legacy)).editingDigest).toBeUndefined();
+    expect(JSON.parse(readFileSync(index, "utf8"))).not.toHaveProperty(
+      "editingDigest",
+    );
+  } finally {
+    for (const [path, bytes] of saved) writeFileSync(path, bytes);
+  }
+}, 60000);
+
+test("a replacement recording of the same length cannot become a new backup, even after recovery", async () => {
+  const restored = join(tmp, "restored-swap");
+  const recovery = cli("restore", bundle, restored);
+  expect(recovery.status, recovery.stderr).toBe(0);
+  const sound = approved.catalog!.clips.find((c) => c.hasAudio)!;
+  const photo = approved.catalog!.clips.find((c) => c.photo)!;
+  const swaps = [
+    [
+      sound.clipId + ".wav",
+      [
+        "-f",
+        "lavfi",
+        "-i",
+        "sine=frequency=734:duration=2.5:sample_rate=48000",
+        "-ac",
+        "2",
+      ],
+    ],
+    [
+      photo.clipId + "-still.mkv",
+      [
+        "-f",
+        "lavfi",
+        "-i",
+        "color=red:s=1920x1080",
+        "-frames:v",
+        "1",
+        "-c:v",
+        "ffv1",
+      ],
+    ],
+    [
+      photo.keyframeIds[0],
+      ["-f", "lavfi", "-i", "color=red:s=960x540", "-frames:v", "1"],
+    ],
+  ] as const;
+  for (const scope of [join(tmp, "source"), restored]) {
+    const work = join(scope, "workspace"),
+      inputs = join(scope, "imports");
+    const dest = join(tmp, "swapped");
+    const copy = () =>
+      exportProject(id, dest, {
+        work,
+        inputs,
+        transcripts: false,
+        originals: false,
+      });
+    for (const [name, args] of swaps) {
+      const path = join(work, id, "artifacts", name);
+      renameSync(path, path + ".saved");
+      try {
+        ff([...args, "-threads", "1", path]);
+        await expect(copy()).rejects.toThrow(/huella/);
+        expect(existsSync(dest)).toBe(false);
+      } finally {
+        renameSync(path + ".saved", path);
+      }
+    }
+    await copy();
+    expect((await verifyProject(dest)).revisions).toBe(2);
+    expect(await sha256(join(dest, filmPath(approved.output!)))).toBe(
+      approved.output!.receipt!.final.sha256,
+    );
+    rmSync(dest, { recursive: true });
+  }
+}, 90000);
 
 test("changed bytes, missing masters, incomplete indexes and insufficient space fail before installation", async () => {
   const broken = join(tmp, "broken");

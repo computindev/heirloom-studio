@@ -11,13 +11,13 @@ import { shotFeatures, representativeFrames } from "./visual";
 // One decode gives the album its lightweight preview, analysis, poster and
 // a single lossless normalized frame. Unused photos never become full movies.
 export async function indexPhoto(
-  p: Project,
   input: string[],
   filter: string,
   clipId: string,
   temp: (id: string) => string,
   portrait: boolean,
   signal: AbortSignal,
+  prefix = "",
 ) {
   const master = clipId + "-still.mkv",
     proxyId = clipId + "-6.mp4",
@@ -25,13 +25,15 @@ export async function indexPhoto(
   const keyframeIds = [1, 2, 3].map((n) => clipId + "-6-" + n + ".jpg");
   const graph =
     "[0:v:0]" +
+    prefix +
+    "split[view][sample];[view]" +
     filter +
     ",split=3[full][preview][image];" +
     "[preview]scale=-2:480,tpad=stop_mode=clone:stop=119,fps=1[proxy];" +
     "[image]scale=" +
     (portrait ? "540:960" : "960:540") +
     "[poster];" +
-    "[0:v:0]scale=32:18:flags=area,format=rgb24,tpad=stop_mode=clone:stop=15[rgb]";
+    "[sample]scale=32:18:flags=area,format=rgb24,tpad=stop_mode=clone:stop=15[rgb]";
   await ff(
     [
       ...input,
@@ -43,6 +45,9 @@ export async function indexPhoto(
       "1",
       "-c:v",
       "ffv1",
+      // Omit random Matroska IDs so a missing still can be rebuilt exactly.
+      "-fflags",
+      "+bitexact",
       "-threads",
       "1",
       temp(master),
@@ -86,8 +91,6 @@ export async function indexPhoto(
   if (pixels.length !== 16 * 32 * 18 * 3) throw Error("Foto ilegible.");
   for (const id of keyframeIds.slice(1))
     copyFileSync(temp(keyframeIds[0]), temp(id));
-  for (const id of [master, proxyId, ...keyframeIds])
-    renameSync(temp(id), artifact(p, id));
   return {
     ...shotFeatures(pixels, 120),
     photoRgb: pixels.subarray(0, 32 * 18 * 3).toString("base64"),

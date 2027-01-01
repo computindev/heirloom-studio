@@ -68,7 +68,17 @@ test("protect, audition alternatives, recover, publish and propose another local
   await click("Recuperar borrador");
   await expect(position).toContainText("Original 00:00:05");
   const times = new Set<string>();
-  for (const button of ["Cerca", "En movimiento"]) {
+  // The first two cuts are one continuous recording. With only one
+  // other shot, putting it last is already the album order. A third
+  // recipe would duplicate it or split the recording.
+  const cuts = first.edl!.acts.flat();
+  expect(cuts[1]).toMatchObject({
+    clipId: cuts[0].clipId,
+    inFrame: cuts[0].outFrame,
+  });
+  expect(cuts[2].clipId).not.toBe(cuts[0].clipId);
+  await expect(bench.locator(".recipes > button")).toHaveCount(2);
+  for (const button of ["Recuerdos", "En movimiento"]) {
     await bench
       .locator(".recipes > button")
       .filter({ hasText: button })
@@ -103,6 +113,17 @@ test("protect, audition alternatives, recover, publish and propose another local
     keepOriginalAudio: true,
     muteMusic: true,
   });
+  const edited = saved.edl!.acts.flat();
+  expect(edited[0].clipId).toBe(mark.clipId);
+  expect(
+    edited
+      .slice(1)
+      .map(({ clipId, inFrame, outFrame }) => [clipId, inFrame, outFrame]),
+  ).toEqual(
+    cuts
+      .slice(0, 2)
+      .map(({ clipId, inFrame, outFrame }) => [clipId, inFrame, outFrame]),
+  );
   expect(saved.output?.receipt?.final.passed).toBe(true);
   expect(saved.history?.[0]).toEqual(first.output);
   // The first version has a different interval and mix. It remains

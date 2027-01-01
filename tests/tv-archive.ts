@@ -9,6 +9,8 @@ import type { Project } from "../src/schemas/commands";
 import { hash } from "../src/server/editorial/bounds";
 import { payload, readManifest, texts } from "../src/server/archive/format";
 import { textHash } from "../src/server/archive/files";
+import { publishedCaptionEdition } from "../src/owner-caption-track";
+import { writeOwnerCaptionTrack } from "../src/server/owner-captions";
 import { duplicateProject } from "../src/server/archive/restore";
 
 export async function restoreScreening(dir: string, p: Project, mp4: string) {
@@ -93,6 +95,15 @@ export async function restoreScreening(dir: string, p: Project, mp4: string) {
   rmSync(bundle, { recursive: true });
   // Only the recovered library survives. Damage one sidecar after restore.
   const { artifact, get } = await import("../src/server/jobs/db");
+  const edition = publishedCaptionEdition(fork, get(fork).output)!;
+  await writeOwnerCaptionTrack({
+    edition,
+    generation: 0,
+    track: {
+      language: "en",
+      cues: [{ inFrame: 0, outFrame: 420, text: "We came back at dusk." }],
+    },
+  });
   writeFileSync(
     artifact(get(fork), "r4-" + output.id.replace(/mp4$/, "vtt")),
     "Changed",

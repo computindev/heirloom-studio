@@ -43,7 +43,11 @@
   gap: 8px;
   margin-top: 10px;
 }
-.memoryFinderFields input {
+.memoryFinderScope {
+  margin-top: 10px;
+}
+.memoryFinderFields input,
+.memoryFinderScope select {
   font-size: 16px;
 }
 .memoryFinderOptIn {
@@ -59,7 +63,7 @@
   flex: none;
   accent-color: #a23c23;
 }
-.memoryFinder :is(button, input):focus-visible {
+.memoryFinder :is(button, input, select):focus-visible {
   outline: 2px solid #994023;
   outline-offset: 2px;
 }
