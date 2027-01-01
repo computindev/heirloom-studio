@@ -10,6 +10,7 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import type { BackupProgress } from "../src/backup-progress";
 import { movieId } from "../src/server/render/identity";
 
 test("revisa, descarta y aprueba capítulos privados sin perder la película de apertura", async ({
@@ -244,7 +245,60 @@ test("revisa, descarta y aprueba capítulos privados sin perder la película de 
         name: /Descargar capítulo 2 · MP4 · Volvimos al lago · Versión 1/,
       }),
     ).toHaveAttribute("href", chapterUrl + "/1");
-    await expect(box.getByText("Guardar historia aprobada")).toBeVisible();
+    // Learn the real local status URL on the first explicit panel opening.
+    // Replay large-library counters without making this browser fixture decode 230 masters.
+    const backupPanel = box.getByText("Guardar historia aprobada", {
+      exact: true,
+    });
+    const statusRequest = page.waitForResponse(
+      (r) =>
+        r.request().method() === "POST" &&
+        r.url().includes("_serverFn") &&
+        r.request().postData()?.includes(projectId) === true,
+    );
+    await backupPanel.click();
+    const statusResponse = await statusRequest;
+    expect(statusResponse.headers()["cache-control"]).toContain("no-store");
+    await expect(
+      box.getByRole("button", { name: "Guardar los 2 capítulos" }),
+    ).toBeEnabled();
+    await backupPanel.click();
+    let reading: BackupProgress | null = {
+      kind: "story",
+      chapter: { stage: "Copiando", position: 2, total: 2 },
+      items: { stage: "Comprobando tomas", completed: 44, total: 230 },
+    };
+    await page.route(statusResponse.url(), (route) =>
+      route.fulfill({ json: { result: reading } }),
+    );
+    await backupPanel.click();
+    const bar = box.getByRole("progressbar", {
+      name: "Copiando capítulo 2 de 2 · Comprobando tomas",
+    });
+    await expect(
+      box.getByRole("button", { name: "Copia de la historia en curso" }),
+    ).toBeDisabled();
+    await expect(bar).toHaveAttribute("value", "44");
+    await expect(bar).toHaveAttribute("max", "230");
+    await expect(bar).toHaveAttribute(
+      "aria-valuetext",
+      "44 de 230 tomas comprobadas",
+    );
+    reading = {
+      kind: "project",
+      items: { stage: "Verificando la copia", completed: 3, total: 15 },
+    };
+    await expect(
+      box.getByRole("button", { name: "Copia de un proyecto en curso" }),
+    ).toBeDisabled();
+    await expect(box.getByText("3 de 15 archivos verificados")).toBeVisible();
+    reading = null;
+    await expect(
+      box.getByRole("button", { name: "Guardar los 2 capítulos" }),
+    ).toBeEnabled();
+    await expect(box.getByText(/Historia verificada/)).toHaveCount(0);
+    await backupPanel.click();
+    await page.unroute(statusResponse.url());
     // A recovered pair starts at version two after preview and approval.
     // Its chapter count and story version coincide.
     const stored = JSON.parse(
