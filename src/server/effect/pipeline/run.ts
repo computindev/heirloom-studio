@@ -237,7 +237,7 @@ export async function processJob(p: Project, stop = new AbortController()) {
         p.selectionSummary = undefined;
         stage("Preparando clips", 5);
         let files = selectionFiles(dir, p.photos, p);
-        // Decode exactly the bytes we checked, even if the shared folder changes mid-run.
+        // Family receipts pin their originals before the worker starts decoding.
         const mediaDir = p.familyLocal
           ? stageFamilyOriginals(dir, tmp, files, stop.signal)
           : dir;

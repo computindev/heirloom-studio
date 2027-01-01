@@ -7,11 +7,17 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
+import fs from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 
 const sandbox = mkdtempSync(join(tmpdir(), "heirloom-album-"));
 const root = join(sandbox, "imports");
+const png = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAIAAAD8GO2jAAAAKElEQVR4nO3NsQ0AAAzCMP5/un0CNkuZ41wybXsHAAAAAAAAAAAAxR4yw/wuPL6QkAAAAABJRU5ErkJggg==",
+  "base64",
+);
 let receive: typeof import("../src/server/functions/import.server").receive;
 beforeAll(async () => {
   vi.stubEnv("IMPORT_ROOT", root);
@@ -368,10 +374,6 @@ test("una extensión incorrecta no descarta las copias PNG válidas que esperan 
   const dir = join(root, "Extensiones");
   mkdirSync(dir);
   // A 32 × 32 solid red PNG, including in files bearing a JPEG suffix.
-  const png = Buffer.from(
-    "iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAIAAAD8GO2jAAAAKElEQVR4nO3NsQ0AAAzCMP5/un0CNkuZ41wybXsHAAAAAAAAAAAAxR4yw/wuPL6QkAAAAABJRU5ErkJggg==",
-    "base64",
-  );
   for (const name of ["mala.jpg", "otra.jpg", "foto.png", "copia.png"])
     writeFileSync(join(dir, name), png);
   const { projectId } = db.command({
@@ -410,6 +412,84 @@ test("una extensión incorrecta no descarta las copias PNG válidas que esperan 
     probe.mockRestore();
   }
 });
+
+test.each(["huella", "sondeo"])(
+  "una copia intacta se prepara cuando el primer original cambia durante %s",
+  async (phase) => {
+    const { Effect } = await import("effect");
+    const { MediaProbe } = await import("../src/server/effect/services");
+    const { MediaProbeLive, fingerprint } =
+      await import("../src/server/media/ingest");
+    const media = await import("../src/server/media/process");
+    const db = await import("../src/server/jobs/db");
+    const name = "Copias durante " + phase;
+    const dir = join(root, name);
+    mkdirSync(dir);
+    const original = join(dir, "original.png");
+    const copy = join(dir, "copia.png");
+    writeFileSync(original, png);
+    writeFileSync(copy, png);
+    const digest = await fingerprint(copy);
+    const { projectId } = db.command({
+      action: "create",
+      commandId: "cambio-" + phase,
+      name,
+      photos: true,
+      folderId: db.sources().folders.find((f) => f.label === name)!.id,
+      musicId: "walzer-tender",
+      targetFrames: 120,
+    });
+    const p = db.get(projectId);
+    mkdirSync(db.artifact(p, ""), { recursive: true });
+    const tmp = mkdtempSync(join(sandbox, "decoder-"));
+    const service = await Effect.runPromise(
+      MediaProbe.pipe(Effect.provide(MediaProbeLive(p, dir, tmp))),
+    );
+    const open = fs.createReadStream;
+    const originalProbe = media.probe;
+    let replaced = false;
+    const replace = () => {
+      writeFileSync(original, "cambió el original");
+      replaced = true;
+    };
+    if (phase === "huella") {
+      vi.spyOn(fs, "createReadStream").mockImplementation((path, options) => {
+        const stream = open(path, options);
+        if (path === original && !replaced) stream.once("end", replace);
+        return stream;
+      });
+      syncBuiltinESMExports();
+    }
+    const probe = vi.spyOn(media, "probe").mockImplementation((...args) => {
+      if (phase === "sondeo" && !replaced) replace();
+      return originalProbe(...args);
+    });
+    try {
+      const first = Effect.runPromise(service.ingest("original.png"));
+      const attempt = Promise.allSettled([first]);
+      await vi.waitFor(() => expect(replaced).toBe(true));
+      const [accepted] = await Promise.allSettled([
+        Effect.runPromise(service.ingest("copia.png")),
+      ]);
+      expect(accepted).toMatchObject({
+        status: "fulfilled",
+        value: { sourceHash: digest, photo: true, frames: 120 },
+      });
+      const [initial] = await attempt;
+      if (phase === "sondeo") expect(initial).toEqual(accepted);
+      else expect(initial.status).toBe("rejected");
+      expect(probe).toHaveBeenCalledOnce();
+      expect(readFileSync(copy)).toEqual(png);
+      expect(readFileSync(original, "utf8")).toBe("cambió el original");
+      expect(
+        readdirSync(tmp).filter((name) => name.endsWith("-source.png")),
+      ).toEqual([]);
+    } finally {
+      vi.restoreAllMocks();
+      syncBuiltinESMExports();
+    }
+  },
+);
 
 test("acortar o reintentar una actualización fallida usa el álbum actual", async () => {
   const { Effect, Layer } = await import("effect");

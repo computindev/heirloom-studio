@@ -3,13 +3,17 @@ import { indexPhoto } from "./photo";
 import { formats } from "../../schemas/formats";
 import { colorFilter, cpu, normalize, framing } from "./normalize";
 import {
+  constants,
   createReadStream,
+  createWriteStream,
   existsSync,
   renameSync,
   readFileSync,
 } from "node:fs";
+import { copyFile, rm } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { extname, join } from "node:path";
+import { pipeline } from "node:stream/promises";
 import { Effect, Layer, Schema as S } from "effect";
 import { artifact, atomic, inside, root } from "../jobs/db";
 import type { Project } from "../../schemas/commands";
@@ -28,6 +32,62 @@ export async function fingerprint(file: string, signal?: AbortSignal) {
   const h = createHash("sha256");
   for await (const chunk of createReadStream(file, { signal })) h.update(chunk);
   return h.digest("hex");
+}
+
+class OriginalReadError extends Error {}
+
+async function snapshotOriginal(
+  path: string,
+  destination: string,
+  sourceHash: string,
+  signal: AbortSignal,
+) {
+  try {
+    let copiedHash: string | undefined;
+    // Clone where supported. A private streamed copy works on other volumes
+    // and filesystems, and can be interrupted during a large transfer.
+    try {
+      await copyFile(
+        path,
+        destination,
+        constants.COPYFILE_EXCL | constants.COPYFILE_FICLONE_FORCE,
+      );
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException | undefined)?.code;
+      if (
+        !code ||
+        !["ENOTSUP", "EOPNOTSUPP", "EXDEV", "ENOSYS", "EINVAL"].includes(code)
+      )
+        throw error;
+      const digest = createHash("sha256");
+      await pipeline(
+        createReadStream(path),
+        async function* (chunks: AsyncIterable<Buffer>) {
+          for await (const chunk of chunks) {
+            digest.update(chunk);
+            yield chunk;
+          }
+        },
+        createWriteStream(destination, { flags: "wx", mode: 0o600 }),
+        { signal },
+      );
+      copiedHash = digest.digest("hex");
+    }
+    if ((copiedHash ?? (await fingerprint(destination, signal))) !== sourceHash)
+      throw new OriginalReadError("El original cambió durante la preparación.");
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException | undefined)?.code;
+    if (
+      error instanceof OriginalReadError ||
+      code === "ENOSPC" ||
+      code === "EDQUOT" ||
+      code === "EROFS"
+    )
+      throw error;
+    throw new OriginalReadError("No se pudo preparar una copia del original.", {
+      cause: error,
+    });
+  }
 }
 export function WorkspaceStorageLive(p: Project) {
   const attempt = <A>(op: () => A) =>
@@ -67,19 +127,36 @@ export function MediaProbeLive(p: Project, dir: string, tmp: string) {
       byExtension: new Map<string, Attempt>(),
       latest: undefined,
     };
+    prepared.set(key, copies);
     const extension = extname(name).toLowerCase();
-    const existing = copies.byExtension.get(extension);
-    if (existing) return existing;
+    let existing = copies.byExtension.get(extension);
+    while (existing) {
+      try {
+        return await existing;
+      } catch (error) {
+        if (!(error instanceof OriginalReadError)) throw error;
+        // A mutable path failed before decoding. A verified copy with the same
+        // extension can still succeed. Keep actual decoder outcomes shared.
+        if (copies.byExtension.get(extension) === existing)
+          copies.byExtension.delete(extension);
+        existing = copies.byExtension.get(extension);
+      }
+    }
     // FFmpeg's image2 decoder can reject the same bytes under a different
-    // suffix. Try each suffix at most once, serially, until one succeeds.
-    const decode = () => {
+    // suffix. Serialize decoding and reuse the first successful asset.
+    const decode = async () => {
       signal.throwIfAborted();
-      return prepare(path, name, sourceHash, photo, signal);
+      const staged = join(tmp, hash(name) + "-source" + extension);
+      try {
+        await snapshotOriginal(path, staged, sourceHash, signal);
+        return await prepare(staged, name, sourceHash, photo, signal);
+      } finally {
+        await rm(staged, { force: true });
+      }
     };
     const result = copies.latest ? copies.latest.catch(decode) : decode();
     copies.byExtension.set(extension, result);
     copies.latest = result;
-    prepared.set(key, copies);
     return result;
   }
   async function prepare(
