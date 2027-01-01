@@ -23,7 +23,7 @@ test("an owner can request, discard, compare and approve a different local monta
   await page.getByLabel("Nombre del proyecto").fill(album);
   await page.getByLabel("Carpeta de vídeos").selectOption({ label: album });
   await page.getByLabel("Pista musical").selectOption({ label: "Test.wav" });
-  await page.getByLabel(/Incluir fotos JPG/).check();
+  await page.getByLabel(/Incluir fotos/).check();
   await page.getByLabel("Duración en segundos").fill("6");
   await page.getByRole("button", { name: "Crear montaje" }).click();
   const ready = page.getByRole("heading", { name: "Listo", exact: true });

@@ -3,19 +3,32 @@ import {
   recoveredFamilyFiles,
   isFamilyDirectory,
 } from "../family/source";
-import { readdirSync } from "node:fs";
+import { basename, join } from "node:path";
+import { existsSync, readdirSync } from "node:fs";
 import type { Project } from "../../schemas/commands";
-import { albumLimit } from "../../album";
+import { albumLimit, localAlbumLimit } from "../../album";
 
-const photo = /\.(jpe?g|png|webp)$/i;
-const video = /\.(mp4|m4v|mov|webm|mkv)$/i;
+export const pickerMarker = ".heirloom-google-photos";
+export function fromGoogle(dir: string) {
+  // Older batches have the generated name only. The marker survives renames.
+  return (
+    /^Google Fotos [\da-f]{8}-[\da-f]{3}$/.test(basename(dir)) ||
+    existsSync(join(dir, pickerMarker))
+  );
+}
+
+export const photo = /\.(jpe?g|png|webp)$/i;
+export const video = /\.(mp4|m4v|mov|webm|mkv)$/i;
 
 // Both the command and the worker check the current directory. A disconnected
 // import or a compact restore must never wipe the saved cut just by queueing.
 export function selectionFiles(
   dir: string,
   photos = false,
-  p?: Pick<Project, "archive" | "catalog" | "familyLocal" | "familyFiles">,
+  p?: Pick<
+    Project,
+    "archive" | "catalog" | "familyLocal" | "familyFiles" | "fromGooglePhotos"
+  >,
 ) {
   if (p?.familyLocal || isFamilyDirectory(dir))
     return [
@@ -36,7 +49,10 @@ export function selectionFiles(
     .map((x) => x.name)
     .sort();
   const mixed = files.some((file) => photo.test(file));
-  const maxItems = albumLimit(mixed);
+  const maxItems =
+    p?.fromGooglePhotos || fromGoogle(dir)
+      ? albumLimit(mixed)
+      : localAlbumLimit(mixed);
   if (!files.length || files.length > maxItems)
     throw Error(
       mixed

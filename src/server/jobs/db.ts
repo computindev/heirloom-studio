@@ -21,7 +21,9 @@ import {
 } from "../editorial/year-store";
 import type { YearNote } from "../editorial/years";
 import { matchesMovie } from "../render/identity";
-import { selectionFiles } from "./selection";
+import { albumInventory } from "./album-preview";
+import { fromGoogle, selectionFiles } from "./selection";
+export { fromGoogle, pickerMarker } from "./selection";
 import { scores, scoreFor } from "../../scores";
 import { readyForAssembly } from "../../assembly";
 import "dotenv/config";
@@ -31,6 +33,7 @@ import { proposedEdit } from "../agent/proposal";
 import { rememberOtherCut, reorderedShots } from "../editorial/other-cut";
 import { DatabaseSync } from "node:sqlite";
 import { initializeJobs } from "./initialize";
+import { createScratch, reclaimScratch } from "./scratch";
 import {
   statSync,
   existsSync,
@@ -42,7 +45,7 @@ import {
   linkSync,
   rmSync,
 } from "node:fs";
-import { basename, join, resolve, sep } from "node:path";
+import { join, resolve, sep } from "node:path";
 import { randomUUID } from "node:crypto";
 import { Schema as S } from "effect";
 import {
@@ -77,16 +80,8 @@ export function inside(base: string, path: string) {
     throw Error("Ruta no disponible.");
   return real;
 }
-export const pickerMarker = ".heirloom-google-photos";
 export const limitedUseNotice =
   "Para usar Gemini con Google Fotos, confirma el uso sin entrenamiento al crear el proyecto.";
-export function fromGoogle(dir: string) {
-  // Older batches have the generated name only. The marker survives renames.
-  return (
-    /^Google Fotos [\da-f]{8}-[\da-f]{3}$/.test(basename(dir)) ||
-    existsSync(join(dir, pickerMarker))
-  );
-}
 export function sources() {
   const registered = db.prepare("SELECT 1 FROM projects WHERE id=?");
   const familyFolders = new Set(
@@ -140,6 +135,15 @@ export function sources() {
       ...music.filter((x) => recovered(x.name)).map(item),
     ],
   };
+}
+export function albumPreview(id: string) {
+  const source = sources().folders.find((f) => f.id === id);
+  if (!source || source.familyLocal) throw Error("Vuelve a elegir la carpeta.");
+  return albumInventory(
+    inside(imports, join(imports, source.label)),
+    id,
+    source.fromGoogle,
+  );
 }
 function familyFolder(source: { id: string; label: string }) {
   const dir = inside(imports, join(imports, source.label));
@@ -497,10 +501,10 @@ function save(p: Project, checkpoint = false) {
     p.proposalFromRevision = undefined;
     if (p.proposalSource !== "agent") p.proposalFinish = undefined;
   }
-  db.prepare("INSERT OR REPLACE INTO projects VALUES(?,?)").run(
-    p.id,
-    JSON.stringify(p),
-  );
+  // Preserve edition-bound child rows on ordinary project updates.
+  db.prepare(
+    "INSERT INTO projects VALUES(?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data",
+  ).run(p.id, JSON.stringify(p));
   db.prepare("INSERT OR REPLACE INTO runs VALUES(?,?)").run(
     p.run.id,
     JSON.stringify(p.run),
@@ -575,7 +579,12 @@ export function registerRecovery(
 export function flushNewWorkspace() {
   db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
 }
+export function jobScratch(p: Project) {
+  reclaimScratch(db, root);
+  return createScratch(db, root, p.id);
+}
 export function restore() {
+  reclaimScratch(db, root);
   tx(() => {
     for (const p of projects()) writeProjectViews(p);
   });
@@ -602,8 +611,8 @@ function queued(): Run {
     progress: 0,
   };
 }
-export function command(raw: unknown) {
-  return executeCommand(raw);
+export function command(raw: unknown, albumVersion?: string) {
+  return executeCommand(raw, { albumVersion });
 }
 
 // The owner UI can replace a draft. A connected agent must first accept or
@@ -613,6 +622,7 @@ export function agentCommand(raw: unknown) {
 }
 
 type CommandContext = {
+  albumVersion?: string;
   reviewed?: { p: Project; recheck: () => void };
   preserveProposal?: boolean;
   voiceNote?: Project["voiceNote"];
@@ -673,6 +683,11 @@ function executeCommand(raw: unknown, context?: CommandContext) {
     // A lost response can be retried even after the owner disconnects or moves the sources.
     const existing = commandReceipt(a);
     if (existing) return existing;
+    if (
+      context?.albumVersion !== undefined &&
+      albumPreview(a.folderId).version !== context.albumVersion
+    )
+      throw Error("La carpeta cambió. Revisa de nuevo las fotos y los vídeos.");
     if ((a.musicId === voiceSilence) !== !!voiceNote)
       throw Error("Crea esta película desde Una historia en voz propia.");
     const source = sources().folders.find((f) => f.id === a.folderId);
@@ -1017,11 +1032,40 @@ function runCommand(
                 "Faltan las fuentes de esta copia. Puedes seguir editando y exportando el montaje.",
               );
           }
+          if (
+            a.action === "index" &&
+            !p.edl &&
+            (p.mode === "automatic" || p.mode === "fixture")
+          ) {
+            // An explicit refresh replaces the first selection. A retry,
+            // shorter target or local assembly cannot use its previous catalog.
+            // A refresh still refers to the owner's existing recordings.
+            // Pin just the stream choice. No old words or timings are reusable.
+            if (p.catalog)
+              p.refreshAudio = Object.fromEntries(
+                p.catalog.clips
+                  .filter((c) => c.hasAudio)
+                  .map((c) => [
+                    c.sourceHash,
+                    {
+                      clipId: c.clipId,
+                      audioStream: p.evidence?.[c.clipId]?.audioStream,
+                    },
+                  ]),
+              );
+            p.catalog = undefined;
+            p.excluded = [];
+            p.selectionSummary = undefined;
+            p.indexErrors = undefined;
+            p.evidence = undefined;
+          }
         }
         if (a.action === "ingest" && !p.archive) {
           p.revision++;
           p.grid = undefined;
+          p.refreshAudio = undefined;
           p.catalog = undefined;
+          p.selectionSummary = undefined;
           p.stories = undefined;
           p.chosenStory = undefined;
           p.localAssembly = undefined;

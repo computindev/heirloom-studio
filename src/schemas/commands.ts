@@ -152,6 +152,7 @@ export type Run = {
   otherCutNotice?: "continuous" | "exhausted" | "repeated";
   operation?: string;
   retryClipId?: string;
+  availableFrames?: number;
   completedClips?: number;
   totalClips?: number;
   fallback?: string;
@@ -266,6 +267,14 @@ export type Project = {
   edl?: Edl;
   qa?: QaReport;
   excluded: string[];
+  // Technical stream choices survive a failed refresh before the first cut.
+  refreshAudio?: Record<string, { clipId: string; audioStream?: number }>;
+  selectionSummary?: {
+    files: number;
+    distinct: number;
+    duplicates: number;
+    excluded: number;
+  };
   output?: {
     revision: number;
     id: string;

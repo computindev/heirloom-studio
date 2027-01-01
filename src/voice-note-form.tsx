@@ -197,6 +197,7 @@ export function VoiceNoteForm({
           <label>
             Nombre de la película
             <input
+              data-first-focus
               value={title}
               maxLength={80}
               onChange={(e) => setTitle(e.target.value)}

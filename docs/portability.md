@@ -71,6 +71,14 @@ Si falla la verificación, conserva la copia y busca los archivos dañados en ot
 
 No se incluyen los archivos de cámara, las notas privadas, los subtítulos, las transcripciones, las propuestas pendientes ni los permisos de acceso. Conserva tus originales. Usa además **Guardar una copia privada** por proyecto para conservar sus elementos opcionales.
 
+### Compartir una historia para ver en familia
+
+En **Vista previa → Abrir capítulos**, abre la historia aprobada y elige la versión. En **Crear una copia para ver en familia** comprueba los títulos y créditos. Si quieres compartir una traducción local, pulsa **Revisar subtítulos** y marca las pistas después de leerlas. Las voces y cualquier texto ya grabado en la imagen siguen en las películas.
+
+Confirma que quieres entregar una copia permanente sin cifrar. Se guarda en **Historias para otra casa**. Comparte solo la carpeta indicada. La persona que la reciba debe conservarla completa y abrir `Ver.html`. Si el navegador bloquea los archivos locales, puede abrir `film.mp4` en cada carpeta numerada y elegir `captions.vtt` cuando exista. El archivo `LEEME.txt` explica cómo comprobar la copia y autorizar las películas en su propio Heirloom TV.
+
+La copia para ver en familia no sirve para seguir editando. Quien la reciba puede conservarla y volver a compartirla. Si quieres poder retirar el acceso, elige un permiso de **Ver en TV**. [Comprobaciones del reproductor](validation/chapter-viewing.md).
+
 ### Recuperar una historia desde la Terminal
 
 Usa el identificador del proyecto de apertura y rutas nuevas para los destinos. No cierres el estudio mientras haya un trabajo en curso. Antes de iniciar otra biblioteca, ciérralo y mantén las dos variables de la biblioteca recuperada en la misma terminal.

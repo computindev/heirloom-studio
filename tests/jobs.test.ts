@@ -581,3 +581,27 @@ test("the director finds another opening without joining a deliberately interrup
   ]);
   expect(clean(p.edl)).toEqual(original);
 });
+
+test("a failed media job releases its registered scratch", async () => {
+  const { db, p } = await openProject();
+  const { DatabaseSync } = await import("node:sqlite");
+  const { processJob } = await import("../src/server/effect/pipeline/run");
+  const audit = new DatabaseSync(join(db.root, "jobs.sqlite"));
+  try {
+    audit.exec(`
+      CREATE TABLE scratch_trace (directory TEXT);
+      CREATE TRIGGER trace_scratch AFTER INSERT ON job_scratch BEGIN
+        INSERT INTO scratch_trace VALUES (NEW.directory);
+      END;
+    `);
+    p.musicId = "missing-test-track";
+    await processJob(p);
+    expect(db.get(p.id).run.status).toBe("failed");
+    const traces = audit.prepare("SELECT directory FROM scratch_trace").all();
+    expect(traces).toHaveLength(1);
+    expect(existsSync(String(traces[0].directory))).toBe(false);
+    expect(audit.prepare("SELECT id FROM job_scratch").all()).toHaveLength(0);
+  } finally {
+    audit.close();
+  }
+});
