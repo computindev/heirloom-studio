@@ -1,4 +1,5 @@
 import { Schema as S } from "effect";
+import type { Project } from "../../schemas/commands";
 import type { DatabaseSync } from "node:sqlite";
 import { statSync } from "node:fs";
 import { getRequest, setResponseHeader } from "@tanstack/react-start/server";
@@ -11,7 +12,8 @@ import {
   mediaFile,
   root,
 } from "../jobs/db";
-import { published } from "../chapters/films";
+import { placeReply } from "../../keep-reply";
+import { published, verify } from "../chapters/films";
 import { library } from "../chapters/store";
 import { canSuggestVoice } from "../../library-finder-contract";
 import { ProjectId } from "../editorial/years";
@@ -76,8 +78,12 @@ function preference(db?: DatabaseSync) {
     : initial;
 }
 
-function available(projectId: string, consent: string, db: DatabaseSync) {
-  const p = findProject(projectId);
+function available(
+  projectId: string,
+  consent: string,
+  db: DatabaseSync,
+  p = findProject(projectId),
+) {
   if (
     !p ||
     p.id !== projectId ||
@@ -130,23 +136,22 @@ function available(projectId: string, consent: string, db: DatabaseSync) {
     moment.inFrame,
     moment.outFrame,
   ]);
+  const clipSnapshot = hash(clip);
   return {
     ...moment,
+    ...film,
     key,
-    playback: hash([film, key]),
-    projectId,
-    revision: p.revision,
-    movieId: p.output.id,
-    clipSnapshot: hash(clip),
+    playback: hash([film, key, clipSnapshot]),
+    clipSnapshot,
     clipNumber: index + 1,
   };
 }
-function view(db: DatabaseSync | undefined, pref: Preference) {
+function view(db: DatabaseSync | undefined, pref: Preference, p?: Project) {
   const { version, project } = pref;
   let current;
   try {
     if (db && project && pref.catalog)
-      current = available(project, pref.catalog, db);
+      current = available(project, pref.catalog, db, p);
   } catch {
     // A missing recording or damaged publication must leave the off switch usable.
   }
@@ -239,4 +244,36 @@ export function currentVoicePassage(
       hit.outFrame === to
     );
   });
+}
+
+// The Home handoff carries only an opaque playback selection. Re-read consent
+// after hashing the actual movie in case the owner withdrew it in another tab.
+export async function reviewVoiceReply(input: unknown) {
+  owner();
+  const playback = S.decodeUnknownSync(digest)(input);
+  const current = (p?: Project) =>
+    readStore(root, (db) => view(db, preference(db), p).suggestion);
+  const before = current();
+  if (before?.playback !== playback) return null;
+  try {
+    const check = await verify(root, [before]);
+    const p = findProject(before.projectId);
+    if (!p?.edl || p.proposalId || p.stories?.length) return null;
+    const hit = current(p);
+    if (hit?.playback !== playback) return null;
+    const { clipId, inFrame, outFrame } = hit;
+    const placement = placeReply(p, { clipId, inFrame, outFrame });
+    check();
+    return {
+      placement,
+      projectId: p.id,
+      revision: p.revision,
+      catalog: p.edl.catalogHash,
+      movieId: hit.movieId,
+      sha256: hit.sha256,
+      clipNumber: hit.clipNumber,
+    };
+  } catch {
+    return null;
+  }
 }

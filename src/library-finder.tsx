@@ -17,7 +17,12 @@ import {
   type MemoryMatch,
   type MemoryReason,
 } from "./library-finder-contract";
-import { sendMemoryCue, takeMemoryCue } from "./library-finder-handoff";
+import {
+  sendMemoryCue,
+  takeMemoryCue,
+  sendVoiceReply,
+  takeVoiceReply,
+} from "./library-finder-handoff";
 import {
   searchLibrary,
   voiceIdea,
@@ -431,6 +436,8 @@ function InlinePreview({
 function VoiceSuggestion({ projects, active, onListen }: ListenProps) {
   const [open, setOpen] = useState(false);
   const settings = useRef<HTMLButtonElement>(null);
+  const navigate = useNavigate();
+  const [heard, setHeard] = useState<string>();
   const choices = useMemo(
     () => projectChoices(projects).filter((c) => canSuggestVoice(c.project)),
     [projects],
@@ -548,7 +555,18 @@ function VoiceSuggestion({ projects, active, onListen }: ListenProps) {
             de la película. Puede ser sonido ambiente.
           </p>
           {visible && (
-            <div className="memoryPreview">
+            <div
+              className="memoryPreview"
+              onPlayingCapture={(event) => {
+                const media = event.target;
+                if (
+                  media instanceof HTMLVideoElement &&
+                  !media.muted &&
+                  media.volume > 0
+                )
+                  setHeard(current.playback);
+              }}
+            >
               <InlinePreview
                 project={selected.project}
                 hit={current}
@@ -561,6 +579,27 @@ function VoiceSuggestion({ projects, active, onListen }: ListenProps) {
               {!visible && <Play aria-hidden />}
               {visible ? "Cerrar fragmento" : "Escuchar el fragmento"}
             </button>
+            {visible && heard === token && (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => {
+                  setPlaying(undefined);
+                  sendVoiceReply(current.projectId, current.playback);
+                  void navigate({
+                    to: "/projects/$projectId/director",
+                    params: { projectId: current.projectId },
+                  }).catch(() => {
+                    takeVoiceReply(current.projectId);
+                    setError(
+                      "No se pudo abrir Montaje. Vuelve a escuchar el fragmento.",
+                    );
+                  });
+                }}
+              >
+                Probar en Montaje
+              </button>
+            )}
             <button
               type="button"
               disabled={busy}

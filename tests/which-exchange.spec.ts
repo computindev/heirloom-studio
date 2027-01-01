@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { readFileSync, renameSync } from "node:fs";
+import { readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Project } from "../src/schemas/commands";
 
@@ -178,7 +178,11 @@ test("comparar las voces de una grabación y exportar la conversación elegida",
   expect(pixel[1]).toBeGreaterThan(150);
   expect(pixel[2]).toBeLessThan(60);
   // Compare the actual words in the MP4 at the same source sample positions.
-  const pcm = (path: string | Buffer, from: number) => {
+  const pcm = (
+    path: string | Buffer,
+    from: number,
+    frames = excerpt.outFrame - excerpt.inFrame,
+  ) => {
     const bytes = execFileSync(
       "ffmpeg",
       [
@@ -188,7 +192,7 @@ test("comparar las voces de una grabación y exportar la conversación elegida",
           ? ["-ss", String(from / 30), "-i", path]
           : ["-i", "pipe:0"]),
         "-t",
-        String((excerpt.outFrame - excerpt.inFrame) / 30),
+        String(frames / 30),
         "-vn",
         "-ac",
         "1",
@@ -206,10 +210,7 @@ test("comparar las voces de una grabación y exportar la conversación elegida",
       bytes.byteLength / 4,
     );
   };
-  const original = pcm(file, excerpt.inFrame);
-  const exported = pcm(film, excerpt.inFrame - choice.edl.acts[0][0].inFrame);
-  for (const actual of [pcm(audition, 0), exported]) {
-    expect(Math.abs(actual.length - original.length)).toBeLessThan(600);
+  function correlation(original: Float32Array, actual: Float32Array) {
     let product = 0,
       sourceEnergy = 0,
       exportEnergy = 0;
@@ -218,9 +219,13 @@ test("comparar las voces de una grabación y exportar la conversación elegida",
       sourceEnergy += original[i] ** 2;
       exportEnergy += actual[i] ** 2;
     }
-    expect(product / Math.sqrt(sourceEnergy * exportEnergy)).toBeGreaterThan(
-      0.9,
-    );
+    return product / Math.sqrt(sourceEnergy * exportEnergy);
+  }
+  const original = pcm(file, excerpt.inFrame);
+  const exported = pcm(film, excerpt.inFrame - choice.edl.acts[0][0].inFrame);
+  for (const actual of [pcm(audition, 0), exported]) {
+    expect(Math.abs(actual.length - original.length)).toBeLessThan(600);
+    expect(correlation(original, actual)).toBeGreaterThan(0.9);
   }
   expect(originalHash()).toBe(before);
 
@@ -284,6 +289,100 @@ test("comparar las voces de una grabación y exportar la conversación elegida",
   expect(Number(params.get("to")) - Number(params.get("from"))).toBeGreaterThan(
     90,
   );
+  const tryReply = home.getByRole("button", { name: "Probar en Montaje" });
+  await expect(tryReply).toBeVisible({ timeout: 3000 });
+  await tryReply.click();
+  const offer = page.getByRole("region", { name: "Una voz para el montaje" });
+  await expect(offer).toContainText("Después de la toma 3");
+  expect(new URL(page.url()).pathname).toBe(`/projects/${id}/director`);
+  expect(new URL(page.url()).search).toBe("");
+  const recovery = () =>
+    page.evaluate((id) => sessionStorage.getItem("heirloom:edit:" + id), id);
+  expect(await recovery()).toBeNull();
+  await expect(
+    page.getByRole("button", { name: "Reproducir montaje" }),
+  ).toBeVisible();
+  const history = await page.evaluate(() =>
+    JSON.stringify(window.history.state),
+  );
+  for (const privateValue of [
+    params.get("homeVoice")!,
+    choice.edl.acts[0][0].clipId,
+    "inFrame",
+  ])
+    expect(history).not.toContain(privateValue);
+  const openOffer = async () => {
+    await home.getByRole("button", { name: "Escuchar el fragmento" }).click();
+    await tryReply.click();
+    await expect(offer).toContainText("Después de la toma 3");
+  };
+  // Change only the synthetic export's bytes; its revision and length still match.
+  const bytes = readFileSync(movie);
+  renameSync(movie, movie + ".hold");
+  try {
+    writeFileSync(movie, Buffer.alloc(bytes.length));
+    await offer.getByRole("button", { name: "Añadir al borrador" }).click();
+    await expect(offer).toContainText("ya no están disponibles");
+    expect(await recovery()).toBeNull();
+  } finally {
+    renameSync(movie + ".hold", movie);
+  }
+  await page.goBack();
+  await openOffer();
+  await offer
+    .getByRole("button", { name: "Dejar el montaje como está" })
+    .click();
+  await expect(offer).toHaveCount(0);
+  expect(await recovery()).toBeNull();
+  await page.goBack();
+  await openOffer();
+  await offer.getByRole("button", { name: "Añadir al borrador" }).click();
+  await expect(page.getByRole("button", { name: "Deshacer" })).toBeEnabled();
+  await expect(
+    page.getByRole("button", { name: "Reproducir montaje" }),
+  ).toBeVisible();
+  const draft = JSON.parse((await recovery())!);
+  const cuts = draft.acts.flat();
+  expect(cuts.slice(0, -1)).toEqual(
+    result.edl!.acts.flat().map(({ cutId, locked, ...shot }) => shot),
+  );
+  expect(cuts.at(-1)).toEqual({
+    clipId: choice.edl.acts[0][0].clipId,
+    inFrame: Number(params.get("from")),
+    outFrame: Number(params.get("to")),
+    keepOriginalAudio: true,
+    muteMusic: true,
+  });
+  expect(draft.durationFrames).toBe(
+    result.edl!.durationFrames +
+      Number(params.get("to")) -
+      Number(params.get("from")),
+  );
+  expect(project().edl).toEqual(result.edl);
+  expect(project().output).toEqual(result.output);
+  await page.getByRole("button", { name: "Deshacer" }).click();
+  await expect.poll(recovery).toBeNull();
+  await page.goBack();
+  // Simulate an earlier tab-local draft waiting for recovery, including a
+  // different finishing decision. The handoff must leave these bytes intact.
+  const held = JSON.stringify({
+    ...draft,
+    finish: { ...draft.finish, credit: "El puerto" },
+  });
+  await page.evaluate(
+    ([id, raw]) => sessionStorage.setItem("heirloom:edit:" + id, raw),
+    [id, held],
+  );
+  await home.getByRole("button", { name: "Escuchar el fragmento" }).click();
+  await tryReply.click();
+  await expect(offer).toContainText("decisiones pendientes");
+  await expect(
+    offer.getByRole("button", { name: "Añadir al borrador" }),
+  ).toHaveCount(0);
+  expect(await recovery()).toBe(held);
+  await page.getByRole("button", { name: "Descartar borrador" }).click();
+  await page.goBack();
+  await home.getByRole("button", { name: "Escuchar el fragmento" }).click();
   await home.getByRole("button", { name: "Repetir" }).click();
   await expect(missed).toHaveJSProperty("paused", false);
   const was = await missed.elementHandle();
@@ -307,11 +406,20 @@ test("comparar las voces de una grabación y exportar la conversación elegida",
     secondTab.getByRole("region", { name: "Una voz fuera del montaje" }),
   ).toBeVisible();
   await secondTab
-    .getByRole("button", { name: "Voces fuera del montaje" })
+    .getByRole("button", { name: "Escuchar el fragmento" })
     .click();
-  await secondTab.getByLabel("Película para buscar voces").selectOption("");
+  await secondTab.getByRole("button", { name: "Probar en Montaje" }).click();
+  const secondOffer = secondTab.getByRole("region", {
+    name: "Una voz para el montaje",
+  });
+  await expect(secondOffer).toContainText("Después de la toma 3");
+  await from.selectOption("");
   await expect(home).toHaveCount(0);
   await expect(from).toHaveValue("");
+  await expect(secondOffer).toContainText("ya no están disponibles");
+  await expect(
+    secondOffer.getByRole("button", { name: "Añadir al borrador" }),
+  ).toHaveCount(0);
   expect((await replay()).status()).toBe(404);
   await secondTab.close();
   expect(project().edl).toEqual(result.edl);
@@ -333,13 +441,50 @@ test("comparar las voces de una grabación y exportar la conversación elegida",
       .getByRole("status", { name: "Película exportada" })
       .getByRole("link", { name: "Ver versión 2" }),
   ).toBeVisible({ timeout: 90000 });
-  expect(project().output?.id).not.toBe(result.output!.id);
+  const priorEdition = project();
+  expect(priorEdition.output?.id).not.toBe(result.output!.id);
   await page.goto("/");
   await settings.click();
   await expect(
     page.getByRole("button", { name: "Recuperar sugerencia" }),
   ).toBeVisible();
   await expect(home).toHaveCount(0);
+  await page.getByRole("button", { name: "Recuperar sugerencia" }).click();
+  await openOffer();
+  await offer.getByRole("button", { name: "Añadir al borrador" }).click();
+  await page.getByRole("button", { name: "Guardar y exportar" }).click();
+  await expect(
+    page
+      .getByRole("status", { name: "Película exportada" })
+      .getByRole("link", { name: "Ver versión 3" }),
+  ).toBeVisible({ timeout: 90000 });
+  const extended = project();
+  const added = extended.edl!.acts.flat().at(-1)!;
+  expect(added).toMatchObject(cuts.at(-1));
+  expect(extended.finish).toEqual(priorEdition.finish);
+  expect(
+    extended
+      .edl!.acts.flat()
+      .slice(0, -1)
+      .map(({ cutId, locked, ...shot }) => shot),
+  ).toEqual(cuts.slice(0, -1));
+  expect(extended.qa?.final).toMatchObject({
+    passed: true,
+    hasAudio: true,
+    frames: draft.durationFrames,
+  });
+  const duration = added.outFrame - added.inFrame;
+  const expectedAudio = pcm(file, added.inFrame, duration);
+  const exportedReply = pcm(film, 240, duration);
+  expect(Math.abs(expectedAudio.length - exportedReply.length)).toBeLessThan(
+    600,
+  );
+  expect(correlation(expectedAudio, exportedReply)).toBeGreaterThan(0.9);
+  expect(createHash("sha256").update(readFileSync(movie)).digest("hex")).toBe(
+    result.output!.receipt!.final.sha256,
+  );
+  await page.goto("/");
+  await settings.click();
   await from.selectOption("");
   await expect(from).toHaveValue("");
   expect(originalHash()).toBe(before);

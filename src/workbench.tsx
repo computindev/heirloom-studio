@@ -1,3 +1,5 @@
+import { VoiceReplyReview } from "./voice-reply-review";
+import { insertReply } from "./keep-reply";
 import { RecordingWindow } from "./recording-window";
 import { archivalSilence } from "./archival-silence";
 import {
@@ -916,6 +918,29 @@ export function Workbench({
     index = 0;
   return (
     <section className="bench">
+      <VoiceReplyReview
+        p={p}
+        blocked={
+          disabled ||
+          !!p.proposal ||
+          !!p.proposalId ||
+          !!p.stories?.length ||
+          stack.length > 1 ||
+          !!saved ||
+          !!older ||
+          storageError
+        }
+        apply={(placement) =>
+          commit(
+            {
+              ...active,
+              name: "Voz añadida",
+              acts: insertReply(active.acts, placement),
+            },
+            placement.after,
+          )
+        }
+      />
       {(saved || older) && (
         <div className="recovery" role="status">
           <div>
