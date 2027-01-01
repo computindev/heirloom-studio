@@ -1,4 +1,5 @@
 import { getRequest, setResponseHeader } from "@tanstack/react-start/server";
+import type { DatabaseSync } from "node:sqlite";
 import { Effect, Schema as S } from "effect";
 import {
   applyYearChange,
@@ -16,6 +17,7 @@ import {
   writeStore,
   setFolderCredit,
   currentFolderCredits,
+  clearVoiceSuggestion,
 } from "../editorial/year-store";
 import { hash } from "../editorial/bounds";
 import { choosingFirstFilm, photoFilm } from "../../year-film";
@@ -31,8 +33,22 @@ import {
 } from "../jobs/db";
 import { photoInput } from "../media/photo";
 import { verifiedFile } from "../media/verified";
-import { reviewJpegDates } from "./year-capture.server";
+import { isConfirmedNote } from "../../year-date";
+import { cameraDays, fitsNote } from "../../one-day";
+import {
+  DateReviewChanged,
+  reviewJpegDates,
+  verifyDayPhotos,
+} from "./year-capture.server";
 import { local } from "./local.server";
+
+import {
+  checkFollowup,
+  reviewFollowup,
+  clipFollowups,
+} from "./notebook-followup.server";
+import { checkAlbumDismissal } from "./album-traditions.server";
+export { firstAlbumTradition } from "./album-traditions.server";
 
 function currentCatalog(id: string) {
   const catalog = get(id).catalog;
@@ -60,27 +76,36 @@ export function familyPlayback(input: {
     return new Response(null, { status: 404, headers });
   }
 }
-export function getYearNotes(input: unknown) {
+export function getYearNotes(input: unknown, withFollowups = false) {
   const id = S.decodeUnknownSync(ProjectId)(input);
   const catalog = currentCatalog(id);
-  const { revision, state, folderCredits } = readStore(root, (db) => {
-    const row = readRow(id, db);
-    const folder = row.state.contributions?.length
-      ? acceptedFamilyFolder(get(id))
-      : undefined;
-    const selected =
-      row.state.contributions?.filter((entry) =>
-        catalog.clips.some((c) => c.sourceHash === entry.sourceHash),
-      ) ?? [];
-    return {
-      ...row,
-      folderCredits: folder
-        ? currentFolderCredits(db, folder.id, selected)
-        : ({} as Record<string, string>),
-    };
-  });
+  const { revision, state, folderCredits, followups } = readStore(
+    root,
+    (db) => {
+      if (withFollowups && db) db.exec("BEGIN");
+      const row = readRow(id, db);
+      const folder = row.state.contributions?.length
+        ? acceptedFamilyFolder(get(id))
+        : undefined;
+      const selected =
+        row.state.contributions?.filter((entry) =>
+          catalog.clips.some((c) => c.sourceHash === entry.sourceHash),
+        ) ?? [];
+      return {
+        ...row,
+        followups:
+          withFollowups && db && row.state.home && row.state.albumEvents?.length
+            ? clipFollowups(db, id)
+            : [],
+        folderCredits: folder
+          ? currentFolderCredits(db, folder.id, selected)
+          : ({} as Record<string, string>),
+      };
+    },
+  );
   return {
     revision,
+    followups,
     canReuseCredit: Object.keys(folderCredits).length > 0,
     folderCredits,
     entries: state.entries,
@@ -89,6 +114,7 @@ export function getYearNotes(input: unknown) {
         catalog.clips.some((clip) => clip.sourceHash === entry.sourceHash),
       ) ?? [],
     home: state.home,
+    albumEvents: state.albumEvents ?? [],
     discarded: state.dismissed.length,
     ideas: matchingIdeas(state.entries, catalog).filter(
       (i) => !state.dismissed.includes(i.id),
@@ -104,7 +130,12 @@ export function editYears(input: unknown) {
       throw new NoteError(
         "Las notas cambiaron en otra pestaña. Revisa la versión guardada antes de continuar.",
       );
-    const next = applyYearChange(state, currentCatalog(projectId), action);
+    if (action.kind === "dismissAlbumEvent")
+      checkAlbumDismissal(db, projectId, action);
+    const next =
+      action.kind === "dismissAlbumEvent"
+        ? { ...state, dismissed: [...state.dismissed, action.id] }
+        : applyYearChange(state, currentCatalog(projectId), action);
     if (action.kind === "clarify" && action.reuseCredit === true) {
       const project = get(projectId);
       const current = next.contributions!.find(
@@ -124,6 +155,7 @@ export function editYears(input: unknown) {
         );
       setFolderCredit(db, project.folderId, current, submitted);
     }
+    if (action.kind === "clear") clearVoiceSuggestion(db, projectId);
     if (next === state) return revision;
     db.prepare(
       "INSERT OR REPLACE INTO memories(project,revision,data) VALUES (?,?,?)",
@@ -171,12 +203,18 @@ export function featuredYearIdea() {
   });
 }
 
-export function privateResponse<A>(operation: () => A | Promise<A>) {
-  local(getRequest());
+export function privateResponse<A>(
+  operation: (signal: AbortSignal) => A | Promise<A>,
+) {
+  const request = getRequest();
+  local(request);
   setResponseHeader("Cache-Control", "private, no-store");
   return Effect.runPromise(
     Effect.tryPromise({
-      try: async () => ({ ok: true as const, value: await operation() }),
+      try: async () => ({
+        ok: true as const,
+        value: await operation(request.signal),
+      }),
       catch: (error) =>
         error instanceof NoteError
           ? error.message
@@ -187,34 +225,90 @@ export function privateResponse<A>(operation: () => A | Promise<A>) {
   );
 }
 
-export async function captureDatesForProject(
+async function scanProjectDates(
   input: unknown,
+  oneDay: boolean,
   signal?: AbortSignal,
 ) {
-  const id = S.decodeUnknownSync(ProjectId)(input);
+  const { projectId: id, after } = S.decodeUnknownSync(
+    S.Struct({
+      projectId: ProjectId,
+      after: S.optionalKey(
+        S.String.check(S.isPattern(/^[1-9][0-9]{0,3}\.[a-f0-9]{64}$/)),
+      ),
+    }),
+    { onExcessProperty: "error" },
+  )(typeof input === "string" ? { projectId: input } : input);
   const project = get(id);
   const notes = getYearNotes(id);
-  const saved = new Set(notes.entries.map((n) => n.sourceHash));
+  const saved = new Map(notes.entries.map((n) => [n.sourceHash, n]));
+  const photos = project
+    .catalog!.clips.filter((clip) => clip.photo && (!oneDay || !clip.hasAudio))
+    .map((clip) => clip.sourceHash);
   const wanted = new Set(
-    project
-      .catalog!.clips.filter((c) => c.photo && !saved.has(c.sourceHash))
-      .map((c) => c.sourceHash),
+    photos.filter((source) => {
+      const note = saved.get(source);
+      return !note || (oneDay && isConfirmedNote(note));
+    }),
   );
   if (project.archive?.originals === false)
     return { status: "not-included" as const };
+  // A nonempty first batch can be disqualified while it is on screen.
+  // An empty next batch must never validate candidates with new notes.
+  if (after && oneDay && !wanted.size) return { status: "changed" as const };
   if (!wanted.size)
-    return { status: "scanned" as const, candidates: [], limited: false };
+    return {
+      status: "scanned" as const,
+      candidates: [],
+      revision: notes.revision,
+      limited: false,
+      checked: 0,
+      next: undefined,
+    };
   try {
     const review = await reviewJpegDates(
       sourceDirectory(project),
       wanted,
+      hash([id, project.run.id, photos, oneDay ? notes.revision : "notes"]),
+      after,
       signal,
     );
-    return { status: "scanned" as const, ...review };
-  } catch {
+    const candidates = oneDay
+      ? review.candidates.filter((c) => fitsNote(c, saved.get(c.sourceHash)))
+      : review.candidates;
+    return {
+      status: "scanned" as const,
+      ...review,
+      candidates,
+      revision: notes.revision,
+    };
+  } catch (error) {
     signal?.throwIfAborted();
+    if (error instanceof DateReviewChanged)
+      return { status: "changed" as const };
     return { status: "unavailable" as const };
   }
+}
+
+export const captureForDay = (input: unknown, signal?: AbortSignal) =>
+  scanProjectDates(input, true, signal);
+
+export async function captureDatesForProject(
+  input: unknown,
+  signal?: AbortSignal,
+) {
+  const scan = await scanProjectDates(input, false, signal);
+  if (scan.status !== "scanned") return scan;
+  const { revision: _revision, ...page } = scan;
+  return {
+    ...page,
+    candidates: page.candidates.map(({ sourceHash, year, month, day }) => ({
+      sourceHash,
+      year,
+      month,
+      day,
+    })),
+  };
 }
 
 export async function privateYearDates(input: unknown) {
@@ -230,7 +324,7 @@ export async function privateYearDates(input: unknown) {
 
 // Only the local owner endpoint may resolve a private idea into public cuts.
 // Hold the notebook read transaction until the guarded project save returns.
-export async function approvePhotoFilm(input: unknown) {
+export async function approvePhotoFilm(input: unknown, signal?: AbortSignal) {
   const a = S.decodeUnknownSync(FilmApproval, { onExcessProperty: "error" })(
     input,
   );
@@ -261,10 +355,52 @@ export async function approvePhotoFilm(input: unknown) {
   } catch {
     throw unavailable;
   }
+  let verifyOpening: (() => string) | undefined;
+  if ("followup" in a) {
+    const idea = reviewFollowup({ ...a.followup, projectId: a.projectId });
+    if (!first || !idea || idea.review !== a.followup.review || idea.proposal)
+      throw stale;
+    try {
+      const file = mediaFile(get(idea.openingId), idea.openingFilm.movieId);
+      if (!file) throw unavailable;
+      verifyOpening = await verifiedFile(file, idea.openingFilm.sha256);
+    } catch {
+      throw unavailable;
+    }
+  }
+  let dayReview: Awaited<ReturnType<typeof verifyDayPhotos>> | undefined;
+  const changedDay = new NoteError(
+    "La selección del día cambió. Vuelve a buscar las fechas y revisa las fotos antes de aprobar.",
+  );
+  if ("day" in a) {
+    if (
+      initial.archive?.originals === false ||
+      !initial.catalog ||
+      a.clips.length !== a.positions.length ||
+      new Set(a.clips).size !== a.clips.length ||
+      new Set(a.positions).size !== a.positions.length
+    )
+      throw changedDay;
+    const byId = new Map(initial.catalog.clips.map((c) => [c.clipId, c]));
+    const requested = a.clips.map((id, i) => {
+      const clip = byId.get(id);
+      if (!clip?.photo || clip.hasAudio) throw changedDay;
+      return { sourceHash: clip.sourceHash, position: a.positions[i] };
+    });
+    try {
+      dayReview = await verifyDayPhotos(
+        sourceDirectory(initial),
+        requested,
+        signal,
+      );
+    } catch {
+      throw changedDay;
+    }
+  }
   // Re-read the notebook and project after the asynchronous file checks.
-  return readStore(root, (db) => {
-    if (!db) throw stale;
-    db.exec("BEGIN");
+  // Approval may be the project's first notebook operation. The transaction
+  // prevents a simultaneous date correction even when there were zero notes.
+  const apply = (db: DatabaseSync) => {
     const { revision, state } = readRow(a.projectId, db);
     const p = get(a.projectId);
     if (
@@ -278,18 +414,33 @@ export async function approvePhotoFilm(input: unknown) {
       hash(p.catalog) !== a.catalogHash ||
       (p.edl ?? p.stories?.[0]?.edl)?.catalogHash !== a.catalogHash ||
       p.grid?.musicHash !== a.musicHash ||
-      p.catalog?.projectId !== a.projectId ||
-      state.dismissed.includes(a.ideaId)
+      p.catalog?.projectId !== a.projectId
     )
       throw stale;
-    const idea = matchingIdeas(state.entries, p.catalog).find(
-      (i) => i.id === a.ideaId,
-    );
-    if (!idea) throw stale;
-    const film = photoFilm(p, idea.sources, a.slow);
+    let sources: readonly string[];
+    if ("day" in a && dayReview) {
+      const notes = new Map(state.entries.map((n) => [n.sourceHash, n]));
+      const eligible = dayReview.photos.filter((c) =>
+        fitsNote(c, notes.get(c.sourceHash)),
+      );
+      const group = cameraDays(eligible).find((g) => g.day === a.day);
+      if (!group || group.photos.length !== a.clips.length) throw changedDay;
+      sources = group.photos.map((c) => c.sourceHash);
+    } else if ("followup" in a) {
+      const idea = checkFollowup(db, { ...a.followup, projectId: a.projectId });
+      if (!first || idea.proposal) throw stale;
+      sources = idea.photos.map((photo) => photo.sourceHash);
+    } else if ("ideaId" in a) {
+      const idea = matchingIdeas(state.entries, p.catalog).find(
+        (i) => i.id === a.ideaId,
+      );
+      if (!idea || state.dismissed.includes(idea.id)) throw stale;
+      sources = idea.sources;
+    } else throw changedDay;
+    const film = photoFilm(p, sources, a.slow);
     if (!film.acts) throw new NoteError(film.error);
     if (film.same) throw new NoteError("Ya es tu película actual.");
-    const ids = idea.sources.map(
+    const ids = sources.map(
       (hash) => p.catalog!.clips.find((c) => c.sourceHash === hash)!.clipId,
     );
     if (
@@ -313,8 +464,19 @@ export async function approvePhotoFilm(input: unknown) {
       return saveReviewedEdit(
         p,
         () => {
+          if ("followup" in a) {
+            // Recheck the opening edition and story under the project write
+            // lock while this transaction still holds both notebook revisions.
+            checkFollowup(db, { ...a.followup, projectId: a.projectId });
+            verifyOpening!();
+          }
           verifyMovie?.();
           verifyMusic();
+          try {
+            dayReview?.recheck();
+          } catch {
+            throw changedDay;
+          }
           try {
             for (const check of verifyImages) check();
           } catch {
@@ -325,8 +487,14 @@ export async function approvePhotoFilm(input: unknown) {
         film.finish,
       );
     } catch (e) {
-      if (e === missing) throw e;
+      if (e === missing || e === changedDay) throw e;
       throw unavailable;
     }
+  };
+  if (dayReview) return writeStore(root, apply);
+  return readStore(root, (db) => {
+    if (!db) throw stale;
+    db.exec("BEGIN");
+    return apply(db);
   });
 }

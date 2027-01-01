@@ -5,9 +5,11 @@ import {
   familyContext,
   familyCredit,
 } from "../../family-contribution";
-import { mixedAlbumLimit } from "../../album";
+import { localMixedAlbumLimit, mixedAlbumLimit } from "../../album";
 import type { Catalog } from "../../schemas/contracts";
+import { StoryProject } from "../../chapters";
 import { hash } from "./bounds";
+import { isConfirmedNote, type ConfirmedNote } from "../../year-date";
 
 export class NoteError extends Error {}
 const strict = { onExcessProperty: "error" } as const;
@@ -16,9 +18,13 @@ const text = (max: number) =>
   S.NonEmptyString.check(S.isMaxLength(max), S.isPattern(/\S/u));
 const number = (minimum: number, maximum: number) =>
   S.Int.check(S.isBetween({ minimum, maximum }));
+const Year = number(1000, 9999);
+const Interval = S.Struct({ from: Year, to: Year }).check(
+  S.makeFilter(({ from, to }) => from < to),
+);
 const Entry = S.Struct({
   sourceHash: digest,
-  year: number(1000, 9999),
+  year: S.Union([Year, Interval]),
   month: S.optionalKey(number(1, 12)),
   day: S.optionalKey(number(1, 31)),
   approximate: S.optionalKey(S.Boolean),
@@ -28,13 +34,17 @@ const Entry = S.Struct({
   event: S.optionalKey(text(100)),
   evidence: text(500),
 }).check(
-  S.makeFilter(
-    ({ event, subject, place, year, month, day }) =>
-      !!(event || subject || place) &&
-      (!day ||
-        (!!month &&
-          new Date(Date.UTC(year, month - 1, day)).getUTCDate() === day)),
-  ),
+  S.makeFilter(({ event, subject, place, year, month, day, approximate }) => {
+    if (!(event || subject || place)) return false;
+    if (typeof year !== "number")
+      return (
+        month === undefined && day === undefined && approximate === undefined
+      );
+    return (
+      !day ||
+      (!!month && new Date(Date.UTC(year, month - 1, day)).getUTCDate() === day)
+    );
+  }),
 );
 export type YearNote = typeof Entry.Type;
 export const YearEntries = S.Array(Entry).check(
@@ -83,7 +93,11 @@ const State = S.Struct({
   version: S.Literal(1),
   entries: YearEntries,
   contributions: S.optionalKey(FamilyEntries),
+  albumEvents: S.optionalKey(
+    S.Array(digest).check(S.isMaxLength(mixedAlbumLimit)),
+  ),
   home: S.Boolean,
+  openedFollowups: S.optionalKey(S.Array(digest)),
   dismissed: S.Array(digest),
   opened: S.Array(digest),
 });
@@ -97,9 +111,19 @@ export const emptyNotes: YearState = {
 };
 export const decodeNotes = S.decodeUnknownSync(State, strict);
 export const ProjectId = text(100);
-export const FilmApproval = S.Struct({
+export const FollowupKey = S.Struct({
+  openingId: StoryProject,
+  projectId: StoryProject,
+  id: digest,
+});
+export type FollowupKey = typeof FollowupKey.Type;
+export const FollowupDecision = S.Struct({
+  ...FollowupKey.fields,
+  review: digest,
+});
+export type FollowupDecision = typeof FollowupDecision.Type;
+const reviewedFilm = {
   projectId: ProjectId,
-  ideaId: digest,
   revision: S.Natural,
   notesRevision: S.Natural,
   runId: text(100),
@@ -108,8 +132,27 @@ export const FilmApproval = S.Struct({
   musicHash: text(100),
   frames: S.Natural,
   slow: S.optionalKey(S.Boolean),
-  clips: S.Array(text(100)).check(S.isBetweenLength(2, mixedAlbumLimit)),
-});
+};
+export const FilmApproval = S.Union([
+  S.Struct({
+    ...reviewedFilm,
+    ideaId: digest,
+    clips: S.Array(text(100)).check(S.isBetweenLength(2, mixedAlbumLimit)),
+  }),
+  S.Struct({
+    ...reviewedFilm,
+    followup: S.Struct({ openingId: StoryProject, id: digest, review: digest }),
+    clips: S.Array(text(100)).check(S.isBetweenLength(2, mixedAlbumLimit)),
+  }),
+  S.Struct({
+    ...reviewedFilm,
+    clips: S.Array(text(100)).check(S.isBetweenLength(2, localMixedAlbumLimit)),
+    day: S.String.check(S.isPattern(/^\d{4}-\d{2}-\d{2}$/)),
+    positions: S.Array(number(0, 4095)).check(
+      S.isBetweenLength(2, localMixedAlbumLimit),
+    ),
+  }),
+]);
 export type FilmApproval = typeof FilmApproval.Type;
 const Update = S.Struct({
   projectId: ProjectId,
@@ -127,6 +170,17 @@ const Update = S.Struct({
     S.Struct({ kind: S.Literal("import"), json: S.String }),
     S.Struct({ kind: S.Literal("remove"), sourceHash: digest }),
     S.Struct({ kind: S.Literal("home"), show: S.Boolean }),
+    S.Struct({
+      kind: S.Literal("albumEvent"),
+      sourceHash: digest,
+      enabled: S.Boolean,
+    }),
+    S.Struct({
+      kind: S.Literal("dismissAlbumEvent"),
+      id: digest,
+      peer: ProjectId,
+      review: digest,
+    }),
     S.Struct({ kind: S.Literals(["dismiss", "open"]), id: digest }),
     S.Struct({ kind: S.Literals(["restore", "clear"]) }),
   ]),
@@ -143,23 +197,23 @@ export function readUpdate(input: unknown): YearUpdate {
 }
 
 type IdeaKind = "event" | "subject" | "place";
-const label = (value: string) => value.trim().normalize().replace(/\s+/gu, " ");
+export const yearLabel = (value: string) =>
+  value.trim().normalize().replace(/\s+/gu, " ");
 export function matchingIdeas(notes: readonly YearNote[], catalog: Catalog) {
   const originals = new Set(catalog.clips.map((clip) => clip.sourceHash));
-  const groups = new Map<string, { kind: IdeaKind; notes: YearNote[] }>();
-  function add(kind: IdeaKind, note: YearNote) {
+  const groups = new Map<string, { kind: IdeaKind; notes: ConfirmedNote[] }>();
+  function add(kind: IdeaKind, note: ConfirmedNote) {
     const id = hash([
       catalog.projectId,
       kind,
-      label(note[kind]!).toLowerCase(),
+      yearLabel(note[kind]!).toLowerCase(),
     ]);
     const group = groups.get(id) ?? { kind, notes: [] };
     group.notes.push(note);
     groups.set(id, group);
   }
   for (const note of notes) {
-    if (!originals.has(note.sourceHash) || note.approximate || note.exclude)
-      continue;
+    if (!originals.has(note.sourceHash) || !isConfirmedNote(note)) continue;
     if (note.event) add("event", note);
     else if (note.subject) add("subject", note);
     if (note.place) add("place", note);
@@ -179,7 +233,7 @@ export function matchingIdeas(notes: readonly YearNote[], catalog: Catalog) {
         {
           id,
           kind,
-          label: label(group[0][kind]!),
+          label: yearLabel(group[0][kind]!),
           years,
           sources: group.map((n) => n.sourceHash),
         },
@@ -205,13 +259,24 @@ const withDefaults = (note: YearNote) => ({
 export function applyYearChange(
   state: YearState,
   catalog: Catalog,
-  action: YearUpdate["action"],
+  action: Exclude<YearUpdate["action"], { kind: "dismissAlbumEvent" }>,
 ): YearState {
   function revised(entries: readonly YearNote[]) {
     const editions = new Set(matchingIdeas(entries, catalog).map(edition));
     return {
       ...state,
       entries,
+      ...(state.albumEvents && {
+        albumEvents: state.albumEvents.filter((source) => {
+          const before = state.entries.find((n) => n.sourceHash === source);
+          const after = entries.find((n) => n.sourceHash === source);
+          return (
+            before &&
+            after &&
+            isDeepStrictEqual(withDefaults(before), withDefaults(after))
+          );
+        }),
+      }),
       opened: state.opened.filter((id) => editions.has(id)),
     };
   }
@@ -242,6 +307,24 @@ export function applyYearChange(
           };
         }),
       };
+    }
+    case "albumEvent": {
+      const selected = new Set(state.albumEvents);
+      if (action.enabled) {
+        const note = state.entries.find(
+          (entry) => entry.sourceHash === action.sourceHash,
+        );
+        if (
+          !note?.event ||
+          !isConfirmedNote(note) ||
+          !catalog.clips.some((clip) => clip.sourceHash === note.sourceHash)
+        )
+          throw new NoteError(
+            "Esta nota ya no tiene un evento con fecha confirmada en el catálogo.",
+          );
+        selected.add(note.sourceHash);
+      } else selected.delete(action.sourceHash);
+      return { ...state, albumEvents: [...selected] };
     }
     case "home":
       return { ...state, home: action.show };

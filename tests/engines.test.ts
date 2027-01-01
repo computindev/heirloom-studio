@@ -57,6 +57,19 @@ const plan: RenderPlan = {
     ]),
   },
 };
+test("both engines reject an archival audio policy mismatch before cache lookup", async () => {
+  const { archivalSilence } = await import("../src/archival-silence");
+  const { findRender } = await import("../src/server/render/cache");
+  const signal = new AbortController().signal;
+  const project = make();
+  await expect(
+    findRender(project, { ...plan, archivalSilence: true }, signal),
+  ).rejects.toThrow(/originales sin audio/);
+  await expect(
+    findRender({ ...project, musicId: archivalSilence }, plan, signal),
+  ).rejects.toThrow(/originales sin audio/);
+});
+
 test.each(["still", "render"])(
   "repite muestras, limpia temporales y conserva el plan tras fallo en %s",
   async (phase) => {

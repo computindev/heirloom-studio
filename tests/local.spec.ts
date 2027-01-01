@@ -30,9 +30,22 @@ test("crear, revisar, acortar, cerrar y recuperar la revisión exportada", async
   await expect(page.getByText("Reproducir", { exact: true })).toBeVisible();
   await page.getByText("Clips", { exact: true }).click();
   await expect(page.getByText("B.mp4", { exact: true })).toBeVisible();
+  const openClip = page.locator("button.clip").first();
+  await openClip.focus();
+  await page.keyboard.press("Enter");
+  const clipDialog = page.getByRole("dialog");
+  await expect(clipDialog).toHaveAccessibleName(/\S+/);
+  await expect(clipDialog.locator("video")).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(openClip).toBeFocused({ timeout: 4000 });
   await page.getByText("Montaje", { exact: true }).click();
   await expect(page.locator(".cut")).toHaveCount(3);
   await page.getByText("Editar corte").first().click();
+  await expect(
+    page
+      .getByRole("dialog", { name: "Editar corte" })
+      .getByLabel("Probar otra escena"),
+  ).toBeFocused();
   await page.getByText("Acortar", { exact: true }).click();
   await expect(page.getByText("Versión 2")).toBeVisible();
   const url = page.url().replace("/director", "/preview");
@@ -111,7 +124,9 @@ test("crear, revisar, acortar, cerrar y recuperar la revisión exportada", async
       await expect(manager.getByText(/Desde Studio/)).toContainText(
         "Recuerdos · Versión 2",
       );
-      const [project, film] = href!.split("/").slice(-2);
+      const download = new URL(href!, next.url());
+      expect(download.searchParams.get("view")).toBe("1");
+      const [project, film] = download.pathname.split("/").slice(-2);
       expect(new URL(manager.url()).origin).toBe("http://127.0.0.1:" + port);
       expect(new URL(manager.url()).hash).toBe("#" + project + "/2/" + film);
       await expect(manager.getByLabel("Código de la TV")).toBeVisible();
@@ -269,10 +284,15 @@ test("crear, revisar, acortar, cerrar y recuperar la revisión exportada", async
           .evaluate((v) => (v as HTMLVideoElement).duration),
       )
       .toBeCloseTo(6, 1);
+    await other
+      .getByRole("button", { name: "B · Versión 1", exact: true })
+      .click();
     const previous = await other
-      .getByRole("link", { name: "Descargar versión 1" })
+      .getByRole("link", { name: "Descargar B · Versión 1" })
       .getAttribute("href");
-    const [project, film] = previous!.split("/").slice(-2);
+    const download = new URL(previous!, other.url());
+    expect(download.searchParams.get("view")).toBe("1");
+    const [project, film] = download.pathname.split("/").slice(-2);
     await expect(
       other.getByRole("link", { name: "Gestionar pantallas" }),
     ).toHaveAttribute("href", managerAddress + "#" + project + "/1/" + film);
@@ -338,9 +358,7 @@ test("diez vídeos, eventos, tres actos, corrección y descarga del MP4 nuevo", 
   await expect(page.locator("tbody tr")).toHaveCount(10);
   await page.getByRole("button", { name: /Risa · 0.90/ }).click();
   const proxy = page.locator("dialog video");
-  await expect
-    .poll(() => proxy.evaluate((v) => (v as HTMLVideoElement).currentTime))
-    .toBeGreaterThanOrEqual(0.89);
+  await expect(proxy).toHaveAttribute("src", /^blob:/);
   const endpoint = async (frame: number) => {
     await expect(page.getByText(/Fin del momento/)).toBeVisible({
       timeout: 10000,
@@ -352,7 +370,7 @@ test("diez vídeos, eventos, tres actos, corrección y descarga del MP4 nuevo", 
     expect(state.paused).toBe(true);
     expect(state.seconds).toBeCloseTo(frame / 30, 1);
   };
-  await endpoint(42);
+  await endpoint(42 - 27);
   await page.getByRole("button", { name: "Seguir con el clip" }).click();
   await expect
     .poll(() => proxy.evaluate((v) => (v as HTMLVideoElement).currentTime))
@@ -365,7 +383,7 @@ test("diez vídeos, eventos, tres actos, corrección y descarga del MP4 nuevo", 
   await search.fill("MIRA simulacion");
   await expect(page.locator("tbody tr")).toHaveCount(1);
   await search.press("Enter");
-  await endpoint(21);
+  await endpoint(21 - 6);
   await page.keyboard.press("Escape");
   await finder.getByRole("button", { name: "Restablecer" }).click();
   await expect(search).toBeFocused();
@@ -481,7 +499,11 @@ test("la publicación de una copia local sigue visible si se pierde la respuesta
     if (new URL(r.url()).pathname === "/api/import") requests.push(r.url());
   });
   const folder = page.getByLabel("Carpeta de vídeos");
-  const before = await folder.locator("option").allTextContents();
+  const before = await folder
+    .locator("option")
+    .evaluateAll((options) =>
+      options.map((o) => (o as HTMLOptionElement).value),
+    );
   const picker = page.getByLabel("Seleccionar archivos");
   const file = {
     name: "detalle.jpg",
@@ -498,6 +520,24 @@ test("la publicación de una copia local sigue visible si se pierde la respuesta
   await expect(
     page.getByRole("button", { name: "Crear montaje" }),
   ).toBeDisabled();
+  // Read the server receipt in the harness. Neither the page nor its
+  // retry logic receives it. A second import can finish in another tab
+  // while the first page waits for confirmation.
+  const { body, base64Encoded } = await session.send("Fetch.getResponseBody", {
+    requestId: response.requestId,
+  });
+  const { folderId } = JSON.parse(
+    base64Encoded ? Buffer.from(body, "base64").toString("utf8") : body,
+  );
+  expect(folderId).toMatch(/^[a-f0-9]{64}$/);
+  expect(before).not.toContain(folderId);
+  const other = await page.request.post("/api/import", {
+    headers: { "x-heirloom-import": "1" },
+    multipart: { media: { ...file, name: "otro.jpg" } },
+  });
+  expect(other.status()).toBe(200);
+  const otherId = (await other.json()).folderId;
+  expect(otherId).not.toBe(folderId);
   await session.send("Fetch.failRequest", {
     requestId: response.requestId,
     errorReason: "ConnectionReset",
@@ -505,7 +545,8 @@ test("la publicación de una copia local sigue visible si se pierde la respuesta
   await expect(page.getByRole("alert")).toContainText(
     "No se recibió la confirmación",
   );
-  await expect(folder.locator("option")).toHaveCount(before.length + 1);
+  for (const id of [folderId, otherId])
+    await expect(folder.locator('option[value="' + id + '"]')).toHaveCount(1);
   await picker.setInputFiles(file);
   await expect(
     page.getByRole("button", { name: /Arrastra archivos/ }),
@@ -640,6 +681,12 @@ test("Google Fotos usa una pestaña separada y devuelve el control si se deniega
   });
   const link = page.getByRole("link", { name: "Abrir Google Fotos" });
   const submit = page.getByRole("button", { name: "Crear montaje" });
+  // A previously imported mixed album may sort first. Start with a specific
+  // valid selection so denial cannot either approve it or silently replace it.
+  const folder = page.getByLabel("Carpeta de vídeos");
+  await folder.selectOption({ label: "Prueba" });
+  const chosen = await folder.inputValue();
+  await expect(submit).toBeEnabled();
   await connect.click();
   await expect(link).toHaveAttribute("target", "_blank");
   await expect(submit).toBeDisabled();
@@ -660,6 +707,7 @@ test("Google Fotos usa una pestaña separada y devuelve el control si se deniega
     page.getByRole("alert").filter({ hasText: "No se autorizó" }),
   ).toBeVisible({ timeout: 10000 });
   await expect(submit).toBeEnabled();
+  await expect(folder).toHaveValue(chosen);
   await connect.click();
   await expect(link).toBeVisible();
   await page
@@ -668,6 +716,7 @@ test("Google Fotos usa una pestaña separada y devuelve el control si se deniega
     .click();
   await expect(connect).toBeEnabled({ timeout: 10000 });
   await expect(submit).toBeEnabled();
+  await expect(folder).toHaveValue(chosen);
 });
 
 test("solo fotos · escuchar Walzer y exportar con título y encadenados", async ({
@@ -712,6 +761,12 @@ test("solo fotos · escuchar Walzer y exportar con título y encadenados", async
     page.getByLabel("Incluir fotos", { exact: false }),
   ).toBeChecked();
   const sample = page.locator(".audition audio");
+  await expect
+    .poll(() => sample.evaluate((node) => (node as HTMLAudioElement).duration))
+    .toBeCloseTo(12, 0);
+  expect(
+    await sample.evaluate((node) => (node as HTMLAudioElement).paused),
+  ).toBe(true);
   await sample.evaluate(async (node) => {
     const v = node as HTMLAudioElement;
     v.muted = true;
@@ -735,6 +790,22 @@ test("solo fotos · escuchar Walzer y exportar con título y encadenados", async
   await expect(page.getByLabel("Título", { exact: true })).toHaveValue(
     "La cosecha",
   );
+  const below = page.getByLabel("Título abajo, con fondo oscuro");
+  const opening = page.locator(".monitor .openingTitle");
+  await expect(below).toBeChecked();
+  await expect(opening).toHaveText("La cosecha");
+  await below.uncheck();
+  await expect(opening).toHaveCount(0);
+  await page.getByLabel("Deshacer", { exact: true }).click();
+  await expect(opening).toHaveText("La cosecha");
+  await page.getByLabel("Rehacer", { exact: true }).click();
+  await expect(below).not.toBeChecked();
+  await page.reload();
+  await page.getByText("Recuperar borrador", { exact: true }).click();
+  await page.getByText("Color, fundidos y títulos").click();
+  await expect(below).not.toBeChecked();
+  await below.check();
+  await expect(opening).toHaveText("La cosecha");
 });
 
 test("ajuste a un fotograma, bucle, mezcla y recuperación en la misma pestaña", async ({
@@ -783,9 +854,18 @@ test("ajuste a un fotograma, bucle, mezcla y recuperación en la misma pestaña"
   await expect(page.locator(".sourceReadout")).toContainText("00:00:05");
   await expect(page.getByLabel("Mezcla de la película")).toHaveValue("20");
   await expect(score).toHaveAttribute("aria-pressed", "false");
+  const publication = page.getByRole("status", { name: "Película exportada" });
+  await expect(publication).toContainText("Sin el borrador");
+  const previous = publication.getByRole("link", { name: "Ver versión 1" });
+  await expect(previous).toBeVisible();
   await page.getByRole("button", { name: "Guardar y exportar" }).click();
   await expect(page.getByText("Versión 2", { exact: true })).toBeVisible();
-  await page.getByText("Vista previa", { exact: true }).click();
+  await expect(publication).toContainText("Lista para ver", { timeout: 70000 });
+  await expect(previous).toHaveCount(0);
+  await publication.getByRole("link", { name: "Ver versión 2" }).click();
+  await expect(
+    page.getByRole("heading", { name: "Versión 2", exact: true }),
+  ).toBeVisible();
   await expect(page.getByText(/180 frames/)).toBeVisible({ timeout: 70000 });
   await expect(page.getByText("Ver en TV", { exact: true })).toBeVisible();
 });

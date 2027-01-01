@@ -325,6 +325,124 @@ test("alternativas válidas con duraciones desiguales, incluso sin margen", () =
     ),
   ).toBe(true);
 });
+test("short-album recipes keep the saved or pending video passage and its mix together", () => {
+  const catalog = S.decodeUnknownSync(Catalog)({
+    ...cat,
+    targetFrames: 600,
+    clips: [
+      { ...clips[0], frames: 710 },
+      { ...clips[1], frames: 710, voice: [{ inFrame: 130, outFrame: 230 }] },
+    ],
+  });
+  const cuts = [0, 200, 400].map((inFrame) => ({
+    clipId: "B",
+    inFrame,
+    outFrame: inFrame + 200,
+    keepOriginalAudio: true,
+  }));
+  const acts = cuts.map((c) => [c]);
+  const edl = compile({ acts }, catalog, 1);
+  const project = { catalog, edl } as Project;
+  expect(ideas(project).map((option) => option.acts)).toEqual([acts]);
+  expect(ideas(project, "solo música").map((option) => option.acts)).toEqual([
+    cuts.map((cut) => [{ ...cut, keepOriginalAudio: false, muteMusic: false }]),
+  ]);
+
+  const pending = [
+    [{ ...cuts[0], inFrame: 100, outFrame: 300, muteMusic: true }],
+    [
+      {
+        ...cuts[1],
+        inFrame: 300,
+        outFrame: 480,
+        originalReduction: 6 as const,
+      },
+    ],
+    [{ ...cuts[2], clipId: "A", keepOriginalAudio: false }],
+  ];
+  const snapshot = structuredClone(pending);
+  const variants = ideas(project, "", { acts: pending });
+  expect(variants.map((variant) => variant.acts)).toEqual([
+    pending,
+    [pending[2], pending[0], pending[1]],
+  ]);
+  for (const variant of variants)
+    expect(compile(variant, catalog, 2).durationFrames).toBe(580);
+  expect(pending).toEqual(snapshot);
+});
+
+test("a protected selection moves with its whole video passage in saved and pending recipes", () => {
+  const catalog = S.decodeUnknownSync(Catalog)({
+    ...cat,
+    targetFrames: 180,
+    clips: [
+      { ...clips[0], photo: true },
+      { ...clips[1], frames: 240 },
+    ],
+  });
+  const lead = {
+    clipId: "B",
+    inFrame: 30,
+    outFrame: 90,
+    keepOriginalAudio: false,
+  };
+  const voice = {
+    ...lead,
+    inFrame: 90,
+    outFrame: 150,
+    keepOriginalAudio: true,
+    muteMusic: true,
+    originalReduction: 6 as const,
+    cutawayPhotoId: "A",
+  };
+  const still = { ...lead, clipId: "A" };
+  const acts = [[lead], [voice], [still]];
+  const edl = compile({ acts }, catalog, 1);
+  const keptMoment = { ...voice, sourceHash: clips[1].sourceHash };
+  const saved = { catalog, edl: { ...edl, keptMoment } } as Project;
+  const pending = { catalog, edl: compile(draft, catalog, 1) } as Project;
+  for (const variants of [
+    ideas(saved, "solo música"),
+    ideas(pending, "solo música", { acts, keptMoment }),
+  ]) {
+    expect(variants.map((v) => v.acts)).toEqual([
+      [[still], [lead], [voice]],
+      acts,
+    ]);
+    for (const option of variants)
+      expect(option.missing).toContain(
+        "cambio de sonido · se conserva la mezcla de cada toma",
+      );
+  }
+});
+
+test("recipes can reorder disjoint excerpts and adjacent holds of a repeated photograph", () => {
+  for (const photo of [false, true]) {
+    const catalog = S.decodeUnknownSync(Catalog)({
+      ...cat,
+      clips: [{ ...clips[0], frames: 300, photo }],
+    });
+    const span = photo ? 60 : 80;
+    const acts = [0, 1, 2].map((i) => [
+      {
+        clipId: "A",
+        inFrame: span * i,
+        outFrame: span * i + 60,
+        keepOriginalAudio: false,
+      },
+    ]);
+    const edl = compile({ acts }, catalog, 1);
+    const variants = ideas({ catalog, edl } as Project);
+    expect(variants.map((v) => v.acts.flat().map((c) => c.inFrame))).toEqual([
+      [0, span, 2 * span],
+      [2 * span, span, 0],
+      [span, 2 * span, 0],
+    ]);
+    for (const v of variants)
+      expect(compile(v, catalog, 2).durationFrames).toBe(180);
+  }
+});
+
 test("una sonrisa no requiere risa y el audio solicitado se respeta con dos fuentes", () => {
   const catalog = S.decodeUnknownSync(Catalog)({
     ...cat,
@@ -425,7 +543,7 @@ test("la crónica recorre todo el álbum aunque el montaje sea corto", () => {
 });
 
 import { albumLength } from "../src/album";
-import { review, roll, slip, handles } from "../src/cutting";
+import { review, roll, slip, handles, shiftRecording } from "../src/cutting";
 import {
   edgeFades,
   ambientEdge,
@@ -485,6 +603,74 @@ test("la revisión propone completar una risa truncada y no mueve frases enteras
   );
   expect(tips.map((x) => x.title)).toEqual(["Recuperar el sonido original"]);
 });
+test("the editing room keeps a continuous archival recording in order and still flags repeated photographs", async () => {
+  const { createElement } = await import("react");
+  const { renderToStaticMarkup } = await import("react-dom/server");
+  const { Workbench } = await import("../src/workbench");
+  const { archivalSilence } = await import("../src/archival-silence");
+  const { keepShot } = await import("../src/kept-moment");
+  function room({ photo = false, protectedShot = false, gap = 0 } = {}) {
+    const length = photo ? 30 : 200;
+    const catalog = S.decodeUnknownSync(Catalog)({
+      ...cat,
+      targetFrames: 3 * length,
+      clips: [
+        { ...clips[0], frames: 3 * length + gap, signature: "abc", photo },
+        { ...clips[1], frames: 3 * length, hasAudio: false, signature: "def" },
+      ],
+    });
+    const acts = [0, 1, 2].map((i) => [
+      {
+        clipId: clips[0].clipId,
+        inFrame: i * length + (i ? gap : 0),
+        outFrame: (i + 1) * length + (i ? gap : 0),
+        keepOriginalAudio: false,
+      },
+    ]);
+    const edl = compile({ acts }, catalog, 1);
+    const p: Project = {
+      id: "silent",
+      name: "Archivo",
+      folderId: "f",
+      musicId: archivalSilence,
+      revision: 1,
+      updated: 0,
+      targetFrames: 3 * length,
+      excluded: [],
+      run: { id: "job", stage: "Listo", status: "succeeded", progress: 100 },
+      mode: "manual",
+      localOnly: true,
+      catalog,
+      edl: {
+        ...edl,
+        ...(protectedShot ? { keptMoment: keepShot(acts[0][0], catalog) } : {}),
+      },
+    };
+    return renderToStaticMarkup(
+      createElement(Workbench, { p, save() {}, dirty() {}, disabled: false }),
+    );
+  }
+  const video = room();
+  expect(video).toContain(
+    "Los tres actos siguen el orden de la grabación original.",
+  );
+  expect(video).not.toContain("Hay tomas consecutivas parecidas.");
+  expect(video).not.toContain("Variar dos planos parecidos");
+  expect(video).not.toContain("Pocas fuentes.");
+  expect(video).not.toMatch(/<b>(Recuerdos|Cerca|En movimiento)<\/b>/);
+  expect(video).toContain(
+    "No hay otro orden que mantenga la grabación continua.",
+  );
+  expect(video).toContain(
+    "Conserva los fotogramas de esta toma al probar otros montajes.",
+  );
+  expect(room({ protectedShot: true })).toContain(
+    "La toma 1 conserva sus fotogramas en otros montajes.",
+  );
+  expect(room({ photo: true })).toContain("Hay tomas consecutivas parecidas.");
+  expect(room({ gap: 30 })).toContain("Hay tomas consecutivas parecidas.");
+});
+
 test("evita una repetición con una fuente sin usar sin borrar el sonido ni cambiar el resto", () => {
   const catalog = S.decodeUnknownSync(Catalog)({
     ...cat,
@@ -2281,4 +2467,142 @@ test("la coletilla dudosa se queda en su intercambio aunque haya otra respuesta 
     quote: "Cuando naciste salió el sol",
     tone: "memory",
   });
+});
+
+test("slide a continuous silent recording by time without changing the cuts", () => {
+  const clip = { ...clips[0], frames: 5926 };
+  const cuts = [0, 1, 2].map((i) => [
+    {
+      clipId: clip.clipId,
+      inFrame: i * 140,
+      outFrame: (i + 1) * 140,
+      keepOriginalAudio: false,
+      muteMusic: i === 1,
+    },
+  ]);
+  const final = shiftRecording(cuts, clip, 5506);
+  expect(
+    final?.flat().map((c) => [c.inFrame, c.outFrame, c.muteMusic]),
+  ).toEqual([
+    [5506, 5646, false],
+    [5646, 5786, true],
+    [5786, 5926, false],
+  ]);
+  expect(cuts[0][0].inFrame).toBe(0);
+  expect(shiftRecording(final!, clip, 0)).toEqual(cuts);
+  expect(
+    shiftRecording(final!, clip, 2115)
+      ?.flat()
+      .map((c) => c.inFrame),
+  ).toEqual([2115, 2255, 2395]);
+  for (const invalid of [-1, 0, 5507, NaN, 2.3, Infinity])
+    expect(shiftRecording(cuts, clip, invalid)).toBeUndefined();
+  for (const version of [
+    { photo: true },
+    { hasAudio: true },
+    { clipId: "other" },
+  ])
+    expect(shiftRecording(cuts, { ...clip, ...version }, 20)).toBeUndefined();
+  for (const change of [
+    { inFrame: 141 },
+    { outFrame: NaN },
+    { inFrame: 140.5 },
+    { outFrame: 272 },
+    { clipId: "B" },
+    { keepOriginalAudio: true },
+    { cutawayPhotoId: "B" },
+  ]) {
+    const altered = cuts.map((a, i) =>
+      i !== 1 ? a : [{ ...a[0], ...change }],
+    );
+    expect(shiftRecording(altered, clip, 20)).toBeUndefined();
+  }
+  expect(
+    shiftRecording(cuts, clip, 20, {
+      ...cuts[1][0],
+      sourceHash: clip.sourceHash,
+    }),
+  ).toBeUndefined();
+});
+
+test("a quiet photographic ending never unducks the score over the final stills", async () => {
+  const { closingPhotos, closingGain } = await import("../src/music-bridge");
+  const { captionProject } = await import("./caption-project");
+  const source = { ...captionProject(null).catalog!.clips[0], voice: [] };
+  const photo = { ...source, clipId: "photo", photo: true, hasAudio: false };
+  const first = {
+    clipId: photo.clipId,
+    inFrame: 0,
+    outFrame: 100,
+    keepOriginalAudio: false,
+  };
+  const field = {
+    clipId: source.clipId,
+    inFrame: 15,
+    outFrame: 96,
+    keepOriginalAudio: true,
+  };
+  const one = { ...first, outFrame: 60 },
+    two = { ...first, outFrame: 59 };
+  const cuts = [first, field, one, two];
+  const clips = [source, photo];
+  const tail = closingPhotos(cuts, clips, 18)!;
+  expect(tail).toMatchObject({ before: 1, start: 181, end: 240 });
+  expect(closingGain(tail, 180.99)).toBe(1);
+  expect(closingGain(tail, 181)).toBeCloseTo(10 ** (-18 / 20), 9);
+  expect(closingGain(tail, 210.5)).toBeCloseTo(10 ** (-14 / 20), 9);
+  expect(closingGain(tail, 241)).toBeCloseTo(10 ** (-18 / 20), 9);
+  expect(closingGain(undefined, 200)).toBe(1);
+  // The last four seconds can already be at the closing level. A 20 dB
+  // duck is still quieter than that plateau, even for a one-frame still.
+  for (const length of [120, 90, 1]) {
+    const late = [
+      { ...first, outFrame: 519 },
+      field,
+      { ...two, outFrame: length },
+    ];
+    const plateau = closingPhotos(late, clips, 20);
+    expect(plateau).toMatchObject({ start: 600, end: 600 + length, lift: 0 });
+    expect(closingGain(plateau, 600)).toBeCloseTo(0.1, 10);
+    expect(closingGain(plateau, 600 + length - 1)).toBeCloseTo(0.1, 10);
+    expect(closingPhotos(late, clips, 18)).toBeUndefined();
+  }
+  for (const change of [
+    { voice: null },
+    { hasAudio: false },
+    { transcript: [{ inFrame: 12, outFrame: 16, text: "Eh" }] },
+    { voice: [{ inFrame: 95, outFrame: 97 }] },
+    { laughter: [{ inFrame: 80, outFrame: 93 }] },
+    { reservedVoice: [{ inFrame: 21, outFrame: 58 }] },
+  ])
+    expect(
+      closingPhotos(cuts, [{ ...source, ...change }, photo], 18),
+    ).toBeUndefined();
+  for (const replacement of [
+    { ...field, muteMusic: true },
+    { ...field, keepOriginalAudio: false },
+    { ...field, cutawayPhotoId: photo.clipId },
+  ])
+    expect(
+      closingPhotos([first, replacement, one, two], clips, 18),
+    ).toBeUndefined();
+  for (const edit of [
+    [first, field, { ...one, muteMusic: true }, two],
+    [first, field, one, { ...two, muteMusic: true }],
+    [first, field, one, { ...two, clipId: "unindexed" }],
+    [first, field, one, field],
+    [first, one, two],
+    [first, field, { ...two, outFrame: 300 }],
+    [first, field, { ...two, outFrame: 12 }],
+  ])
+    expect(closingPhotos(edit, clips, 18)).toBeUndefined();
+  expect(closingPhotos(cuts, clips, 0)).toBeUndefined();
+  expect(closingPhotos(cuts, clips, 7)).toMatchObject({ before: 1 });
+  expect(
+    closingPhotos(
+      cuts,
+      [{ ...source, voice: [{ inFrame: 96, outFrame: 110 }] }, photo],
+      18,
+    ),
+  ).toEqual(tail);
 });

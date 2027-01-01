@@ -3,20 +3,25 @@ import {
   firstFilmMix,
   WorkspaceSpaceError,
 } from "../../media/space";
-import { voiceSilence, voiceRanges } from "../../../voice-note";
+import { checkWind } from "../../../wind";
+import { checkStill, motionPhotoNotice } from "../../media/motion-photo";
+import { archivalSilence } from "../../../archival-silence";
+import { digitalSilence } from "../../media/silence";
+import { mixIdentity } from "../../render/identity";
+import { detailLabel, voiceSilence, voiceRanges } from "../../../voice-note";
 import { familyLocalNotice } from "../../../family-contribution";
 import { isFamilyDirectory, stageFamilyOriginals } from "../../family/source";
 import { selectionFiles } from "../../jobs/selection";
-import { clean, ideas } from "../../../arrange";
-import { proposedEdit } from "../../agent/proposal";
+import { nextLocalCut, rememberOtherCut } from "../../editorial/other-cut";
 import { suggestedScore } from "../../../dialogue";
-import { readyForAssembly } from "../../../assembly";
+import { localOtherCut, readyForAssembly } from "../../../assembly";
 import { transcribe } from "../../media/transcribe";
 import { phrase } from "../../../phrasing";
-import { localVoices } from "../../media/speech";
+import { localVoices, channelHasSpeech } from "../../media/speech";
 import { scoreFor } from "../../../scores";
 import { writeScore } from "../../media/score";
 import { pictureCuts } from "../../../cutaway";
+import { deliveryInputs } from "../../media/delivery-inputs";
 import { preparePhoto, photoMovie } from "../../media/photo";
 import { formats } from "../../../schemas/formats";
 import { publishRender } from "../../render/cache";
@@ -32,7 +37,7 @@ import {
   fromGoogle,
   limitedUseNotice,
   sourceDirectory,
-  startRecoveredEdit,
+  startReimportedEdit,
   sourceTrack,
   update,
 } from "../../jobs/db";
@@ -41,7 +46,12 @@ import {
   fingerprint,
   WorkspaceStorageLive,
 } from "../../media/ingest";
-import { MediaProbe, RenderEngine, WorkspaceStorage } from "../services";
+import {
+  MediaProbe,
+  IngestError,
+  RenderEngine,
+  WorkspaceStorage,
+} from "../services";
 import { AiService } from "../services";
 import { AiServiceLive } from "../services/ai";
 import { fit, snapToBeat } from "../../editorial/direct";
@@ -54,7 +64,7 @@ import { discoverStories } from "../../editorial/discovery";
 import { storyDraft, protectSound } from "../../editorial/story";
 import { compile, validate, hash, withMoment } from "../../editorial/bounds";
 import { withEngine } from "../../render/bloodshot";
-import { verify } from "../../render/ffmpeg";
+import { verify, canDeliverRecording } from "../../render/ffmpeg";
 
 export async function processJob(p: Project, stop = new AbortController()) {
   const start = Date.now();
@@ -93,6 +103,36 @@ export async function processJob(p: Project, stop = new AbortController()) {
     if (!update(p)) stop.abort();
   }, 800);
   const work = Effect.gen(function* () {
+    const archival = p.musicId === archivalSilence;
+    if (
+      archival &&
+      (!p.localOnly ||
+        p.mode !== "manual" ||
+        p.consent ||
+        p.limitedUse ||
+        p.protectVoices ||
+        p.interpretDialogue ||
+        p.voiceNote)
+    )
+      throw Error(
+        "El silencio de archivo requiere un proyecto manual sin análisis de voz.",
+      );
+    const operation = p.run.operation;
+    if (operation === "direct" && localOtherCut(p)) {
+      if (!p.catalog) throw Error("Falta el catálogo del montaje.");
+      if (Object.keys(p.indexErrors ?? {}).length)
+        throw Error("Completa el análisis de los clips antes de dirigir.");
+      validate(S.decodeUnknownSync(Edl)(p.edl), p.catalog);
+      stage("Buscando otro montaje", 43);
+      const candidate = nextLocalCut(p);
+      if (candidate) {
+        p.proposal = candidate;
+        p.proposalId = randomUUID();
+        p.proposalSource = "director";
+        p.proposalChanges = undefined;
+      }
+      return;
+    }
     const { path: tmp } = yield* Effect.acquireRelease(
       Effect.sync(() => jobScratch(p)),
       (scratch) => Effect.sync(() => scratch.release()),
@@ -108,7 +148,26 @@ export async function processJob(p: Project, stop = new AbortController()) {
     let music = join(tmp, "score.wav");
     let tempo = p.tempo;
     const saved = p.grid?.musicHash;
-    if (p.musicId === voiceSilence && !saved) {
+    const privateBed = archival || p.musicId === voiceSilence;
+    const pinned =
+      saved && /^[a-f0-9]{64}\.(mp3|wav)$/.test(saved)
+        ? artifact(p, saved)
+        : undefined;
+    const extendSilence = archival && saved && length > (p.musicFrames ?? 0);
+    if (privateBed && saved && (!pinned || !existsSync(pinned)))
+      throw Error(
+        "Falta la pista silenciosa de esta edición. Recupera una copia del proyecto.",
+      );
+    if (
+      extendSilence &&
+      ((yield* Effect.promise((s) => fingerprint(pinned!, s))) + ".wav" !==
+        saved ||
+        !digitalSilence(pinned!, p.musicFrames ?? 0))
+    )
+      throw Error(
+        "La pista silenciosa guardada cambió. Recupera una copia del proyecto.",
+      );
+    if (privateBed && (!saved || extendSilence)) {
       // The render contract requires a bed. Real digital silence also keeps
       // music-pause envelopes and later mix edits free of unexpected sound.
       yield* Effect.promise((s) =>
@@ -119,7 +178,7 @@ export async function processJob(p: Project, stop = new AbortController()) {
             "-i",
             "anullsrc=r=48000:cl=stereo",
             "-t",
-            String((p.targetFrames / 30).toFixed(8)),
+            String(((archival ? length : p.targetFrames) / 30).toFixed(8)),
             "-c:a",
             "pcm_s16le",
             music,
@@ -148,23 +207,16 @@ export async function processJob(p: Project, stop = new AbortController()) {
     } else {
       // Once indexed, the revision refers to a particular recording. Replacing
       // the import with a file of the same name must not change the mix.
-      const pinned =
-        saved && /^[a-f0-9]{64}\.(mp3|wav)$/.test(saved)
-          ? artifact(p, saved)
-          : undefined;
-      if (p.musicId === voiceSilence && (!pinned || !existsSync(pinned)))
-        throw Error(
-          "Falta la pista silenciosa de esta edición. Recupera una copia del proyecto.",
-        );
       music = pinned && existsSync(pinned) ? pinned : sourceTrack(p.musicId)!;
     }
-    const operation = p.run.operation;
     let musicId =
       (yield* Effect.promise((s) => fingerprint(music, s))) +
       extname(music).toLowerCase();
-    if (!mood && saved && saved !== musicId)
+    if (!mood && !extendSilence && saved && saved !== musicId)
       throw Error(
-        "La pista guardada cambió. Restaura el original o elige otra pista para una versión nueva.",
+        archival
+          ? "La pista silenciosa guardada cambió. Recupera una copia del proyecto."
+          : "La pista guardada cambió. Restaura el original o elige otra pista para una versión nueva.",
       );
     if (music !== artifact(p, musicId)) {
       copyFileSync(music, join(tmp, musicId));
@@ -186,11 +238,22 @@ export async function processJob(p: Project, stop = new AbortController()) {
           (p.musicFrames / 30).toFixed(1) +
           " s. Reduce la duración.",
       );
-    const automatic = p.mode === "fixture" || p.mode === "automatic";
+    const automatic =
+      !p.localOnly && (p.mode === "fixture" || p.mode === "automatic");
     const localAssembly = operation === "localAssembly";
     if (localAssembly && (!p.catalog || (!p.edl && !readyForAssembly(p))))
       throw Error("El catálogo guardado no está listo para montar en local.");
-    if (!p.grid || p.grid.musicHash !== musicId) {
+    if (archival) {
+      if (!digitalSilence(artifact(p, musicId), p.musicFrames))
+        throw Error("No se pudo comprobar el silencio de la pista guardada.");
+      p.grid = {
+        musicHash: musicId,
+        method: "none",
+        confidence: null,
+        beats: [],
+        onsets: [],
+      };
+    } else if (!p.grid || p.grid.musicHash !== musicId) {
       p.grid = yield* Effect.promise((s) =>
         analyze(
           artifact(p, musicId),
@@ -206,20 +269,32 @@ export async function processJob(p: Project, stop = new AbortController()) {
       !!p.catalog &&
       !!Object.keys(p.indexErrors ?? {}).length &&
       (operation === "retryClip" || operation === "retryIndex");
-    const recoveredIngest =
-      !!p.archive &&
+    const replacingIngest =
+      (!!p.archive || archival) &&
       operation === "ingest" &&
       !!p.catalog &&
       p.edl?.revision === p.revision;
+    // The owner already stripped provider fields in the transaction. Reuse
+    // the same prepared media even after a cancellation or lost lease.
+    const preparedLocal =
+      p.localOnly && p.catalog && !p.edl && operation !== "index";
     const willIndex =
-      recoveredIngest || !p.catalog || operation === "index" || retryIndex;
-    if (mood && p.edl && !willIndex)
+      replacingIngest ||
+      !p.catalog ||
+      operation === "index" ||
+      retryIndex ||
+      preparedLocal;
+    if ((mood || archival) && p.edl && !willIndex)
       p.edl = { ...p.edl, beatsHash: hash(p.grid) };
-    const dir = willIndex && !retryIndex ? sourceDirectory(p) : undefined;
+    const dir =
+      willIndex && !retryIndex && !preparedLocal
+        ? sourceDirectory(p)
+        : undefined;
     if (dir && isFamilyDirectory(dir) && !p.familyLocal)
       throw Error(familyLocalNotice);
     if (dir) p.fromGooglePhotos = !!p.fromGooglePhotos || fromGoogle(dir);
     if (
+      automatic &&
       p.mode === "automatic" &&
       !localAssembly &&
       !p.limitedUse &&
@@ -228,7 +303,9 @@ export async function processJob(p: Project, stop = new AbortController()) {
     )
       throw Error(limitedUseNotice);
     if (willIndex) {
+      let audition: string | undefined;
       let clips: Catalog["clips"][number][] = [];
+      let receipts = p.editingDigests;
       let evidence: Project["evidence"] = {};
       let selectionSummary: Project["selectionSummary"] = p.selectionSummary;
       let excludedFiles = p.excluded;
@@ -270,6 +347,19 @@ export async function processJob(p: Project, stop = new AbortController()) {
               throw Error(
                 "Cambió un archivo recuperado. El montaje anterior sigue disponible.",
               );
+            if (
+              archival &&
+              (yield* Effect.promise((signal) =>
+                probe(join(mediaDir, name), signal),
+              )).hasAudioStream
+            )
+              throw Error(
+                "El original recuperado contiene una pista de audio. Elige una copia con fotos y vídeos sin pista de audio.",
+              );
+            if (archival && c.photo)
+              yield* Effect.promise((signal) =>
+                checkStill(join(mediaDir, name), signal),
+              );
             retained.add(c.clipId);
             included.add(name);
             clips.push(c);
@@ -302,6 +392,31 @@ export async function processJob(p: Project, stop = new AbortController()) {
             (name) =>
               probeService.ingest(name).pipe(
                 Effect.catchTag("IngestError", (e) => {
+                  if (archival) {
+                    const label = name
+                      .replace(/[\p{Cc}\p{Cf}\\/]/gu, " ")
+                      .slice(0, 45);
+                    if (e.reason === motionPhotoNotice)
+                      return Effect.fail(
+                        new IngestError({
+                          reason: "«" + label + "» · " + motionPhotoNotice,
+                        }),
+                      );
+                    const reason =
+                      e.reason === "Contiene una pista de audio."
+                        ? " tiene una pista de audio."
+                        : " no se pudo comprobar.";
+                    return Effect.fail(
+                      new IngestError({
+                        reason:
+                          "«" +
+                          label +
+                          "»" +
+                          reason +
+                          " Elige solo fotos y vídeos sin pista de audio o crea un proyecto con música.",
+                      }),
+                    );
+                  }
                   excludedFiles.push(name + " · " + e.reason);
                   return Effect.succeed(null);
                 }),
@@ -331,10 +446,25 @@ export async function processJob(p: Project, stop = new AbortController()) {
               audioOffsetSamples: a.audioOffsetSamples ?? 0,
               provider: "local",
             };
+        audition = assets.find((a) => a?.auditionDigest)?.auditionDigest;
+        receipts = { ...p.editingDigests };
+        for (const a of assets)
+          if (a?.editingDigest) receipts[a.clipId] = a.editingDigest;
         const knownClips = new Set(retained);
+        const savedClips = p.localOnly
+          ? new Map(p.catalog?.clips.map((clip) => [clip.clipId, clip]))
+          : undefined;
         const added = assets.flatMap((a, i) => {
           if (!a || knownClips.has(a.clipId)) return [];
           knownClips.add(a.clipId);
+          const saved = savedClips?.get(a.clipId);
+          const pin = p.localOnly ? p.refreshAudio?.[a.sourceHash] : undefined;
+          const reservedVoice =
+            saved?.reservedVoice ??
+            (pin?.clipId === a.clipId &&
+            (pin.audioStream === undefined || pin.audioStream === a.audioStream)
+              ? pin.reservedVoice
+              : undefined);
           return [
             {
               motion: a.motion,
@@ -350,12 +480,15 @@ export async function processJob(p: Project, stop = new AbortController()) {
               keyframeIds: a.keyframeIds,
               description: p.voiceNote
                 ? a.photo
-                  ? "Fotografía " + i
+                  ? p.voiceNote.detail?.sourceHash === a.sourceHash
+                    ? detailLabel(p.voiceNote.detail)
+                    : "Fotografía " + i
                   : "Grabación con el álbum completo"
-                : automatic
-                  ? "Clip " + (i + 1)
+                : automatic || (p.localOnly && !archival)
+                  ? (saved?.description ?? "Clip " + (i + 1))
                   : files[i],
               transcript: null,
+              ...(reservedVoice?.length ? { reservedVoice } : {}),
               voice: null,
               laughter: null,
               emotionScore: null,
@@ -395,7 +528,7 @@ export async function processJob(p: Project, stop = new AbortController()) {
         });
       // Reject a missing source, cutaway or protected passage before any
       // provider request. Revalidate the completed catalog before publication.
-      if (dir && p.edl && !recoveredIngest) {
+      if (dir && p.edl && !replacingIngest) {
         const candidate = candidateCatalog();
         validate({ ...p.edl, catalogHash: hash(candidate) }, candidate);
       }
@@ -413,7 +546,8 @@ export async function processJob(p: Project, stop = new AbortController()) {
             localVoices(p, clip, tmp, s),
           );
           const scanned = { ...clip, voice };
-          evidence[clip.clipId].audioModel = "Silero VAD v6 · local";
+          if (evidence[clip.clipId])
+            evidence[clip.clipId].audioModel = "Silero VAD v6 · local";
           if (p.interpretDialogue && voice?.length) {
             stage(
               (p.speechLanguage === "en"
@@ -473,22 +607,46 @@ export async function processJob(p: Project, stop = new AbortController()) {
         errors = result.errors;
         evidence = result.evidence;
       }
+      if (archival && clips.some((c) => c.hasAudio))
+        throw Error(
+          "El catálogo contiene una grabación con audio. Revisa la selección de originales.",
+        );
+      if (archival && replacingIngest) checkDuration(clips, p.targetFrames);
       const next = candidateCatalog();
-      if (p.edl && !recoveredIngest) {
+      // The first catalog can outlive the worker, even when its footage is
+      // shorter than requested. Persist the receipt with that exact catalog.
+      // An existing edit may keep its binding but must never acquire another.
+      const only = next.clips.length === 1 ? next.clips[0] : undefined;
+      let fieldRecording: string | undefined;
+      if (only?.hasAudio && !only.photo && p.protectVoices && !automatic) {
+        if (!p.edl && p.discover)
+          fieldRecording = dir ? audition : p.fieldRecording;
+        else if (
+          p.chosenStory === "ambience" &&
+          only.sourceHash === p.catalog?.clips[0]?.sourceHash &&
+          only.clipId === p.catalog?.clips[0]?.clipId
+        )
+          fieldRecording = p.fieldRecording;
+      }
+      if (p.edl && !replacingIngest) {
         const edl = { ...p.edl, catalogHash: hash(next) };
+        checkWind({ ...p, catalog: next, evidence, fieldRecording }, edl);
         validate(edl, next);
         p.edl = edl;
         p.proposal = undefined;
       }
-      if (mood && p.edl) p.edl = { ...p.edl, beatsHash: hash(p.grid) };
+      if ((mood || archival) && p.edl)
+        p.edl = { ...p.edl, beatsHash: hash(p.grid) };
       p.catalog = next;
-      p.refreshAudio = undefined;
+      p.fieldRecording = fieldRecording;
+      p.editingDigests = receipts;
+      if (!p.localOnly) p.refreshAudio = undefined;
       p.excluded = excludedFiles;
       p.selectionSummary = selectionSummary;
       p.evidence = evidence;
       p.indexErrors = errors;
-      if (recoveredIngest) {
-        if (!startRecoveredEdit(p)) {
+      if (replacingIngest) {
+        if (!startReimportedEdit(p)) {
           stop.abort();
           return;
         }
@@ -502,17 +660,28 @@ export async function processJob(p: Project, stop = new AbortController()) {
             failed +
             " de " +
             clips.length +
-            " clips. Reintenta desde Clips.",
+            (p.edl ? " clips. Reintenta desde Clips." : " clips."),
         );
       if (p.edl && (operation === "index" || retryIndex)) return;
     }
     const cat = S.decodeUnknownSync(Catalog)(p.catalog);
+    if (archival && cat.clips.some((c) => c.hasAudio))
+      throw Error(
+        "El catálogo contiene una grabación con audio. Revisa la selección de originales.",
+      );
     if (!p.edl && p.voiceNote) {
       const clip = cat.clips.find((c) => !c.photo && c.hasAudio);
+      const detail = p.voiceNote.detail;
+      const insert =
+        detail &&
+        cat.clips.find(
+          (c) => c.photo && !c.hasAudio && c.sourceHash === detail.sourceHash,
+        );
       if (
         !clip ||
         clip.frames !== p.targetFrames ||
-        cat.clips.length !== p.voiceNote.photos + 1
+        (detail && !insert) ||
+        cat.clips.length !== p.voiceNote.photos + (detail ? 2 : 1)
       )
         throw Error(
           "No se pudo preparar la grabación completa con todas sus fotos.",
@@ -521,8 +690,10 @@ export async function processJob(p: Project, stop = new AbortController()) {
         clip.frames,
         p.voiceNote.photos,
         p.voiceNote.cuts,
-      ).map((range) => ({
+      ).map((range, i) => ({
         ...range,
+        ...(insert &&
+          i + 1 === detail?.photo && { cutawayPhotoId: insert.clipId }),
         clipId: clip.clipId,
         muteMusic: true,
         keepOriginalAudio: true,
@@ -539,28 +710,36 @@ export async function processJob(p: Project, stop = new AbortController()) {
     if (!p.edl || operation === "direct") {
       if (Object.keys(p.indexErrors ?? {}).length)
         throw Error("Completa el análisis de los clips antes de dirigir.");
-      // The generative draft does not carry a centered photo or the per-shot mix.
-      // Reorder the existing material locally in every mode when it is protected.
-      if (p.edl?.keptMoment) {
-        const current = JSON.stringify(clean(p.edl));
-        const other = ideas(p).find(
-          (idea) => JSON.stringify(idea.acts) !== current,
-        );
-        if (!other)
-          throw Error(
-            "No hay otro orden que conserve la toma protegida y la grabación continua. Prueba en Montaje.",
-          );
-        p.proposal = proposedEdit(p, other);
-        p.proposalId = randomUUID();
-        p.proposalSource = "director";
-        p.proposalChanges = undefined;
-        return;
-      }
-
       checkDuration(cat.clips, cat.targetFrames);
       if (p.discover && !p.edl && !automatic) {
         stage("Buscando historias", 43, true);
-        p.stories = discoverStories(cat, p.grid, p.revision, !!p.protectVoices);
+        const stories = discoverStories(
+          cat,
+          p.grid,
+          p.revision,
+          !!p.protectVoices,
+          p.mode === "manual" && !p.voiceNote && !archival
+            ? p.evidence
+            : undefined,
+        );
+        const recording = stories.find((s) => s.kind === "ambience");
+        const excerpt = recording?.soundExcerpt;
+        let ready = true;
+        if (recording && excerpt) {
+          stage("Comprobando el sonido original", 43);
+          const wav = artifact(p, excerpt.clipId + ".wav");
+          ready = yield* Effect.promise(
+            async (s) =>
+              !(await channelHasSpeech(wav, excerpt, tmp, s)) &&
+              (await canDeliverRecording(p, tmp, recording.edl, musicId, s)),
+          );
+        }
+        // Keep an option only for the exact microphone and picture
+        // checked together above. A new import must earn its own receipt.
+        if (!ready || !recording) p.fieldRecording = undefined;
+        p.stories = ready
+          ? stories
+          : discoverStories(cat, p.grid, p.revision, false);
         return;
       }
       const proposal = operation === "direct" && !!p.edl;
@@ -622,6 +801,10 @@ export async function processJob(p: Project, stop = new AbortController()) {
         cat,
       );
       if (proposal) {
+        if (!rememberOtherCut(p, adjusted.edl)) {
+          p.run.otherCutNotice = "repeated";
+          return;
+        }
         p.proposal = adjusted.edl;
         p.proposalId = randomUUID();
         p.proposalSource = "director";
@@ -632,7 +815,7 @@ export async function processJob(p: Project, stop = new AbortController()) {
       p.localAssembly = localAssembly || undefined;
       p.changes = adjusted.changes;
     }
-    if (operation === "music") {
+    if (operation === "music" && !p.finish?.reduceWind) {
       const changed = snapToBeat(p.edl, p.grid, cat);
       p.edl = changed.edl;
       p.changes = changed.changes;
@@ -653,6 +836,10 @@ export async function processJob(p: Project, stop = new AbortController()) {
     const selected = cat.clips.filter(
       (c) => used.has(c.clipId) || inserts.has(c.clipId),
     );
+    stage("Comprobando las tomas del montaje", 44);
+    const media = yield* Effect.promise((signal) =>
+      deliveryInputs(p, selected, musicId, signal),
+    );
     const photos = selected.filter((c) => c.photo);
     const extended = new Set(
       photos
@@ -663,22 +850,37 @@ export async function processJob(p: Project, stop = new AbortController()) {
         )
         .map((c) => c.clipId),
     );
+    const confirmPhotos: Array<() => unknown> = [];
     if (photos.length) {
       stage("Preparando fotos", 44);
-      yield* Effect.forEach(
+      const prepared = yield* Effect.forEach(
         photos,
         (c) =>
           Effect.promise((s) =>
-            preparePhoto(p, tmp, c.clipId, s, extended.has(c.clipId)),
+            preparePhoto(
+              p,
+              tmp,
+              c.clipId,
+              s,
+              media.original(c),
+              extended.has(c.clipId),
+            ),
           ),
         { concurrency: limits.media },
       );
+      for (const check of prepared) if (check) confirmPhotos.push(check);
     }
+    function confirmInputs() {
+      media.confirm();
+      for (const check of confirmPhotos) check();
+    }
+    confirmInputs();
     stage("Revisando encuadres", 45, true);
     let plan = S.decodeUnknownSync(RenderPlan)({
       edl,
       musicId,
-      mixId: hash([musicId, edl.acts]),
+      ...(archival ? { archivalSilence: true } : {}),
+      mixId: mixIdentity(p.musicId, musicId, edl.acts),
       width: formats[p.format ?? "wide"].width,
       height: formats[p.format ?? "wide"].height,
       sources: selected.map((x) => ({
@@ -822,7 +1024,7 @@ export async function processJob(p: Project, stop = new AbortController()) {
           plan = {
             ...plan,
             edl: candidate,
-            mixId: hash([musicId, candidate.acts]),
+            mixId: mixIdentity(p.musicId, musicId, candidate.acts),
           };
         }
 
@@ -831,22 +1033,30 @@ export async function processJob(p: Project, stop = new AbortController()) {
         return yield* engine.render(plan);
       }),
     );
+    confirmInputs();
     if (!id) return;
     stage("Verificando salida", 92);
     const path = yield* Effect.gen(function* () {
       return yield* (yield* WorkspaceStorage).localFile(id);
     }).pipe(Effect.provide(WorkspaceStorageLive(p)));
     const final = yield* Effect.promise((s) =>
-      verify(path, edl.durationFrames, s, plan, (done) => {
-        p.run.frameProgress = { done, total: edl.durationFrames };
-        p.run.progress = 92 + Math.floor((7 * done) / edl.durationFrames);
-      }),
+      verify(
+        path,
+        edl.durationFrames,
+        s,
+        { ...plan, checkMetadata: true },
+        (done) => {
+          p.run.frameProgress = { done, total: edl.durationFrames };
+          p.run.progress = 92 + Math.floor((7 * done) / edl.durationFrames);
+        },
+      ),
     );
     p.qa = S.decodeUnknownSync(QaReport)({ ...p.qa, final });
     if (!final.passed)
       throw Error("La exportación no supera el control técnico.");
     if (!p.run.effective || !p.run.engineVersion)
       throw Error("Falta identificar el motor de exportación.");
+    confirmInputs();
     publishRender(p, id, final.sha256);
     if (p.output && p.output.id !== id) {
       const old = p.output;

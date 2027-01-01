@@ -1,3 +1,4 @@
+import { changedRecording } from "../media/editing-files";
 import { mkdir, realpath, readdir, lstat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, join, resolve, sep, isAbsolute } from "node:path";
@@ -70,24 +71,34 @@ export async function saveBackup(choice: BackupChoice) {
       "Heirloom-" +
       new Date().toISOString().slice(0, 10) +
       "-v" +
-      choice.revision +
+      ("lastVerified" in choice
+        ? choice.lastVerified.outputRevision
+        : choice.revision) +
       "-" +
       randomUUID().slice(0, 8);
     const path = join(dir, label);
     await exportProject(choice.projectId, path, {
       work: root,
       inputs: imports,
-      originals: choice.originals,
-      transcripts: choice.transcripts,
-      notes: choice.notesRevision !== undefined,
-      contributions: choice.familyRevision !== undefined,
       progress,
-      expected: {
-        revision: choice.revision,
-        outputId: choice.outputId,
-        notesRevision: choice.notesRevision,
-        familyRevision: choice.familyRevision,
-      },
+      ...("lastVerified" in choice
+        ? {
+            lastVerified: choice.lastVerified,
+            originals: false,
+            transcripts: false,
+          }
+        : {
+            originals: choice.originals,
+            transcripts: choice.transcripts,
+            notes: choice.notesRevision !== undefined,
+            contributions: choice.familyRevision !== undefined,
+            expected: {
+              revision: choice.revision,
+              outputId: choice.outputId,
+              notesRevision: choice.notesRevision,
+              familyRevision: choice.familyRevision,
+            },
+          }),
     });
     written = true;
     const result = await verifyProject(path, progress);
@@ -112,7 +123,10 @@ export async function saveBackup(choice: BackupChoice) {
           "Falta espacio para la copia. Libera espacio o elige otro disco.",
       };
     if (
+      message === changedRecording ||
       message.includes("edición cambió") ||
+      message.startsWith("Falta una edición terminada") ||
+      message.startsWith("Falta el registro de la publicación") ||
       message.startsWith("Las notas cambiaron")
     )
       return { error: message };
@@ -120,6 +134,11 @@ export async function saveBackup(choice: BackupChoice) {
       return {
         error:
           "Faltan originales o cambiaron. Conecta el disco o desmarca los archivos importados.",
+      };
+    if ("lastVerified" in choice && choice.lastVerified.scope !== "edition")
+      return {
+        error:
+          "No se completó la copia con historial. Comprueba el destino y los archivos de todas las ediciones. Para intentar guardar solo la película indicada, elige «Solo esta exportación y su montaje».",
       };
     return {
       error:
@@ -175,6 +194,8 @@ export async function saveStoryBackup(choice: StoryCopy) {
         : path,
     };
   } catch (e) {
+    if (e instanceof Error && e.message === changedRecording)
+      return { error: changedRecording };
     if (e instanceof ChapterError && e.message.startsWith("La historia cambió"))
       return { error: e.message };
     const cause = e as NodeJS.ErrnoException;
@@ -250,12 +271,14 @@ export async function backupSummary(folder: string) {
     return { kind: "story" as const, folder, ...(await inspectStory(dir)) };
   const json = await boundedText(dir, "project.json", 128 * 1024 * 1024);
   const m = parseManifest(json);
+  const latest = m.revisions.at(-1)!.output;
   return {
     folder,
     kind: "project" as const,
     digest: textHash(json),
     name: m.name,
-    revision: m.revisions.at(-1)!.edl.revision,
+    revision: latest.revision,
+    outputId: latest.id,
     revisions: m.revisions.length,
     originals: (m.originals?.length ?? 0) + (m.voiceNote?.original ? 1 : 0),
     transcripts: m.includeTranscripts,

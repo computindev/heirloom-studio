@@ -1,4 +1,12 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { windQuery } from "./wind";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import {
   ChevronLeft,
   ChevronRight,
@@ -11,11 +19,16 @@ import type { Catalog } from "./schemas/contracts";
 import type { Project } from "./schemas/commands";
 import {
   previewRange,
+  previewClock,
+  clipTime,
+  momentUrl,
   previewNeedsReview,
   searchClips,
   type ClipFilters,
   type ClipHit,
 } from "./clip-search";
+import { usePassageMedia } from "./passage-media";
+import { captionFile, clipCaptions } from "./captions";
 import "./clip-explorer.css";
 
 type Clip = Catalog["clips"][number];
@@ -29,9 +42,6 @@ const labels = {
   abrazo: "Abrazo",
   description: "Descripción",
 };
-const seconds = (frame: number) =>
-  (frame / 30).toFixed(2).replace(".", ",") + " s";
-
 export function ListeningNotice({ p, href }: { p: Project; href: string }) {
   if (p.mode === "fixture" || p.mode === "automatic" || !p.protectVoices)
     return null;
@@ -112,19 +122,25 @@ export function useClipExplorer(p: Project, open: Open, listen: boolean) {
     set((current) => ({ ...current, ...patch }));
     move(0);
   }
-  function jump(hit: ClipHit) {
-    const clip = rows.find((c) => c.clipId === hit.clipId);
-    if (clip) open(clip, hit.inFrame, hit.outFrame);
-  }
-  function openClip(clip: Clip) {
-    if (!match) return open(clip, 0);
-    const first =
-      match.clipId === clip.clipId
-        ? match
-        : hits.find((h) => h.clipId === clip.clipId);
-    if (first) jump(first);
-    else open(clip, 0);
-  }
+  const jump = useCallback(
+    (hit: ClipHit) => {
+      const clip = rows.find((c) => c.clipId === hit.clipId);
+      if (clip) open(clip, hit.inFrame, hit.outFrame);
+    },
+    [rows, open],
+  );
+  const openClip = useCallback(
+    (clip: Clip) => {
+      if (!match) return open(clip, 0);
+      const first =
+        match.clipId === clip.clipId
+          ? match
+          : hits.find((h) => h.clipId === clip.clipId);
+      if (first) jump(first);
+      else open(clip, 0);
+    },
+    [match, hits, open, jump],
+  );
   const controls = (
     <section
       role="search"
@@ -253,7 +269,8 @@ export function useClipExplorer(p: Project, open: Open, listen: boolean) {
             <span>
               <small>
                 Clip {clipNumber} · {labels[match.kind]}
-                {match.kind !== "description" && " · " + seconds(match.inFrame)}
+                {match.kind !== "description" &&
+                  " · " + clipTime(match.inFrame)}
               </small>
               <span>
                 {match.kind === "transcript"
@@ -293,7 +310,7 @@ export function useClipExplorer(p: Project, open: Open, listen: boolean) {
       )}
     </section>
   );
-  return { rows, controls, openClip };
+  return { rows, controls, openClip, input };
 }
 
 type Preview = {
@@ -303,6 +320,14 @@ type Preview = {
   outFrame?: number;
   reviewAudio?: boolean;
   excerptOnly?: boolean;
+  captions?: boolean;
+  clipSnapshot?: string;
+  homeVoice?: string;
+  recording?: {
+    runId: string;
+    reduceWind: boolean;
+    ready: (ready: boolean) => void;
+  };
 };
 export function ClipPreview(props: Preview) {
   const reviewAudio =
@@ -310,15 +335,20 @@ export function ClipPreview(props: Preview) {
     previewNeedsReview(props.clip, props.frame, props.outFrame);
   return (
     <Player
-      key={[props.src, props.frame, props.outFrame, reviewAudio].join("/")}
+      key={[
+        props.src,
+        props.frame,
+        props.outFrame,
+        reviewAudio,
+        props.clipSnapshot,
+        props.homeVoice,
+        props.recording?.runId,
+      ].join("/")}
       {...props}
       reviewAudio={reviewAudio}
     />
   );
 }
-
-// The media clock can round a frame timestamp by less than a millisecond.
-const mediaTimeTolerance = 0.001;
 
 function Player({
   clip,
@@ -327,128 +357,279 @@ function Player({
   outFrame,
   reviewAudio,
   excerptOnly,
+  captions,
+  clipSnapshot,
+  homeVoice,
+  recording,
 }: Preview) {
-  const player = useRef<HTMLVideoElement>(null);
+  const player = useRef<HTMLVideoElement | null>(null);
+  const settings = useRef<{
+    muted: boolean;
+    volume: number;
+    rate: number;
+    offset?: number;
+    paused?: boolean;
+  }>(null);
+  const matched = !!recording;
+  const attachPlayer = useCallback(
+    (video: HTMLVideoElement | null) => {
+      player.current = video;
+      if (!video) return;
+      const saved = settings.current;
+      if (saved) {
+        video.muted = saved.muted;
+        video.volume = saved.volume;
+        video.defaultPlaybackRate = video.playbackRate = saved.rate;
+      }
+      return () => {
+        // The intermediate, source-less video must not overwrite the
+        // listener's position, pause, mute, volume or speed during a switch.
+        if (!matched || (video.hasAttribute("src") && video.readyState > 0))
+          settings.current = {
+            ...(matched && video.readyState
+              ? {
+                  offset: video.ended ? 0 : video.currentTime,
+                  paused: !video.ended && video.paused,
+                }
+              : {}),
+            muted: video.muted,
+            volume: video.volume,
+            rate: video.playbackRate,
+          };
+        video.pause();
+        player.current = null;
+      };
+    },
+    [matched],
+  );
   const range = previewRange(clip, frame, outFrame);
-  const start = range.inFrame / 30;
-  const end = range.outFrame / 30;
-  const [limited, setLimited] = useState(outFrame !== undefined);
+  const timed = outFrame !== undefined;
+  const [limited, setLimited] = useState(timed);
+  const [reviewed, setReviewed] = useState(false);
+  const [reviewedFull, setReviewedFull] = useState(false);
   const [ended, setEnded] = useState(false);
-  const [unavailable, setUnavailable] = useState(false);
-  const [awaitingReview, setAwaitingReview] = useState(!!reviewAudio);
+  const [broken, setBroken] = useState(false);
+  const resumeAt = useRef(frame / 30);
+  const fullSnapshot = useRef(clipSnapshot);
+  const fullReview = previewNeedsReview(clip, 0) || (!timed && reviewAudio);
+  const awaitingReview = limited
+    ? reviewAudio && !reviewed
+    : fullReview && !reviewedFull;
+  const stillFrame = limited
+    ? range.inFrame
+    : Math.max(0, Math.min(clip.frames - 1, Math.floor(resumeAt.current * 30)));
+  const url = awaitingReview
+    ? momentUrl(src, clip.clipId, stillFrame, stillFrame + 1) + "&still=1"
+    : limited && timed
+      ? momentUrl(src, clip.clipId, frame, outFrame, reviewed) +
+        (homeVoice ? "&homeVoice=" + homeVoice : "") +
+        (recording ? windQuery(recording.runId, recording.reduceWind) : "")
+      : undefined;
+  const identity = useMemo(() => JSON.stringify(clip), [clip]);
+  const passage = usePassageMedia(url, undefined, identity, clipSnapshot);
+  const fullSource = fullSnapshot.current
+    ? src +
+      "?" +
+      new URLSearchParams({
+        continuous: clip.clipId,
+        snapshot: fullSnapshot.current,
+        ...(reviewedFull && { reviewed: "1" }),
+      })
+    : src;
+  const source = awaitingReview || limited ? passage.video : fullSource;
+  const failed = broken || (!!url && passage.failed);
+  useLayoutEffect(() => {
+    if (recording) {
+      setBroken(false);
+      setEnded(false);
+    }
+  }, [recording?.reduceWind]);
+  const start = limited ? range.inFrame : 0;
+  const end = limited ? range.outFrame : clip.frames;
+  const trackText = useMemo(() => {
+    if (awaitingReview || !source || !captions) return;
+    const cues = clipCaptions(clip, start, end);
+    return cues.length ? captionFile(cues, "vtt") : undefined;
+  }, [awaitingReview, source, captions, clip, start, end]);
+  // The modal opens before the excerpt is ready. Only hand off the
+  // loading focus or a removed control. Never take focus in inline search.
+  useLayoutEffect(() => {
+    const video = player.current,
+      dialog = video?.closest("dialog[open]");
+    if (!video || !dialog || excerptOnly) return;
+    const focus = document.activeElement;
+    if (
+      focus !== document.body &&
+      focus !== dialog &&
+      !focus?.hasAttribute("data-passage-wait")
+    )
+      return;
+    const next =
+      failed || awaitingReview
+        ? dialog.querySelector<HTMLElement>(
+            ".clipExcerpt button:not(:disabled)",
+          )
+        : source
+          ? video
+          : dialog.querySelector<HTMLElement>("[data-passage-wait]");
+    (next ?? dialog.querySelector<HTMLElement>(".close"))?.focus({
+      preventScroll: true,
+    });
+  }, [source, failed, awaitingReview, excerptOnly]);
+  const captionsOn = useRef(false);
+  useEffect(() => {
+    const video = player.current;
+    if (!trackText || !video) return;
+    const track = document.createElement("track");
+    track.kind = "captions";
+    track.label = "Transcripción";
+    track.src = URL.createObjectURL(
+      new Blob([trackText], { type: "text/vtt" }),
+    );
+    video.append(track);
+    if (captionsOn.current) track.track.mode = "showing";
+    const remember = () => {
+      captionsOn.current = track.track.mode === "showing";
+    };
+    video.textTracks.addEventListener("change", remember);
+    return () => {
+      video.textTracks.removeEventListener("change", remember);
+      track.remove();
+      URL.revokeObjectURL(track.src);
+    };
+  }, [trackText, source]);
 
   useEffect(() => {
-    const video = player.current!;
-    let timer: number | undefined;
-    const clear = () => window.clearTimeout(timer);
-    function check() {
-      clear();
-      if (!limited || video.paused || video.seeking || !video.playbackRate)
-        return;
-      const left = end - video.currentTime;
-      if (left <= mediaTimeTolerance) {
-        video.pause();
-        if (video.currentTime > end) video.currentTime = end;
-        setEnded(true);
-      } else {
-        // Native timeupdate events can be a quarter second apart.
-        timer = window.setTimeout(
-          check,
-          Math.max(5, (1000 * left) / video.playbackRate),
-        );
-      }
-    }
-    const events = ["playing", "timeupdate", "seeked", "ratechange"] as const;
-    for (const event of events) video.addEventListener(event, check);
-    video.addEventListener("pause", clear);
-    check();
-    return () => {
-      clear();
-      for (const event of events) video.removeEventListener(event, check);
-      video.removeEventListener("pause", clear);
+    const hide = () => {
+      if (document.hidden) player.current?.pause();
     };
-  }, [limited, end]);
-  useEffect(() => {
-    const video = player.current!;
-    return () => video.pause();
+    document.addEventListener("visibilitychange", hide);
+    return () => document.removeEventListener("visibilitychange", hide);
   }, []);
 
-  function seekToStart(video: HTMLVideoElement) {
-    // Seeking an already cued frame can make the browser buffer it again.
-    if (Math.abs(video.currentTime - start) > mediaTimeTolerance)
-      video.currentTime = start;
-  }
-
-  function play(repeat: boolean) {
-    const video = player.current!;
-    if (repeat) seekToStart(video);
+  function repeat() {
     setEnded(false);
-    setLimited(repeat);
-    void video.play().catch(() => {
-      /* Native controls remain available. */
-    });
+    setBroken(false);
+    const video = player.current;
+    if (!limited) {
+      video?.pause();
+      return setLimited(true);
+    }
+    if (video) {
+      if (video.currentTime > 0.001) video.currentTime = 0;
+      void video.play().catch(() => {});
+    }
+  }
+  function continueClip() {
+    const video = player.current;
+    if (!video) return;
+    video.pause();
+    const next = video.ended
+      ? range.outFrame / 30
+      : Math.min(range.outFrame / 30, range.inFrame / 30 + video.currentTime);
+    resumeAt.current = range.outFrame === clip.frames ? 0 : next;
+    fullSnapshot.current = passage.snapshot;
+    setReviewedFull(false);
+    setBroken(false);
+    setEnded(false);
+    setLimited(false);
   }
   return (
     <>
       <video
-        ref={player}
-        controls
+        key={source ?? "waiting"}
+        ref={attachPlayer}
+        controls={!!source && !awaitingReview}
         playsInline
-        src={src}
-        onError={() => setUnavailable(true)}
+        src={source}
+        onError={() => {
+          if (source) {
+            setBroken(true);
+            recording?.ready(false);
+          }
+        }}
         onLoadedMetadata={(e) => {
+          if (awaitingReview) return;
           const video = e.currentTarget;
-          seekToStart(video);
-          // A metadata seek can suppress native autoplay in a newly opened
-          // dialog. The click chose this excerpt. Keep controls if playback
-          // still needs a second gesture on this device.
-          if (!reviewAudio) void video.play().catch(() => {});
+          const saved = recording && settings.current;
+          if (saved?.offset && saved.offset < video.duration)
+            video.currentTime = saved.offset;
+          if (!limited && resumeAt.current > 0)
+            video.currentTime = resumeAt.current;
+          // If the browser requires another gesture, its native play control
+          // still has only the recording the owner just chose.
+          if (!document.hidden && !saved?.paused)
+            void video.play().catch(() => {});
         }}
+        onCanPlay={() => recording?.ready(true)}
+        onSeeking={() => setEnded(false)}
         onEnded={() => setEnded(true)}
-        onPlay={(e) => {
-          setAwaitingReview(false);
-          const v = e.currentTarget;
-          if (
-            limited &&
-            (v.currentTime < start || v.currentTime >= end - mediaTimeTolerance)
-          )
-            seekToStart(v);
-          setEnded(false);
-        }}
+        onPlay={() => setEnded(false)}
       />
-      {unavailable ? (
-        <p role="alert">
-          Este momento ya no está disponible. Comprueba que el archivo de
-          reproducción siga en el estudio y vuelve a buscarlo.
-        </p>
-      ) : (
-        awaitingReview && (
-          <div className="clipExcerpt">
-            <span>Este fragmento contiene audio reservado o delicado.</span>
-            <button type="button" onClick={() => play(outFrame !== undefined)}>
-              Reproducir con audio
-            </button>
-          </div>
-        )
-      )}
-      {!unavailable && !awaitingReview && outFrame !== undefined && (
+      {awaitingReview && !failed ? (
         <div className="clipExcerpt">
-          <span role="status">
-            {limited
-              ? `${ended ? "Fin del momento" : "Momento"} · ${seconds(range.inFrame)} – ${seconds(range.outFrame)}`
-              : `Clip completo · ${seconds(clip.frames)}`}
+          <span>
+            {limited ? "Este fragmento" : "Este clip"} contiene audio reservado
+            o delicado.
           </span>
-          <button type="button" onClick={() => play(true)}>
-            <RotateCcw aria-hidden />
-            Repetir
+          <button
+            type="button"
+            disabled={!source}
+            onClick={() => {
+              if (limited) setReviewed(true);
+              else {
+                fullSnapshot.current = passage.snapshot;
+                setReviewedFull(true);
+              }
+            }}
+          >
+            Reproducir con audio
           </button>
-          {!excerptOnly && limited && range.outFrame < clip.frames && (
-            <button type="button" onClick={() => play(false)}>
-              <Play aria-hidden />
-              Seguir con el clip
+        </div>
+      ) : failed ? (
+        <div className="clipExcerpt">
+          <p role="alert">
+            {recording?.reduceWind
+              ? "No pude comprobar el sonido con menos viento. Reintenta o desmarca «Reducir viento» para oír el original."
+              : "Este momento ya no está disponible. Comprueba que el archivo de reproducción siga en el estudio y vuelve a buscarlo."}
+          </p>
+          {url && (
+            <button
+              type="button"
+              onClick={() => {
+                setBroken(false);
+                passage.retry();
+              }}
+            >
+              Reintentar fragmento
             </button>
           )}
         </div>
+      ) : limited && passage.pending ? (
+        <span role="status" data-first-focus data-passage-wait tabIndex={-1}>
+          Preparando el fragmento…
+        </span>
+      ) : (
+        timed && (
+          <div className="clipExcerpt">
+            <span role="status">
+              {limited
+                ? `${ended ? "Fin del momento" : "Momento"} · ${previewClock(range.inFrame, range.outFrame)}`
+                : `Clip completo · ${clipTime(clip.frames)}`}
+            </span>
+            <button type="button" onClick={repeat}>
+              <RotateCcw aria-hidden /> Repetir
+            </button>
+            {!excerptOnly && limited && (
+              <button type="button" onClick={continueClip}>
+                <Play aria-hidden />{" "}
+                {range.outFrame < clip.frames
+                  ? "Seguir con el clip"
+                  : "Ver clip completo"}
+              </button>
+            )}
+          </div>
+        )
       )}
     </>
   );

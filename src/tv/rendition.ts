@@ -1,4 +1,5 @@
 import { ff, frameProgress, probe, type Track } from "../server/media/process";
+import { privateTags } from "../server/media/metadata";
 
 const frame = 1 / 30;
 const near = (a: number, b: number) => Math.abs(a - b) <= frame + 0.000001;
@@ -12,6 +13,14 @@ function display(track: Track) {
   return Math.abs(rotation % 180) === 90
     ? { width: track.height, height: track.width, aspect: 1 / aspect }
     : { width: track.width, height: track.height, aspect };
+}
+
+// MP4's default movie clock rounds edit lists to whole milliseconds.
+// Preserve an existing sub-millisecond AAC endpoint when copying its packets.
+export function audioEditClock(track: Track) {
+  return track.time_base === "1/48000" && (track.duration_ts ?? 0) % 48 !== 0
+    ? ["-movie_timescale", "48000"]
+    : [];
 }
 
 async function audioHash(file: string, index: number, signal: AbortSignal) {
@@ -69,10 +78,7 @@ export async function lightCopy(
       `0:${video.index}`,
       "-map",
       `0:${audio.index}`,
-      "-map_metadata",
-      "-1",
-      "-map_chapters",
-      "-1",
+      ...privateTags,
       "-vf",
       scale,
       "-fps_mode",
@@ -93,6 +99,7 @@ export async function lightCopy(
       "yuv420p",
       "-c:a",
       "copy",
+      ...audioEditClock(audio),
       "-movflags",
       "+faststart",
       dest,
