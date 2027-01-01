@@ -30,8 +30,18 @@ function Changes({
   open: EditStep;
   file: EditStep;
 }) {
-  const before = reviewVersion(open.edit.acts, p.catalog!, open.edit.finish);
-  const after = reviewVersion(file.edit.acts, p.catalog!, file.edit.finish);
+  const before = reviewVersion(
+    open.edit.acts,
+    p.catalog!,
+    open.edit.finish,
+    open.edit.keptMoment,
+  );
+  const after = reviewVersion(
+    file.edit.acts,
+    p.catalog!,
+    file.edit.finish,
+    file.edit.keptMoment,
+  );
   const changes: { label: string; saved: string; proposal: string }[] =
     finishChanges(before, after);
   function protection(step: EditStep) {

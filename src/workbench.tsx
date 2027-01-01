@@ -52,7 +52,9 @@ import { cutawayWindow } from "./cutaway";
 import { clippedSpeech } from "./phrasing";
 import { replaceAt } from "./cutting";
 import {
+  answerAudioCuts,
   attenuation,
+  overlapsAnswer,
   endingGain,
   firstReturnShot,
   bedVolume,
@@ -185,7 +187,7 @@ export function Preview({
     document.addEventListener("heirloom:pause", pause);
     return () => document.removeEventListener("heirloom:pause", pause);
   }, []);
-  const cuts = draft.acts.flat(),
+  const cuts = useMemo(() => draft.acts.flat(), [draft.acts]),
     cut = cuts[at],
     clip = p.catalog!.clips.find((c) => c.clipId === cut.clipId)!;
   // Metadata can arrive after a seek or a comparison switch. Keep the
@@ -280,20 +282,31 @@ export function Preview({
     reportPosition(pos);
   }, [memory, pos, mute, loop]);
   const finish = draft.finish;
-  const pauses = useMemo(() => musicPauses(draft.acts.flat()), [draft.acts]);
+  // The picture stays on its own shot. The score follows the full microphone
+  // interval used by the exporter, including pauses across picture edits.
+  const recordings = useMemo(
+    () => answerAudioCuts(cuts, draft.keptMoment),
+    [cuts, draft.keptMoment],
+  );
+  const clock = useMemo(
+    () => (recordings === cuts ? undefined : indexTimeline(recordings)),
+    [recordings, cuts],
+  );
+  const recording = clock?.locate(start).index ?? at;
+  const recordingStart = clock?.shots[recording].start ?? start;
+  const pauses = useMemo(() => musicPauses(recordings), [recordings]);
   // A kept microphone can contain silence. Check the same stereo interval
   // as export on both sides of an audition before starting its score.
   const runs = useMemo(
-    () =>
-      finish.duckDb !== 0 ? photoRuns(draft.acts.flat(), p.catalog!.clips) : [],
-    [finish.duckDb, draft.acts, p.catalog],
+    () => (finish.duckDb !== 0 ? photoRuns(recordings, p.catalog!.clips) : []),
+    [finish.duckDb, recordings, p.catalog],
   );
   const run = finish.musicBridge
-    ? runs.find((r) => r.first <= at && at < r.after)
+    ? runs.find((r) => r.first <= recording && recording < r.after)
     : undefined;
   function meterFor(index: number | undefined, ordinaryEdge = false) {
     if (index === undefined) return;
-    const anchor = cuts[index];
+    const anchor = recordings[index];
     const source = p.catalog!.clips.find((c) => c.clipId === anchor.clipId)!;
     return (
       media(p, source.proxyId) +
@@ -301,19 +314,23 @@ export function Preview({
       anchor.inFrame +
       "&micOut=" +
       anchor.outFrame +
-      (ordinaryEdge && finish.softenAmbience && !connectedRecording(cuts, index)
+      (ordinaryEdge &&
+      finish.softenAmbience &&
+      !overlapsAnswer(anchor, draft.keptMoment) &&
+      !connectedRecording(recordings, index)
         ? "&ordinaryAmbience=1"
         : "")
     );
   }
   const probeRun = finish.musicBridge
-    ? (run ?? runs.find((r) => r.first === at + 1))
+    ? (run ?? runs.find((r) => r.first === recording + 1))
     : undefined;
   const closing = useMemo(
-    () => closingMix(finish, draft.acts.flat(), p.catalog!.clips),
-    [finish, draft.acts, p.catalog],
+    () => closingMix(finish, recordings, p.catalog!.clips),
+    [finish, recordings, p.catalog],
   );
-  const closingStill = closing && at > closing.before ? closing : undefined;
+  const closingStill =
+    closing && recording > closing.before ? closing : undefined;
   const leftMic = useMicReading(
     meterFor(closingStill?.before ?? probeRun?.before, true),
   );
@@ -321,10 +338,10 @@ export function Preview({
   const meterUrl =
     cut.keepOriginalAudio &&
     !cut.muteMusic &&
-    (quietReturnGain(pauses, start) < 1 ||
-      closing?.before === at ||
-      runs.some((r) => r.before === at || r.after === at))
-      ? meterFor(at)
+    (quietReturnGain(pauses, recordingStart) < 1 ||
+      closing?.before === recording ||
+      runs.some((r) => r.before === recording || r.after === recording))
+      ? meterFor(recording)
       : undefined;
   const currentMic = useMicReading(meterUrl);
   const curves = useMemo(
@@ -866,11 +883,19 @@ export function Workbench({
   const fine = useRef<HTMLDetailsElement>(null);
   const level = useRef<HTMLSelectElement>(null);
   const entrance = firstReturnShot(cuts);
-  const closing = closingPhotos(cuts, p.catalog!.clips, finish.duckDb);
+  const recordings = useMemo(
+    () => answerAudioCuts(cuts, active.keptMoment),
+    [cuts, active.keptMoment],
+  );
+  const closing = closingPhotos(recordings, p.catalog!.clips, finish.duckDb);
+  function auditionFrame(frame: number) {
+    const shot = indexTimeline(cuts).locate(frame);
+    audition.current?.(shot.index, shot.offset);
+  }
   const bridgeRun =
     finish.duckDb === 0
       ? undefined
-      : bridgeAudition(cuts, photoRuns(cuts, p.catalog!.clips));
+      : bridgeAudition(recordings, photoRuns(recordings, p.catalog!.clips));
   const audition = useRef<
     ((shot: number, offset?: number, resume?: boolean) => void) | null
   >(null);
@@ -1766,9 +1791,9 @@ export function Workbench({
                 <button
                   type="button"
                   onClick={() =>
-                    audition.current?.(
-                      closing.before,
-                      Math.max(0, lengthOf(cuts[closing.before]) - 45),
+                    auditionFrame(
+                      closing.start -
+                        Math.min(45, lengthOf(recordings[closing.before])),
                     )
                   }
                 >
@@ -1825,9 +1850,7 @@ export function Workbench({
             {bridgeRun && (
               <button
                 type="button"
-                onClick={() =>
-                  audition.current?.(bridgeRun.shot, bridgeRun.offset)
-                }
+                onClick={() => auditionFrame(bridgeRun.frame)}
               >
                 Escuchar el paso al ambiente
               </button>
