@@ -161,9 +161,28 @@ test("the owner can carry a locally credited, uninterrupted photo story into a s
     body.append("photo", new File([colorGrid(tag, alpha)], "test.png"));
   }
   body.set("commandId", crypto.randomUUID());
+  body.set("detail", JSON.stringify({ photo: 1, cell: 0 }));
+  body.set("reviewFrames", "182");
   const visible = await post();
   expect(visible.status, await visible.clone().text()).toBe(200);
   const story = db.get((await visible.json()).projectId);
+  const corner = ff(
+    "-i",
+    join(
+      db.sourceDirectory(story),
+      story.voiceNote!.detail!.sourceHash + ".png",
+    ),
+    "-frames:v",
+    "1",
+    "-vf",
+    "format=rgb24,crop=1:1:960:540",
+    "-f",
+    "rawvideo",
+    "pipe:1",
+  );
+  expect([...corner]).toEqual([255, 165, 0]);
+  body.delete("detail");
+  body.delete("reviewFrames");
   const upright = join(
     db.sourceDirectory(story),
     story.familyFiles!.find((f) => f.endsWith(".mov"))!,
@@ -257,6 +276,11 @@ test("the owner can carry a locally credited, uninterrupted photo story into a s
   expect(result.status, await result.clone().text()).toBe(200);
   const { projectId: id } = await result.json();
   expect((await (await post()).json()).projectId).toBe(id);
+  const published = readdirSync(inputs).sort();
+  body.set("detail", JSON.stringify({ photo: 2, cell: 0 }));
+  expect((await post()).status).toBe(400);
+  expect(readdirSync(inputs).sort()).toEqual(published);
+  body.set("detail", JSON.stringify({ photo: 2, cell: 8 }));
   expect(db.sources().music.every((m) => !m.label.includes("voz"))).toBe(true);
   const raw = readFileSync(audio),
     digest = createHash("sha256").update(raw).digest("hex");

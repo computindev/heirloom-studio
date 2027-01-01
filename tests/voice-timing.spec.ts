@@ -319,7 +319,7 @@ test("acercar un detalle deja oír la voz y vuelve a la foto completa sin enviar
   );
   await expect(page.locator(".voiceCaption")).toContainText("Detalle");
   await expect(picture).toHaveCSS("transform-origin", "0px 0px");
-  await expect(picture).toHaveCSS("transform", "matrix(3, 0, 0, 3, 0, 0)");
+  await expect(picture).toHaveCSS("transform", "matrix(2.5, 0, 0, 2.5, 0, 0)");
   await expect
     .poll(() =>
       page
@@ -328,7 +328,13 @@ test("acercar un detalle deja oír la voz y vuelve a la foto completa sin enviar
     )
     .toBeLessThanOrEqual(1);
   await consent.check();
-  await button("Abajo a la derecha").press("Enter");
+  const menu = page.getByLabel("Zona que quieres ampliar");
+  await expect(menu).toHaveValue("0");
+  await menu.selectOption({ label: "Abajo a la derecha" });
+  await expect(button("Abajo a la derecha")).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
   await expect(consent).not.toBeChecked();
   await expect(choice).toHaveAttribute("aria-pressed", "false");
   await button("Probar con la voz").click();
@@ -362,4 +368,20 @@ test("acercar un detalle deja oír la voz y vuelve a la foto completa sin enviar
     "Acercar un detalle de una foto",
   );
   expect(loads).toEqual([]);
+});
+test("una foto ilegible no deja un área activa ni se puede aprobar", async ({
+  page,
+}, info) => {
+  const review = await openReview(page, info);
+  await page.getByRole("button", { name: "Volver a la selección" }).click();
+  await page.getByLabel("Fotografías · JPG").setInputFiles({
+    name: "incompleta.png",
+    mimeType: "image/png",
+    buffer: Buffer.from("sin imagen"),
+  });
+  await expect(page.getByRole("alert")).toContainText("incompleta.png");
+  await expect(review).toBeDisabled();
+  await page.getByRole("button", { name: "Quitar incompleta.png" }).click();
+  await expect(review).toBeEnabled();
+  await expect(page.getByRole("alert")).toHaveCount(0);
 });

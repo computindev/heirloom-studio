@@ -9,6 +9,7 @@ import { familyCredit, familyFormat } from "../../family-contribution";
 import {
   readDetail,
   detailTiming,
+  detailView,
   type PhotoDetail,
   voiceAudio,
   voiceLimit,
@@ -16,7 +17,7 @@ import {
   voiceRanges,
   voiceSilence,
 } from "../../voice-note";
-import { createVoiceNote, imports, inside } from "../jobs/db";
+import { reserveVoiceNote, imports, inside } from "../jobs/db";
 import { hash } from "../editorial/bounds";
 import { fingerprint } from "../media/ingest";
 import { visiblePhoto } from "../media/visible-photo";
@@ -188,21 +189,20 @@ async function prepare(
       );
     const picture = await visiblePhoto(path, still.video, signal);
     if (detail?.photo === i + 1) {
-      // Match the browser's upright thirds. Pad like the original photo
+      // Use the same upright rectangle as in the browser. Pad like the photo
       // so the player never invents a background at the cut.
       if (Math.min(still.video.width, still.video.height) < 6)
         throw new VoiceNoteInputError(
           "La foto es demasiado pequeña para ver ese detalle.",
         );
-      const col = detail.cell % 3,
-        row = Math.floor(detail.cell / 3);
+      const { x, y, size } = detailView(detail.cell);
       await ff(
         [
           "-xerror",
           ...picture.input,
           ...input(format, path),
           "-vf",
-          `${picture.prefix}format=rgb24,crop=floor(iw/3):floor(ih/3):floor(iw*${col}/3):floor(ih*${row}/3):exact=1,${fullFrame}`,
+          `${picture.prefix}format=rgb24,crop=round(iw*${size}):round(ih*${size}):round((iw-ow)*${x}):round((ih-oh)*${y}):exact=1,${fullFrame}`,
           "-frames:v",
           "1",
           "-map_metadata",
@@ -433,12 +433,36 @@ export async function receiveVoiceNote(request: Request) {
               : "Foto " + i + " del relato.",
       });
     }
-    const folder = await publishFamily(
+    let save: ReturnType<typeof reserveVoiceNote> | undefined;
+    const insert = detail && {
+      ...detail,
+      sourceHash: entries.at(-1)!.sourceHash,
+    };
+    await publishFamily(
       stage,
       imports,
       files,
       JSON.stringify({ ...familyFormat, entries }),
       signal,
+      (folder) => {
+        save = reserveVoiceNote(
+          {
+            action: "create",
+            commandId,
+            name: title,
+            folderId: hash(folder),
+            musicId: voiceSilence,
+            mode: "manual",
+            targetFrames: frames,
+          },
+          {
+            photos: photos.length,
+            original: originalName,
+            ...(insert && { detail: insert }),
+            ...(cuts && { cuts }),
+          },
+        );
+      },
     );
     // Retain the exact recording privately, outside the soundtrack library.
     const originals = join(imports, ".voice-originals");
@@ -454,27 +478,8 @@ export async function receiveVoiceNote(request: Request) {
       )
         throw error;
     }
-    return Response.json(
-      createVoiceNote(
-        {
-          action: "create",
-          commandId,
-          name: title,
-          folderId: hash(folder),
-          musicId: voiceSilence,
-          mode: "manual",
-          targetFrames: frames,
-        },
-        {
-          photos: photos.length,
-          original: originalName,
-          ...(detail && {
-            detail: { ...detail, sourceHash: entries.at(-1)!.sourceHash },
-          }),
-          ...(cuts && { cuts }),
-        },
-      ),
-    );
+    if (!save) throw Error();
+    return Response.json(save());
   } catch (error) {
     if (error instanceof ChangedPhotoReview)
       return Response.json({ reviewFrames: error.frames }, { status: 409 });

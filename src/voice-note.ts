@@ -81,5 +81,14 @@ export function detailTiming(
   };
 }
 
+// Nine anchors with room around the subject. The reviewed rectangle, CSS
+// zoom origin and exact-pixel decoder all use this normalized position.
+export const detailZoom = 2.5;
+export function detailView(cell: number) {
+  const x = (cell % 3) / 2,
+    y = Math.floor(cell / 3) / 2;
+  const size = 1 / detailZoom;
+  return { x, y, size, left: x * (1 - size), top: y * (1 - size) };
+}
 export const detailLabel = (choice: PhotoDetail) =>
   "Detalle de la foto " + choice.photo;
