@@ -267,12 +267,37 @@ test("comparar las voces de una grabación y exportar la conversación elegida",
   await page.reload();
   await expect(home).toContainText("La barca");
   expect(passages).toEqual([]);
+  const tryReply = home.getByRole("button", { name: "Probar en Montaje" });
+  await home.evaluate((el) => {
+    el.addEventListener(
+      "play",
+      (e) => {
+        (e.target as HTMLVideoElement).muted = true;
+      },
+      { capture: true, once: true },
+    );
+  });
   await home.getByRole("button", { name: "Escuchar el fragmento" }).click();
   const missed = home.locator("video");
   await expect(missed).toHaveAttribute("src", /^blob:/);
   await expect
     .poll(() => missed.evaluate((v: HTMLVideoElement) => v.currentTime))
     .toBeGreaterThan(0.12);
+  await expect(missed).toHaveJSProperty("muted", true);
+  await expect(tryReply).toHaveCount(0);
+  await missed.evaluate((v: HTMLVideoElement) => {
+    v.muted = false;
+    v.volume = 0;
+  });
+  const atZero = await missed.evaluate((v: HTMLVideoElement) => v.currentTime);
+  await expect
+    .poll(() => missed.evaluate((v: HTMLVideoElement) => v.currentTime))
+    .toBeGreaterThan(atZero + 0.3);
+  await expect(tryReply).toHaveCount(0);
+  await missed.evaluate((v: HTMLVideoElement) => {
+    v.volume = 1;
+  });
+  await expect(tryReply).toBeVisible({ timeout: 1800 });
   await expect(missed).toHaveJSProperty("muted", false);
   await expect(home).toContainText("Fin del momento");
   await expect(
@@ -289,7 +314,6 @@ test("comparar las voces de una grabación y exportar la conversación elegida",
   expect(Number(params.get("to")) - Number(params.get("from"))).toBeGreaterThan(
     90,
   );
-  const tryReply = home.getByRole("button", { name: "Probar en Montaje" });
   await expect(tryReply).toBeVisible({ timeout: 3000 });
   await tryReply.click();
   const offer = page.getByRole("region", { name: "Una voz para el montaje" });
@@ -360,6 +384,64 @@ test("comparar las voces de una grabación y exportar la conversación elegida",
   );
   expect(project().edl).toEqual(result.edl);
   expect(project().output).toEqual(result.output);
+  const start = page.getByRole("button", { name: "Reproducir montaje" });
+  const monitor = page.locator(".bench .rush");
+  const proxy = monitor.locator("video");
+  const score = monitor.locator("audio");
+  const workerScript = "**/audition.worker.ts*";
+  let release!: () => void;
+  const hold = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route(workerScript, async (route) => {
+    await hold;
+    await route.continue().catch(() => {});
+  });
+  try {
+    await start.click();
+    await expect(
+      monitor.getByText("Preparando la música para esta duración…"),
+    ).toBeVisible({ timeout: 3500 });
+    await page.evaluate(() =>
+      window.dispatchEvent(
+        new PageTransitionEvent("pagehide", { persisted: true }),
+      ),
+    );
+    await expect(start).toBeVisible({ timeout: 700 });
+  } finally {
+    release();
+    await page.unroute(workerScript);
+  }
+  await page.evaluate(() =>
+    window.dispatchEvent(
+      new PageTransitionEvent("pageshow", { persisted: true }),
+    ),
+  );
+  await expect(proxy).toHaveJSProperty("paused", true);
+  await start.click();
+  await expect
+    .poll(() => proxy.evaluate((v: HTMLVideoElement) => v.currentTime))
+    .toBeGreaterThan(Number(params.get("from")) / 30 + 0.1);
+  await expect(proxy).toHaveJSProperty("paused", false);
+  await expect(proxy).toHaveJSProperty("muted", false);
+  await expect(score).toHaveJSProperty("paused", false);
+  const stopped = await monitor.evaluate((el) => {
+    Object.defineProperty(document, "hidden", {
+      configurable: true,
+      value: true,
+    });
+    document.dispatchEvent(new Event("visibilitychange"));
+    const paused = [
+      el.querySelector("video")!.paused,
+      el.querySelector("audio")!.paused,
+    ];
+    Reflect.deleteProperty(document, "hidden");
+    document.dispatchEvent(new Event("visibilitychange"));
+    return paused;
+  });
+  expect(stopped).toEqual([true, true]);
+  await expect(start).toBeVisible();
+  await expect(proxy).toHaveJSProperty("paused", true);
   await page.getByRole("button", { name: "Deshacer" }).click();
   await expect.poll(recovery).toBeNull();
   await page.goBack();

@@ -438,6 +438,10 @@ function VoiceSuggestion({ projects, active, onListen }: ListenProps) {
   const settings = useRef<HTMLButtonElement>(null);
   const navigate = useNavigate();
   const [heard, setHeard] = useState<string>();
+  const audibleFrom = useRef<number | undefined>(undefined);
+  function restartListeningClock() {
+    audibleFrom.current = undefined;
+  }
   const choices = useMemo(
     () => projectChoices(projects).filter((c) => canSuggestVoice(c.project)),
     [projects],
@@ -557,13 +561,31 @@ function VoiceSuggestion({ projects, active, onListen }: ListenProps) {
           {visible && (
             <div
               className="memoryPreview"
-              onPlayingCapture={(event) => {
+              onPlayingCapture={restartListeningClock}
+              onSeekingCapture={restartListeningClock}
+              onVolumeChangeCapture={restartListeningClock}
+              onTimeUpdateCapture={(event) => {
                 const media = event.target;
                 if (
-                  media instanceof HTMLVideoElement &&
-                  !media.muted &&
-                  media.volume > 0
+                  heard === current.playback ||
+                  !(media instanceof HTMLVideoElement)
                 )
+                  return;
+                if (
+                  media.paused ||
+                  media.seeking ||
+                  media.muted ||
+                  media.volume <= 0 ||
+                  document.hidden
+                )
+                  return restartListeningClock();
+                const at = media.currentTime;
+                if (
+                  audibleFrom.current === undefined ||
+                  at < audibleFrom.current
+                )
+                  audibleFrom.current = at;
+                if (at - audibleFrom.current >= 0.15)
                   setHeard(current.playback);
               }}
             >

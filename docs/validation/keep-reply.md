@@ -32,7 +32,7 @@ The color fields and synthetic voices establish placement, timing, sound and rev
 ```sh
 pnpm typecheck
 pnpm exec vitest run tests/finder.test.ts tests/unheard.test.ts tests/kept-moment.test.ts tests/discovery.test.ts tests/voice-timing.test.ts tests/recording-check.test.ts --maxWorkers=1
-env -u WHISPER_PATH -u WHISPER_MODEL pnpm exec playwright test tests/which-exchange.spec.ts --workers=1
+env -u WHISPER_PATH -u WHISPER_MODEL pnpm exec playwright test tests/which-exchange.spec.ts tests/proposal-review.spec.ts --workers=1
 ```
 
 The browser trial used an isolated library and private test ports. [Placement and eligibility cases](../../tests/unheard.test.ts) · [Browser and export trial](../../tests/which-exchange.spec.ts)
@@ -42,3 +42,11 @@ The browser trial used an isolated library and private test ports. [Placement an
 Four independent placement regressions failed against the first implementation. A new shot can touch the source time of the opening or closing picture, extending the title or credit into the reply. Placement now measures those cards on each candidate edit using the preview and export timing functions. In the opening case the original insertion at frame 55 would have carried the title through frame 100. The reply now starts at frame 100 after a different shot, with the title confined to the opening picture. In the closing case the credit would have started at frame 103 over a reply ending at frame 187. The earlier safe cut keeps the entire reply before the credit.
 
 A third case protected the ambient recording that cues the final photographs. With a 100-frame photo, inserting before that recording preserves the quiet ending. With a 60-frame photo, the added duration would disable the chosen release at every available cut, so the editor explains that there is no suitable placement. The fourth case keeps both ambient recordings against a short scored photo bridge when that mix is enabled. These cases compile synthetic edits and exercise the same title, credit and mixing decisions used for export.
+
+## Listening and background playback
+
+Home enables **Probar en Montaje** after the excerpt's media clock advances by at least 0.15 seconds with sound enabled and the player volume above zero. Seeking, changing volume and starting playback reset the measurement. Unmuting an already playing excerpt works without replaying it. The browser can observe its own volume, mute state and media clock. It cannot measure the speaker's physical volume or establish what someone heard.
+
+The ordinary Montaje preview pauses the source video and its score immediately when the document becomes hidden or the page receives `pagehide`. An unfinished score preparation loses its playback request. Returning to the page leaves playback paused until the owner presses play. Ordinary editing still uses source proxies and frame-driven cuts while the page is visible. The scoped comparison player retains its bounded media and end-of-passage behavior.
+
+On the earlier implementation, Chromium reproduced three failures in the synthetic reply journey. Unmuting during playback never revealed the Home action. A page-hide event during score preparation left playback armed. A visibility change during the audible added shot left both media elements playing. The updated browser case drives the native mute and volume properties, holds the score worker request and inspects the media elements synchronously in the visibility handler's event turn. The headless run simulates lifecycle events. The four proposal-review cases separately exercise shared excerpts, score alignment and stalled playback.

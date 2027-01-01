@@ -425,7 +425,7 @@ export function Preview({
       play(false);
     };
     const pauseHidden = () => {
-      if (listenUntil.current !== undefined && document.hidden) stop();
+      if (document.hidden) stop();
     };
     const reachedEnd = () => {
       const end = listenUntil.current;
@@ -473,9 +473,11 @@ export function Preview({
       } else a?.pause();
       tick = requestAnimationFrame(next);
     };
-    if (playing && listenUntil.current !== undefined) {
+    if (playing) {
       document.addEventListener("visibilitychange", pauseHidden);
-      v.addEventListener("ended", reachedEnd);
+      window.addEventListener("pagehide", stop);
+      if (listenUntil.current !== undefined)
+        v.addEventListener("ended", reachedEnd);
       pauseHidden();
     }
     if (
@@ -501,6 +503,7 @@ export function Preview({
       stale = true;
       cancelAnimationFrame(tick);
       document.removeEventListener("visibilitychange", pauseHidden);
+      window.removeEventListener("pagehide", stop);
       v.removeEventListener("ended", reachedEnd);
       v.pause();
       a?.pause();
