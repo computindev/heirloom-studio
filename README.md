@@ -210,4 +210,6 @@ En **Vista previa**, si la exportación actual tiene diálogo transcrito, activa
 
 En **Vista previa → Subtítulos locales** puedes añadir o corregir una pista de la película exportada. Marca el inicio y el final de cada frase, revisa la pista y guárdala. También funciona con una copia recuperada sin transcripción. La pista pertenece solo a esa exportación y se guarda en la biblioteca de este equipo. Descárgala aparte si quieres conservarla al cambiar de equipo. [Detalles de la edición local](docs/validation/owner-captions.md).
 
+Para leer esa pista en una sola TV, abre **Gestionar pantallas**, elige la pantalla y la película, pulsa **Revisar la pista local** y marca **Incluir esta pista local en la TV**. Puedes elegir una pista o compartir sin texto. Si más adelante corriges la pista, retira la película de esa pantalla y vuelve a compartirla. [Prueba con dos pantallas](docs/validation/caption-grant.md).
+
 Abre **Historial de edición** para proponer uno de los últimos 20 montajes anteriores que tengan una exportación compatible. Se recuperan los cortes y el acabado con la música actual. En **Comparar cortes y sonido** puedes alternar entre la versión guardada y la propuesta desde el primer cambio. La prueba local usa copias ligeras. Solo **Aceptar y exportar** crea otra versión. Consultar, proponer o descartar no invoca al director de Gemini.
