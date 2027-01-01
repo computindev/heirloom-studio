@@ -38,4 +38,3 @@ pnpm exec vitest run tests/two-recordings.test.ts tests/finder.test.ts --maxWork
 pnpm exec playwright test tests/finder.spec.ts --workers=1
 pnpm typecheck
 ```
-
