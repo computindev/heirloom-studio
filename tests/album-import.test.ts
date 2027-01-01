@@ -410,3 +410,160 @@ test("una extensión incorrecta no descarta las copias PNG válidas que esperan 
     probe.mockRestore();
   }
 });
+
+test("acortar o reintentar una actualización fallida usa el álbum actual", async () => {
+  const { Effect, Layer } = await import("effect");
+  const db = await import("../src/server/jobs/db");
+  const process = await import("../src/server/media/process");
+  const rhythm = await import("../src/server/media/rhythm");
+  const photo = await import("../src/server/media/photo");
+  const index = await import("../src/server/effect/pipeline/index-clips");
+  const ai = await import("../src/server/effect/services/ai");
+  const { AiService } = await import("../src/server/effect/services");
+  const { processJob } = await import("../src/server/effect/pipeline/run");
+  const dir = join(root, "Selección actualizada");
+  mkdirSync(dir);
+  writeFileSync(join(dir, "01.jpg"), "first");
+  writeFileSync(join(dir, "02.jpg"), "second");
+  writeFileSync(join(root, "update-bed.wav"), "bed");
+  vi.stubEnv("GEMINI_API_KEY", "fixture-only");
+  const { folders, music } = db.sources();
+  const { projectId } = db.command({
+    action: "create",
+    commandId: "update-create",
+    name: "Selección actualizada",
+    photos: true,
+    mode: "automatic",
+    consent: true,
+    folderId: folders.find((f) => f.label === "Selección actualizada")!.id,
+    musicId: music.find((f) => f.label === "update-bed.wav")!.id,
+    targetFrames: 180,
+  });
+  const stream = {
+    index: 0,
+    codec_type: "video",
+    codec_name: "mjpeg",
+    width: 32,
+    height: 32,
+    nb_frames: "1",
+    color_transfer: "bt709",
+    duration: "10",
+    avg_frame_rate: "30/1",
+    start_time: "0",
+  };
+  vi.spyOn(process, "probe").mockImplementation(
+    async (_path, _signal, isPhoto) => {
+      const streams = isPhoto
+        ? [stream]
+        : [{ ...stream, codec_type: "audio", codec_name: "pcm_s16le" }];
+      return {
+        hasAudioStream: !isPhoto,
+        seconds: 10,
+        containerSeconds: 10,
+        fps: 30,
+        streams,
+        video: isPhoto ? stream : undefined,
+        audio: process.chooseAudio(streams),
+      };
+    },
+  );
+  vi.spyOn(rhythm, "analyze").mockImplementation(async (_path, musicHash) => ({
+    musicHash,
+    method: "none",
+    beats: [],
+    onsets: [],
+    confidence: null,
+  }));
+  vi.spyOn(photo, "indexPhoto").mockResolvedValue({
+    frames: 120,
+    proxyId: "mock.mp4",
+    keyframeIds: ["a", "b", "c"],
+    sampleFrames: [1, 2, 3],
+    encoder: "ffv1",
+    motion: 0,
+    signature: "0",
+    photoRgb: "",
+    focusFrame: 60,
+    wavId: null,
+    audioOffsetSamples: 0,
+  });
+  const indexed = vi
+    .spyOn(index, "indexClips")
+    .mockImplementation((p, clips) =>
+      Effect.succeed({
+        clips: [...clips],
+        errors: {},
+        evidence: p.evidence ?? {},
+      }),
+    );
+  const direct = vi.fn(() => Effect.die(Error("dirección simulada")));
+  vi.spyOn(ai, "AiServiceLive").mockReturnValue(
+    Layer.succeed(AiService, {
+      index: () => Effect.die(Error("análisis inesperado")),
+      direct,
+    }),
+  );
+  try {
+    const run = () => processJob(db.claim(projectId)!);
+    await run();
+    const initial = db.get(projectId);
+    expect(initial.run.status).toBe("failed");
+    expect(initial.edl).toBeUndefined();
+    expect(initial.catalog?.clips).toHaveLength(2);
+    expect(direct).toHaveBeenCalledOnce();
+    indexed.mockClear();
+    direct.mockClear();
+
+    rmSync(join(dir, "01.jpg"));
+    rmSync(join(dir, "02.jpg"));
+    writeFileSync(join(dir, "03.jpg"), "third");
+    db.command({
+      action: "index",
+      commandId: "update-index",
+      projectId,
+      expectedRevision: 1,
+    });
+    await run();
+    const short = db.get(projectId);
+    expect(short.run).toMatchObject({ status: "failed", availableFrames: 120 });
+    expect(indexed).not.toHaveBeenCalled();
+    expect(direct).not.toHaveBeenCalled();
+
+    db.command({
+      action: "retry",
+      commandId: "update-retry",
+      projectId,
+      expectedRevision: 1,
+      runId: short.run.id,
+    });
+    await run();
+    expect(db.get(projectId).run).toMatchObject({
+      status: "failed",
+      availableFrames: 120,
+    });
+    expect(indexed).not.toHaveBeenCalled();
+    expect(direct).not.toHaveBeenCalled();
+
+    db.command({
+      action: "shorterTarget",
+      commandId: "update-shorten",
+      projectId,
+      expectedRevision: 1,
+      targetFrames: 120,
+    });
+    await run();
+    const shortened = db.get(projectId);
+    expect(indexed).toHaveBeenCalledOnce();
+    expect(direct).toHaveBeenCalledOnce();
+    expect(shortened.catalog?.clips).toHaveLength(1);
+    expect(shortened.catalog?.clips[0].sourceHash).not.toBe(
+      initial.catalog?.clips[0].sourceHash,
+    );
+    expect(shortened.catalog?.clips[0].sourceHash).not.toBe(
+      initial.catalog?.clips[1].sourceHash,
+    );
+    expect(shortened.selectionSummary).toMatchObject({ files: 1, distinct: 1 });
+  } finally {
+    vi.restoreAllMocks();
+  }
+});

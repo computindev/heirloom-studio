@@ -1007,6 +1007,18 @@ function runCommand(
                 "Faltan las fuentes de esta copia. Puedes seguir editando y exportando el montaje.",
               );
           }
+          if (
+            a.action === "index" &&
+            !p.edl &&
+            (p.mode === "automatic" || p.mode === "fixture")
+          ) {
+            // An explicit refresh replaces the first selection. A retry,
+            // shorter target or local assembly cannot use its previous catalog.
+            p.catalog = undefined;
+            p.selectionSummary = undefined;
+            p.indexErrors = undefined;
+            p.evidence = undefined;
+          }
         }
         if (a.action === "ingest" && !p.archive) {
           p.revision++;

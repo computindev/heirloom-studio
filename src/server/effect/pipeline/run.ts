@@ -430,8 +430,9 @@ export async function processJob(p: Project, stop = new AbortController()) {
       let errors: Record<string, string> = {};
       if (automatic) {
         // Byte-identical selections contribute just one clip to the edit.
-        // Reject an impossible first cut before sending any paid requests.
-        if (!p.edl) checkDuration(clips, p.targetFrames);
+        // Check new selections before paid analysis. A retry of a saved
+        // partial index must be able to clear its errors before shortening.
+        if (dir && !p.edl) checkDuration(clips, p.targetFrames);
         const result = yield* indexClips(
           { ...p, evidence },
           clips,
