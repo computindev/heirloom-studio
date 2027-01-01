@@ -176,3 +176,76 @@ test("una carpeta solo de fotos exige elegirlas y confirma otra vez si cambia", 
     rmSync(empty, { recursive: true, force: true });
   }
 });
+
+for (const [width, height] of [
+  [320, 720],
+  [390, 844],
+  [1344, 844],
+]) {
+  test(
+    "nuevo proyecto muestra los originales antes de la música y devuelve el foco a " +
+      width +
+      " px",
+    async ({ page }) => {
+      const { IMPORT_ROOT } = JSON.parse(process.env.HS_TEST_ENV!);
+      const folder = mkdtempSync(join(IMPORT_ROOT, "Fotos del invierno "));
+      try {
+        writeFileSync(join(folder, "postal.png"), "prueba");
+        writeFileSync(join(folder, "toma.mov"), "prueba");
+        await page.setViewportSize({ width, height });
+        await page.goto("/");
+        const opener = page.getByRole("button", {
+          name: "Nuevo proyecto",
+          exact: true,
+        });
+        await opener.focus();
+        await page.keyboard.press("Enter");
+        const dlg = page.getByRole("dialog");
+        const source = dlg.getByLabel("Carpeta de vídeos");
+        await source.selectOption({ label: basename(folder) });
+        const info = dlg.getByRole("status", {
+          name: "Selección del proyecto",
+        });
+        await expect(info).toContainText("1 foto · 1 vídeo");
+        await dlg.evaluate((d) => (d.scrollTop = 0));
+        await expect(info).toBeInViewport({ ratio: 1, timeout: 1800 });
+        const photos = dlg.getByLabel(/Incluir fotos/);
+        await expect(photos).toBeInViewport({ ratio: 1 });
+        await expect(
+          dlg.getByRole("button", { name: "Usar solo los vídeos" }),
+        ).toBeInViewport({ ratio: 1 });
+        await expect(dlg).toHaveAccessibleName("Nuevo proyecto", {
+          timeout: 3000,
+        });
+        await expect(photos).not.toBeChecked();
+        await photos.check();
+        await expect(info).toContainText(
+          "Para este montaje · 1 foto · 1 vídeo",
+        );
+        await expect(
+          dlg.getByRole("button", { name: "Crear montaje" }),
+        ).toBeEnabled();
+        const create = dlg.getByRole("button", { name: "Crear montaje" });
+        await create.scrollIntoViewIfNeeded();
+        const close = dlg.getByRole("button", { name: "Cerrar", exact: true });
+        await expect(close).toBeInViewport({ ratio: 1 });
+        await expect(
+          dlg.getByRole("heading", { name: "Nuevo proyecto" }),
+        ).toBeInViewport({ ratio: 1 });
+        expect(await dlg.evaluate((d) => d.scrollWidth - d.clientWidth)).toBe(
+          0,
+        );
+        await page.keyboard.press("Escape");
+        await expect(opener).toBeFocused();
+        await page.keyboard.press("Enter");
+        await expect(
+          dlg.getByRole("button", { name: /Arrastra archivos/ }),
+        ).toBeFocused({ timeout: 3000 });
+        await close.click();
+        await expect(opener).toBeFocused();
+      } finally {
+        rmSync(folder, { recursive: true, force: true });
+      }
+    },
+  );
+}

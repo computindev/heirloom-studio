@@ -30,9 +30,22 @@ test("crear, revisar, acortar, cerrar y recuperar la revisión exportada", async
   await expect(page.getByText("Reproducir", { exact: true })).toBeVisible();
   await page.getByText("Clips", { exact: true }).click();
   await expect(page.getByText("B.mp4", { exact: true })).toBeVisible();
+  const openClip = page.locator("button.clip").first();
+  await openClip.focus();
+  await page.keyboard.press("Enter");
+  const clipDialog = page.getByRole("dialog");
+  await expect(clipDialog).toHaveAccessibleName(/\S+/);
+  await expect(clipDialog.locator("video")).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(openClip).toBeFocused({ timeout: 4000 });
   await page.getByText("Montaje", { exact: true }).click();
   await expect(page.locator(".cut")).toHaveCount(3);
   await page.getByText("Editar corte").first().click();
+  await expect(
+    page
+      .getByRole("dialog", { name: "Editar corte" })
+      .getByLabel("Probar otra escena"),
+  ).toBeFocused();
   await page.getByText("Acortar", { exact: true }).click();
   await expect(page.getByText("Versión 2")).toBeVisible();
   const url = page.url().replace("/director", "/preview");
@@ -712,6 +725,12 @@ test("solo fotos · escuchar Walzer y exportar con título y encadenados", async
     page.getByLabel("Incluir fotos", { exact: false }),
   ).toBeChecked();
   const sample = page.locator(".audition audio");
+  await expect
+    .poll(() => sample.evaluate((node) => (node as HTMLAudioElement).duration))
+    .toBeCloseTo(12, 0);
+  expect(
+    await sample.evaluate((node) => (node as HTMLAudioElement).paused),
+  ).toBe(true);
   await sample.evaluate(async (node) => {
     const v = node as HTMLAudioElement;
     v.muted = true;

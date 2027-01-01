@@ -13,9 +13,13 @@ import { useQueryClient } from "@tanstack/react-query";
 export function ImportPanel({
   onImported,
   onBusy,
+  onVoice,
+  voiceDisabled,
   ready,
   settings,
 }: {
+  onVoice: () => void;
+  voiceDisabled: boolean;
   ready: boolean;
   settings: () => void;
   onImported: (
@@ -179,6 +183,7 @@ export function ImportPanel({
       <button
         type="button"
         className="drop"
+        data-first-focus
         disabled={cloud || copying || familyBusy || !!review}
         data-active={active}
         onClick={() => picker.current?.click()}
@@ -217,6 +222,14 @@ export function ImportPanel({
         </div>
       )}
       {error && <p role="alert">{error}</p>}
+      <button
+        type="button"
+        className="voiceSource"
+        disabled={voiceDisabled}
+        onClick={onVoice}
+      >
+        Crear con una nota de voz y fotos
+      </button>
       <FamilyImport
         disabled={cloud || copying}
         onBusy={(busy) => {

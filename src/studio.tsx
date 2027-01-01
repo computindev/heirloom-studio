@@ -35,7 +35,15 @@ import { clipForCue } from "./library-finder-contract";
 import { LibraryFinder } from "./library-finder";
 import { takeMemoryCue } from "./library-finder-handoff";
 import { formats, type Format } from "./schemas/formats";
-import { useState, useRef, useEffect, useMemo, type ReactNode } from "react";
+import {
+  useState,
+  useRef,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useCallback,
+  type ReactNode,
+} from "react";
 import { ListeningNotice, useClipExplorer, ClipPreview } from "./clip-explorer";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useForm, useStore } from "@tanstack/react-form";
@@ -124,43 +132,80 @@ function useCommand() {
   const q = useQueryClient();
   const [error, setError] = useState(""),
     [busy, setBusy] = useState(false);
-  async function submit(data: StudioOrder, onAccepted?: () => void) {
-    setBusy(true);
-    setError("");
-    try {
-      const r = await send({ data });
-      if (!r.ok) {
-        setError(r.error);
+  const submit = useCallback(
+    async (data: StudioOrder, onAccepted?: () => void) => {
+      setBusy(true);
+      setError("");
+      try {
+        const r = await send({ data });
+        if (!r.ok) {
+          setError(r.error);
+          await q.invalidateQueries({ queryKey: ["library"] });
+          return;
+        }
+        onAccepted?.();
         await q.invalidateQueries({ queryKey: ["library"] });
-        return;
+        return r;
+      } catch {
+        setError("No se pudo conectar al estudio.");
+      } finally {
+        setBusy(false);
       }
-      onAccepted?.();
-      await q.invalidateQueries({ queryKey: ["library"] });
-      return r;
-    } catch {
-      setError("No se pudo conectar al estudio.");
-    } finally {
-      setBusy(false);
-    }
-  }
+    },
+    [q],
+  );
   return { submit, error, busy };
 }
 function Modal({
+  label,
+  stickyTitle,
   children,
   close,
   blocked,
 }: {
+  label: string;
+  stickyTitle?: boolean;
   blocked?: boolean;
   children: ReactNode;
   close: () => void;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
-  useEffect(() => {
-    ref.current?.showModal();
+  useLayoutEffect(() => {
+    const dialog = ref.current!;
+    const opener = document.activeElement;
+    dialog.showModal();
+    return () => {
+      dialog.close();
+      if (
+        opener instanceof HTMLElement &&
+        opener.isConnected &&
+        !dialog.contains(opener)
+      )
+        opener.focus({ preventScroll: true });
+    };
   }, []);
+  useLayoutEffect(() => {
+    const dialog = ref.current!;
+    dialog.scrollTop = 0;
+    dialog
+      .querySelector<HTMLElement>("[data-first-focus],video[controls]")
+      ?.focus({ preventScroll: true });
+  }, [label]);
+  const dismiss = (
+    <button
+      type="button"
+      className="icon close"
+      aria-label="Cerrar"
+      disabled={blocked}
+      onClick={close}
+    >
+      <X />
+    </button>
+  );
   return (
     <dialog
       ref={ref}
+      aria-label={label}
       onCancel={(e) => {
         e.preventDefault();
         if (!blocked) close();
@@ -170,14 +215,14 @@ function Modal({
       }}
     >
       <div className="modal stack">
-        <button
-          className="icon close"
-          aria-label="Cerrar"
-          disabled={blocked}
-          onClick={close}
-        >
-          <X />
-        </button>
+        {stickyTitle ? (
+          <div className="projectHeading">
+            <h2>{label}</h2>
+            {dismiss}
+          </div>
+        ) : (
+          dismiss
+        )}
         {children}
       </div>
     </dialog>
@@ -420,6 +465,7 @@ function Create({
   if (voiceNote)
     return (
       <Modal
+        label="Una historia en voz propia"
         blocked={importing}
         close={() => {
           if (!importing) close();
@@ -429,18 +475,7 @@ function Create({
       </Modal>
     );
   return (
-    <Modal
-      close={() => {
-        if (!importing) close();
-      }}
-    >
-      <h2>Nuevo proyecto</h2>
-      <button
-        disabled={busy || importing}
-        onClick={() => selectVoiceNote(true)}
-      >
-        Crear con una nota de voz y fotos
-      </button>
+    <Modal label="Nuevo proyecto" stickyTitle blocked={importing} close={close}>
       <form
         className="stack"
         onSubmit={(e) => {
@@ -449,6 +484,8 @@ function Create({
         }}
       >
         <ImportPanel
+          onVoice={() => selectVoiceNote(true)}
+          voiceDisabled={busy || importing}
           ready={configured(data.google.photos)}
           settings={settings}
           onBusy={setImporting}
@@ -467,144 +504,36 @@ function Create({
             resetConsent();
           }}
         />
-        {album && (
-          <div className="albumHint">
-            {familyLocal && (
-              <span>
-                {album.photos} {album.photos === 1 ? "foto" : "fotos"} ·{" "}
-                {album.videos} {album.videos === 1 ? "vídeo" : "vídeos"}
-              </span>
-            )}
-            <button
-              type="button"
-              disabled={measuring || suggested < 1.5}
-              onClick={() => {
-                form.setFieldValue("seconds", suggested);
-                durationEdited.current = false;
-              }}
-            >
-              Usar duración sugerida · {suggested} s
-            </button>
-          </div>
-        )}
-        <form.Field name="name">
+        <form.Field name="folderId">
           {(f) => (
-            <label>
-              Nombre del proyecto
-              <input
+            <label className="albumFolder">
+              Carpeta de vídeos y fotos
+              <select
                 required
-                maxLength={90}
-                placeholder="Mi película"
                 value={f.state.value}
-                onChange={(e) => f.handleChange(e.target.value)}
-              />
+                disabled={importing}
+                onChange={(e) => {
+                  f.handleChange(e.target.value);
+                  setPhotoChoice(undefined);
+                  setAlbum(undefined);
+                  omit({ id: "", hashes: [] });
+                  resetConsent();
+                }}
+              >
+                {!data.folders.some((x) => x.id === f.state.value) && (
+                  <option value={f.state.value} disabled>
+                    Elige una carpeta
+                  </option>
+                )}
+                {data.folders.map((x) => (
+                  <option key={x.id} value={x.id}>
+                    {x.label}
+                  </option>
+                ))}
+              </select>
             </label>
           )}
         </form.Field>
-        <form.Subscribe selector={(s) => s.values.musicId}>
-          {(id) => (
-            <div className="directions">
-              <b>¿Qué quieres transmitir?</b>
-              <div role="group" aria-label="Estilo y transición">
-                {moods.map((m) => (
-                  <button
-                    type="button"
-                    key={m.style}
-                    aria-pressed={
-                      style === m.style &&
-                      transition === m.transition &&
-                      (!scoreFor(id) || id === m.music)
-                    }
-                    onClick={() => {
-                      setStyle(m.style);
-                      setTransition(m.transition);
-                      if (scoreFor(id) || !id)
-                        form.setFieldValue("musicId", m.music);
-                    }}
-                  >
-                    {m.label}
-                  </button>
-                ))}
-              </div>
-              <small>
-                {moods.find(
-                  (m) =>
-                    style === m.style &&
-                    transition === m.transition &&
-                    (!scoreFor(id) || id === m.music),
-                )?.description ??
-                  "Elige un punto de partida y ajusta cada detalle."}{" "}
-                {scoreFor(id)
-                  ? "La música de Walzer cambia con el estilo."
-                  : "Se conserva tu pista."}
-              </small>
-            </div>
-          )}
-        </form.Subscribe>
-        {(["folderId", "musicId"] as const).map((k) => (
-          <form.Field key={k} name={k}>
-            {(f) => (
-              <label>
-                {k === "folderId" ? "Carpeta de vídeos" : "Pista musical"}
-                <select
-                  required
-                  value={f.state.value}
-                  disabled={importing}
-                  onChange={(e) => {
-                    f.handleChange(e.target.value);
-                    if (k === "folderId") {
-                      setPhotoChoice(undefined);
-                      setAlbum(undefined);
-                      omit({ id: "", hashes: [] });
-                    }
-                    resetConsent();
-                  }}
-                >
-                  {!(k === "folderId" ? data.folders : data.music).some(
-                    (x) => x.id === f.state.value,
-                  ) && (
-                    <option value={f.state.value} disabled>
-                      {k === "folderId"
-                        ? "Elige una carpeta"
-                        : "Elige una pista"}
-                    </option>
-                  )}
-                  {(k === "folderId" ? data.folders : data.music).map((x) => (
-                    <option key={x.id} value={x.id}>
-                      {x.label}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            )}
-          </form.Field>
-        ))}
-        <form.Subscribe selector={(s) => s.values.musicId}>
-          {(id) => {
-            const mood = scoreFor(id);
-            return mood ? (
-              <div className="audition">
-                <strong>Escucha una muestra · 12 s</strong>
-                <audio
-                  controls
-                  key={id}
-                  preload="none"
-                  aria-label={"Escuchar " + mood.label}
-                  src={"/music/" + id + ".m4a"}
-                />
-                <small>
-                  {mood.detail} Studio compone la pista completa en tu equipo
-                  para la duración elegida.
-                </small>
-              </div>
-            ) : (
-              <small>
-                Puedes usar tu propia pista WAV o MP3, o elegir una emoción de
-                Walzer en la lista de música.
-              </small>
-            );
-          }}
-        </form.Subscribe>
         {familyLocal ? (
           <details
             key={folderId}
@@ -684,7 +613,7 @@ function Create({
             )}
           </details>
         ) : (
-          <section className="stack" aria-label="Álbum seleccionado">
+          <section className="albumSelection" aria-label="Álbum seleccionado">
             {inventory && selection ? (
               <>
                 <div role="status" aria-label="Selección del proyecto">
@@ -696,6 +625,13 @@ function Create({
                         Para este montaje ·{" "}
                         {mediaCount(selection.photos, inventory.videos)}
                       </strong>
+                      {!selection.issue &&
+                        selection.photos + inventory.videos > 1 && (
+                          <small>
+                            Studio elige momentos de esta selección según la
+                            duración de la película.
+                          </small>
+                        )}
                     </div>
                   )}
                   {selection.issue && <div>{selection.issue}</div>}
@@ -712,7 +648,7 @@ function Create({
                       checked={photos}
                       onChange={(e) => choosePhotos(e.target.checked)}
                     />
-                    Incluir fotos JPG, PNG y WebP · 4 s por foto
+                    Incluir fotos en la selección
                   </label>
                 )}
                 {choice === undefined && inventory.videos > 0 && (
@@ -735,6 +671,135 @@ function Create({
             )}
           </section>
         )}
+        {album && (
+          <div className="albumHint">
+            {familyLocal && (
+              <span>
+                {album.photos} {album.photos === 1 ? "foto" : "fotos"} ·{" "}
+                {album.videos} {album.videos === 1 ? "vídeo" : "vídeos"}
+              </span>
+            )}
+            <button
+              type="button"
+              disabled={measuring || suggested < 1.5}
+              onClick={() => {
+                form.setFieldValue("seconds", suggested);
+                durationEdited.current = false;
+              }}
+            >
+              Usar duración sugerida · {suggested} s
+            </button>
+          </div>
+        )}
+        <form.Field name="name">
+          {(f) => (
+            <label>
+              Nombre del proyecto
+              <input
+                required
+                maxLength={90}
+                placeholder="Mi película"
+                value={f.state.value}
+                onChange={(e) => f.handleChange(e.target.value)}
+              />
+            </label>
+          )}
+        </form.Field>
+        <form.Subscribe selector={(s) => s.values.musicId}>
+          {(id) => (
+            <div className="directions">
+              <b>¿Qué quieres transmitir?</b>
+              <div role="group" aria-label="Estilo y transición">
+                {moods.map((m) => (
+                  <button
+                    type="button"
+                    key={m.style}
+                    aria-pressed={
+                      style === m.style &&
+                      transition === m.transition &&
+                      (!scoreFor(id) || id === m.music)
+                    }
+                    onClick={() => {
+                      setStyle(m.style);
+                      setTransition(m.transition);
+                      if (scoreFor(id) || !id)
+                        form.setFieldValue("musicId", m.music);
+                    }}
+                  >
+                    {m.label}
+                  </button>
+                ))}
+              </div>
+              <small>
+                {moods.find(
+                  (m) =>
+                    style === m.style &&
+                    transition === m.transition &&
+                    (!scoreFor(id) || id === m.music),
+                )?.description ??
+                  "Elige un punto de partida y ajusta cada detalle."}{" "}
+                {scoreFor(id)
+                  ? "La música de Walzer cambia con el estilo."
+                  : "Se conserva tu pista."}
+              </small>
+            </div>
+          )}
+        </form.Subscribe>
+
+        <form.Field name="musicId">
+          {(f) => (
+            <label>
+              Pista musical
+              <select
+                required
+                value={f.state.value}
+                disabled={importing}
+                onChange={(e) => {
+                  f.handleChange(e.target.value);
+                  resetConsent();
+                }}
+              >
+                {!data.music.some((x) => x.id === f.state.value) && (
+                  <option value={f.state.value} disabled>
+                    Elige una pista
+                  </option>
+                )}
+                {data.music.map((x) => (
+                  <option key={x.id} value={x.id}>
+                    {x.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+        </form.Field>
+
+        <form.Subscribe selector={(s) => s.values.musicId}>
+          {(id) => {
+            const mood = scoreFor(id);
+            return mood ? (
+              <div className="audition">
+                <strong>Escucha una muestra · 12 s</strong>
+                <audio
+                  controls
+                  key={id}
+                  preload="metadata"
+                  aria-label={"Escuchar " + mood.label}
+                  src={"/music/" + id + ".m4a"}
+                />
+                <small>
+                  {mood.detail} Studio compone la pista completa en tu equipo
+                  para la duración elegida.
+                </small>
+              </div>
+            ) : (
+              <small>
+                Puedes usar tu propia pista WAV o MP3, o elegir una emoción de
+                Walzer en la lista de música.
+              </small>
+            );
+          }}
+        </form.Subscribe>
 
         <label>
           Estilo de montaje
@@ -1069,13 +1134,22 @@ function Create({
     </Modal>
   );
 }
+function hasStoryChoice(p: Project) {
+  return (
+    !!p.stories?.length && !p.edl && !!p.catalog && p.run.status === "succeeded"
+  );
+}
+function sourceCount(p: Project) {
+  const clips = p.catalog?.clips;
+  if (!clips) return;
+  const photos = clips.reduce((count, clip) => count + Number(!!clip.photo), 0);
+  return mediaCount(photos, clips.length - photos);
+}
 function Thumb({ p }: { p: Project }) {
   return (
     <div className="thumb">
       {poster(p) ? <img src={poster(p)} alt="" /> : <Film />}
-      <span className="stamp">
-        {time(p.edl?.durationFrames ?? p.targetFrames)}
-      </span>
+      {p.edl && <span className="stamp">{time(p.edl.durationFrames)}</span>}
     </div>
   );
 }
@@ -1121,16 +1195,36 @@ export function Home() {
             </div>
             <h2>{p.name}</h2>
             <div className="meta">
-              <Film />
-              {p.catalog?.clips.length ?? 0} clips <b /> <Clock3 />
-              {time(p.edl?.durationFrames ?? p.targetFrames)} <b />{" "}
-              {pending(p) || p.run.status !== "succeeded"
-                ? status(p)
-                : formats[p.format ?? "wide"].label}
+              {p.catalog && (
+                <span>
+                  <Film aria-hidden />
+                  {sourceCount(p)}
+                </span>
+              )}
+              {p.edl && (
+                <span>
+                  <Clock3 aria-hidden />
+                  {time(p.edl.durationFrames)}
+                </span>
+              )}
+              <span>
+                {hasStoryChoice(p)
+                  ? p.stories!.length === 1
+                    ? "1 historia disponible"
+                    : p.stories!.length + " historias disponibles"
+                  : !p.edl || p.run.status !== "succeeded"
+                    ? status(p)
+                    : formats[p.format ?? "wide"].label}
+              </span>
             </div>
             <div className="actions">
               <a className="btn light" href={url(p, p.edl ? "director" : "")}>
-                <Clapperboard /> {p.edl ? "Editar montaje" : "Abrir proyecto"}
+                <Clapperboard />{" "}
+                {p.edl
+                  ? "Editar montaje"
+                  : hasStoryChoice(p)
+                    ? "Elegir historia"
+                    : "Abrir proyecto"}
               </a>
               {p.output && (
                 <a href={url(p, "preview")} className="btn glass">
@@ -1153,7 +1247,10 @@ export function Home() {
         <section className="empty">
           <Folder />
           <h2>Tu primera película</h2>
-          <p>Elige una carpeta de vídeos y una pista local para empezar.</p>
+          <p>
+            Empieza con tus fotos, vídeos o una nota de voz y fotos. Puedes
+            hacer el montaje sin conexión.
+          </p>
           <button onClick={() => setCreate(true)}>
             Elegir archivos locales
           </button>
@@ -1202,7 +1299,8 @@ export function Home() {
                   <div>
                     <h3>{x.name}</h3>
                     <small>
-                      {x.catalog?.clips.length ?? 0} clips · {status(x)} ·{" "}
+                      {x.catalog && sourceCount(x) + " · "}
+                      {status(x)} ·{" "}
                       {new Date(x.updated).toLocaleDateString("es-ES", {
                         day: "numeric",
                         month: "short",
@@ -1227,7 +1325,11 @@ export function Home() {
         />
       )}
       {connections && (
-        <Modal close={() => setConnections(false)} blocked={!!pendingGoogle}>
+        <Modal
+          label="Conexiones"
+          close={() => setConnections(false)}
+          blocked={!!pendingGoogle}
+        >
           <GoogleConnections
             status={data.google}
             pending={pendingGoogle}
@@ -1315,11 +1417,7 @@ export function ProjectView({
   }, [id, p?.revision]);
   if (!data || !p)
     return <p>{data || isError ? "Proyecto no disponible." : "Cargando…"}</p>;
-  const choosing =
-    !!p.stories?.length &&
-    !p.edl &&
-    !!p.catalog &&
-    p.run.status === "succeeded";
+  const choosing = hasStoryChoice(p);
   const receipt = p.output?.receipt;
   const sameRevision = p.output && p.output.revision === p.revision;
   const legacyQa = sameRevision && p.qa?.final?.passed ? p.qa : undefined;
@@ -1921,107 +2019,120 @@ function ClipTable({ p, listen }: { p: Project; listen: boolean }) {
     reviewAudio?: boolean;
   }>();
   const { submit, busy, error } = useCommand();
-  const open = (clip: Clip, frame = 0, outFrame?: number) =>
-    set({ clip, frame, outFrame });
+  const open = useCallback(
+    (clip: Clip, frame = 0, outFrame?: number) =>
+      set({ clip, frame, outFrame }),
+    [],
+  );
   const { rows, controls, openClip } = useClipExplorer(p, open, listen);
-  function events(
-    clip: Clip,
-    kind: "voice" | "laughter" | "transcript",
-    label: string,
-  ) {
-    const list = kind === "laughter" ? laughterEvents(clip) : clip[kind];
-    if (!clip.hasAudio) return "Sin pista";
-    if (kind === "transcript") {
-      const issue = p.evidence?.[clip.clipId]?.localTranscriptionIssue;
-      if (issue === "unavailable") return "Transcripción no disponible";
-      if (issue === "failed") return "No se pudo transcribir";
-      if (!list?.length)
-        return list ? "Sin texto utilizable" : "Sin texto guardado";
-    }
-    if (
-      list === null ||
-      (kind === "laughter" && !list.length && clip.laughter === null)
-    )
-      return "Sin analizar";
+  // flexRender mounts each cell callback as a component. Keep its identity
+  // while opening a clip so the same trigger can take focus on return.
+  const columns = useMemo<ColumnDef<Clip>[]>(() => {
+    function events(
+      clip: Clip,
+      kind: "voice" | "laughter" | "transcript",
+      label: string,
+    ) {
+      const list = kind === "laughter" ? laughterEvents(clip) : clip[kind];
+      if (!clip.hasAudio) return "Sin pista";
+      if (kind === "transcript") {
+        const issue = p.evidence?.[clip.clipId]?.localTranscriptionIssue;
+        if (issue === "unavailable") return "Transcripción no disponible";
+        if (issue === "failed") return "No se pudo transcribir";
+        if (!list?.length)
+          return list ? "Sin texto utilizable" : "Sin texto guardado";
+      }
+      if (
+        list === null ||
+        (kind === "laughter" && !list.length && clip.laughter === null)
+      )
+        return "Sin analizar";
 
-    if (!list.length) return "No detectada";
-    return list.map((event, i) => (
-      <button
-        className="event"
-        key={i}
-        onClick={() => open(clip, event.inFrame, event.outFrame)}
-      >
-        <Play aria-hidden />{" "}
-        <span>
-          {"text" in event ? String(event.text) : label} ·{" "}
-          {(event.inFrame / 30).toFixed(2)} s
-        </span>
-      </button>
-    ));
-  }
-  const columns: ColumnDef<Clip>[] = [
-    {
-      header: "Clip",
-      cell: ({ row: { original: c } }) => (
-        <>
-          <button className="clip" onClick={() => openClip(c)}>
-            <img
-              loading="lazy"
-              decoding="async"
-              src={media(p, c.keyframeIds[1])}
-              width={110}
-              height={62}
-              style={{ objectFit: "contain" }}
-              alt=""
-            />
-            {c.description}
-            <Play />
-          </button>
-          {p.indexErrors?.[c.clipId] && (
-            <div className="retryClip">
-              <small>{p.indexErrors[c.clipId]}</small>
-              <button
-                disabled={busy || pending(p)}
-                onClick={() =>
-                  submit({
-                    action: "retryClip",
-                    clipId: c.clipId,
-                    projectId: p.id,
-                    expectedRevision: p.revision,
-                    commandId: crypto.randomUUID(),
-                  })
-                }
-              >
-                Reintentar este clip
-              </button>
-            </div>
-          )}
-        </>
-      ),
-    },
-    {
-      header: "Duración",
-      cell: ({ row }) => (row.original.frames / 30).toFixed(2) + " s",
-    },
-    {
-      header: "Audio",
-      cell: ({ row }) => (row.original.hasAudio ? "Sí" : "No"),
-    },
-    { header: "Emoción", cell: ({ row }) => row.original.emotionScore ?? "—" },
-    { header: "Calidad", cell: ({ row }) => row.original.visualQuality ?? "—" },
-    {
-      header: "Voz",
-      cell: ({ row }) => events(row.original, "voice", "Posible voz"),
-    },
-    {
-      header: "Risas",
-      cell: ({ row }) => events(row.original, "laughter", "Risa"),
-    },
-    {
-      header: "Transcripción",
-      cell: ({ row }) => events(row.original, "transcript", "Frase"),
-    },
-  ];
+      if (!list.length) return "No detectada";
+      return list.map((event, i) => (
+        <button
+          className="event"
+          key={i}
+          onClick={() => open(clip, event.inFrame, event.outFrame)}
+        >
+          <Play aria-hidden />{" "}
+          <span>
+            {"text" in event ? String(event.text) : label} ·{" "}
+            {(event.inFrame / 30).toFixed(2)} s
+          </span>
+        </button>
+      ));
+    }
+    return [
+      {
+        header: "Clip",
+        cell: ({ row: { original: c } }) => (
+          <>
+            <button className="clip" onClick={() => openClip(c)}>
+              <img
+                loading="lazy"
+                decoding="async"
+                src={media(p, c.keyframeIds[1])}
+                width={110}
+                height={62}
+                style={{ objectFit: "contain" }}
+                alt=""
+              />
+              {c.description}
+              <Play />
+            </button>
+            {p.indexErrors?.[c.clipId] && (
+              <div className="retryClip">
+                <small>{p.indexErrors[c.clipId]}</small>
+                <button
+                  disabled={busy || pending(p)}
+                  onClick={() =>
+                    submit({
+                      action: "retryClip",
+                      clipId: c.clipId,
+                      projectId: p.id,
+                      expectedRevision: p.revision,
+                      commandId: crypto.randomUUID(),
+                    })
+                  }
+                >
+                  Reintentar este clip
+                </button>
+              </div>
+            )}
+          </>
+        ),
+      },
+      {
+        header: "Duración",
+        cell: ({ row }) => (row.original.frames / 30).toFixed(2) + " s",
+      },
+      {
+        header: "Audio",
+        cell: ({ row }) => (row.original.hasAudio ? "Sí" : "No"),
+      },
+      {
+        header: "Emoción",
+        cell: ({ row }) => row.original.emotionScore ?? "—",
+      },
+      {
+        header: "Calidad",
+        cell: ({ row }) => row.original.visualQuality ?? "—",
+      },
+      {
+        header: "Voz",
+        cell: ({ row }) => events(row.original, "voice", "Posible voz"),
+      },
+      {
+        header: "Risas",
+        cell: ({ row }) => events(row.original, "laughter", "Risa"),
+      },
+      {
+        header: "Transcripción",
+        cell: ({ row }) => events(row.original, "transcript", "Frase"),
+      },
+    ];
+  }, [p, open, openClip, submit, busy]);
   const t = useReactTable({
     data: rows,
     columns,
@@ -2089,7 +2200,10 @@ function ClipTable({ p, listen }: { p: Project; listen: boolean }) {
           </tbody>
         </table>
         {selected && (
-          <Modal close={() => set(undefined)}>
+          <Modal
+            label={selected.clip.description || "Vista previa del clip"}
+            close={() => set(undefined)}
+          >
             <h2>{selected.clip.description}</h2>
             <ClipPreview src={media(p, selected.clip.proxyId)} {...selected} />
             {p.mode === "fixture" && (
@@ -2374,12 +2488,12 @@ function Director({
           </section>
         ))}
       {image && (
-        <Modal close={() => show("")}>
+        <Modal label="Fotograma" close={() => show("")}>
           <img src={image} alt="Fotograma" />
         </Modal>
       )}
       {chosen && (
-        <Modal close={() => choose(undefined)}>
+        <Modal label="Editar corte" close={() => choose(undefined)}>
           <h2>Editar corte</h2>
           <form
             className="stack"
@@ -2403,6 +2517,7 @@ function Director({
             <label>
               Probar otra escena
               <input
+                data-first-focus
                 name="instruction"
                 maxLength={240}
                 required
