@@ -36,7 +36,7 @@ import "./owner.css";
 type Device = Dashboard["screens"][number];
 type Access = Extract<
   OwnerAction,
-  { action: "approve" | "withdraw" | "revoke" }
+  { action: "approve" | "withdraw" | "revoke" | "voice-replay" }
 >;
 type Send = (input: Access) => void;
 type Delivery = Publish | Entrust | Admit;
@@ -414,28 +414,59 @@ function Profile({
       {screen.grants.length === 0 ? (
         <p>Aún no has compartido ninguna película.</p>
       ) : (
-        screen.grants.map(({ film: f, artifactId, rendition }) => (
-          <div className="grant" key={f.id}>
-            <Film />
-            <div>
-              <strong>{f.title}</strong>
-              <small>
-                Versión {f.revision}
-                {artifactId && " · " + artifactId.slice(0, 8)}
-                {rendition && " · Copia ligera"}
-                {f.subtitles && " · Con subtítulos"} · Hasta el{" "}
-                {localDate(f.expires)}
-              </small>
+        screen.grants.map((grant) => {
+          const { film: f, artifactId, rendition } = grant;
+          const range =
+            f.voiceReplay ??
+            (artifactId &&
+              data.candidates.find((c) => sameExport(grant, c))?.voiceReplay);
+          return (
+            <div className="grant" key={f.id}>
+              <Film />
+              <div>
+                <strong>{f.title}</strong>
+                <small>
+                  Versión {f.revision}
+                  {artifactId && " · " + artifactId.slice(0, 8)}
+                  {rendition && " · Copia ligera"}
+                  {f.subtitles && " · Con subtítulos"} · Hasta el{" "}
+                  {localDate(f.expires)}
+                </small>
+                {range && (
+                  <>
+                    <small>
+                      Respuesta en la película · {clock(range.start / 30)}–
+                      {clock(range.end / 30)}. Incluye hasta un segundo antes de
+                      la voz.
+                    </small>
+                    <button
+                      className="replay-choice"
+                      onClick={() =>
+                        send({
+                          action: "voice-replay",
+                          screen: screen.id,
+                          film: f.id,
+                          replay: f.voiceReplay ? null : range,
+                        })
+                      }
+                    >
+                      {f.voiceReplay
+                        ? "Retirar Volver a la voz"
+                        : "Ofrecer Volver a la voz"}
+                    </button>
+                  </>
+                )}
+              </div>
+              <button
+                onClick={() =>
+                  send({ action: "withdraw", screen: screen.id, film: f.id })
+                }
+              >
+                Retirar
+              </button>
             </div>
-            <button
-              onClick={() =>
-                send({ action: "withdraw", screen: screen.id, film: f.id })
-              }
-            >
-              Retirar
-            </button>
-          </div>
-        ))
+          );
+        })
       )}
       <hr />
       {data.shelf ? (

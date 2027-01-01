@@ -62,10 +62,16 @@ async function publish(name: string, source: string, historical = false) {
   };
   if (name === "Al caer la tarde") {
     // One eligible synthetic edition. The other tests still grant the film alone.
-    const acts = [[{ ...p.edl.acts[0][0], clipId: "intro" }], ...p.edl.acts.slice(1)];
+    const acts: typeof p.edl.acts = [
+      [{ ...p.edl.acts[0][0], clipId: "intro" }],
+      ...p.edl.acts.slice(1),
+    ];
     p.musicFrames = 450;
     p.edl = {
-      ...p.edl, acts, catalogHash: hash(p.catalog), beatsHash: hash(p.grid),
+      ...p.edl,
+      acts,
+      catalogHash: hash(p.catalog),
+      beatsHash: hash(p.grid),
       keptMoment: answerChoices(acts.flat(), 1, p.catalog.clips[0])[0],
     };
   }

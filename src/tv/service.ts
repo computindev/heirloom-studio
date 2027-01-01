@@ -111,6 +111,8 @@ export async function start(receiving?: { home: string; shelf?: string }) {
       }
     | undefined;
 
+  const reviewingVoice = new Map<string, symbol>();
+
   function interrupt() {
     streams.interrupt();
     if (!publishing?.preparing?.screen) return;
@@ -155,6 +157,33 @@ export async function start(receiving?: { home: string; shelf?: string }) {
       case "withdraw":
         house.withdraw(input.screen, input.film);
         break;
+      case "voice-replay": {
+        if (!studio) throw Error();
+        const grant = house
+          .screen(input.screen)
+          .grants.find((g) => g.film.id === input.film);
+        if (!grant?.artifactId) throw Error();
+        // A withdrawal while another tab is checking a large movie wins.
+        reviewingVoice.delete(input.film);
+        if (!input.replay) {
+          house.voiceReplay(input.screen, input.film, null);
+          break;
+        }
+        const review = Symbol();
+        reviewingVoice.set(input.film, review);
+        try {
+          const check = await studio.verifyVoiceReplay(
+            { ...grant, artifactId: grant.artifactId },
+            input.replay,
+          );
+          if (reviewingVoice.get(input.film) !== review) throw Error();
+          house.voiceReplay(input.screen, input.film, check());
+        } finally {
+          if (reviewingVoice.get(input.film) === review)
+            reviewingVoice.delete(input.film);
+        }
+        break;
+      }
       case "entrust":
       case "admit":
       case "preview":

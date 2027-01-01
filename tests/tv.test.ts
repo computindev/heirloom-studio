@@ -124,6 +124,40 @@ test("progress survives restart and expiry removes only the permitted copy", () 
   expect(s.house.authenticate(a.token)).toBeUndefined();
 });
 
+test("a voice replay survives restart only on its exact grant and can be removed without moving resume", () => {
+  const s = studio();
+  const first = s.pair(),
+    second = s.pair();
+  const grant = { ...s.prepare(), artifactId: secret() + ".mp4" };
+  const oldId = s.share(second.id);
+  s.house.publish(first.id, grant);
+  const id = grant.film.id;
+  const replay = { start: 0, end: 45 };
+  s.house.progress(first.id, id, 64, 2);
+  expect(() => s.house.voiceReplay(second.id, id, replay)).toThrow();
+  expect(() => s.house.voiceReplay(second.id, oldId, replay)).toThrow();
+  expect(() =>
+    s.house.voiceReplay(first.id, id, { start: 6, end: 6 }),
+  ).toThrow();
+  expect(() =>
+    s.house.voiceReplay(first.id, id, { start: 6, end: 91 }),
+  ).toThrow();
+  s.house.voiceReplay(first.id, id, replay);
+  s.restart();
+  expect(s.house.session(first.token)).toMatchObject({
+    films: [{ voiceReplay: replay, position: 64, order: 2 }],
+  });
+  expect(s.house.screen(second.id).grants[0].film).not.toHaveProperty(
+    "voiceReplay",
+  );
+  s.house.voiceReplay(first.id, id, null);
+  const film = s.house.screen(first.id).grants[0].film;
+  expect(film).not.toHaveProperty("voiceReplay");
+  expect(film).toMatchObject({ position: 64, order: 2 });
+  s.advance(day);
+  expect(() => s.house.voiceReplay(first.id, id, replay)).toThrow();
+});
+
 test("a hidden HDMI guest can be prepared but cannot read media until returning to the TV", () => {
   const s = studio();
   const a = s.pair(true);

@@ -10,6 +10,7 @@ import {
   type Publication,
   type Screen,
   type Session,
+  type VoiceReplay,
 } from "./contract";
 import { sameExport } from "./selection";
 
@@ -264,6 +265,27 @@ export class House {
     this.update(
       id,
       this.screen(id).grants.filter((g) => g.film.id !== film),
+    );
+  }
+
+  voiceReplay(id: string, film: string, replay: VoiceReplay | null) {
+    const { grants } = this.screen(id);
+    const current = grants.find((g) => g.film.id === film);
+    if (
+      !current ||
+      !current.artifactId ||
+      (replay &&
+        (replay.start >= replay.end || replay.end > current.film.frames))
+    )
+      throw Error();
+    const { voiceReplay: _, ...info } = current.film;
+    this.update(
+      id,
+      grants.map((g) =>
+        g === current
+          ? { ...g, film: replay ? { ...info, voiceReplay: replay } : info }
+          : g,
+      ),
     );
   }
 

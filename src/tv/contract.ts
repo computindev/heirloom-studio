@@ -17,6 +17,8 @@ const selection = {
 
 export const chapter = S.Struct({ title: label, start: S.Natural });
 export const quality = S.Literals(["original", "light"]);
+const voiceReplay = S.Struct({ start: S.Natural, end: S.Natural });
+export type VoiceReplay = typeof voiceReplay.Type;
 const film = S.Struct({
   id: uuid,
   title: label,
@@ -28,6 +30,7 @@ const film = S.Struct({
   captionLanguage: S.optionalKey(S.Literals(["en", "es"])),
   expires: S.Natural,
   position: S.Natural,
+  voiceReplay: S.optionalKey(voiceReplay),
   order: S.optional(S.Natural),
 });
 const publication = S.Struct({
@@ -76,6 +79,12 @@ export const ownerAction = S.Union([
   S.Struct({ action: S.Literal("revoke"), screen: uuid }),
   S.Struct({ action: S.Literal("withdraw"), screen: uuid, film: uuid }),
   S.Struct({
+    action: S.Literal("voice-replay"),
+    screen: uuid,
+    film: uuid,
+    replay: S.NullOr(voiceReplay),
+  }),
+  S.Struct({
     action: S.Literal("publish"),
     screen: uuid,
     ...edition,
@@ -119,7 +128,12 @@ export type Publication = typeof publication.Type;
 export type Candidate = Pick<
   Publish,
   "project" | "artifactId" | "revision" | "sha256" | "title" | "captionSha256"
-> & { frames: number; playbackOnly: boolean; ownerCaptionGeneration?: number };
+> & {
+  frames: number;
+  playbackOnly: boolean;
+  ownerCaptionGeneration?: number;
+  voiceReplay?: VoiceReplay;
+};
 export class CaptionReviewChanged extends Error {}
 export type ReviewedCaptions = {
   generation: number;
