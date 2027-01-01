@@ -1,4 +1,5 @@
 import type { Project } from "./schemas/commands";
+import { archivalSilence } from "./archival-silence";
 
 export const finderLimits = {
   query: 140,
@@ -83,6 +84,20 @@ export function hasFinderCatalog<
     project.catalog?.projectId === project.id &&
     Array.isArray(project.catalog.clips) &&
     project.catalog.clips.length > 0
+  );
+}
+
+export function canSuggestVoice(p: Project) {
+  return (
+    hasFinderCatalog(p) &&
+    !!p.protectVoices &&
+    !p.voiceNote &&
+    p.musicId !== archivalSilence &&
+    !p.proposal &&
+    p.run.status === "succeeded" &&
+    !!p.output?.receipt &&
+    !!p.edl &&
+    p.catalog.clips.some((c) => c.hasAudio && !c.photo && c.voice?.length)
   );
 }
 

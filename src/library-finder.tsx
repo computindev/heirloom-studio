@@ -1,8 +1,15 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { useQuery } from "@tanstack/react-query";
+import {
+  announceNotebookChange,
+  useNotebookChanges,
+} from "./notebook-notifications";
 import { useNavigate } from "@tanstack/react-router";
-import { ChevronDown, Play, Search } from "lucide-react";
+import { AudioLines, ChevronDown, Play, Search } from "lucide-react";
 import {
   clipForCue,
+  canSuggestVoice,
+  type MemoryCue,
   finderInput,
   finderLimits,
   hasFinderCatalog,
@@ -11,7 +18,11 @@ import {
   type MemoryReason,
 } from "./library-finder-contract";
 import { sendMemoryCue, takeMemoryCue } from "./library-finder-handoff";
-import { searchLibrary } from "./server/functions/finder";
+import {
+  searchLibrary,
+  voiceIdea,
+  changeVoiceIdea,
+} from "./server/functions/finder";
 import { ClipPreview } from "./clip-explorer";
 import { cueTime, previewNeedsReview } from "./clip-search";
 import type { Project } from "./schemas/commands";
@@ -59,31 +70,52 @@ type LibraryProps = { projects: readonly Project[] };
 
 export function LibraryFinder({ projects }: LibraryProps) {
   const [open, setOpen] = useState(false);
+  const [listening, setListening] = useState<"voice" | "search">();
   return (
-    <section
-      className="memoryFinder"
-      aria-label="Buscar recuerdos en mis proyectos"
-    >
-      <button
-        className="memoryFinderToggle"
-        type="button"
-        aria-expanded={open}
-        aria-controls="memory-finder-form"
-        onClick={() => setOpen(!open)}
+    <>
+      <section
+        className="memoryFinder"
+        aria-label="Buscar recuerdos en mis proyectos"
       >
-        <Search aria-hidden />
-        Buscar recuerdos en mis proyectos
-        <ChevronDown aria-hidden className="memoryFinderChevron" />
-      </button>
-      <div id="memory-finder-form" hidden={!open}>
-        {open && <FinderForm projects={projects} />}
-      </div>
-    </section>
+        <button
+          className="memoryFinderToggle"
+          type="button"
+          aria-expanded={open}
+          aria-controls="memory-finder-form"
+          onClick={() => {
+            setOpen(!open);
+            setListening(undefined);
+          }}
+        >
+          <Search aria-hidden />
+          Buscar recuerdos en mis proyectos
+          <ChevronDown aria-hidden className="memoryFinderChevron" />
+        </button>
+        <div id="memory-finder-form" hidden={!open}>
+          {open && (
+            <FinderForm
+              projects={projects}
+              active={listening === "search"}
+              onListen={() => setListening("search")}
+            />
+          )}
+        </div>
+      </section>
+      <VoiceSuggestion
+        projects={projects}
+        active={listening === "voice"}
+        onListen={() => setListening("voice")}
+      />
+    </>
   );
 }
 
-function FinderForm({ projects }: LibraryProps) {
+type ListenProps = LibraryProps & { active: boolean; onListen: () => void };
+function FinderForm({ projects, active, onListen }: ListenProps) {
   const [preview, setPreview] = useState<MemoryMatch>();
+  useEffect(() => {
+    if (!active) setPreview(undefined);
+  }, [active]);
   const [query, setQuery] = useState("");
   const [projectId, setProjectId] = useState("");
   const [searchedCatalog, setSearchedCatalog] = useState<Project["catalog"]>();
@@ -320,7 +352,10 @@ function FinderForm({ projects }: LibraryProps) {
                     <button
                       type="button"
                       aria-expanded={preview === hit}
-                      onClick={() => setPreview(hit)}
+                      onClick={() => {
+                        onListen();
+                        setPreview(hit);
+                      }}
                     >
                       {hit.hasAudio ? "Escuchar aquí" : "Ver aquí"}
                     </button>
@@ -333,7 +368,7 @@ function FinderForm({ projects }: LibraryProps) {
                     <Play aria-hidden /> {action}
                   </button>
                 </div>
-                {preview === hit && (
+                {active && preview === hit && (
                   <section
                     className="memoryPreview"
                     aria-label="Vista previa del recuerdo"
@@ -363,9 +398,11 @@ function FinderForm({ projects }: LibraryProps) {
 function InlinePreview({
   project,
   hit,
+  homeVoice,
 }: {
   project?: Project;
-  hit: MemoryMatch;
+  hit: MemoryCue;
+  homeVoice?: string;
 }) {
   const clip = clipForCue(project, hit);
   if (!clip)
@@ -386,7 +423,246 @@ function InlinePreview({
       frame={hit.inFrame}
       outFrame={hit.outFrame}
       clipSnapshot={hit.clipSnapshot}
+      homeVoice={homeVoice}
       excerptOnly
     />
+  );
+}
+function VoiceSuggestion({ projects, active, onListen }: ListenProps) {
+  const [open, setOpen] = useState(false);
+  const settings = useRef<HTMLButtonElement>(null);
+  const choices = useMemo(
+    () => projectChoices(projects).filter((c) => canSuggestVoice(c.project)),
+    [projects],
+  );
+  const query = useQuery({
+    queryKey: ["unheard", projects.map((p) => [p.id, p.updated])],
+    gcTime: 0,
+    retry: false,
+    networkMode: "always",
+    queryFn: ({ signal }) => voiceIdea({ signal }),
+    refetchInterval: (q) => (q.state.data?.suggestion ? 15000 : false),
+  });
+  const [error, setError] = useState("");
+  const [playing, setPlaying] = useState<string>();
+  const [busy, setBusy] = useState(false);
+  const request = useRef<AbortController>(null);
+  const data = query.isError ? undefined : query.data;
+  const selected = choices.find(
+    ({ project: p }) =>
+      p.id === data?.project && p.edl?.catalogHash === data.catalog,
+  );
+  const hit = data?.suggestion;
+  const current =
+    selected &&
+    hit &&
+    selected.project.output?.id === hit.movieId &&
+    selected.project.revision === hit.revision
+      ? hit
+      : null;
+  const token = current?.playback;
+  const visible = active && !!token && playing === token;
+  useNotebookChanges(() => {
+    setPlaying(undefined);
+    void query.refetch();
+  });
+  useEffect(() => () => request.current?.abort(), []);
+  useEffect(() => {
+    if (!active || playing !== token) setPlaying(undefined);
+  }, [active, token, playing]);
+  function listen() {
+    if (!token) return;
+    setError("");
+    onListen();
+    setPlaying(visible ? undefined : token);
+  }
+  async function act(change: Parameters<typeof changeVoiceIdea>[0]["data"]) {
+    if (request.current) return;
+    const controller = new AbortController();
+    request.current = controller;
+    setPlaying(undefined);
+    setError("");
+    setBusy(true);
+    try {
+      const saved = await changeVoiceIdea({
+        data: change,
+        signal: controller.signal,
+      });
+      if (controller.signal.aborted) return;
+      if (!saved) {
+        setError("La sugerencia cambió. Revisa la selección actual.");
+        await query.refetch();
+      } else if ("missingEdit" in saved) {
+        setError(
+          "Falta la edición verificada. Recupera una copia completa del proyecto o elige otra película.",
+        );
+      } else {
+        if (change.kind === "dismiss") {
+          setOpen(true);
+          settings.current?.focus({ preventScroll: true });
+        }
+        announceNotebookChange();
+        await query.refetch();
+      }
+    } catch {
+      if (!controller.signal.aborted)
+        setError(
+          "No se pudo actualizar la sugerencia local. Inténtalo de nuevo.",
+        );
+    } finally {
+      if (request.current === controller) {
+        request.current = null;
+        setBusy(false);
+      }
+    }
+  }
+  if (!choices.length && !data?.project && !query.isError) return null;
+  return (
+    <section
+      className="memoryFinder voiceSettings"
+      aria-label="Voces de mis películas"
+    >
+      <button
+        type="button"
+        ref={settings}
+        aria-expanded={open}
+        aria-controls="voice-idea-settings"
+        className="memoryFinderToggle"
+        onClick={() => setOpen(!open)}
+      >
+        <AudioLines aria-hidden />
+        Voces fuera del montaje
+        <ChevronDown aria-hidden className="memoryFinderChevron" />
+      </button>
+      {current && selected && data && (
+        <section
+          aria-label="Una voz fuera del montaje"
+          className="voiceIdea memoryFinderBody"
+        >
+          <strong>¿Reconoces este momento?</strong>
+          <p>
+            {selected.label} · Clip {current.clipNumber}
+          </p>
+          <p>
+            En {cueTime(current.at)} se detectó una posible voz que quedó fuera
+            de la película. Puede ser sonido ambiente.
+          </p>
+          {visible && (
+            <div className="memoryPreview">
+              <InlinePreview
+                project={selected.project}
+                hit={current}
+                homeVoice={current.playback}
+              />
+            </div>
+          )}
+          <div className="actions">
+            <button type="button" disabled={busy} onClick={listen}>
+              {!visible && <Play aria-hidden />}
+              {visible ? "Cerrar fragmento" : "Escuchar el fragmento"}
+            </button>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() =>
+                void act({
+                  kind: "dismiss",
+                  version: data.version,
+                  key: current.key,
+                })
+              }
+            >
+              Descartar esta sugerencia
+            </button>
+          </div>
+        </section>
+      )}
+      {error && (
+        <p role="alert" className="memoryFinderBody">
+          {error}
+        </p>
+      )}
+      <div id="voice-idea-settings" hidden={!open}>
+        {open && query.isError && (
+          <div className="memoryFinderBody">
+            <p role="alert">No se pudo comprobar la preferencia de voz.</p>
+            <button onClick={() => void query.refetch()}>
+              Volver a comprobar
+            </button>
+          </div>
+        )}
+        {open && data && (
+          <div className="memoryFinderBody voiceChoice">
+            <label className="memoryFinderScope">
+              Película para buscar voces
+              <select
+                disabled={busy}
+                value={
+                  selected?.project.id ?? (data.project ? "unavailable" : "")
+                }
+                onChange={(e) => {
+                  const p = choices.find(
+                    (c) => c.project.id === e.currentTarget.value,
+                  )?.project;
+                  void act({
+                    kind: "choose",
+                    version: data.version,
+                    album: p
+                      ? {
+                          projectId: p.id,
+                          catalog: p.edl!.catalogHash,
+                          movieId: p.output!.id,
+                        }
+                      : null,
+                  });
+                }}
+              >
+                <option value="">Desactivado</option>
+                {data.project && !selected && (
+                  <option disabled value="unavailable">
+                    Proyecto sin edición disponible
+                  </option>
+                )}
+                {choices.map(({ project, label }) => (
+                  <option value={project.id} key={project.id}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <p>
+              Elige una película terminada para ver en Inicio un fragmento que
+              quedó fuera. Tú decides cuándo escuchar. Desactiva esta opción
+              para olvidar la selección en este equipo.
+            </p>
+            {data.hidden && selected ? (
+              <>
+                <p role="status">
+                  Ocultamos este fragmento. Puedes recuperarlo aquí.
+                </p>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() =>
+                    void act({
+                      kind: "restore",
+                      version: data.version,
+                      key: data.hidden!,
+                    })
+                  }
+                >
+                  Recuperar sugerencia
+                </button>
+              </>
+            ) : (
+              data.project &&
+              !current && (
+                <p role="status">Por ahora no hay otro fragmento disponible.</p>
+              )
+            )}
+          </div>
+        )}
+      </div>
+    </section>
   );
 }
