@@ -43,6 +43,7 @@ import {
   pending,
   projects,
   sources,
+  listAvailableSources,
 } from "../jobs/db";
 import { applyPlan, DirectorEditError } from "./apply";
 import { readPlan } from "./contract";
@@ -215,6 +216,7 @@ const stepForCode = {
   missing_catalog: "read_project",
   missing_edit: "read_project",
   missing_proposal: "read_project",
+  stories_unavailable: "read_project",
   missing_source: "list_sources",
   limited_use_required: "requires_authorization",
   missing_provider: "review_in_studio",
@@ -373,8 +375,9 @@ export function listProjects(permissions: Permissions) {
   return { projects: projects().map((p) => summary(p, permissions)) };
 }
 function listSources({ labels }: Permissions) {
-  const library = sources();
+  const library = listAvailableSources();
   return {
+    ...(library.importsUnavailable && { importsUnavailable: true }),
     folders: library.folders.map(({ id, label, fromGoogle }) => ({
       id,
       fromGoogle,
@@ -801,6 +804,7 @@ function needsProvider(p: Project, action: string) {
       "restoreVersion",
       "discard",
       "cancel",
+      "reopenStories",
       "localAssembly",
     ].includes(action)
   )
@@ -875,6 +879,10 @@ const commandErrors = new Map<string, FailureCode>([
   ["Falta el catálogo.", "missing_catalog"],
   ["Falta el montaje.", "missing_edit"],
   ["No hay propuesta vigente.", "missing_proposal"],
+  [
+    "Ya no puedes volver a elegir la historia de esta exportación.",
+    "stories_unavailable",
+  ],
   ["No se encontró la carpeta de origen.", "missing_source"],
   ["No se encontró la pista musical.", "missing_source"],
   [limitedUseNotice, "limited_use_required"],

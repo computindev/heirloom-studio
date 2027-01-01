@@ -84,6 +84,34 @@ export function inside(base: string, path: string) {
 }
 export const limitedUseNotice =
   "Para usar Gemini con Google Fotos, confirma el uso sin entrenamiento al crear el proyecto.";
+// A disconnected import drive must not make saved projects disappear.
+// Keep the strict sources() path for writes, indexing and media lookup.
+export function listAvailableSources() {
+  try {
+    return { ...sources(), importsUnavailable: false };
+  } catch (error) {
+    const { path, code } = error as NodeJS.ErrnoException;
+    if (
+      path !== imports ||
+      !code ||
+      ![
+        "ENOENT",
+        "ENOTDIR",
+        "EIO",
+        "ESTALE",
+        "ENODEV",
+        "EACCES",
+        "EPERM",
+      ].includes(code)
+    )
+      throw error;
+    return {
+      importsUnavailable: true,
+      folders: [],
+      music: scores.map(({ id, label }) => ({ id, label })),
+    };
+  }
+}
 export function sources() {
   const registered = db.prepare("SELECT 1 FROM projects WHERE id=?");
   const familyFolders = new Set(

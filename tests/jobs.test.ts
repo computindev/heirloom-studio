@@ -839,3 +839,69 @@ test("a failed media job releases its registered scratch", async () => {
     audit.close();
   }
 });
+
+test("la biblioteca sigue visible cuando desaparece la raíz de importación", async () => {
+  const { db, p } = await openProject();
+  const { invoke } = await import("../src/server/agent/headless");
+  const permissions = {
+    write: false,
+    transcripts: false,
+    labels: false,
+    allowExternal: false,
+  };
+  const { renameSync } = await import("node:fs");
+  renameSync(db.imports, db.imports + ".offline");
+  expect(() => db.sources()).toThrow();
+  expect(db.listAvailableSources()).toMatchObject({
+    importsUnavailable: true,
+    folders: [],
+  });
+  expect(await invoke("sources", {}, permissions)).toMatchObject({
+    ok: true,
+    importsUnavailable: true,
+    folders: [],
+  });
+  expect(db.projects().some((project) => project.id === p.id)).toBe(true);
+  expect(existsSync(db.imports)).toBe(false);
+  renameSync(db.imports + ".offline", db.imports);
+  expect(db.listAvailableSources().folders).toHaveLength(1);
+  expect(await invoke("sources", {}, permissions)).not.toHaveProperty(
+    "importsUnavailable",
+    true,
+  );
+});
+for (const mode of ["manual", "automatic"] as const)
+  test(
+    "una historia sin opciones en " +
+      mode +
+      " se rechaza sin pedir acceso externo",
+    async () => {
+      const { db, p } = await openProject();
+      p.mode = mode;
+      db.update(p, "failed");
+      const { invoke } = await import("../src/server/agent/headless");
+      const req = {
+        action: "reopenStories",
+        projectId: p.id,
+        commandId: "volverSinOtra",
+        expectedRevision: p.revision,
+        runId: p.run.id,
+      };
+      const res = await invoke(
+        "command",
+        { command: req },
+        {
+          write: true,
+          allowExternal: false,
+          labels: false,
+          transcripts: false,
+        },
+      );
+      expect(res).toMatchObject({
+        ok: false,
+        error: { code: "stories_unavailable" },
+        recovery: { effect: "unchanged", next: { kind: "read_project" } },
+      });
+      expect(db.get(p.id).run.id).toBe(p.run.id);
+    },
+  );
