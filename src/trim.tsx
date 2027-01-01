@@ -276,7 +276,8 @@ export function Trim({
                 </option>
                 {photos.map(({ c: x, index }) => (
                   <option key={x.clipId} value={x.clipId}>
-                    {index} · {x.description}
+                    {!p.voiceNote && index + " · "}
+                    {x.description}
                   </option>
                 ))}
               </select>

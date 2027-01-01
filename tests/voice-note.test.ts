@@ -311,9 +311,11 @@ test("the owner can carry a locally credited, uninterrupted photo story into a s
   expect((await post()).status).toBe(400);
   expect(readdirSync(inputs).sort()).toEqual(beforeInvalid);
   body.set("reviewFrames", "275");
-  const result = await post();
+  const [result, concurrent] = await Promise.all([post(), post()]);
   expect(result.status, await result.clone().text()).toBe(200);
   const { projectId: id } = await result.json();
+  expect(concurrent.status, await concurrent.clone().text()).toBe(200);
+  expect((await concurrent.json()).projectId).toBe(id);
   expect((await (await post()).json()).projectId).toBe(id);
   const published = readdirSync(inputs).sort();
   body.set("detail", JSON.stringify({ photo: 2, cell: 0 }));
