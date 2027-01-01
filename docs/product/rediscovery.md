@@ -130,3 +130,5 @@ The local bookmark is `/projects/<projectId>/catalog#lugares`. It contains no la
 In the Director, submit either question and select **Comparar lugares entre años (abre en otra pestaña)** or its English equivalent. Focus moves to **Recuerdos entre años** in the new tab. If a confirmed place is available, its dated comparison appears there. Otherwise the notebook explains how to add the supporting notes. Return to the original tab to continue editing.
 
 For CLI and MCP, use the project's current revision and catalog hash with the `director` request. A match returns a `nextStep` of kind `open_place_history` with a relative `href`, `requiresConfirmation: true` and `readOnly: true`. Show the link to the person for confirmation in their local Studio. Following it opens the existing notebook. Any edits to notes still require the notebook's save controls.
+
+See the [two summers rehearsal](../validation/place-history.md) for the four public-domain records, correction, review in a second tab and playback results.
