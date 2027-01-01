@@ -9,7 +9,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { test, expect, onTestFinished } from "vitest";
+import { test, expect, onTestFinished, vi } from "vitest";
 import type { Chapter, LivingStory } from "../src/chapters";
 import { textHash } from "../src/server/archive/files";
 import { verify } from "../src/server/chapters/films";
@@ -108,6 +108,87 @@ function library() {
     });
   return { work, sql, first, next, projectId, file, start, publish, decide };
 }
+
+test("a returned film only offers eligible stories and its reviewed receipt must still match", async () => {
+  const { work, sql, first, next, publish, file, start } = library();
+  vi.stubEnv("WORKSPACE_ROOT", work);
+  vi.resetModules();
+  onTestFinished(() => {
+    vi.unstubAllEnvs();
+  });
+  const { destinations, preview } =
+    await import("../src/server/functions/chapters.server");
+  const source = {
+    projectId: next.projectId,
+    movieId: next.movieId,
+    revision: next.revision,
+    sha256: next.sha256,
+  };
+  expect(() => destinations(source)).toThrow();
+  sql
+    .prepare(
+      "UPDATE projects SET data=json_set(data,'$.familyLocal',json('true')) WHERE id=?",
+    )
+    .run(next.projectId);
+  const competing = publish("Competing");
+  const review = await proposeChapter(work, {
+    ...start,
+    first: competing,
+    projectId: competing.projectId,
+  });
+  const damaged = publish("Damaged");
+  sql
+    .prepare("UPDATE published_films SET data='{}' WHERE project=?")
+    .run(damaged.projectId);
+  const editing = publish("Still editing");
+  sql
+    .prepare(
+      "UPDATE projects SET data=json_set(data,'$.revision',2) WHERE id=?",
+    )
+    .run(editing.projectId);
+  const ready = destinations(source);
+  expect(ready.map((r) => r.projectId)).toEqual([first.projectId]);
+  expect(ready[0].opening).toEqual({
+    projectId: first.projectId,
+    revision: first.revision,
+    movieId: first.movieId,
+    sha256: first.sha256,
+  });
+  expect(JSON.stringify(ready)).not.toMatch(
+    /PRIVATE-SPEECH|PRIVATE-PATH|Primo/,
+  );
+  expect(() => destinations({ ...source, sha256: first.sha256 })).toThrow();
+  const selection = (c: Chapter) => ({
+    title: c.title,
+    projectId: c.projectId,
+    revision: c.revision,
+    movieId: c.movieId,
+    expectedSha256: c.sha256,
+  });
+  const request = {
+    projectId: first.projectId,
+    expectedVersion: 0,
+    first: selection(first),
+    next: selection(next),
+  };
+  // An MP4 ID alone is insufficient for older publications. The client can
+  // narrow the server's lookup, but cannot override its verified receipt.
+  await expect(
+    preview({
+      ...request,
+      next: { ...request.next, expectedSha256: first.sha256 },
+    }),
+  ).rejects.toThrow("exportación cambió");
+  writeFileSync(file(next), "replaced");
+  await expect(preview(request)).rejects.toThrow("cambió su contenido");
+  expect(readStory(work, first.projectId)).toMatchObject({
+    version: 0,
+    chapters: [],
+  });
+  expect(readStory(work, competing.projectId).proposal).toEqual(
+    review.proposal,
+  );
+});
 
 test("preview an explicit historical opening and append approved films without changing any project", async () => {
   const { work, sql, first, next, projectId, file, start, publish, decide } =
