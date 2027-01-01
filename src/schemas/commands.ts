@@ -189,6 +189,12 @@ export type StoryOption = {
   title: string;
   detail: string;
   edl: Edl;
+  voiceExcerpt?: {
+    clipId: string;
+    inFrame: number;
+    outFrame: number;
+    clipSnapshot: string;
+  };
 };
 export type Project = {
   voiceNote?: {

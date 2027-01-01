@@ -18,6 +18,8 @@ import type { Catalog } from "./schemas/contracts";
 import type { Project } from "./schemas/commands";
 import {
   previewRange,
+  previewClock,
+  clipTime,
   momentUrl,
   previewNeedsReview,
   searchClips,
@@ -39,9 +41,6 @@ const labels = {
   abrazo: "Abrazo",
   description: "Descripción",
 };
-const seconds = (frame: number) =>
-  (frame / 30).toFixed(2).replace(".", ",") + " s";
-
 export function ListeningNotice({ p, href }: { p: Project; href: string }) {
   if (p.mode === "fixture" || p.mode === "automatic" || !p.protectVoices)
     return null;
@@ -269,7 +268,8 @@ export function useClipExplorer(p: Project, open: Open, listen: boolean) {
             <span>
               <small>
                 Clip {clipNumber} · {labels[match.kind]}
-                {match.kind !== "description" && " · " + seconds(match.inFrame)}
+                {match.kind !== "description" &&
+                  " · " + clipTime(match.inFrame)}
               </small>
               <span>
                 {match.kind === "transcript"
@@ -569,8 +569,8 @@ function Player({
           <div className="clipExcerpt">
             <span role="status">
               {limited
-                ? `${ended ? "Fin del momento" : "Momento"} · ${seconds(range.inFrame)} – ${seconds(range.outFrame)}`
-                : `Clip completo · ${seconds(clip.frames)}`}
+                ? `${ended ? "Fin del momento" : "Momento"} · ${previewClock(range.inFrame, range.outFrame)}`
+                : `Clip completo · ${clipTime(clip.frames)}`}
             </span>
             <button type="button" onClick={repeat}>
               <RotateCcw aria-hidden /> Repetir
