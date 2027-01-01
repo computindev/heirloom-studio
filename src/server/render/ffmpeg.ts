@@ -20,7 +20,13 @@ import {
 import { pictureCuts } from "../../cutaway";
 import { finishFilters } from "./finish";
 import { validateAudioPlan } from "./identity";
-import { findRender, sampleHit, keepMovie, previousPicture } from "./cache";
+import {
+  findRender,
+  sampleHit,
+  sampleInput,
+  keepMovie,
+  previousPicture,
+} from "./cache";
 import { Layer, Effect } from "effect";
 import { renameSync, existsSync } from "node:fs";
 import { join } from "node:path";
@@ -478,44 +484,11 @@ function concat(kind: "a" | "r" | "v", segments: readonly unknown[]) {
   );
 }
 
-export function FfmpegEngineLive(p: Project, tmp: string, picture?: string) {
+function trackEncoder(p: Project, tmp: string) {
   const file = (id: string) => artifact(p, id);
-  async function still(plan: RenderPlan, frame: number, signal: AbortSignal) {
-    for (const c of pictureCuts(plan.edl.acts.flat(), plan.sources)) {
-      const length = c.outFrame - c.inFrame;
-      if (frame < length) {
-        const id =
-          hash([
-            c.clipId,
-            frame + c.inFrame,
-            "still4",
-            p.evidence?.[c.clipId]?.encoder,
-          ]) + ".jpg";
-        if (!sampleHit(p, existsSync(file(id)))) {
-          await ff(
-            [
-              "-ss",
-              String((c.inFrame + frame) / 30),
-              "-i",
-              file(c.sourceId),
-              "-frames:v",
-              "1",
-              "-q:v",
-              "3",
-              join(tmp, id),
-            ],
-            signal,
-          );
-          renameSync(join(tmp, id), file(id));
-        }
-        return id;
-      }
-      frame -= length;
-    }
-    throw Error("Frame fuera de rango");
-  }
+  return encodeTrack;
   async function encodeTrack(
-    plan: RenderPlan,
+    plan: Pick<RenderPlan, "edl" | "musicId" | "archivalSilence">,
     track: string,
     signal: AbortSignal,
   ) {
@@ -757,6 +730,69 @@ export function FfmpegEngineLive(p: Project, tmp: string, picture?: string) {
       await encodeMix(mix, track, total, signal);
     }
   }
+}
+
+// An RMS thumbnail cannot tell an even sound from a train of very short
+// peaks. Run the same bounded soundtrack through AAC before promising it.
+// The worker owns tmp and releases both the PCM and the trial on exit.
+export async function canDeliverRecording(
+  p: Project,
+  tmp: string,
+  edl: Edl,
+  musicId: string,
+  signal: AbortSignal,
+) {
+  try {
+    await trackEncoder(p, tmp)(
+      { edl, musicId },
+      join(tmp, "audition.m4a"),
+      signal,
+    );
+    return true;
+  } catch (error) {
+    signal.throwIfAborted();
+    if (error instanceof MixLevelError) return false;
+    throw error;
+  }
+}
+
+export function FfmpegEngineLive(p: Project, tmp: string, picture?: string) {
+  const file = (id: string) => artifact(p, id);
+  async function still(plan: RenderPlan, frame: number, signal: AbortSignal) {
+    for (const c of pictureCuts(plan.edl.acts.flat(), plan.sources)) {
+      const length = c.outFrame - c.inFrame;
+      if (frame < length) {
+        const id =
+          hash([
+            c.clipId,
+            frame + c.inFrame,
+            "still4",
+            ...sampleInput(p, c.clipId, c.sourceId),
+            p.evidence?.[c.clipId]?.encoder,
+          ]) + ".jpg";
+        if (!sampleHit(p, existsSync(file(id)))) {
+          await ff(
+            [
+              "-ss",
+              String((c.inFrame + frame) / 30),
+              "-i",
+              file(c.sourceId),
+              "-frames:v",
+              "1",
+              "-q:v",
+              "3",
+              join(tmp, id),
+            ],
+            signal,
+          );
+          renameSync(join(tmp, id), file(id));
+        }
+        return id;
+      }
+      frame -= length;
+    }
+    throw Error("Frame fuera de rango");
+  }
   async function render(plan: RenderPlan, signal: AbortSignal) {
     const cuts = plan.edl.acts.flat(),
       total = plan.edl.durationFrames;
@@ -790,7 +826,7 @@ export function FfmpegEngineLive(p: Project, tmp: string, picture?: string) {
       );
     }
     const track = join(tmp, "encoded.m4a");
-    await encodeTrack(plan, track, signal);
+    await trackEncoder(p, tmp)(plan, track, signal);
     const prior = picture ? undefined : await previousPicture(p, plan, signal);
     const master = picture ?? prior;
     p.run.pictureReuse = !!prior;

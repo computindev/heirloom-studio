@@ -11,10 +11,11 @@ import { suggestedScore } from "../../../dialogue";
 import { localOtherCut, readyForAssembly } from "../../../assembly";
 import { transcribe } from "../../media/transcribe";
 import { phrase } from "../../../phrasing";
-import { localVoices } from "../../media/speech";
+import { localVoices, channelHasSpeech } from "../../media/speech";
 import { scoreFor } from "../../../scores";
 import { writeScore } from "../../media/score";
 import { pictureCuts } from "../../../cutaway";
+import { deliveryInputs } from "../../media/delivery-inputs";
 import { preparePhoto, photoMovie } from "../../media/photo";
 import { formats } from "../../../schemas/formats";
 import { publishRender } from "../../render/cache";
@@ -57,7 +58,7 @@ import { discoverStories } from "../../editorial/discovery";
 import { storyDraft, protectSound } from "../../editorial/story";
 import { compile, validate, hash, withMoment } from "../../editorial/bounds";
 import { withEngine } from "../../render/bloodshot";
-import { verify } from "../../render/ffmpeg";
+import { verify, canDeliverRecording } from "../../render/ffmpeg";
 
 export async function processJob(p: Project, stop = new AbortController()) {
   const start = Date.now();
@@ -682,7 +683,7 @@ export async function processJob(p: Project, stop = new AbortController()) {
       checkDuration(cat.clips, cat.targetFrames);
       if (p.discover && !p.edl && !automatic) {
         stage("Buscando historias", 43, true);
-        p.stories = discoverStories(
+        const stories = discoverStories(
           cat,
           p.grid,
           p.revision,
@@ -691,6 +692,21 @@ export async function processJob(p: Project, stop = new AbortController()) {
             ? p.evidence
             : undefined,
         );
+        const recording = stories.find((s) => s.kind === "ambience");
+        const excerpt = recording?.soundExcerpt;
+        let ready = true;
+        if (recording && excerpt) {
+          stage("Comprobando el sonido original", 43);
+          const wav = artifact(p, excerpt.clipId + ".wav");
+          ready = yield* Effect.promise(
+            async (s) =>
+              !(await channelHasSpeech(wav, excerpt, tmp, s)) &&
+              (await canDeliverRecording(p, tmp, recording.edl, musicId, s)),
+          );
+        }
+        p.stories = ready
+          ? stories
+          : discoverStories(cat, p.grid, p.revision, false);
         return;
       }
       const proposal = operation === "direct" && !!p.edl;
@@ -787,6 +803,10 @@ export async function processJob(p: Project, stop = new AbortController()) {
     const selected = cat.clips.filter(
       (c) => used.has(c.clipId) || inserts.has(c.clipId),
     );
+    stage("Comprobando las tomas del montaje", 44);
+    const media = yield* Effect.promise((signal) =>
+      deliveryInputs(p, selected, musicId, signal),
+    );
     const photos = selected.filter((c) => c.photo);
     const extended = new Set(
       photos
@@ -797,17 +817,31 @@ export async function processJob(p: Project, stop = new AbortController()) {
         )
         .map((c) => c.clipId),
     );
+    const confirmPhotos: Array<() => unknown> = [];
     if (photos.length) {
       stage("Preparando fotos", 44);
-      yield* Effect.forEach(
+      const prepared = yield* Effect.forEach(
         photos,
         (c) =>
           Effect.promise((s) =>
-            preparePhoto(p, tmp, c.clipId, s, extended.has(c.clipId)),
+            preparePhoto(
+              p,
+              tmp,
+              c.clipId,
+              s,
+              media.original(c),
+              extended.has(c.clipId),
+            ),
           ),
         { concurrency: limits.media },
       );
+      for (const check of prepared) if (check) confirmPhotos.push(check);
     }
+    function confirmInputs() {
+      media.confirm();
+      for (const check of confirmPhotos) check();
+    }
+    confirmInputs();
     stage("Revisando encuadres", 45, true);
     let plan = S.decodeUnknownSync(RenderPlan)({
       edl,
@@ -966,6 +1000,7 @@ export async function processJob(p: Project, stop = new AbortController()) {
         return yield* engine.render(plan);
       }),
     );
+    confirmInputs();
     if (!id) return;
     stage("Verificando salida", 92);
     const path = yield* Effect.gen(function* () {
@@ -988,6 +1023,7 @@ export async function processJob(p: Project, stop = new AbortController()) {
       throw Error("La exportación no supera el control técnico.");
     if (!p.run.effective || !p.run.engineVersion)
       throw Error("Falta identificar el motor de exportación.");
+    confirmInputs();
     publishRender(p, id, final.sha256);
     if (p.output && p.output.id !== id) {
       const old = p.output;

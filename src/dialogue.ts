@@ -218,9 +218,12 @@ export function reading(clip: Clip, window: Span) {
       outFrame: window.outFrame,
     };
   const lines = clip.transcript?.filter((t) => overlap(t, window)) ?? [];
-  if (!clip.hasAudio || !lines.some((t) => t.intent !== undefined)) return;
-  const quote = lines.map(quoteText).join(" ");
+  if (!clip.hasAudio || !lines.length) return;
   const tone = interpretLines(lines);
+  // Older transcripts may lack intent annotations. A request for privacy
+  // still vetoes automatic use, even outside story discovery.
+  if (tone !== "delicate" && !lines.some((t) => t.intent !== undefined)) return;
+  const quote = tone === "delicate" ? "" : lines.map(quoteText).join(" ");
   return {
     ...directions[tone],
     tone,

@@ -45,7 +45,7 @@ export async function recheckDirectory(selected: string, expected: string) {
 function fileIdentity(file: BigIntStats) {
   return [file.dev, file.ino, file.size, file.ctimeNs, file.mtimeNs].join("-");
 }
-function stamp(path: string) {
+export function stamp(path: string) {
   const file = lstatSync(path, { bigint: true });
   if (!file.isFile() || !file.size || realpathSync(path) !== path)
     throw Error("Archivo no disponible.");

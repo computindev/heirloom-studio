@@ -211,6 +211,41 @@ export async function probe(
   };
 }
 
+// Opus pre-skip has already been applied to the PCM coming out of FFmpeg.
+// In some demuxers stream.start_time is the timestamp of a packet that
+// includes that pre-skip. Use the first presented frame on this track only.
+export async function opusStart(
+  file: string,
+  index: number,
+  signal?: AbortSignal,
+) {
+  const { out } = await execute(
+    process.env.FFPROBE_PATH || "ffprobe",
+    [
+      "-v",
+      "error",
+      "-protocol_whitelist",
+      "file,pipe",
+      "-select_streams",
+      String(index),
+      "-read_intervals",
+      "%+#8",
+      "-show_frames",
+      "-show_entries",
+      "frame=pts_time,best_effort_timestamp_time",
+      "-of",
+      "json",
+      file,
+    ],
+    signal,
+  );
+  const first = JSON.parse(out).frames?.[0];
+  const start = Number(first?.best_effort_timestamp_time ?? first?.pts_time);
+  if (!Number.isFinite(start))
+    throw Error("No se pudo verificar el inicio del audio.");
+  return start;
+}
+
 export function isStorageFailure(e: unknown) {
   return (
     e instanceof Error &&
