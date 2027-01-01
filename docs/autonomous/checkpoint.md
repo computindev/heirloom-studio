@@ -2,9 +2,9 @@
 
 Read the [job ledger](execution-ledger.md) for states, the [product inventory](../product/current-state.md) for boundaries and the [quality review](../validation/quality.md) for evidence and confidence. Keep this page short enough to resume after a lost session. Confirm the active branch and remote checks before starting another run.
 
-## Daily briefing · 14:26 UTC
+## Daily briefing · 14:56 UTC
 
-- Main reached daa011e. PRs 23–72 passed both merge gates. Main passed after PR 71. Check [first start](../validation/first-start.md) if either runtime fails on a new library. The [editable cost model](../product/unit-economics.md) separates the streaming subscription from full-resolution storage.
+- Main reached 8f539ff. PRs 23–73 passed both merge gates. Main passed after PR 72. Check [first start](../validation/first-start.md) if either runtime fails on a new library. The [editable cost model](../product/unit-economics.md) separates the streaming subscription from full-resolution storage.
 - After the host changed, the [new showcase](../validation/rehearsal.md) produced five downloadable cuts, a stand-alone player, a verified editable project and a source kit. Use its hashes for the current downloads. No media or credentials belong in the repository.
 - Restoring the first five cuts enabled [scene protection](../validation/protected-shot.md). The following [two edits](../validation/laughter.md) moved a reaction and lowered the chord just before it. Compare the evening close and the returning laugh. Audience response remains unknown.
 - [The second collection](../validation/decade.md) covers museum photographs, recurring birthdays, readable dates, six recovered edits and two renderers. [A separate recording](../validation/hidden-voice.md) exercises a late voice in a long fictional scene.
@@ -22,7 +22,7 @@ Read the [job ledger](execution-ledger.md) for states, the [product inventory](.
 
 - [Listen to a search result](../validation/finder-listen.md) before opening the full recording. The browser now receives only the chosen passage during that first listen. Use [one project](../validation/finder-scope.md) when an older film falls outside the recent scans. Search terms stay off URLs.
 
-- [Finish here](../validation/finish-here.md) let the owner switch to local editing after a partial provider response. Repeated the test through a private backup. The [last unanswered question](../validation/missing-choice.md) is reachable at 320 px. [The flowers](../validation/photo-detail.md) survived two recoveries. The owner could preview the [last Spanish reply](../validation/which-exchange.md) and choose it for the export.
+- [Finish here](../validation/finish-here.md) let the owner switch to local editing after a partial provider response. Repeated the test through a private backup. The [last unanswered question](../validation/missing-choice.md) is reachable at 320 px. [The flowers](../validation/photo-detail.md) survived two recoveries. The owner could preview the [last Spanish reply](../validation/which-exchange.md) and choose it for the export. [Two silent films](../validation/archival-silence.md) retained digital silence. The [protected dance](../validation/continuous-recipes.md) stayed in its original order.
 
 ## Resume in order of dependency
 
