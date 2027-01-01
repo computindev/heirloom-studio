@@ -2,9 +2,9 @@
 
 Read the [job ledger](execution-ledger.md) for states, the [product inventory](../product/current-state.md) for boundaries and the [quality review](../validation/quality.md) for evidence and confidence. Keep this page short enough to resume after a lost session. Confirm the active branch and remote checks before starting another run.
 
-## Daily briefing · 08:52 UTC
+## Daily briefing · 09:09 UTC
 
-- Main reached 216af9a. PRs 23–58 passed both merge gates. Main passed after PR 57. Check [first start](../validation/first-start.md) if either runtime fails on a new library. The [editable cost model](../product/unit-economics.md) separates the streaming subscription from full-resolution storage.
+- Main reached d7ecba4. PRs 23–59 passed both merge gates. Main passed after PR 58. Check [first start](../validation/first-start.md) if either runtime fails on a new library. The [editable cost model](../product/unit-economics.md) separates the streaming subscription from full-resolution storage.
 - After the host changed, the [new showcase](../validation/rehearsal.md) produced five downloadable cuts, a stand-alone player, a verified editable project and a source kit. Use its hashes for the current downloads. No media or credentials belong in the repository.
 - Restoring the first five cuts enabled [scene protection](../validation/protected-shot.md). The following [two edits](../validation/laughter.md) moved a reaction and lowered the chord just before it. Compare the evening close and the returning laugh. Audience response remains unknown.
 - [The second collection](../validation/decade.md) covers museum photographs, recurring birthdays, readable dates, six recovered edits and two renderers. [A separate recording](../validation/hidden-voice.md) exercises a late voice in a long fictional scene.
@@ -12,6 +12,7 @@ Read the [job ledger](execution-ledger.md) for states, the [product inventory](.
 - In the [230-source trial and its follow-up](../validation/distinct-album.md), the [quiet entrance](../validation/quiet-return.md) and [piano across photos](../validation/music-bridge.md) survived a full listen and offline download. A [second listen](../validation/outdoor-voice.md) recovered a question and reply. The microphone with the loudest crowd also carries speech. Compare the revised levels before accepting. Both editable lineages reopened. The 42 s continuation kept a nineteen-second field recording intact under a photograph. Restoring the 222 s pair from the delivered ZIP recovered all ten versions, no TV grants and no originals. The compact backup omits speech text. The owner rebuilt two Spanish tracks locally. See H56–66 for the larger album, corrections, selective TV sharing and offline viewing.
 
 - [Local caption editing](../validation/owner-captions.md) now survives a second job and keeps draft words off a replacement film. A [translation grant](../validation/caption-grant.md) adds a separate, explicit decision for each TV. The complete 42 s film played in a receiving browser with all 14 lines, while a second grant carried none.
+- [The viewing copy](../validation/chapter-viewing.md) played for 3:42 on a phone-sized browser with Studio offline. The receiving service resumed with the source disk absent. The four delivered files matched the ZIP. Reviews identified a misleading host instruction and a permission ambiguity. Both changed and passed a second focused trial. No living-room hardware has been verified.
 - Search, album import and proposals are in local verification. A bounded excerpt fixed adjacent sound during a stall. The album count now fits at 320 px. The old alternate-edit button reproduced a film exactly. See the per-branch evidence in H67–H71 before integrating.
 
 ## Resume in order of dependency
