@@ -296,13 +296,11 @@ test("a viewer can explicitly withdraw a saved or imported response", async ({
   await pref.selectOption("");
   await remove.click();
   page.once("dialog", (d) => d.dismiss());
-  await page
-    .getByLabel("Elegir película MP4")
-    .setInputFiles({
-      name: "otra.mp4",
-      mimeType: "video/mp4",
-      buffer: edition,
-    });
+  await page.getByLabel("Elegir película MP4").setInputFiles({
+    name: "otra.mp4",
+    mimeType: "video/mp4",
+    buffer: edition,
+  });
   await expect(page.getByLabel("Elegir película MP4")).toBeEnabled();
   await expect(page.locator("#filename")).toHaveText("Nombre privado.mp4");
   await expect(withdrawn).toBeEnabled();
