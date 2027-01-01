@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { readdirSync, renameSync } from "node:fs";
+import { readFileSync, readdirSync, renameSync } from "node:fs";
 import { join } from "node:path";
 import { cameraJpeg } from "./year-capture-fixture";
 
@@ -130,4 +130,44 @@ test("revisar fechas de cámara y guardar solo las fotos elegidas", async ({
   await expect(review).toHaveCount(0);
   await scan.click();
   await expect(review.getByRole("checkbox")).toHaveCount(1);
+
+  await page
+    .getByRole("link", { name: "Comparar un lugar entre años" })
+    .click();
+  await scan.click();
+  await review.getByRole("checkbox", { name: /2012/ }).check();
+  await review
+    .getByLabel("Lugar confirmado de las fotos marcadas")
+    .fill("Patio de la fuente");
+  await review.getByRole("button", { name: "Guardar 1 nota" }).click();
+  await expect(page.getByText(/4 notas privadas/)).toBeVisible();
+  await expect(story).toHaveCount(0);
+  await page.getByRole("button", { name: "Revisar notas" }).click();
+  await page
+    .getByRole("combobox", { name: "Original", exact: true })
+    .selectOption(createHash("sha256").update(files[3].buffer).digest("hex"));
+  await page
+    .getByLabel("Lugar confirmado", { exact: true })
+    .fill("Patio de la fuente");
+  await page
+    .getByLabel(/Fuente de la fecha/)
+    .fill("Álbum de prueba, con fecha y nombre del patio");
+  await page.getByRole("button", { name: "Guardar cambios" }).click();
+  await expect(story.getByRole("heading")).toHaveText("Patio de la fuente");
+  await expect(story).toContainText("Lugar confirmado al revisar la foto.");
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(
+    375,
+  );
+
+  page.once("dialog", (dialog) => dialog.accept());
+  const download = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Descargar notas" }).click();
+  const sidecar = JSON.parse(
+    readFileSync(await (await download).path(), "utf8"),
+  );
+  expect(
+    sidecar.entries.filter(
+      (note: { place?: string }) => note.place === "Patio de la fuente",
+    ),
+  ).toHaveLength(2);
 });

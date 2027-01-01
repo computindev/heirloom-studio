@@ -110,6 +110,7 @@ test("explicitly opted-in notes can narrow a saved cue by documented year or fin
     year: 1998,
     event: "Fiesta de San Juan",
     subject: "Familia",
+    place: "Patio del Olmo",
     evidence: "Confirmación de prueba, reservada",
   };
   const load = vi.fn((id: string) =>
@@ -117,6 +118,20 @@ test("explicitly opted-in notes can narrow a saved cue by documented year or fin
   );
   expect(findMemories([newer, old], input("1998"), load).matches).toEqual([]);
   expect(load).not.toHaveBeenCalled();
+  expect(
+    findMemories([newer, old], input("Patio del Olmo"), load).matches,
+  ).toEqual([]);
+  expect(load).not.toHaveBeenCalled();
+  const places = findMemories(
+    [newer, old],
+    input("Patio del Olmo", true),
+    load,
+  );
+  expect(places.matches).toMatchObject([
+    { projectId: "reciente", reasons: ["note"] },
+  ]);
+  expect(JSON.stringify(places)).not.toContain("Patio del Olmo");
+
   expect(
     findMemories([newer, old], input("San Juan en 1998 con risas", true), load)
       .matches,

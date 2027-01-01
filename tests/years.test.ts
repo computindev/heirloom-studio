@@ -301,15 +301,21 @@ test("el agente no ve notas ni acciones y las ideas disponibles se agotan sin re
     );
   const before = await snapshot();
   expect(before.every((result) => result.ok)).toBe(true);
-  const topics = [entry(1, 1990), entry(2, 1992)].map(({ event, ...n }) => n);
+  const topics = [entry(1, 1990), entry(2, 1992)].map(({ event, ...n }) => ({
+    ...n,
+    place: "Patio de las Rosas",
+  }));
   change({
     kind: "import",
     json: json(...topics, entry(3, 1990), entry(4, 1995)),
   });
   change({ kind: "home", show: true });
-  const [event, topic] = read().ideas;
+  const [event, place, topic] = read().ideas;
   expect(years.featuredYearIdea()?.kind).toBe("event");
   change({ kind: "dismiss", id: event.id });
+  expect(years.featuredYearIdea()?.kind).toBe("place");
+  expect(JSON.stringify(years.featuredYearIdea())).not.toContain(place.label);
+  change({ kind: "open", id: place.id });
   expect(years.featuredYearIdea()?.kind).toBe("subject");
   change({ kind: "open", id: topic.id });
   expect(years.featuredYearIdea()).toBeNull();

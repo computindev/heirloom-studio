@@ -23,13 +23,14 @@ const Entry = S.Struct({
   day: S.optionalKey(number(1, 31)),
   approximate: S.optionalKey(S.Boolean),
   exclude: S.optionalKey(S.Boolean),
+  place: S.optionalKey(text(100)),
   subject: S.optionalKey(text(100)),
   event: S.optionalKey(text(100)),
   evidence: text(500),
 }).check(
   S.makeFilter(
-    ({ event, subject, year, month, day }) =>
-      !!(event || subject) &&
+    ({ event, subject, place, year, month, day }) =>
+      !!(event || subject || place) &&
       (!day ||
         (!!month &&
           new Date(Date.UTC(year, month - 1, day)).getUTCDate() === day)),
@@ -66,7 +67,7 @@ export function readSidecar(json: string) {
       note = S.decodeUnknownSync(Entry, strict)(raw);
     } catch {
       throw new NoteError(
-        `Revisa la nota ${index + 1}. Incluye la huella, la fecha, la fuente y un evento o tema.`,
+        `Revisa la nota ${index + 1}. Incluye la huella, la fecha, la fuente y un evento, tema o lugar.`,
       );
     }
     if (seen.has(note.sourceHash))
@@ -136,30 +137,35 @@ export function readUpdate(input: unknown): YearUpdate {
     return S.decodeUnknownSync(Update, strict)(input);
   } catch {
     throw new NoteError(
-      "Revisa la fecha, la fuente y el evento o tema de la nota.",
+      "Revisa la fecha, la fuente y el evento, tema o lugar de la nota.",
     );
   }
 }
 
-const label = (n: YearNote) =>
-  (n.event ?? n.subject!).trim().normalize().replace(/\s+/gu, " ");
-const kind = (n: YearNote) =>
-  n.event ? ("event" as const) : ("subject" as const);
+type IdeaKind = "event" | "subject" | "place";
+const label = (value: string) => value.trim().normalize().replace(/\s+/gu, " ");
 export function matchingIdeas(notes: readonly YearNote[], catalog: Catalog) {
   const originals = new Set(catalog.clips.map((clip) => clip.sourceHash));
-  // Match one explicit label per source. A subject never substitutes for
-  // an event, even if two labels or two faces happen to look alike.
-  const groups = new Map<string, YearNote[]>();
+  const groups = new Map<string, { kind: IdeaKind; notes: YearNote[] }>();
+  function add(kind: IdeaKind, note: YearNote) {
+    const id = hash([
+      catalog.projectId,
+      kind,
+      label(note[kind]!).toLowerCase(),
+    ]);
+    const group = groups.get(id) ?? { kind, notes: [] };
+    group.notes.push(note);
+    groups.set(id, group);
+  }
   for (const note of notes) {
     if (!originals.has(note.sourceHash) || note.approximate || note.exclude)
       continue;
-    const id = hash([catalog.projectId, kind(note), label(note).toLowerCase()]);
-    const group = groups.get(id) ?? [];
-    group.push(note);
-    groups.set(id, group);
+    if (note.event) add("event", note);
+    else if (note.subject) add("subject", note);
+    if (note.place) add("place", note);
   }
   return [...groups.entries()]
-    .flatMap(([id, group]) => {
+    .flatMap(([id, { kind, notes: group }]) => {
       group.sort(
         (a, b) =>
           a.year - b.year ||
@@ -172,8 +178,8 @@ export function matchingIdeas(notes: readonly YearNote[], catalog: Catalog) {
       return [
         {
           id,
-          kind: kind(group[0]),
-          label: label(group[0]),
+          kind,
+          label: label(group[0][kind]!),
           years,
           sources: group.map((n) => n.sourceHash),
         },
