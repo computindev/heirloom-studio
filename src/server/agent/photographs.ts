@@ -1,5 +1,5 @@
 import { lengthOf, similar, type Piece, type Sequence } from "../../arrange";
-import type { Catalog } from "../../schemas/contracts";
+import type { Catalog, KeptMoment } from "../../schemas/contracts";
 import { canIllustrate, cutawayWindow } from "../../cutaway";
 import { replaceAt } from "../../cutting";
 
@@ -79,12 +79,14 @@ function series(
   catalog: Catalog,
   used: Set<string | undefined>,
   available: (x: Clip) => boolean,
+  protectedCut: (piece: Piece) => boolean,
 ) {
   const pos = new Map(catalog.clips.map((c, i) => [c.clipId, i]));
   const at = (c: Piece) => pos.get(c.clipId)!;
   const plain = (c: Piece) => {
     const x = catalog.clips[at(c)];
     return (
+      !protectedCut(c) &&
       x.photo &&
       !x.hasAudio &&
       !c.keepOriginalAudio &&
@@ -171,6 +173,8 @@ export function addPhotographs(
   single: boolean,
   seriesOnly = false,
   uncovered: readonly Pick<Piece, "clipId" | "inFrame" | "outFrame">[] = [],
+  acceptWindow?: (cut: Piece, image: Clip) => boolean,
+  mark?: KeptMoment,
 ) {
   const cuts = acts.flat();
   const index = new Map(catalog.clips.map((c, i) => [c.clipId, i]));
@@ -185,9 +189,13 @@ export function addPhotographs(
       (p) =>
         used.has(p.clipId) && (x.sourceHash === p.sourceHash || similar(x, p)),
     );
+  const protectedCut = (piece: Piece) =>
+    mark?.clipId === piece.clipId &&
+    piece.inFrame < mark.outFrame &&
+    mark.inFrame < piece.outFrame;
   const runs = single
     ? { acts, inserted: 0, act: 0 }
-    : series(acts, catalog, used, available);
+    : series(acts, catalog, used, available, protectedCut);
   if (seriesOnly) return { ...runs, added: [] };
   acts = runs.acts;
   const sequence = acts.flat();
@@ -196,6 +204,7 @@ export function addPhotographs(
     .filter(
       ({ c, i, source }) =>
         (!single || i === preferred) &&
+        !protectedCut(c) &&
         (single || sequence.length <= 6 || i < sequence.length - 2) &&
         !c.cutawayPhotoId &&
         (single ||
@@ -224,7 +233,12 @@ export function addPhotographs(
     if (!single && sequence.length > 5 && distance(i) < 2) continue;
     const gap = (id: string) => Math.abs(index.get(id)! - index.get(c.clipId)!);
     const image = images
-      .filter(available)
+      .filter(
+        (image) =>
+          available(image) &&
+          (!acceptWindow ||
+            acceptWindow({ ...c, cutawayPhotoId: image.clipId }, image)),
+      )
       .sort((a, b) => gap(a.clipId) - gap(b.clipId))[0];
     if (!image) break;
     const proposed = { ...c, cutawayPhotoId: image.clipId };

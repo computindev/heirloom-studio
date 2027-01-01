@@ -649,6 +649,83 @@ test("el director local prepara sin escribir, preserva títulos privados y exige
   });
 });
 
+test("director MCP alternates without semantic permissions, and checks voice access before illustrating", async () => {
+  const { p, env, projectId, db } = await workspace();
+  p.catalog = {
+    ...p.catalog!,
+    clips: [
+      {
+        ...clip("alpha"),
+        transcript: null,
+        voice: [{ inFrame: 27, outFrame: 34 }],
+        moments: [],
+      },
+      clip("beta"),
+      clip("gamma"),
+      { ...clip("picture"), hasAudio: false, photo: true, voice: null },
+    ],
+  };
+  p.edl = compile(
+    {
+      acts: ["alpha", "beta", "gamma"].map((clipId) => [
+        { clipId, inFrame: 0, outFrame: 60, keepOriginalAudio: true },
+      ]),
+    },
+    p.catalog,
+    p.revision,
+  );
+  db.update(p, "succeeded");
+  const before = db.get(projectId);
+  const base = {
+    projectId,
+    expectedRevision: p.revision,
+    expectedCatalogHash: p.edl.catalogHash,
+  };
+  const { call } = await connect(env);
+  expect(
+    await call("director", {
+      ...base,
+      message: "Give me a completely different interpretation.",
+    }),
+  ).toMatchObject({
+    ok: true,
+    operations: ["alternate"],
+    command: { action: "propose", ...base },
+  });
+  const voice = {
+    ...base,
+    message: "Keep the original voice while showing the photographs.",
+  };
+  expect(await call("director", voice)).toMatchObject(
+    rejected("transcripts_disabled"),
+  );
+  const listener = await connect(env, "--transcripts");
+  const proposed = await listener.call("director", voice);
+  expect(proposed).toMatchObject({
+    ok: true,
+    operations: ["cutaway"],
+    command: {
+      action: "propose",
+      ...base,
+      draft: {
+        acts: [
+          [
+            {
+              clipId: "alpha",
+              cutawayPhotoId: "picture",
+              keepOriginalAudio: true,
+            },
+          ],
+          [{ clipId: "beta", keepOriginalAudio: true }],
+          [{ clipId: "gamma", keepOriginalAudio: true }],
+        ],
+      },
+    },
+  });
+  expect(JSON.stringify(proposed)).not.toMatch(privateData);
+  expect(db.get(projectId)).toEqual(before);
+});
+
 test("recuperar una versión sin acabado elimina el título solo al aceptar", async () => {
   const { p, env, projectId, publish, db } = await workspace();
   p.finish = undefined;

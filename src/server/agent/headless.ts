@@ -538,6 +538,8 @@ function director(
   const plan = readPlan(localPlan(message, shot, count));
   for (const action of plan.actions) {
     if (action.op === "scene") checkScene(action.text, permissions);
+    if (action.op === "cutaway" && action.text === "voz")
+      requireTranscripts(permissions);
     if (action.op === "arrange" || action.op === "fix")
       requireGestures(permissions);
   }

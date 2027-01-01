@@ -244,6 +244,14 @@ for (const provider of ["gemini", "openai"] as const) {
     ["Baja la música en 6 dB", "shotGain", 1, 6],
     ["No bajes la voz de la toma 2", "shotGain", 2, 6],
     ["Apaga el sonido original de la toma 2", "gain", 1, 12],
+    ["Move shot 1 to the end; lower the crowd by 9 dB", "shotGain", 2, 9],
+    ["Hold shot 2 and lower the original sound by 6 dB", "gain", 2, 6],
+    [
+      "Include more photographs and lower the original sound by 6 dB",
+      "shotGain",
+      2,
+      6,
+    ],
   ] as const)(
     provider + " mantiene el alcance y los decibelios · %s · %s · %i · %i",
     async (message, op, shot, amount) => {
@@ -454,6 +462,30 @@ for (const provider of ["gemini", "openai"] as const) {
       });
       expect(result).toMatchObject({ error: true, changes: [], tokens });
       expect(result.answer).toContain("propuesta válida");
+    },
+  );
+  test(
+    provider + " no cambia el micrófono para ilustrar la voz existente",
+    async () => {
+      transport.mockResolvedValueOnce(
+        stream(
+          provider,
+          JSON.stringify({
+            reply: "",
+            actions: [
+              { op: "scene", amount: 0, text: "con audio", shot: 2 },
+              { op: "photos", amount: 0, text: "", shot: 2 },
+            ],
+          }),
+        ),
+      );
+      const result = await ask({
+        provider,
+        message: "Conserva la voz original mientras muestras las fotos.",
+        shot: 2,
+      });
+      expect(result).toMatchObject({ error: true, changes: [], tokens });
+      expect(result.candidate).toBeUndefined();
     },
   );
   test.each([
