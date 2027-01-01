@@ -1,5 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { execFileSync } from "node:child_process";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { cameraJpeg } from "./year-capture-fixture";
 
 const event = "Taller de faroles";
@@ -63,6 +65,35 @@ async function openAlbum(
   await expect(page.getByText(/1 nota privada/)).toBeVisible();
   await page.getByText(compare, { exact: true }).click();
   return page.getByRole("checkbox", { name: new RegExp(event) });
+}
+
+// Reuse one generated catalog and its authorized note to make twelve
+// unrelated, indexed notebooks. Only the later real import can match.
+function addUnrelatedNotebooks(sourceId: string) {
+  const { WORKSPACE_ROOT } = JSON.parse(process.env.HS_TEST_ENV!);
+  const sql = new DatabaseSync(join(WORKSPACE_ROOT, "jobs.sqlite"), {
+    timeout: 5000,
+  });
+  try {
+    sql
+      .prepare("ATTACH DATABASE ? AS notebook")
+      .run(join(WORKSPACE_ROOT, "private-years.sqlite"));
+    const addProject = sql.prepare(
+      `INSERT INTO projects(id,data) SELECT ?,json_set(data,'$.id',?,'$.catalog.projectId',?) FROM projects WHERE id=?`,
+    );
+    const addNote = sql.prepare(
+      `INSERT INTO notebook.memories(project,revision,data) SELECT ?,1,json_set(data,'$.entries[0].event','Otra fiesta') FROM notebook.memories WHERE project=?`,
+    );
+    sql.exec("BEGIN");
+    for (let i = 1; i <= 12; i++) {
+      const id = "00000000-0000-4000-8000-" + String(i).padStart(12, "0");
+      expect(addProject.run(id, id, id, sourceId).changes).toBe(1);
+      expect(addNote.run(id, sourceId).changes).toBe(1);
+    }
+    sql.exec("COMMIT");
+  } finally {
+    sql.close();
+  }
 }
 
 test("tres años entre álbumes, con permiso, fuentes y descarte", async ({
@@ -135,9 +166,10 @@ test("tres años entre álbumes, con permiso, fuentes y descarte", async ({
   ]);
   await expect(editor.getByLabel("Año", { exact: true })).toHaveValue("1991");
   await editor.getByLabel("Día", { exact: true }).fill("15");
-  await editor
-    .getByLabel(/Fuente de la fecha/)
-    .fill("Ficha sintética revisada: día 15.");
+  const citation =
+    "Ficha sintética revisada: día 15. La familia contrastó esta copia con la anotación manuscrita. Referencia " +
+    "EXPOSICION".repeat(11);
+  await editor.getByLabel(/Fuente de la fecha/).fill(citation);
   await editor.getByRole("button", { name: "Guardar cambios" }).click();
   await expect(idea).toHaveCount(0);
   await editor.getByText(compare, { exact: true }).click();
@@ -166,13 +198,49 @@ test("tres años entre álbumes, con permiso, fuentes y descarte", async ({
   const thirdYear = idea.getByRole("button", { name: "Buscar un tercer año" });
   await thirdYear.focus();
   await other.keyboard.press("Enter");
-  await expect(idea.getByRole("heading", { name: event })).toBeFocused();
+  await expect(
+    idea
+      .getByRole("status", { name: "" })
+      .filter({ hasText: "No se encontró otro año" }),
+  ).toBeFocused({ timeout: 3000 });
   await expect(idea).toContainText("No se encontró otro año");
+  await idea
+    .getByRole("button", { name: "Volver a comparar dos álbumes" })
+    .click();
+  addUnrelatedNotebooks(new URL(other.url()).pathname.split("/")[2]);
+  let failOnce = true;
+  await other.route("**/_serverFn/**", async (route) => {
+    const payload = route.request().postData() ?? "";
+    if (failOnce && payload.includes("peer") && payload.includes("review")) {
+      failOnce = false;
+      return route.abort("failed");
+    }
+    return route.fallback();
+  });
+  await thirdYear.focus();
+  await other.keyboard.press("Enter");
+  const failure = other
+    .getByRole("alert")
+    .filter({ hasText: "No se pudo consultar" });
+  await expect(failure).toBeFocused({ timeout: 8000 });
+  await other.keyboard.press("Tab");
+  const retry = failure.getByRole("button", { name: "Reintentar comparación" });
+  await expect(retry).toBeFocused();
+  await other.keyboard.press("Enter");
+  await expect(
+    idea.getByRole("status").filter({ hasText: "No se encontró otro año" }),
+  ).toBeFocused();
   const middle = await context.newPage();
   const c = await openAlbum(middle, 1998, "Mesa roja", "0x713a41");
   await expect(idea.locator("figure")).toHaveCount(2);
   await c.click();
   await expect(c).toBeChecked();
+  const more = idea.getByRole("button", { name: "Buscar en más álbumes" });
+  await expect(more).toBeVisible();
+  await expect(idea.locator("figure")).toHaveCount(2);
+  await more.focus();
+  await other.keyboard.press("Enter");
+  await expect(idea.getByRole("heading", { name: event })).toBeFocused();
   const dates = idea.locator("figcaption strong");
   await expect(dates).toHaveText([
     "15 de octubre de 1991",
@@ -197,6 +265,28 @@ test("tres años entre álbumes, con permiso, fuentes y descarte", async ({
       contentType: "image/png",
     });
   }
+  await other.setViewportSize({ width: 375, height: 800 });
+  const zoom = await other.addStyleTag({ content: ".yearTradition {zoom:2}" });
+  await expect(idea).toContainText(citation);
+  expect(await other.evaluate(() => document.documentElement.scrollWidth)).toBe(
+    375,
+  );
+  expect(
+    await idea
+      .locator("figcaption, button")
+      .evaluateAll((els) =>
+        els.every((el) => el.scrollWidth <= el.clientWidth + 1),
+      ),
+  ).toBe(true);
+  const enlarged = testInfo.outputPath("another-year-enlarged.png");
+  await idea.screenshot({ path: enlarged });
+  await testInfo.attach("another-year-enlarged", {
+    path: enlarged,
+    contentType: "image/png",
+  });
+  await zoom.evaluate((el) => {
+    el.parentNode?.removeChild(el);
+  });
   await c.click();
   await expect(c).not.toBeChecked();
   await expect(dates).toHaveText([
@@ -205,10 +295,22 @@ test("tres años entre álbumes, con permiso, fuentes y descarte", async ({
   ]);
   await expect(idea).not.toContainText("Mesa roja");
   await expect(idea).toContainText("No se encontró otro año");
-  await idea
-    .getByRole("button", { name: "Volver a comparar dos álbumes" })
-    .click();
+  await c.click();
+  await expect(c).toBeChecked();
+  await expect(dates).toHaveCount(3);
+  const discard = idea.getByRole("button", {
+    name: "Descartar solo la comparación de 1991 y 2005",
+  });
+  await discard.focus();
+  await other.keyboard.press("Enter");
+  await expect(dates).toHaveText([
+    "14 de octubre de 1998",
+    "14 de octubre de 2005",
+  ]);
+  await expect(idea).not.toContainText("Mesa verde");
   await expect(thirdYear).toBeVisible();
+  await expect(c).toBeChecked();
+  await expect(b).toBeChecked();
   await b.click();
   await expect(b).not.toBeChecked();
   await expect(idea).toHaveCount(0);

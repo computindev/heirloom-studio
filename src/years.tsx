@@ -1257,7 +1257,10 @@ function AlbumComparison({
     review: string;
     after?: string;
   } | null>(null);
-  const heading = useRef<HTMLHeadingElement>(null);
+  const resultTarget = useRef<HTMLElement | null>(null);
+  const trackResult = (element: HTMLElement | null) => {
+    resultTarget.current = element;
+  };
   const focusResult = useRef(false);
   const query = useQuery({
     ...privateQuery,
@@ -1268,11 +1271,12 @@ function AlbumComparison({
         : albumTradition({ data: projectId, signal }),
   });
   useEffect(() => {
-    if (focusResult.current && !query.isFetching && heading.current) {
-      if (document.activeElement === document.body) heading.current.focus();
+    if (focusResult.current && !query.isFetching && resultTarget.current) {
+      if (document.activeElement === document.body)
+        resultTarget.current.focus();
       focusResult.current = false;
     }
-  }, [query.isFetching, query.data]);
+  }, [query.isFetching, query.data, query.isError]);
   function search(next: typeof lookup) {
     focusResult.current = true;
     setLookup(next);
@@ -1282,23 +1286,28 @@ function AlbumComparison({
       Volver a comparar dos álbumes
     </button>
   );
-  if (query.isError || query.data?.ok === false)
+  if (query.isFetching)
+    return <small role="status">Comparando las notas autorizadas…</small>;
+  if (query.isError || !query.data?.ok)
     return (
-      <p role="alert">
+      <p role="alert" ref={trackResult} tabIndex={-1}>
         No se pudo consultar el otro álbum.{" "}
-        <button onClick={() => void query.refetch()}>
+        <button
+          onClick={() => {
+            focusResult.current = true;
+            void query.refetch();
+          }}
+        >
           Reintentar comparación
         </button>
         {lookup && back}
       </p>
     );
-  if (query.isFetching || !query.data)
-    return <small role="status">Comparando las notas autorizadas…</small>;
   const idea = query.data.value;
   if (!idea)
     return (
       <div>
-        <p role="status">
+        <p role="status" ref={trackResult} tabIndex={-1}>
           {lookup
             ? "Las notas de la comparación original han cambiado."
             : "No hay comparaciones disponibles con las notas marcadas."}
@@ -1306,19 +1315,47 @@ function AlbumComparison({
         {lookup && back}
       </div>
     );
+  const looking = Boolean(lookup);
+  const noThirdYear = looking && idea.sources.length === 2;
+  const pairYears = idea.sources
+    .filter((s) => s.projectId === projectId || s.projectId === idea.peer)
+    .map((s) => s.year)
+    .join(" y ");
+  const nextAfter =
+    "nextAfter" in idea && typeof idea.nextAfter === "string"
+      ? idea.nextAfter
+      : undefined;
+  const dismissPair = async () => {
+    const saved = await editing.edit(
+      {
+        kind: "dismissAlbumEvent",
+        id: idea.id,
+        peer: idea.peer,
+        review: idea.review,
+      },
+      `Comparación de ${pairYears} descartada. Puedes restaurarla desde este álbum.`,
+    );
+    if (saved && lookup) search(null);
+    else if (!saved) await query.refetch();
+  };
   return (
     <section
       className="yearTradition"
       aria-label="Posible tradición entre álbumes"
     >
       <small>Posible tradición entre álbumes</small>
-      <h3 tabIndex={-1} ref={heading}>
+      <h3 tabIndex={-1} ref={noThirdYear ? undefined : trackResult}>
         {idea.label}
       </h3>
       <p>
-        {idea.sources.length === 3
-          ? "Estas tres notas nombran el mismo evento en años distintos. ¿Reconoces una tradición?"
-          : "Estas dos notas nombran el mismo evento en años distintos. ¿Reconoces una tradición?"}
+        Las notas usan el mismo nombre en{" "}
+        {idea.sources.length === 3 ? "tres" : "dos"} años distintos. ¿Podría ser
+        una tradición?
+      </p>
+      <p>
+        Las fechas proceden de las notas. En una foto escaneada, la fecha de
+        cámara puede corresponder a la digitalización. Revisa la fuente de cada
+        año.
       </p>
       <div
         className={
@@ -1361,31 +1398,27 @@ function AlbumComparison({
           </figure>
         ))}
       </div>
-      {lookup ? (
-        <>
-          {idea.sources.length === 2 && (
-            <p role="status">
-              {"nextAfter" in idea && idea.nextAfter
-                ? "No se encontró otro año en este grupo de álbumes."
-                : "No se encontró otro año en los álbumes consultados."}
-            </p>
-          )}
-          <div className="actions">
-            {"nextAfter" in idea && typeof idea.nextAfter === "string" && (
+      {noThirdYear && (
+        <p role="status" ref={trackResult} tabIndex={-1}>
+          {nextAfter
+            ? "No se encontró otro año en este grupo de álbumes."
+            : "No se encontró otro año en los álbumes consultados."}
+        </p>
+      )}
+      <div className="actions">
+        {lookup ? (
+          <>
+            {nextAfter && (
               <button
                 type="button"
-                onClick={() =>
-                  search({ ...lookup, after: String(idea.nextAfter) })
-                }
+                onClick={() => search({ ...lookup, after: nextAfter })}
               >
                 Buscar en más álbumes
               </button>
             )}
             {back}
-          </div>
-        </>
-      ) : (
-        <div className="actions">
+          </>
+        ) : (
           <button
             type="button"
             onClick={() =>
@@ -1394,26 +1427,17 @@ function AlbumComparison({
           >
             Buscar un tercer año
           </button>
-          <button
-            type="button"
-            disabled={editing.busy}
-            onClick={async () => {
-              const saved = await editing.edit(
-                {
-                  kind: "dismissAlbumEvent",
-                  id: idea.id,
-                  peer: idea.peer,
-                  review: idea.review,
-                },
-                "Comparación descartada en ambos álbumes. Puedes restaurarla desde este álbum.",
-              );
-              if (!saved) await query.refetch();
-            }}
-          >
-            Descartar esta comparación
-          </button>
-        </div>
-      )}
+        )}
+        <button
+          type="button"
+          disabled={editing.busy}
+          onClick={() => void dismissPair()}
+        >
+          {lookup
+            ? `Descartar solo la comparación de ${pairYears}`
+            : "Descartar esta comparación"}
+        </button>
+      </div>
     </section>
   );
 }
