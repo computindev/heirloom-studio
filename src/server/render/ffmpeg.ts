@@ -1,5 +1,6 @@
 import { completeSilentSamples } from "../../archival-silence";
 import {
+  closingMix,
   ambientEdge,
   connectedRecording,
   photoRuns,
@@ -402,7 +403,10 @@ async function master(
     ceiling = -2.1;
   let reuse: { envelope: string; gain: number } | undefined;
   let inputLevel: number | undefined;
-  for (let pass = 0; pass < 3; pass++) {
+  // The third attempt can be the first to leave enough headroom for a
+  // measured trim. Complete that one pending correction from PCM. No
+  // new loudness target or repeated trim may extend the retry budget.
+  for (let pass = 0; pass < 3 || (pass === 3 && reuse); pass++) {
     let envelope: string;
     if (reuse) envelope = reuse.envelope;
     else if (pass && frames <= 90 && inputLevel !== undefined) {
@@ -656,9 +660,25 @@ export function FfmpegEngineLive(p: Project, tmp: string, picture?: string) {
           )
         : [];
     if (curves.length) score = `min(${score},${bridgeCeiling(curves, depth)})`;
+    const closing = closingMix(p.finish, cuts, p.catalog?.clips ?? []);
+    const tail =
+      closing && audible[closing.before] && !softened[closing.before]
+        ? closing
+        : undefined;
+    // Retain the existing bridges and returns in the mastering reference.
+    // Dropping them too can make the edited track miss the loudness window
+    // and a second master can undo the quieter chord.
+    const referenceScore = tail ? score : usualScore;
+    if (tail) {
+      const { start, end, level, lift } = tail;
+      const phase = `clip((t-${start / 30})/${(end - start) / 30},0,1)`;
+      const ceiling = `if(lt(t,${start / 30}),1,${level}+${lift}*pow(sin(PI*${phase}),2))`;
+      score = `min(${score},${ceiling})`;
+    }
     const anchorBed =
       !reducedMic &&
-      (curves.length > 0 ||
+      (tail ||
+        curves.length > 0 ||
         (p.finish?.quietReturn && firstReturnShot(cuts) >= 0));
     const reference =
       reducedMic || anchorBed ? join(tmp, "reference.wav") : undefined;
@@ -689,11 +709,11 @@ export function FfmpegEngineLive(p: Project, tmp: string, picture?: string) {
       (total * 1600 - tailSamples) +
       ":ns=" +
       tailSamples;
-    if (anchorBed) {
+    if (anchorBed || tail) {
       ag.push(
         source + ",asplit=2[editedBed][usualBed]",
         "[editedBed]" + music(score) + "[music]",
-        "[usualBed]" + music(usualScore) + "[score]",
+        "[usualBed]" + music(referenceScore) + "[score]",
       );
     } else {
       ag.push(

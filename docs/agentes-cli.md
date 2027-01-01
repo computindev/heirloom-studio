@@ -111,6 +111,12 @@ Entrega el objeto `command` de la respuesta a `pnpm --silent agent command --pro
 
 Para recuperar cortes y acabado de una edición anterior, elige una revisión de `project.versions`. Por ejemplo, la orden `{"action":"restoreVersion","projectId":"ID","commandId":"recuperar-1","expectedRevision":3,"revision":1}` crea una propuesta con `proposalSource: "history"`. Se mantiene la pista actual. Una versión sin acabado restaura los valores predeterminados, incluidos los títulos vacíos. Revisa la propuesta antes de aceptar o descartar.
 
+### Escuchar el paso a la última foto
+
+En `director`, pide «Mantener la música baja al pasar a las fotos» o «Keep the piano low over the last photo». La propuesta de cierre tranquilo conserva la grabación y los cortes. Comprueba `proposal.finish.quietEnding` y `proposal.finish.photoEnding`. Las versiones anteriores sin el segundo campo conservan su mezcla. «Recupera la música del final» quita el cierre tranquilo y mantiene las pausas.
+
+Se necesita una foto o una serie de fotos en el cierre con música, justo después de una toma de ambiente analizada y con micrófono activo. El ajuste se oye cuando esa toma tiene sonido y la salida no lleva ya una reducción de ambiente. Si la solicitud no encaja en el montaje, revisa las tomas antes de proponer otro ajuste. Usa la comparación de Studio para oír la transición antes de aprobar.
+
 ### Elegir un tramo de la grabación
 
 En una película continua de un vídeo más largo sin pista de audio, fotos intercaladas ni toma protegida, `project.recordingWindow` muestra el inicio actual, la duración y el último inicio permitido en fotogramas a 30 fps. Si hay una propuesta pendiente o un trabajo en curso, revísalo antes de mover el tramo.

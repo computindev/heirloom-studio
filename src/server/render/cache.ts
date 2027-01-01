@@ -1,4 +1,4 @@
-import { photoRuns } from "../../music-bridge";
+import { closingMix, photoRuns } from "../../music-bridge";
 import { firstReturnShot, hasScoredEnding, musicPauses } from "../../mix";
 import {
   movieId,
@@ -23,7 +23,8 @@ export function sampleHit(p: Project, cached: boolean) {
 function renderKey(p: Project, plan: RenderPlan, version: string) {
   // Keep approved render receipts reusable, including after turning the
   // option back off or when the final pause runs through the credits.
-  const { quietReturn, musicBridge, lowerTitle, ...look } = p.finish ?? {};
+  const { quietReturn, musicBridge, lowerTitle, photoEnding, ...look } =
+    p.finish ?? {};
   const cuts = plan.edl.acts.flat();
   const reducedMic = cuts.some(
     (c) => c.originalReduction && c.keepOriginalAudio,
@@ -39,6 +40,9 @@ function renderKey(p: Project, plan: RenderPlan, version: string) {
     p.finish?.duckDb !== 0 &&
     photoRuns(cuts, p.catalog?.clips ?? []).length
       ? ["music-bridge-1", plan.edl.catalogHash]
+      : []),
+    ...(photoEnding && closingMix(p.finish, cuts, p.catalog?.clips ?? [])
+      ? ["closing-photos-1", plan.edl.catalogHash]
       : []),
     ...(returnChangesMix
       ? [reducedMic ? "quiet-return-1" : "quiet-return-2"]

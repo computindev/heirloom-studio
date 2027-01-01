@@ -44,6 +44,8 @@ test("al desplazar la grabación compruebo la imagen y recupero una vista incomp
   const button = (name: string) =>
     page.getByRole("button", { name, exact: true });
   await button("Crear montaje").click();
+  // A different film on Home can already have an “Editar montaje” link.
+  await expect(page).toHaveURL(/\/projects\/[\da-f-]+\/?$/);
   const edit = page.getByText("Editar montaje", { exact: true });
   await expect(edit).toBeVisible();
   const id = page.url().split("/projects/")[1].split("/")[0];
