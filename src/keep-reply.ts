@@ -1,4 +1,6 @@
-import { lengthOf, type Piece, type Sequence } from "./arrange";
+import type { Piece, Sequence } from "./arrange";
+import { indexTimeline } from "./comparison";
+import { bridgeCurves, closingMix, photoRuns } from "./music-bridge";
 import { creditTiming, finalImageFrames, openingTiming } from "./credit";
 import { exchanges } from "./dialogue";
 import type { Project } from "./schemas/commands";
@@ -30,12 +32,23 @@ export function placeReply(
     };
   const clips = new Map(catalog.clips.map((c) => [c.clipId, c]));
   const frames = (id: string) => clips.get(id)?.frames;
-  const titleEnd = p.finish?.title
-    ? openingTiming(total, cuts, frames, p.finish.lowerTitle).length
-    : 0;
-  const creditStart = p.finish?.credit
-    ? creditTiming(total, finalImageFrames(cuts, frames)).start - duration
-    : edl.durationFrames;
+  const shot: Piece = {
+    clipId: passage.clipId,
+    inFrame: passage.inFrame,
+    outFrame: passage.outFrame,
+    keepOriginalAudio: true,
+    muteMusic: true,
+  };
+  const finish = p.finish;
+  const photoEnding = closingMix(finish, cuts, catalog.clips);
+  const bridgeEdges = new Set<number>();
+  if (finish?.musicBridge && finish.duckDb !== 0) {
+    for (const run of photoRuns(cuts, catalog.clips)) {
+      bridgeEdges.add(run.after);
+      if (bridgeCurves([run], () => true).some((curve) => curve.symmetric))
+        bridgeEdges.add(run.first);
+    }
+  }
   const closing = cuts.at(-1)!;
   const keepEnding = !!(
     p.finish?.credit ||
@@ -61,14 +74,17 @@ export function placeReply(
   }
   // For a new source, try the end of the development, before the closing act.
   const preferred = anchor || cuts.length - edl.acts[2].length;
-  let frame = 0;
-  let best: { after: number; frame: number } | undefined;
-  for (const [i, before] of cuts.entries()) {
-    frame += lengthOf(before);
-    const after = i + 1,
+  const { shots } = indexTimeline(cuts);
+  // Finish the related take first; use the nearest earlier cut if the
+  // closing picture or another finishing decision rules out later ones.
+  const boundaries = [
+    ...shots.slice(preferred - 1),
+    ...shots.slice(0, preferred - 1).reverse(),
+  ];
+  for (const { index, cut: before, end: frame } of boundaries) {
+    const after = index + 1,
       next = cuts[after];
-    if (frame < titleEnd || frame > creditStart || (!next && keepEnding))
-      continue;
+    if ((!next && keepEnding) || bridgeEdges.has(after)) continue;
     if (next && before.clipId === next.clipId) {
       // A technical split, or two trims within the same exchange, remains
       // one passage even across act and microphone boundaries.
@@ -90,30 +106,37 @@ export function placeReply(
       clips.get(next.clipId)?.photo
     )
       continue;
-    best = { after, frame };
-    // Always finish the related take if a later safe boundary exists.
-    // Otherwise use the last safe cut before the chosen closing image.
-    if (after >= preferred) break;
-  }
-  if (!best)
+    if (finish?.title || finish?.credit || photoEnding) {
+      // A touching source interval can extend the image under a card.
+      // Use the proposed shots and the same timing as preview and export.
+      const draft = [...cuts.slice(0, after), shot, ...cuts.slice(after)];
+      if (
+        finish?.title &&
+        frame < openingTiming(total, draft, frames, finish.lowerTitle).length
+      )
+        continue;
+      if (
+        finish?.credit &&
+        frame + duration >
+          creditTiming(total, finalImageFrames(draft, frames)).start
+      )
+        continue;
+      if (photoEnding && !closingMix(finish, draft, catalog.clips)) continue;
+    }
     return {
-      error:
-        "No hay un corte libre para añadir la voz sin interrumpir la grabación o los títulos.",
+      after,
+      frame,
+      shot,
+      reason: !anchor
+        ? "Este clip aún no aparece en la película."
+        : after === anchor
+          ? "Junto a otra toma del mismo clip."
+          : "Aquí la voz queda fuera de los títulos y conserva las tomas y su mezcla.",
     };
+  }
   return {
-    ...best,
-    reason: !anchor
-      ? "Este clip aún no aparece en la película."
-      : best.after === anchor
-        ? "Junto a otra toma del mismo clip."
-        : "Aquí se conservan las tomas continuas y los títulos.",
-    shot: {
-      clipId: passage.clipId,
-      inFrame: passage.inFrame,
-      outFrame: passage.outFrame,
-      keepOriginalAudio: true,
-      muteMusic: true,
-    },
+    error:
+      "No hay un corte libre que conserve las tomas, los títulos y la mezcla elegida.",
   };
 }
 

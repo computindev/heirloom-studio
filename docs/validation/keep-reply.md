@@ -36,3 +36,9 @@ env -u WHISPER_PATH -u WHISPER_MODEL pnpm exec playwright test tests/which-excha
 ```
 
 The browser trial used an isolated library and private test ports. [Placement and eligibility cases](../../tests/unheard.test.ts) · [Browser and export trial](../../tests/which-exchange.spec.ts)
+
+## Titles and photo mixes after insertion
+
+Four independent placement regressions failed against the first implementation. A new shot can touch the source time of the opening or closing picture, extending the title or credit into the reply. Placement now measures those cards on each candidate edit using the preview and export timing functions. In the opening case the original insertion at frame 55 would have carried the title through frame 100. The reply now starts at frame 100 after a different shot, with the title confined to the opening picture. In the closing case the credit would have started at frame 103 over a reply ending at frame 187. The earlier safe cut keeps the entire reply before the credit.
+
+A third case protected the ambient recording that cues the final photographs. With a 100-frame photo, inserting before that recording preserves the quiet ending. With a 60-frame photo, the added duration would disable the chosen release at every available cut, so the editor explains that there is no suitable placement. The fourth case keeps both ambient recordings against a short scored photo bridge when that mix is enabled. These cases compile synthetic edits and exercise the same title, credit and mixing decisions used for export.
