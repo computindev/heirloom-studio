@@ -11,6 +11,7 @@ import { GooglePhotos } from "./google-photos";
 import { Images, UploadCloud } from "lucide-react";
 import { useQueryClient } from "@tanstack/react-query";
 export function ImportPanel({
+  archival,
   onImported,
   onBusy,
   onVoice,
@@ -18,6 +19,7 @@ export function ImportPanel({
   ready,
   settings,
 }: {
+  archival: boolean;
   onVoice: () => void;
   voiceDisabled: boolean;
   ready: boolean;
@@ -60,6 +62,13 @@ export function ImportPanel({
     show("");
     const media = Array.from(files),
       audio = media.filter((f) => /\.(mp3|wav)$/i.test(f.name));
+    if (archival && audio.length) {
+      setError(
+        "Has elegido una pista de audio. Para conservar el silencio, selecciona solo fotos y vídeos sin pista de audio.",
+      );
+      if (picker.current) picker.current.value = "";
+      return;
+    }
     const photos = media.some((f) => /\.(png|webp|jpe?g)$/i.test(f.name));
     if (
       audio.length > 1 ||
@@ -72,7 +81,7 @@ export function ImportPanel({
       )
     ) {
       setError(
-        `Elige hasta ${localVideoAlbumLimit} vídeos o ${localMixedAlbumLimit} archivos con fotos. Puedes incluir una pista WAV o MP3 aparte. Cada archivo debe pesar menos de 8 GB.`,
+        `Elige hasta ${localVideoAlbumLimit} vídeos o ${localMixedAlbumLimit} archivos con fotos. ${archival ? "" : "Puedes incluir una pista WAV o MP3 aparte. "}Cada archivo debe pesar menos de 8 GB.`,
       );
       if (picker.current) picker.current.value = "";
       return;
@@ -176,7 +185,10 @@ export function ImportPanel({
         type="file"
         ref={picker}
         multiple
-        accept=".mp4,.mov,.m4v,.webm,.mkv,.jpeg,.jpg,.png,.webp,.wav,.mp3"
+        accept={
+          ".mp4,.mov,.m4v,.webm,.mkv,.jpeg,.jpg,.png,.webp" +
+          (archival ? "" : ",.wav,.mp3")
+        }
         aria-label="Seleccionar archivos"
         onChange={(e) => add(e.target.files)}
       />
@@ -201,7 +213,11 @@ export function ImportPanel({
         <UploadCloud size={23} />
         <span>
           {message || "Arrastra archivos o elígelos aquí"}
-          <small>Vídeos y fotos · pista WAV o MP3 opcional</small>
+          <small>
+            {archival
+              ? "Fotos y vídeos sin pista de audio"
+              : "Vídeos y fotos · pista WAV o MP3 opcional"}
+          </small>
         </span>
       </button>
       {phase === "upload" && (
@@ -222,14 +238,16 @@ export function ImportPanel({
         </div>
       )}
       {error && <p role="alert">{error}</p>}
-      <button
-        type="button"
-        className="voiceSource"
-        disabled={voiceDisabled}
-        onClick={onVoice}
-      >
-        Crear con una nota de voz y fotos
-      </button>
+      {!archival && (
+        <button
+          type="button"
+          className="voiceSource"
+          disabled={voiceDisabled}
+          onClick={onVoice}
+        >
+          Crear con una nota de voz y fotos
+        </button>
+      )}
       <FamilyImport
         disabled={cloud || copying}
         onBusy={(busy) => {
@@ -243,38 +261,39 @@ export function ImportPanel({
           setError("");
         }}
       />
-      {ready ? (
-        <GooglePhotos
-          disabled={copying || familyBusy}
-          onBusy={(value) => {
-            setCloud(value);
-            onBusy(value);
-            if (value) {
-              setError("");
-              show("");
-            }
-          }}
-          onReady={async (folder, photos, count, album, albumVersion) => {
-            await q.invalidateQueries({ queryKey: ["library"] });
-            onImported(folder, null, photos, album, albumVersion);
-            show(
-              "Google Fotos · " +
-                count +
-                (count === 1 ? " archivo" : " archivos"),
-            );
-          }}
-        />
-      ) : (
-        <section className="googlePhotos">
-          <button
-            type="button"
+      {!archival &&
+        (ready ? (
+          <GooglePhotos
             disabled={copying || familyBusy}
-            onClick={settings}
-          >
-            <Images size={17} /> Configurar Google Fotos
-          </button>
-        </section>
-      )}
+            onBusy={(value) => {
+              setCloud(value);
+              onBusy(value);
+              if (value) {
+                setError("");
+                show("");
+              }
+            }}
+            onReady={async (folder, photos, count, album, albumVersion) => {
+              await q.invalidateQueries({ queryKey: ["library"] });
+              onImported(folder, null, photos, album, albumVersion);
+              show(
+                "Google Fotos · " +
+                  count +
+                  (count === 1 ? " archivo" : " archivos"),
+              );
+            }}
+          />
+        ) : (
+          <section className="googlePhotos">
+            <button
+              type="button"
+              disabled={copying || familyBusy}
+              onClick={settings}
+            >
+              <Images size={17} /> Configurar Google Fotos
+            </button>
+          </section>
+        ))}
     </div>
   );
 }

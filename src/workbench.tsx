@@ -1,3 +1,4 @@
+import { archivalSilence } from "./archival-silence";
 import {
   connectedRecording,
   bridgeAudition,
@@ -197,7 +198,9 @@ export function Preview({
     ((cut.inFrame + offset - sourceOrigin) * rate) / 30;
   const start = cuts.slice(0, at).reduce((n, c) => n + lengthOf(c), 0);
   const total = cuts.reduce((n, x) => n + lengthOf(x), 0);
-  const hasScore = !!p.grid?.musicHash && !(passage && cut.muteMusic);
+  const archival = p.musicId === archivalSilence;
+  const hasScore =
+    !archival && !!p.grid?.musicHash && !(passage && cut.muteMusic);
   const audition = useAudition(
     p.musicId,
     total,
@@ -521,7 +524,7 @@ export function Preview({
         <video
           ref={video}
           playsInline
-          muted={mute || !cut.keepOriginalAudio}
+          muted={archival || mute || !cut.keepOriginalAudio}
           preload="auto"
           poster={!passage && still ? media(p, still) : undefined}
           src={videoUrl}
@@ -688,12 +691,14 @@ export function Preview({
         >
           <Repeat1 />
         </button>
-        <button
-          aria-label={mute ? "Activar sonido" : "Silenciar prueba"}
-          onClick={() => silence(!mute)}
-        >
-          {mute ? <VolumeX /> : <Volume2 />}
-        </button>
+        {!archival && (
+          <button
+            aria-label={mute ? "Activar sonido" : "Silenciar prueba"}
+            onClick={() => silence(!mute)}
+          >
+            {mute ? <VolumeX /> : <Volume2 />}
+          </button>
+        )}
       </div>
     </div>
   );
@@ -711,6 +716,7 @@ export function Workbench({
   disabled: boolean;
   dirty: (active: boolean) => void;
 }) {
+  const archival = p.musicId === archivalSilence;
   const original: Revision = {
     name: "Original",
     keptMoment: p.edl!.keptMoment,
@@ -942,7 +948,7 @@ export function Workbench({
                       ? "con sonido original"
                       : "sin sonido original"}{" "}
                     {mark.originalReduction && `−${mark.originalReduction} dB `}
-                    · {mark.muteMusic ? "sin música" : "con música"}
+                    · {archival || mark.muteMusic ? "sin música" : "con música"}
                   </small>
                   {!options.length && (
                     <small>
@@ -1158,55 +1164,59 @@ export function Workbench({
               }),
             )}
           </div>
-          <div className="soundstrip" aria-label="Música por toma">
-            {cuts.map((c, i) => {
-              const Icon = c.muteMusic
-                ? c.keepOriginalAudio
-                  ? Volume2
-                  : VolumeX
-                : Music2;
-              const label = c.muteMusic
-                ? c.keepOriginalAudio
-                  ? "Solo original"
-                  : "Silencio"
-                : c.keepOriginalAudio
-                  ? "Mezcla"
-                  : "Música";
-              return (
-                <button
-                  key={i}
-                  style={{ flex: lengthOf(c) }}
-                  title={
-                    label +
-                    " · " +
-                    (c.muteMusic ? "Activar" : "Quitar") +
-                    " música"
-                  }
-                  aria-label={"Música en toma " + (i + 1)}
-                  aria-pressed={!c.muteMusic}
-                  onClick={() =>
-                    adjust(
-                      replaceAt(active.acts, i, {
-                        ...c,
-                        muteMusic: !c.muteMusic,
-                      }),
-                      i,
-                    )
-                  }
-                >
-                  <Icon size={15} />
-                  <span>{label}</span>
-                </button>
-              );
-            })}
-          </div>
+          {!archival && (
+            <div className="soundstrip" aria-label="Música por toma">
+              {cuts.map((c, i) => {
+                const Icon = c.muteMusic
+                  ? c.keepOriginalAudio
+                    ? Volume2
+                    : VolumeX
+                  : Music2;
+                const label = c.muteMusic
+                  ? c.keepOriginalAudio
+                    ? "Solo original"
+                    : "Silencio"
+                  : c.keepOriginalAudio
+                    ? "Mezcla"
+                    : "Música";
+                return (
+                  <button
+                    key={i}
+                    style={{ flex: lengthOf(c) }}
+                    title={
+                      label +
+                      " · " +
+                      (c.muteMusic ? "Activar" : "Quitar") +
+                      " música"
+                    }
+                    aria-label={"Música en toma " + (i + 1)}
+                    aria-pressed={!c.muteMusic}
+                    onClick={() =>
+                      adjust(
+                        replaceAt(active.acts, i, {
+                          ...c,
+                          muteMusic: !c.muteMusic,
+                        }),
+                        i,
+                      )
+                    }
+                  >
+                    <Icon size={15} />
+                    <span>{label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
         </div>
       </div>
       <small className="soundNote" role="status">
-        {silent
-          ? "Activa la música o el sonido original en al menos una toma para exportar."
-          : (unscored ? seconds(unscored) + " sin música · " : "") +
-            "Pulsa la pista de cada toma para quitar o devolver la música."}
+        {archival
+          ? "Silencio original · Película sin banda sonora."
+          : silent
+            ? "Activa la música o el sonido original en al menos una toma para exportar."
+            : (unscored ? seconds(unscored) + " sin música · " : "") +
+              "Pulsa la pista de cada toma para quitar o devolver la música."}
       </small>
       {gaps.map((g) => (
         <button
@@ -1291,7 +1301,11 @@ export function Workbench({
         </small>
       </div>
       <details ref={fine}>
-        <summary>Ajuste fino y sonido de la toma</summary>
+        <summary>
+          {archival
+            ? "Ajuste fino de la toma"
+            : "Ajuste fino y sonido de la toma"}
+        </summary>
         <Trim
           p={p}
           acts={active.acts}
@@ -1370,57 +1384,62 @@ export function Workbench({
             </small>
           </div>
         )}
-        <div className="mixControl">
-          <label className="ambienceCheck">
-            <input
-              type="checkbox"
-              checked={!!finish.quietReturn}
-              disabled={entrance < 0 && !finish.quietReturn}
-              onChange={(e) =>
-                finishWith({ quietReturn: e.currentTarget.checked })
-              }
-              aria-describedby="quietReturnHelp"
-            />
-            Suavizar la vuelta de la música
-          </label>
-          <small id="quietReturnHelp">
-            {entrance < 0
-              ? "Para oír este ajuste, deja una toma sin música seguida de otra con música."
-              : "Después de cada pausa, la pista vuelve como máximo al 40 % durante 1,5 segundos y recupera su nivel en los seis siguientes. Se conserva el sonido de la grabación."}
-          </small>
-          {entrance >= 0 && (
-            <button type="button" onClick={() => audition.current?.(entrance)}>
-              Escuchar la primera vuelta
-            </button>
-          )}
-          <label className="ambienceCheck">
-            <input
-              type="checkbox"
-              checked={!!finish.musicBridge}
-              disabled={!bridgeRun && !finish.musicBridge}
-              aria-describedby="bridgeHelp"
-              onChange={(e) =>
-                finishWith({ musicBridge: e.currentTarget.checked })
-              }
-            />
-            Suavizar la música entre las tomas
-          </label>
-          <small id="bridgeHelp">
-            {bridgeRun
-              ? "La música baja en la foto antes de volver al sonido ambiente. Entre dos grabaciones, una foto breve conserva la música de fondo."
-              : "Para probarlo, coloca una foto con música antes de una grabación de ambiente analizada y elige una mezcla que baje la pista."}
-          </small>
-          {bridgeRun && (
-            <button
-              type="button"
-              onClick={() =>
-                audition.current?.(bridgeRun.shot, bridgeRun.offset)
-              }
-            >
-              Escuchar el paso al ambiente
-            </button>
-          )}
-        </div>
+        {!archival && (
+          <div className="mixControl">
+            <label className="ambienceCheck">
+              <input
+                type="checkbox"
+                checked={!!finish.quietReturn}
+                disabled={entrance < 0 && !finish.quietReturn}
+                onChange={(e) =>
+                  finishWith({ quietReturn: e.currentTarget.checked })
+                }
+                aria-describedby="quietReturnHelp"
+              />
+              Suavizar la vuelta de la música
+            </label>
+            <small id="quietReturnHelp">
+              {entrance < 0
+                ? "Para oír este ajuste, deja una toma sin música seguida de otra con música."
+                : "Después de cada pausa, la pista vuelve como máximo al 40 % durante 1,5 segundos y recupera su nivel en los seis siguientes. Se conserva el sonido de la grabación."}
+            </small>
+            {entrance >= 0 && (
+              <button
+                type="button"
+                onClick={() => audition.current?.(entrance)}
+              >
+                Escuchar la primera vuelta
+              </button>
+            )}
+            <label className="ambienceCheck">
+              <input
+                type="checkbox"
+                checked={!!finish.musicBridge}
+                disabled={!bridgeRun && !finish.musicBridge}
+                aria-describedby="bridgeHelp"
+                onChange={(e) =>
+                  finishWith({ musicBridge: e.currentTarget.checked })
+                }
+              />
+              Suavizar la música entre las tomas
+            </label>
+            <small id="bridgeHelp">
+              {bridgeRun
+                ? "La música baja en la foto antes de volver al sonido ambiente. Entre dos grabaciones, una foto breve conserva la música de fondo."
+                : "Para probarlo, coloca una foto con música antes de una grabación de ambiente analizada y elige una mezcla que baje la pista."}
+            </small>
+            {bridgeRun && (
+              <button
+                type="button"
+                onClick={() =>
+                  audition.current?.(bridgeRun.shot, bridgeRun.offset)
+                }
+              >
+                Escuchar el paso al ambiente
+              </button>
+            )}
+          </div>
+        )}
       </details>
       <details>
         <summary>Color, fundidos y títulos</summary>
