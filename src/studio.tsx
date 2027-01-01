@@ -38,7 +38,8 @@ import { recordingCheck } from "./recording-check";
 import type { ListeningSuggestion } from "./recording-suggestion";
 import { Workbench } from "./workbench";
 import { VersionHistory } from "./version-history";
-import { ProposalBrief } from "./proposal-brief";
+import { ProposalDecision } from "./proposal-decision";
+import { acceptProposalAnswer } from "./proposal-answer";
 import { clean } from "./arrange";
 import { laughterEvents } from "./dialogue";
 import { ImportPanel } from "./import-panel";
@@ -1492,7 +1493,6 @@ export function ProjectView({
   useProjectUpdates(p);
   const { submit, error, busy } = useCommand();
   const [drafting, setDrafting] = useState(false);
-  const [reviewingSaved, setReviewingSaved] = useState(false);
   const [dismissed, dismiss] = useState("");
   const cue = useMemo(() => p && recordingCheck(p), [p]);
   const cut = cue && p?.edl?.acts.flat()[cue.shot - 1];
@@ -1588,7 +1588,7 @@ export function ProjectView({
             busy={busy}
             drafting={drafting}
             serverError={error}
-            stage={async (draft) =>
+            stage={async (draft, reviewAnswerFor) =>
               !!(await submit({
                 action: "propose",
                 projectId: p.id,
@@ -1596,7 +1596,9 @@ export function ProjectView({
                 expectedCatalogHash: p.edl!.catalogHash,
                 commandId: crypto.randomUUID(),
                 draft: { acts: draft.acts },
-                finish: draft.finish,
+                ...(reviewAnswerFor
+                  ? { reviewAnswerFor }
+                  : { finish: draft.finish }),
               }))
             }
           />
@@ -2038,37 +2040,21 @@ export function ProjectView({
               </small>
             )}
           </div>
-          {p.catalog && p.edl && (
-            <ProposalBrief
-              key={p.proposalId}
-              p={p}
-              onReview={(side) =>
-                setReviewingSaved(side !== "closed" && side !== "proposal")
-              }
-            />
-          )}
-          {reviewingSaved && (
-            <small role="status">
-              Vuelve a Propuesta para aprobar los cambios.
-            </small>
-          )}
-          {drafting && (
-            <small>
-              Guarda o descarta el borrador antes de aceptar otra versión.
-            </small>
-          )}
-          <div className="actions">
-            <button
-              className="primary"
-              disabled={busy || drafting || reviewingSaved}
-              onClick={() => run("accept")}
-            >
-              Aceptar y exportar
-            </button>
-            <button disabled={busy} onClick={() => run("discard")}>
-              Descartar
-            </button>
-          </div>
+          <ProposalDecision
+            key={p.proposalId}
+            p={p}
+            busy={busy}
+            drafting={drafting}
+            onAccept={async (mark) => {
+              const result = mark
+                ? await submit(
+                    acceptProposalAnswer(p, mark, crypto.randomUUID()),
+                  )
+                : await run("accept");
+              if (result && ownerReview) location.replace(url(p));
+            }}
+            onDiscard={() => void run("discard")}
+          />
         </section>
       )}
       {view === "catalog" && p.catalog && (

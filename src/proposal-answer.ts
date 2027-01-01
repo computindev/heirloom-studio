@@ -1,5 +1,5 @@
 import { Schema as S } from "effect";
-import { plainLook } from "./agent/types";
+import { plainLook, type Candidate } from "./agent/types";
 import { archivalSilence } from "./archival-silence";
 import { canUseOriginalAudio } from "./dialogue";
 import { answerChoices, sameMoment } from "./kept-moment";
@@ -42,6 +42,27 @@ export function changedAnswerPhoto(
   return photoChange;
 }
 
+// Local chat can offer listening only when it has a complete candidate.
+// Headless requests only inspect the public shape of the picture change.
+export function chatAnswerCut(p: Project, candidate: Candidate) {
+  const saved = p.edl;
+  if (
+    !saved ||
+    !p.catalog ||
+    !equalFinish(candidate.finish, p.finish ?? plainLook)
+  )
+    return;
+  const shots = saved.acts.flat();
+  const after = candidate.acts.flat();
+  const at = shots.findIndex(
+    (shot, i) => shot.cutawayPhotoId !== after[i]?.cutawayPhotoId,
+  );
+  const cut = shots[at];
+  if (!cut || !changedAnswerPhoto(saved, candidate, cut.cutId)) return;
+  if (availableAnswers(p, saved, saved, cut.cutId, false).length)
+    return cut.cutId;
+}
+
 export function proposalAnswerChoices(
   p: Project,
   context = false,
@@ -62,11 +83,21 @@ export function proposalAnswerChoices(
     proposal.catalogHash !== edl.catalogHash ||
     proposal.beatsHash !== edl.beatsHash ||
     proposal.keptMoment ||
-    p.mode === "fixture" ||
-    p.musicId === archivalSilence ||
     !equalFinish(p.finish ?? plainLook, p.proposalFinish ?? plainLook) ||
     !changedAnswerPhoto(edl, proposal, cutId)
   )
+    return [];
+  return availableAnswers(p, edl, proposal, cutId, context);
+}
+
+function availableAnswers(
+  p: Project,
+  edl: Edl,
+  proposal: Edl,
+  cutId: string,
+  context: boolean,
+) {
+  if (!p.catalog || p.mode === "fixture" || p.musicId === archivalSilence)
     return [];
   const before = edl.acts.flat();
   const after = proposal.acts.flat();

@@ -91,11 +91,13 @@ export function CompareEdits({
   onReview,
   savedPreview,
   fileReview,
+  proposedAnswer,
   inspectRef,
 }: {
   p: Project;
   acts: Sequence;
   savedPreview?: Sequence;
+  proposedAnswer?: DraftEdit["keptMoment"];
   fileReview?: { open: DraftEdit; keptMoment: DraftEdit["keptMoment"] };
   inspectRef?: Ref<InspectMoment>;
   finish?: Look;
@@ -149,7 +151,7 @@ export function CompareEdits({
     ? undefined
     : fileReview
       ? fileReview.keptMoment
-      : p.edl?.keptMoment;
+      : (proposedAnswer ?? p.edl?.keptMoment);
   const openMic = useMemo(
     () => answerAudioCuts(current.flat(), openMark),
     [current, openMark],
@@ -356,7 +358,9 @@ export function CompareEdits({
                 onClick={() => visit(useNew, protectedFrame)}
               >
                 {mark?.answer
-                  ? "Ir a la respuesta protegida"
+                  ? useNew && proposedAnswer
+                    ? "Ir a la respuesta elegida"
+                    : "Ir a la respuesta protegida"
                   : "Ir a la toma protegida"}{" "}
                 · {timecode(protectedFrame)}
               </button>
