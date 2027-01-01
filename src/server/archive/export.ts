@@ -100,8 +100,8 @@ function snapshots(
     // renders retained in the historical snapshots where possible.
     const key = (o: NonNullable<Project["output"]>) => o.revision + "-" + o.id;
     const films = new Map<string, NonNullable<Project["output"]>>();
-    function collect(o: Project["output"]) {
-      if (o && o.receipt && o.revision <= current.revision)
+    function collect(o: Project["output"], through = current.revision) {
+      if (o?.receipt && o.revision <= through && !films.has(key(o)))
         films.set(key(o), o);
     }
     if (
@@ -113,10 +113,28 @@ function snapshots(
     ) {
       for (const row of db
         .prepare(
-          "SELECT data FROM published_films WHERE project=? ORDER BY rev DESC, movie",
+          "SELECT rev,movie,data FROM published_films WHERE project=? AND rev<=? ORDER BY rev DESC, movie",
         )
-        .iterate(id))
-        collect(JSON.parse(String(row.data)));
+        .iterate(id, current.revision)) {
+        const film = portableOutput(JSON.parse(String(row.data)));
+        requireArchive(
+          film.revision === row.rev && film.id === row.movie,
+          "El registro de la publicación no corresponde a la película.",
+        );
+        collect(film);
+      }
+    }
+    // A ledger entry wins over every older representation of this identity.
+    // An explicit pin or the editable checkpoint must agree with that entry.
+    for (const output of [current.output, chapterOutput]) {
+      if (!output) continue;
+      const recorded = films.get(key(output));
+      requireArchive(
+        !recorded ||
+          recorded.receipt?.final.sha256 === output.receipt?.final.sha256,
+        changed,
+      );
+      collect(output);
     }
     const previous: Project[] = [];
     for (const row of db
@@ -131,8 +149,15 @@ function snapshots(
       );
       if ((chapterOutput || lastVerified) && saved.run?.status !== "succeeded")
         continue;
-      for (const o of saved.history ?? []) collect(o);
-      collect(saved.output);
+      collect(saved.output, saved.revision);
+      for (const o of saved.history ?? []) collect(o, saved.revision);
+      // Pre-ledger libraries could keep an alternate only in the archive
+      // inventory of the successful checkpoint that first retained it.
+      if (
+        saved.run?.status === "succeeded" &&
+        saved.edl?.revision === saved.revision
+      )
+        for (const o of saved.archive?.films ?? []) collect(o, saved.revision);
       // Interrupted and queued checkpoints can refer to an older movie.
       if (
         saved.edl?.revision === saved.revision &&
@@ -142,9 +167,6 @@ function snapshots(
     }
     for (const o of current.archive?.films ?? []) collect(o);
     for (const o of current.history ?? []) collect(o);
-    // A pinned alternate can exist only in a legacy checkpoint's archive.
-    // Include its exact validated receipt even when the comparison history omits it.
-    collect(chapterOutput);
     if (current.output) films.delete(key(current.output));
     return {
       data: [...previous, current],

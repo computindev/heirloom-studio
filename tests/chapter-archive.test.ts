@@ -19,7 +19,12 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { ArchiveStep } from "../src/backup-progress";
-import { masterId, parseManifest, payload } from "../src/server/archive/format";
+import {
+  masterId,
+  parseManifest,
+  payload,
+  portableOutput,
+} from "../src/server/archive/format";
 import type { Chapter } from "../src/chapters";
 import type { Project } from "../src/schemas/commands";
 import { verifyProject } from "../src/server/archive/restore";
@@ -801,6 +806,43 @@ test.each(["failed", "cancelled"] as const)(
       });
     }
     const stopped = db.get(p.id);
+    const older = chapters.find((c) => c.projectId === p.id)!;
+    const inventory = new DatabaseSync(join(db.root, "jobs.sqlite"));
+    let expectedFilms: ReturnType<typeof portableOutput>[];
+    try {
+      expectedFilms = inventory
+        .prepare("SELECT data FROM published_films WHERE project=?")
+        .all(p.id)
+        .map((row) => portableOutput(JSON.parse(String(row.data))));
+      const alternate = JSON.stringify(
+        expectedFilms.find((film) => film.id === older.movieId)!,
+      );
+      if (status === "failed") {
+        // A pre-ledger recovery retained this second v1 film only in its v1 archive.
+        inventory
+          .prepare(
+            "UPDATE revisions SET data=json_set(data,'$.archive.films',json_array(json(?))) WHERE project=? AND rev=?",
+          )
+          .run(alternate, p.id, older.revision);
+        inventory
+          .prepare(
+            "DELETE FROM published_films WHERE project=? AND rev=? AND movie=?",
+          )
+          .run(p.id, older.revision, older.movieId);
+      }
+      // A later comparison entry cannot replace the ledger or older checkpoint.
+      inventory
+        .prepare(
+          "UPDATE revisions SET data=json_set(data,'$.history',json_array(json_set(json(?),'$.receipt.final.sha256',?))) WHERE project=? AND rev=?",
+        )
+        .run(alternate, "b".repeat(64), p.id, output.revision);
+    } finally {
+      inventory.close();
+    }
+    const choices = publishedChoices(db.root, p.id);
+    expect(
+      choices.filter((film) => film.revision === older.revision),
+    ).toHaveLength(2);
     const library = db.projects();
     expect(stopped.run.status).toBe(status);
     expect(stopped.revision).toBe(p.revision + (status === "failed" ? 1 : 0));
@@ -838,10 +880,12 @@ test.each(["failed", "cancelled"] as const)(
     expect(manifest.contributions).toBeUndefined();
     expect(manifest.revisions.map((r) => r.edl.revision)).toEqual([1, 2]);
     expect(manifest.revisions.at(-1)!.edl.acts).toEqual(p.edl!.acts);
-    const older = chapters.find((c) => c.projectId === p.id)!;
-    expect(manifest.playbackHistory.some((o) => o.id === older.movieId)).toBe(
-      true,
-    );
+    const archivedFilms = [
+      ...manifest.revisions.map((r) => r.output),
+      ...manifest.playbackHistory,
+    ];
+    for (const film of expectedFilms)
+      expect(archivedFilms).toContainEqual(film);
     const film = join(path, "films/r" + output.revision + "-" + output.id);
     expect(await sha256(film)).toBe(pin.sha256);
     ff("-i", film, "-map", "0:v:0", "-map", "0:a:0", "-f", "null", "-");
@@ -861,6 +905,16 @@ test.each(["failed", "cancelled"] as const)(
       limitedUse: false,
     });
     expect(db.get(p.id)).toEqual(stopped);
+    const recovered = db.get(result.projectId);
+    for (const film of expectedFilms)
+      expect(recovered.archive!.films).toContainEqual(film);
+    expect(publishedChoices(db.root, recovered.id)).toEqual(
+      choices.map((film) => ({ ...film, projectId: recovered.id })),
+    );
+    for (const film of choices)
+      expect(await sha256(db.artifact(recovered, film.movieId))).toBe(
+        film.sha256,
+      );
 
     // The current film, a historical publication and the editing masters
     // all belong to this archive. A partial archive cannot earn a receipt.
@@ -880,6 +934,39 @@ test.each(["failed", "cancelled"] as const)(
     }
     const sql = new DatabaseSync(join(db.root, "jobs.sqlite"));
     try {
+      // Another valid publication inside a ledger row cannot stand in for its key.
+      const other = expectedFilms.find((film) => film.id === older.movieId)!;
+      const replaceCurrent = sql.prepare(
+        "UPDATE published_films SET data=? WHERE project=? AND rev=? AND movie=?",
+      );
+      replaceCurrent.run(
+        JSON.stringify(other),
+        p.id,
+        output.revision,
+        output.id,
+      );
+      await expect(rescue()).rejects.toThrow(/registro de la publicación/);
+      expect(existsSync(target)).toBe(false);
+      const conflicting = structuredClone(output);
+      delete conflicting.receipt!.renderKey;
+      conflicting.receipt!.final = {
+        ...conflicting.receipt!.final,
+        sha256: "a".repeat(64),
+      };
+      replaceCurrent.run(
+        JSON.stringify(conflicting),
+        p.id,
+        output.revision,
+        output.id,
+      );
+      await expect(rescue()).rejects.toThrow(/edición cambió/);
+      expect(existsSync(target)).toBe(false);
+      replaceCurrent.run(
+        JSON.stringify(output),
+        p.id,
+        output.revision,
+        output.id,
+      );
       // The displayed receipt alone cannot vouch for a different saved edit.
       sql
         .prepare(

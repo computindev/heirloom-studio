@@ -17,6 +17,14 @@ The normal portable archive contains the successful timeline, earlier complete e
 
 The two archive suites passed all 36 tests. The focused failure and cancellation cases passed again after adding the conflicting-saved-receipt check. The browser journey passed in 49.4 seconds using one worker on a single CPU. An earlier parallel trial lost its Chrome tab under shared host memory pressure. Type checking and the production build passed.
 
+## Earlier exports after recovery
+
+A separate regression used two different exports of revision 1 and the displayed export of revision 2. After a failed edit, Studio reported a verified copy but omitted the alternate whose only valid receipt was in the archived film list of the revision 1 checkpoint. After cancellation, a stale comparison entry with a bad checksum overrode the valid publication record and stopped the copy.
+
+The exporter now reads earlier successful checkpoints' archived film lists and gives an edition's publication record precedence over comparison entries. The failure and cancellation tests recovered all three exports under a new project ID. They compared the full portable receipts and hashed each restored MP4 against the corresponding source digest. A publication stored under the wrong edition, or a digest conflicting with the displayed film, stopped the export before a backup folder appeared.
+
+The two rescue cases and the existing isolated chapter-restore case passed together on Linux in 27.2 seconds. Type checking passed. These checks used generated media.
+
 ## Recorded media
 
 One browser-created backup contained a 1,411,781-byte MP4 with SHA-256 `04d5af3374e34445f5e5844990baa21668486d6914ff066f98dd35b772889bb7`, identical to its saved output receipt. FFprobe reported six seconds, 180 H.264 frames at 1920×1080, and stereo 48 kHz AAC. Six sampled frames showed the red portrait source followed by the moving color pattern. FFmpeg measured a mean audio level of −16.2 dB and a maximum of −12.8 dB on the decoded synthetic track.
