@@ -290,6 +290,9 @@ test("a private pair becomes a reversible approved edit with one visible transit
   await expect(years.approvePhotoFilm(approved)).rejects.toThrow(/fotos/);
   expect(db.get(id)).toEqual(p);
   renameSync(master + ".missing", master);
+  // A valid but wrong generated movie can survive a cleanup. The still is
+  // intact, so rebuild the derivative from the photograph before rendering.
+  writeFileSync(mov, readFileSync(db.artifact(p, blue.clipId + ".mov")));
   expect(await years.approvePhotoFilm(approved)).toMatchObject({ revision: 2 });
   await expect(years.approvePhotoFilm(approved)).rejects.toThrow();
   const queued = db.get(id);

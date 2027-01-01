@@ -27,12 +27,16 @@ function renderKey(p: Project, plan: RenderPlan, version: string) {
   const { quietReturn, musicBridge, lowerTitle, photoEnding, ...look } =
     p.finish ?? {};
   const cuts = plan.edl.acts.flat();
+  // Older renders could use a replaced microphone and still pass final
+  // container checks. Rebuild once when the selected sources carry pins.
+  const receipts = plan.sources.map((x) => p.editingDigests?.[x.clipId]);
   const reducedMic = cuts.some(
     (c) => c.originalReduction && c.keepOriginalAudio,
   );
   const returnChangesMix = quietReturn && firstReturnShot(cuts) >= 0;
   return hash([
     "export-9",
+    ...(receipts.some(Boolean) ? [["checked-media-1", receipts]] : []),
     ...(plan.archivalSilence ? ["archival-silence-1"] : []),
     ...(reducedMic ? ["relative-mic-1"] : []),
     ...(p.finish ? ["finish-4", look] : []),
