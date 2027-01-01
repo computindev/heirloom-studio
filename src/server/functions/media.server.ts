@@ -1,10 +1,21 @@
-import { canReduceWind, windOption, fieldMix } from "../../wind";
+import {
+  canAuditionRecording,
+  canReduceWind,
+  windOption,
+  fieldMix,
+} from "../../wind";
 import { delivery } from "../media/delivery";
 import { unchangedFile, sha256 } from "../archive/files";
 import { createReadStream, existsSync, statSync } from "node:fs";
 import { Readable } from "node:stream";
 import { basename } from "node:path";
-import { artifact, inside, mediaFile, get } from "../jobs/db";
+import {
+  artifact,
+  inside,
+  mediaFile,
+  get,
+  matchesCurrentPublishedEdit,
+} from "../jobs/db";
 import { hash } from "../editorial/bounds";
 import { scoreFor } from "../../scores";
 import { range } from "../../tv/stream";
@@ -163,7 +174,8 @@ export async function listenMoment(
           home !== null ||
           (wind !== "0" && wind !== "1") ||
           run !== p.run.id ||
-          p.run.status !== "succeeded" ||
+          !canAuditionRecording(p) ||
+          (p.run.status === "failed" && !matchesCurrentPublishedEdit(p)) ||
           frame !== 0 ||
           outFrame !== p.targetFrames ||
           params.getAll("wind").length !== 1 ||

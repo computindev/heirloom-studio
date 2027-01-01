@@ -97,24 +97,28 @@ test("a shorter first cut and a return to the original still have a matched audi
   expect(review.proposalFinish).toBeUndefined();
   expect(fieldMix(review)?.edl).toEqual(review.proposal);
   const clip = review.catalog!.clips[0];
-  const url =
-    "/api/media/" +
-    projectId +
-    "/" +
-    clip.proxyId +
-    "?moment=" +
-    clip.clipId +
-    "&from=0&to=180&recording=" +
-    review.run.id +
-    "&wind=0";
   const { listenMoment } = await import("../src/server/functions/media.server");
-  const response = await listenMoment(
-    new Request("http://127.0.0.1:3000" + url, {
-      headers: { "X-Heirloom-Selection": hash([url, hash(clip)]) },
-    }),
-    projectId,
-    clip.proxyId,
-  );
+  async function listen(run: string, wind: number) {
+    const url =
+      "/api/media/" +
+      projectId +
+      "/" +
+      clip.proxyId +
+      "?moment=" +
+      clip.clipId +
+      "&from=0&to=180&recording=" +
+      run +
+      "&wind=" +
+      wind;
+    return listenMoment(
+      new Request("http://127.0.0.1:3000" + url, {
+        headers: { "X-Heirloom-Selection": hash([url, hash(clip)]) },
+      }),
+      projectId,
+      clip.proxyId,
+    );
+  }
+  const response = await listen(review.run.id, 0);
   expect(response.status).toBe(200);
   await response.arrayBuffer();
   command({
@@ -134,7 +138,48 @@ test("a shorter first cut and a return to the original still have a matched audi
     "1",
     join(dir, "Dos.mp4"),
   ]);
-  command({ ...base, action: "index", commandId: "refresh" });
+  const save = (expectedRevision: number, reduced: boolean) =>
+    command({
+      projectId,
+      expectedRevision,
+      action: "save",
+      commandId: "filter-" + reduced,
+      draft: { acts: clean(original.edl!) },
+      finish: {
+        color: "natural",
+        dissolve: false,
+        title: "",
+        credit: "",
+        ...(reduced && { reduceWind: true }),
+      },
+    });
+  save(current.revision, true);
+  const approved = await run();
+  expect(approved.run.status, approved.run.error).toBe("succeeded");
+  command({
+    projectId,
+    expectedRevision: approved.revision,
+    action: "index",
+    commandId: "incompatible",
+  });
+  const veto = await run();
+  expect(veto.run.status).toBe("failed");
+  expect(veto.run.error).toMatch(/Reducir viento/);
+  expect(veto.catalog).toEqual(approved.catalog);
+  expect(veto.output).toEqual(approved.output);
+  expect((await listen(approved.run.id, 1)).status).toBe(404);
+  const replay = await listen(veto.run.id, 1);
+  expect(replay.status).toBe(200);
+  await replay.arrayBuffer();
+  save(approved.revision, false);
+  const plain = await run();
+  expect(plain.run.status, plain.run.error).toBe("succeeded");
+  command({
+    projectId,
+    expectedRevision: plain.revision,
+    action: "index",
+    commandId: "refresh",
+  });
   const expanded = await run();
   expect(expanded.run.status, expanded.run.error).toBe("succeeded");
   expect(expanded.catalog!.clips).toHaveLength(2);
@@ -149,7 +194,8 @@ test("a shorter first cut and a return to the original still have a matched audi
   ).toBeUndefined();
 
   command({
-    ...base,
+    projectId,
+    expectedRevision: expanded.revision,
     action: "save",
     commandId: "more",
     draft: { acts: clean(expanded.edl!) },

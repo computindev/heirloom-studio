@@ -68,6 +68,20 @@ export function withWind(finish: Finish, enabled: boolean): Finish {
   return enabled ? { ...rest, reduceWind: true } : rest;
 }
 
+// A rejected catalog refresh leaves the approved edit intact. The media
+// endpoint also requires an exact published checkpoint in that case.
+export function canAuditionRecording(p: Project) {
+  return (
+    p.run.status === "succeeded" ||
+    (p.run.status === "failed" &&
+      p.run.operation === "index" &&
+      !!p.finish?.reduceWind &&
+      p.edl?.revision === p.revision &&
+      p.output?.revision === p.revision &&
+      !!p.output.receipt?.final.passed)
+  );
+}
+
 export function fieldMix(p: Project) {
   if (!p.edl || p.chosenStory !== "ambience" || !p.fieldRecording) return;
   for (const [edl, finish] of [

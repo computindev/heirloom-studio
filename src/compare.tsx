@@ -1,4 +1,4 @@
-import { canReduceWind, fieldMix } from "./wind";
+import { canAuditionRecording, canReduceWind, fieldMix } from "./wind";
 import { archivalSilence } from "./archival-silence";
 import {
   bridgeAudition,
@@ -262,7 +262,10 @@ export function CompareEdits({
   const selected = Math.min(position, cuts.length - 1);
   const seconds = (timeline.frames / 30).toFixed(1);
   const archival = p.musicId === archivalSilence;
-  const field = !!fieldMix(p) && canReduceWind(p, sequence, look, !!mark);
+  const field =
+    canAuditionRecording(p) &&
+    !!fieldMix(p) &&
+    canReduceWind(p, sequence, look, !!mark);
   const onlyPhotos =
     !!savedPreview &&
     cuts.every((c) => photos.has(c.clipId) && !c.keepOriginalAudio);
