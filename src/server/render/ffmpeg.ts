@@ -403,7 +403,10 @@ async function master(
     ceiling = -2.1;
   let reuse: { envelope: string; gain: number } | undefined;
   let inputLevel: number | undefined;
-  for (let pass = 0; pass < 3; pass++) {
+  // The third attempt can be the first to leave enough headroom for a
+  // measured trim. Complete that one pending correction from PCM. No
+  // new loudness target or repeated trim may extend the retry budget.
+  for (let pass = 0; pass < 3 || (pass === 3 && reuse); pass++) {
     let envelope: string;
     if (reuse) envelope = reuse.envelope;
     else if (pass && frames <= 90 && inputLevel !== undefined) {

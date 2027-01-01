@@ -40,3 +40,14 @@ pnpm typecheck
 ```
 
 An open review created by a Studio version using the previous review identity must be dismissed and prepared again. Approved stories keep their existing records. The editable backup still requires the editing assets and a completed project snapshot. The exercise used generated images, video and tones on one Linux host. Family footage, physical storage transfer and long-term retention were outside the rehearsal.
+
+## Two cuts from Yellowstone
+
+The follow-up used public-domain NPS material. Janine Waller photographed visitors looking across the prairie. Neal Herbert filmed the herd and the calf. The shots come from separate records. Their association is editorial. No shared event or relationship is inferred.
+
+In Chromium at 390 × 844, **Hora de dormir** offered four ten-second exports. The project was on version 4. I chose version 3, copy `8b325353f8`, for **La última mirada**. The preview response matched the v3 file. After approval, playback started from **Cerca de la manada**, advanced to the chosen continuation and ended there. The player returned these SHA-256 digests in order.
+
+1. `98594ea500e47831a6550ce2ee641a166d49285c0b511f267aca2089cb096f27`
+2. `54fc7727fce29d1da2fbbc5d5d4660b0347d533a8d6a835c47077de56065c44d`
+
+A fifth edit failed. In the isolated test library I put the first of those four continuation exports aside and [recovered the last good edit](last-good-copy.md). After editing the recovered project I reopened the original story at **Vista previa → Historia aprobada**. Both response hashes still matched. The continuation played to the end while its source project still showed that failed fifth attempt. The two browser sessions issued zero requests outside loopback. The test covers a single computer.
