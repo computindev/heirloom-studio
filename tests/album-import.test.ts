@@ -220,6 +220,7 @@ test("la revisión del álbum se limita a la carpeta visible y caduca si cambia 
   ])
     expect(() => albumPreview(hash(unavailable))).toThrow();
   rmSync(dir, { recursive: true });
+  rmSync(join(root, ".ingest-prueba"), { recursive: true });
   expect(() => albumPreview(id)).toThrow();
 });
 
@@ -246,6 +247,10 @@ test("ni una selección excesiva ni una pista sobrante dejan copias parciales", 
 });
 
 test("cancelar durante la copia elimina los archivos preparados", async () => {
+  // A second import can already be preparing a selection in the same root.
+  const other = join(root, ".ingest-!previous");
+  mkdirSync(other);
+  writeFileSync(join(other, "source"), "unrelated");
   const before = readdirSync(root);
   const controller = new AbortController();
   const body = new ReadableStream<Uint8Array>({
@@ -273,8 +278,8 @@ test("cancelar durante la copia elimina los archivos preparados", async () => {
   );
   try {
     await vi.waitFor(() => {
-      const pending = readdirSync(root).find((name) =>
-        name.startsWith(".ingest-"),
+      const pending = readdirSync(root).find(
+        (name) => name.startsWith(".ingest-") && !before.includes(name),
       );
       expect(pending && readdirSync(join(root, pending))).toContain("track");
     });
@@ -283,6 +288,8 @@ test("cancelar durante la copia elimina los archivos preparados", async () => {
   }
   expect((await response).status).toBe(400);
   expect(readdirSync(root)).toEqual(before);
+  expect(readFileSync(join(other, "source"), "utf8")).toBe("unrelated");
+  rmSync(other, { recursive: true });
 });
 
 test("un álbum anterior conserva el orden y los lotes de Google conservan sus límites", async () => {
