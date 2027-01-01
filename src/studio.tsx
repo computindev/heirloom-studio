@@ -7,6 +7,7 @@ import { editSignal } from "./server/functions/assistant";
 import { frameClock as time, exportStatus } from "./export-state";
 import {
   canFinishHere,
+  canReopenStories,
   localOtherCut,
   otherCutNotices,
   readyForAssembly,
@@ -1461,7 +1462,7 @@ export function ProjectView({
     cue && cueKey && dismissed !== cueKey && !drafting && !busy
       ? { cue, dismiss: () => dismiss(cueKey) }
       : undefined;
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!p) return;
     try {
       setDrafting(!!sessionStorage.getItem(recoveryKey(p)));
@@ -1622,6 +1623,28 @@ export function ProjectView({
             </span>
           )}
           <div className="actions">
+            {canReopenStories(p) && (
+              <button
+                disabled={busy || drafting}
+                title={
+                  drafting
+                    ? "Guarda o descarta el borrador en Montaje."
+                    : undefined
+                }
+                onClick={async () => {
+                  const result = await submit({
+                    action: "reopenStories",
+                    projectId: id,
+                    commandId: crypto.randomUUID(),
+                    expectedRevision: p.revision,
+                    runId: p.run.id,
+                  });
+                  if (result && view !== "index") location.assign(url(p));
+                }}
+              >
+                Elegir otra historia
+              </button>
+            )}
             {canRecover && (
               <button
                 className="primary"

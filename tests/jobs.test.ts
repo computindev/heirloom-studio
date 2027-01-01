@@ -11,8 +11,9 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { assemble, compile } from "../src/server/editorial/bounds";
-import type { Project } from "../src/schemas/commands";
+import { assemble, compile, hash } from "../src/server/editorial/bounds";
+import { canReopenStories } from "../src/assembly";
+import type { Project, StoryOption } from "../src/schemas/commands";
 test("una reserva recuperada rechaza al worker anterior y bloquea enlaces externos", async () => {
   const dir = mkdtempSync(join(tmpdir(), "hs-resume-"));
   const source = join(dir, "source");
@@ -101,6 +102,239 @@ function seedAssembly(p: Project) {
   p.edl = compile(assemble(p.catalog), p.catalog, p.revision);
   p.localAssembly = true;
 }
+
+async function chooseFirstStory(single = false) {
+  const { db, base, p } = await openProject();
+  seedAssembly(p);
+  p.localAssembly = undefined;
+  p.discover = true;
+  p.protectVoices = true;
+  p.edl = undefined;
+  p.grid = {
+    musicHash: "track.wav",
+    method: "manual",
+    confidence: null,
+    beats: [30, 60],
+    onsets: [],
+  };
+  const clip = { ...p.catalog!.clips[0], frames: 900 };
+  p.catalog = { ...p.catalog!, clips: [clip] };
+  const options: StoryOption[] = (single ? [0] : [0, 300, 600]).map((start) => {
+    const acts = [0, 30, 60].map((offset) => [
+      {
+        clipId: clip.clipId,
+        inFrame: start + offset,
+        outFrame: start + offset + 30,
+        keepOriginalAudio: start > 0,
+      },
+    ]);
+    const edl = {
+      ...compile({ acts }, p.catalog!, 1),
+      beatsHash: hash(p.grid),
+    };
+    return {
+      id: hash([edl.catalogHash, edl.beatsHash, edl.acts]),
+      kind: start ? "voice" : "sequence",
+      title: "Historia " + start,
+      detail: "Prueba local",
+      edl,
+      ...(start && {
+        voiceExcerpt: {
+          clipId: clip.clipId,
+          clipSnapshot: hash(clip),
+          inFrame: start + 30,
+          outFrame: start + 60,
+        },
+      }),
+    };
+  });
+  p.stories = options;
+  expect(db.update(p, "succeeded")).toBe(true);
+  const choose = {
+    ...base,
+    action: "chooseStory",
+    commandId: "choose",
+    runId: p.run.id,
+    storyId: options[0].id,
+  };
+  const { runId } = db.command(choose);
+  const reopen = {
+    ...base,
+    action: "reopenStories",
+    runId,
+    commandId: "reopen",
+  };
+  return { db, base, p, options, choose, reopen };
+}
+
+test.each(["cancelled", "failed"] as const)(
+  "recupera las ofertas exactas tras la primera exportación %s",
+  async (status) => {
+    const { db, base, p, options, choose, reopen } = await chooseFirstStory();
+    const worker = db.claim(p.id)!;
+    expect(() => db.command(reopen)).toThrow();
+    if (status === "failed") {
+      worker.qa = {
+        version: 1,
+        revision: 1,
+        engine: "ffmpeg",
+        adjusted: false,
+        checks: [],
+        final: null,
+      };
+      expect(db.update(worker, "failed")).toBe(true);
+    } else db.command({ ...reopen, commandId: "stop", action: "cancel" });
+    expect(canReopenStories(db.get(p.id))).toBe(true);
+    rmSync(join(db.imports, "folder"), { recursive: true });
+    const { invoke } = await import("../src/server/agent/headless");
+    const permissions = {
+      write: false,
+      allowExternal: false,
+      labels: false,
+      transcripts: false,
+    };
+    expect(
+      await invoke("project", { projectId: p.id }, permissions),
+    ).toMatchObject({
+      canReopenStories: true,
+      runId: reopen.runId,
+    });
+    const args = { command: reopen };
+    expect(await invoke("command", args, permissions)).toMatchObject({
+      error: { code: "read_only" },
+    });
+    expect(
+      await invoke("command", args, { ...permissions, proposeOnly: true }),
+    ).toMatchObject({ error: { code: "proposal_only" } });
+    expect(
+      await invoke("command", args, { ...permissions, write: true }),
+    ).toMatchObject({ ok: true });
+    const receipt = db.command(reopen);
+    expect(receipt.revision).toBe(2);
+    expect(receipt.runId).not.toBe(reopen.runId);
+    expect(db.update(worker, "succeeded")).toBe(false);
+    const picker = db.get(p.id);
+    expect(picker.stories).toEqual(
+      options.map((s) => ({ ...s, edl: { ...s.edl, revision: 2 } })),
+    );
+    expect(picker.catalog).toEqual(p.catalog);
+    expect(picker.grid).toEqual(p.grid);
+    expect(picker.run.status).toBe("succeeded");
+    expect(picker.edl).toBeUndefined();
+    expect(picker.qa).toBeUndefined();
+    expect(picker.firstStoryExport).toBeUndefined();
+    expect(db.claim(p.id)).toBeUndefined();
+    expect(() =>
+      db.command({
+        ...base,
+        action: "save",
+        commandId: "old-save",
+        draft: { acts: clean(worker.edl!) },
+      }),
+    ).toThrow(/edición cambió/);
+    expect(() =>
+      db.command({ ...choose, commandId: "old-choice", expectedRevision: 2 }),
+    ).toThrow(/selección cambió/);
+    expect(() =>
+      db.command({
+        ...reopen,
+        action: "retry",
+        commandId: "old-retry",
+        expectedRevision: 2,
+      }),
+    ).toThrow(/trabajo cambió/);
+    db.command({
+      ...choose,
+      commandId: "next",
+      expectedRevision: 2,
+      runId: receipt.runId,
+      storyId: options[2].id,
+    });
+    const next = db.get(p.id);
+    expect(next.edl).toEqual(picker.stories![2].edl);
+    expect(next.run.status).toBe("queued");
+    expect(db.command(reopen)).toEqual(receipt);
+    expect(db.get(p.id)).toEqual(next);
+  },
+);
+
+test("el reintento mantiene el montaje y gana frente a una ventana atrasada", async () => {
+  const { db, p, reopen } = await chooseFirstStory();
+  const worker = db.claim(p.id)!;
+  db.update(worker, "failed");
+  const second = db.command({ ...reopen, action: "retry", commandId: "retry" });
+  expect(() => db.command(reopen)).toThrow(/trabajo cambió/);
+  const again = db.claim(p.id)!;
+  expect(again.edl).toEqual(worker.edl);
+  db.update(again, "failed");
+  expect(() => db.command({ ...reopen, runId: second.runId })).toThrow(
+    /volver a elegir/,
+  );
+});
+
+test("la elección no sustituye una propuesta, una edición o una exportación previa", async () => {
+  const { db, p, base, reopen } = await chooseFirstStory();
+  const worker = db.claim(p.id)!;
+  db.update(worker, "failed");
+  const stopped = db.get(p.id);
+  for (const state of [
+    { firstStoryExport: undefined },
+    { output: { id: "film", revision: 1, frames: 90 } },
+    { history: [{ id: "older", revision: 1, frames: 90 }] },
+    { run: { ...stopped.run, operation: "render" } },
+  ])
+    expect(canReopenStories({ ...stopped, ...state })).toBe(false);
+  db.command({
+    ...base,
+    action: "scene",
+    commandId: "offer",
+    cutId: "0-0",
+    instruction: "sin audio",
+  });
+  const proposed = db.get(p.id);
+  expect(proposed.proposal).toBeDefined();
+  expect(() => db.command(reopen)).toThrow(/volver a elegir/);
+  expect(db.get(p.id)).toEqual(proposed);
+  db.command({
+    ...base,
+    action: "accept",
+    commandId: "accept",
+    proposalId: proposed.proposalId,
+  });
+  expect(() => db.command(reopen)).toThrow(/edición cambió/);
+  expect(db.get(p.id).edl).toEqual(proposed.proposal);
+});
+
+test.each(["edl", "catalog", "grid"] as const)(
+  "rechaza la recuperación si el contenido de %s ya cambió",
+  async (field) => {
+    const { db, p, reopen } = await chooseFirstStory();
+    const worker = db.claim(p.id)!;
+    if (field === "edl")
+      worker.edl = {
+        ...worker.edl!,
+        acts: worker.firstStoryExport!.options[2].edl.acts,
+      };
+    if (field === "catalog")
+      worker.catalog = {
+        ...worker.catalog!,
+        clips: [{ ...worker.catalog!.clips[0], description: "Otra" }],
+      };
+    if (field === "grid") worker.grid = { ...worker.grid!, beats: [15] };
+    db.update(worker, "failed");
+    const stopped = db.get(p.id);
+    expect(canReopenStories(stopped)).toBe(false);
+    expect(() => db.command(reopen)).toThrow(/volver a elegir/);
+    expect(db.get(p.id)).toEqual(stopped);
+  },
+);
+
+test("una sola historia conserva la opción de reintentar", async () => {
+  const { db, p, reopen } = await chooseFirstStory(true);
+  db.command({ ...reopen, action: "cancel", commandId: "cancel" });
+  expect(() => db.command(reopen)).toThrow(/volver a elegir/);
+  expect(db.get(p.id).edl).toBeDefined();
+});
 
 test("una pestaña desactualizada no cancela ni reintenta el trabajo de otra", async () => {
   const { db, base, p } = await openProject();

@@ -34,6 +34,29 @@ export function canFinishHere(p: Project) {
   );
 }
 
+export function canReopenStories(p: Project) {
+  return (
+    (p.run.status === "cancelled" || p.run.status === "failed") &&
+    p.run.operation === "chooseStory" &&
+    p.firstStoryExport?.runId === p.run.id &&
+    p.firstStoryExport.options.length > 1 &&
+    p.mode === "manual" &&
+    !!p.discover &&
+    !!p.chosenStory &&
+    p.edl?.revision === p.revision &&
+    p.edl.durationFrames === p.targetFrames &&
+    !p.edl.keptMoment &&
+    p.catalog?.projectId === p.id &&
+    p.catalog.targetFrames === p.targetFrames &&
+    !!p.grid &&
+    !p.stories &&
+    !p.proposal &&
+    !p.output &&
+    !p.history?.length &&
+    !p.archive
+  );
+}
+
 // Offer the same recoverable target in Studio, project summaries and wait
 // responses. Duplicate media can make the first edit impossible even before
 // automatic indexing has a catalog to show.
