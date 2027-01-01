@@ -48,7 +48,18 @@ const Clip = S.Struct({
   transcript: S.NullOr(S.Array(Segment)),
   voice: Events,
   // Withheld words, including private exchanges in a portable copy. Never open automatically.
-  reservedVoice: S.optionalKey(Events),
+  reservedVoice: S.optionalKey(
+    S.NullOr(
+      S.Array(
+        S.Struct({
+          inFrame: Frame,
+          outFrame: Length,
+          // A local ASR guard already includes the associated voice exchange.
+          bounded: S.optionalKey(S.Boolean),
+        }),
+      ),
+    ),
+  ),
   laughter: Events,
   emotionScore: S.NullOr(Score),
   visualQuality: S.NullOr(Score),

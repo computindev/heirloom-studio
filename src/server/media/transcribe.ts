@@ -84,8 +84,11 @@ export function alignTranscript(
     );
     // Very brief intersections cannot support a whole sentence. Dead air
     // between replies contributes no evidence for the words.
+    // Allow quick replies without publishing an entire sentence in a
+    // fraction of a second (at least 100 ms of voice per written word).
+    const wordCount = text.match(/[\p{L}\p{N}]+/gu)?.length ?? 0;
     const supported =
-      covered >= Math.max(6, (b - a) / 5) &&
+      covered >= Math.max(6, (b - a) / 5, 3 * wordCount) &&
       !crossesGap &&
       reliable(tokens, requireTokens);
     return [
@@ -99,34 +102,67 @@ export function alignTranscript(
       },
     ];
   });
-  // A rejected word can complete “no me grabes” just outside the VAD edge.
-  // Classify each detector exchange independently. Never let an uncertain
-  // line merge two distant exchanges, or persist its text as evidence.
-  const reservedVoice = candidates.some((c) => !c.supported)
-    ? exchanges({ ...clip, transcript: null }).filter((v) => {
-        const nearby = candidates.filter(
-          (c) =>
-            c.a < v.outFrame + exchangePauseFrames &&
-            v.inFrame - exchangePauseFrames < c.b,
-        );
-        if (!nearby.some((c) => !c.supported)) return false;
-        const direct = nearby.filter(
-          (c) => c.inFrame < v.outFrame && v.inFrame < c.outFrame,
-        );
-        return [nearby, direct].some(
-          (group) =>
-            interpretSpanish(group.map((c) => c.text).join(" ")) === "delicate",
-        );
-      })
-    : [];
-  let omitted = false;
+  // Find the smallest consecutive lines supporting a privacy request.
+  // Their original ASR interval includes any tail or masked speech missed
+  // by Silero. Never expand through unrelated lines simply because a
+  // neighbour was uncertain. The longest sensitive phrase spans five words.
+  const guards: { inFrame: number; outFrame: number; bounded: true }[] = [];
+  const windows = exchanges({ ...clip, transcript: null });
+  for (let i = 0; i < candidates.length; i++) {
+    let text = "";
+    let uncertain = false;
+    const end = candidates[i];
+    for (let start = i; start >= Math.max(0, i - 5); start--) {
+      const line = candidates[start];
+      if (start < i && candidates[start + 1].a - line.b > exchangePauseFrames)
+        break;
+      text = (line.text + " " + text).trim();
+      // Even a confident line may be clipped at the VAD boundary.
+      // Its unaligned leading and trailing words still need review.
+      uncertain ||=
+        !line.supported || line.a < line.inFrame || line.b > line.outFrame;
+      if (interpretSpanish(text) !== "delicate") continue;
+      // A shorter request ending earlier belongs to that earlier line.
+      if (
+        start < i &&
+        interpretSpanish(
+          candidates
+            .slice(start, i)
+            .map((x) => x.text)
+            .join(" "),
+        ) === "delicate"
+      )
+        break;
+      if (!uncertain) break;
+      let inFrame = line.a,
+        outFrame = end.b;
+      for (const v of windows) {
+        if (v.inFrame < end.b && line.a < v.outFrame) {
+          inFrame = Math.min(inFrame, v.inFrame);
+          outFrame = Math.max(outFrame, v.outFrame);
+        }
+      }
+      guards.push({ inFrame, outFrame, bounded: true });
+      break;
+    }
+  }
+  const reservedVoice: typeof guards = [];
+  for (const guard of guards.sort((a, b) => a.inFrame - b.inFrame)) {
+    const prev = reservedVoice.at(-1);
+    if (prev && guard.inFrame <= prev.outFrame)
+      prev.outFrame = Math.max(prev.outFrame, guard.outFrame);
+    else reservedVoice.push(guard);
+  }
+  let omission = false;
   const lines: NonNullable<Clip["transcript"]>[number][] = [];
   for (const { supported, inFrame, outFrame, text } of candidates) {
     if (
       !supported ||
       reservedVoice.some((v) => v.inFrame < outFrame && inFrame < v.outFrame)
     ) {
-      omitted = true;
+      // An omitted first line may be a negation. Treat the next
+      // interpretation as uncertain even when no earlier quote survived.
+      omission = true;
       continue;
     }
     lines.push({
@@ -134,9 +170,9 @@ export function alignTranscript(
       outFrame,
       text,
       intent: "unknown",
-      ...(omitted && lines.length ? { omissionBefore: true } : {}),
+      ...(omission ? { omissionBefore: true } : {}),
     });
-    omitted = false;
+    omission = false;
   }
   return { lines, ...(reservedVoice.length ? { reservedVoice } : {}) };
 }

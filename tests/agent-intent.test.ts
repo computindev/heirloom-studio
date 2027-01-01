@@ -2043,3 +2043,51 @@ test("quiet return resolves against completed cuts and explains requests about a
     expect(result.answer).toMatch(/todas las pausas/);
   }
 });
+
+import { alignTranscript } from "../src/server/media/transcribe";
+test("un agente no puede abrir el intervalo de una petición privada entre dos detecciones", () => {
+  const voice = [
+    { inFrame: 15, outFrame: 45 },
+    { inFrame: 110, outFrame: 140 },
+  ];
+  const p = project({ frames: 190, voice });
+  const source = p.catalog!.clips[0];
+  const text = "Por favor no me grabes, Mateo.";
+  const result = alignTranscript(
+    {
+      transcription: [
+        {
+          offsets: { from: 500, to: 4600 },
+          text,
+          tokens: text.split(" ").map((text) => ({ text, p: 0.98 })),
+        },
+      ],
+    },
+    source,
+    true,
+  );
+  Object.assign(source, {
+    transcript: result.lines,
+    reservedVoice: result.reservedVoice,
+  });
+  p.edl = compile(
+    {
+      acts: [
+        [shot("talk", false, 51, 109)],
+        [shot("middle", false, 5, 67)],
+        [shot("end")],
+      ],
+    },
+    p.catalog!,
+    7,
+  );
+  expect(result.lines).toEqual([]);
+  expect(() => propose(p, "Toma 1 con audio")).toThrow(
+    /delicada|reservada|incompleta/,
+  );
+  const draft = clean(p.edl);
+  draft[0][0] = { ...draft[0][0], keepOriginalAudio: true };
+  expect(() => proposedEdit(p, { acts: draft })).toThrow(
+    /delicada|privada|reservada|conversación/,
+  );
+});

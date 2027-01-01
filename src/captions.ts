@@ -1,4 +1,4 @@
-import { completeAudioAt, exchanges, interpretSpanish } from "./dialogue";
+import { completeAudioAt, exchanges, interpretLines } from "./dialogue";
 import type { Project } from "./schemas/commands";
 
 export type Caption = {
@@ -80,9 +80,7 @@ export function captionsFor(p: Project): Caption[] {
         clip.reservedVoice?.some(
           (v) => v.inFrame < exchange.outFrame && exchange.inFrame < v.outFrame,
         ) ||
-        group.some((line) => line.intent === "delicate") ||
-        interpretSpanish(group.map((line) => line.text).join(" ")) ===
-          "delicate"
+        interpretLines(group) === "delicate"
       )
         continue;
       // Whisper can round consecutive boundaries to the same video frame.
