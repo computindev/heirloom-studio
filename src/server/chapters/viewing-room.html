@@ -322,7 +322,8 @@
           font-size: 0.94rem;
           padding: 0.55rem 0.5rem;
         }
-        #play {
+        #play,
+        #raise:not([hidden]) {
           grid-column: 1/-1;
         }
       }
@@ -544,7 +545,8 @@
             stamp.textContent = duration(Math.floor(cue.inFrame / 30) * 30);
             line.append(stamp, cue.text);
             line.onclick = () => {
-              film.currentTime = cue.inFrame / 30;
+              // Enter the cue even if WebVTT rounded the first frame up.
+              film.currentTime = Math.ceil((cue.inFrame * 1000) / 30) / 1000;
               resume();
             };
             words.append(line);
@@ -580,8 +582,10 @@
         if (play) resume();
       }
       function resume() {
-        const attempt = sequence;
-        film.play().catch(() => {
+        const attempt = ++sequence;
+        film.play().catch((error) => {
+          // The viewer may have pressed pause before play() settled.
+          if (error?.name === "AbortError" && film.paused) return;
           if (attempt === sequence && !film.error)
             state.textContent = "Pulsa reproducir en el vídeo para continuar.";
         });
@@ -593,6 +597,7 @@
       };
       restart.onclick = () => choose(0, true);
       film.onpause = controls;
+      film.onplay = controls;
       film.ontimeupdate = () => {
         const reading = byId("reading");
         if (!reading.open || reading.hidden || !items[selected].track) return;
