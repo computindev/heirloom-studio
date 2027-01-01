@@ -1,4 +1,5 @@
 import { getRequest, setResponseHeader } from "@tanstack/react-start/server";
+import type { DatabaseSync } from "node:sqlite";
 import { Effect, Schema as S } from "effect";
 import {
   applyYearChange,
@@ -31,7 +32,12 @@ import {
 } from "../jobs/db";
 import { photoInput } from "../media/photo";
 import { verifiedFile } from "../media/verified";
-import { DateReviewChanged, reviewJpegDates } from "./year-capture.server";
+import { cameraDays, fitsNote } from "../../one-day";
+import {
+  DateReviewChanged,
+  reviewJpegDates,
+  verifyDayPhotos,
+} from "./year-capture.server";
 import { local } from "./local.server";
 
 import { checkAlbumDismissal } from "./album-traditions.server";
@@ -180,12 +186,18 @@ export function featuredYearIdea() {
   });
 }
 
-export function privateResponse<A>(operation: () => A | Promise<A>) {
-  local(getRequest());
+export function privateResponse<A>(
+  operation: (signal: AbortSignal) => A | Promise<A>,
+) {
+  const request = getRequest();
+  local(request);
   setResponseHeader("Cache-Control", "private, no-store");
   return Effect.runPromise(
     Effect.tryPromise({
-      try: async () => ({ ok: true as const, value: await operation() }),
+      try: async () => ({
+        ok: true as const,
+        value: await operation(request.signal),
+      }),
       catch: (error) =>
         error instanceof NoteError
           ? error.message
@@ -196,8 +208,9 @@ export function privateResponse<A>(operation: () => A | Promise<A>) {
   );
 }
 
-export async function captureDatesForProject(
+async function scanProjectDates(
   input: unknown,
+  oneDay: boolean,
   signal?: AbortSignal,
 ) {
   const { projectId: id, after } = S.decodeUnknownSync(
@@ -211,17 +224,23 @@ export async function captureDatesForProject(
   )(typeof input === "string" ? { projectId: input } : input);
   const project = get(id);
   const notes = getYearNotes(id);
-  const saved = new Set(notes.entries.map((n) => n.sourceHash));
+  const saved = new Map(notes.entries.map((n) => [n.sourceHash, n]));
   const photos = project
-    .catalog!.clips.filter((clip) => clip.photo)
+    .catalog!.clips.filter((clip) => clip.photo && (!oneDay || !clip.hasAudio))
     .map((clip) => clip.sourceHash);
-  const wanted = new Set(photos.filter((source) => !saved.has(source)));
+  const wanted = new Set(
+    photos.filter((source) => {
+      const note = saved.get(source);
+      return oneDay ? !note?.exclude && !note?.approximate : !note;
+    }),
+  );
   if (project.archive?.originals === false)
     return { status: "not-included" as const };
   if (!wanted.size)
     return {
       status: "scanned" as const,
       candidates: [],
+      revision: notes.revision,
       limited: false,
       checked: 0,
       next: undefined,
@@ -230,17 +249,46 @@ export async function captureDatesForProject(
     const review = await reviewJpegDates(
       sourceDirectory(project),
       wanted,
-      hash([id, project.run.id, photos]),
+      hash([id, project.run.id, photos, oneDay ? notes.revision : "notes"]),
       after,
       signal,
     );
-    return { status: "scanned" as const, ...review };
+    const candidates = oneDay
+      ? review.candidates.filter((c) => fitsNote(c, saved.get(c.sourceHash)))
+      : review.candidates;
+    return {
+      status: "scanned" as const,
+      ...review,
+      candidates,
+      revision: notes.revision,
+    };
   } catch (error) {
     signal?.throwIfAborted();
     if (error instanceof DateReviewChanged)
       return { status: "changed" as const };
     return { status: "unavailable" as const };
   }
+}
+
+export const captureForDay = (input: unknown, signal?: AbortSignal) =>
+  scanProjectDates(input, true, signal);
+
+export async function captureDatesForProject(
+  input: unknown,
+  signal?: AbortSignal,
+) {
+  const scan = await scanProjectDates(input, false, signal);
+  if (scan.status !== "scanned") return scan;
+  const { revision: _revision, ...page } = scan;
+  return {
+    ...page,
+    candidates: page.candidates.map(({ sourceHash, year, month, day }) => ({
+      sourceHash,
+      year,
+      month,
+      day,
+    })),
+  };
 }
 
 export async function privateYearDates(input: unknown) {
@@ -256,7 +304,7 @@ export async function privateYearDates(input: unknown) {
 
 // Only the local owner endpoint may resolve a private idea into public cuts.
 // Hold the notebook read transaction until the guarded project save returns.
-export async function approvePhotoFilm(input: unknown) {
+export async function approvePhotoFilm(input: unknown, signal?: AbortSignal) {
   const a = S.decodeUnknownSync(FilmApproval, { onExcessProperty: "error" })(
     input,
   );
@@ -287,10 +335,39 @@ export async function approvePhotoFilm(input: unknown) {
   } catch {
     throw unavailable;
   }
+  let dayReview: Awaited<ReturnType<typeof verifyDayPhotos>> | undefined;
+  const changedDay = new NoteError(
+    "La selección del día cambió. Vuelve a buscar las fechas y revisa las fotos antes de aprobar.",
+  );
+  if ("day" in a) {
+    if (
+      initial.archive?.originals === false ||
+      !initial.catalog ||
+      a.clips.length !== a.positions.length ||
+      new Set(a.clips).size !== a.clips.length ||
+      new Set(a.positions).size !== a.positions.length
+    )
+      throw changedDay;
+    const byId = new Map(initial.catalog.clips.map((c) => [c.clipId, c]));
+    const requested = a.clips.map((id, i) => {
+      const clip = byId.get(id);
+      if (!clip?.photo || clip.hasAudio) throw changedDay;
+      return { sourceHash: clip.sourceHash, position: a.positions[i] };
+    });
+    try {
+      dayReview = await verifyDayPhotos(
+        sourceDirectory(initial),
+        requested,
+        signal,
+      );
+    } catch {
+      throw changedDay;
+    }
+  }
   // Re-read the notebook and project after the asynchronous file checks.
-  return readStore(root, (db) => {
-    if (!db) throw stale;
-    db.exec("BEGIN");
+  // Approval may be the project's first notebook operation. The transaction
+  // prevents a simultaneous date correction even when there were zero notes.
+  const apply = (db: DatabaseSync) => {
     const { revision, state } = readRow(a.projectId, db);
     const p = get(a.projectId);
     if (
@@ -304,18 +381,29 @@ export async function approvePhotoFilm(input: unknown) {
       hash(p.catalog) !== a.catalogHash ||
       (p.edl ?? p.stories?.[0]?.edl)?.catalogHash !== a.catalogHash ||
       p.grid?.musicHash !== a.musicHash ||
-      p.catalog?.projectId !== a.projectId ||
-      state.dismissed.includes(a.ideaId)
+      p.catalog?.projectId !== a.projectId
     )
       throw stale;
-    const idea = matchingIdeas(state.entries, p.catalog).find(
-      (i) => i.id === a.ideaId,
-    );
-    if (!idea) throw stale;
-    const film = photoFilm(p, idea.sources, a.slow);
+    let sources: readonly string[];
+    if ("day" in a && dayReview) {
+      const notes = new Map(state.entries.map((n) => [n.sourceHash, n]));
+      const eligible = dayReview.photos.filter((c) =>
+        fitsNote(c, notes.get(c.sourceHash)),
+      );
+      const group = cameraDays(eligible).find((g) => g.day === a.day);
+      if (!group || group.photos.length !== a.clips.length) throw changedDay;
+      sources = group.photos.map((c) => c.sourceHash);
+    } else if ("ideaId" in a) {
+      const idea = matchingIdeas(state.entries, p.catalog).find(
+        (i) => i.id === a.ideaId,
+      );
+      if (!idea || state.dismissed.includes(idea.id)) throw stale;
+      sources = idea.sources;
+    } else throw changedDay;
+    const film = photoFilm(p, sources, a.slow);
     if (!film.acts) throw new NoteError(film.error);
     if (film.same) throw new NoteError("Ya es tu película actual.");
-    const ids = idea.sources.map(
+    const ids = sources.map(
       (hash) => p.catalog!.clips.find((c) => c.sourceHash === hash)!.clipId,
     );
     if (
@@ -342,6 +430,11 @@ export async function approvePhotoFilm(input: unknown) {
           verifyMovie?.();
           verifyMusic();
           try {
+            dayReview?.recheck();
+          } catch {
+            throw changedDay;
+          }
+          try {
             for (const check of verifyImages) check();
           } catch {
             throw missing;
@@ -351,8 +444,14 @@ export async function approvePhotoFilm(input: unknown) {
         film.finish,
       );
     } catch (e) {
-      if (e === missing) throw e;
+      if (e === missing || e === changedDay) throw e;
       throw unavailable;
     }
+  };
+  if (dayReview) return writeStore(root, apply);
+  return readStore(root, (db) => {
+    if (!db) throw stale;
+    db.exec("BEGIN");
+    return apply(db);
   });
 }

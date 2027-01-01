@@ -36,11 +36,18 @@ export const reviewYearDates = createServerFn({ method: "POST" })
     return api.privateYearDates(data);
   });
 
+export const reviewDayDates = createServerFn({ method: "POST" })
+  .validator((input: { projectId: string; after?: string }) => input)
+  .handler(async ({ data }) => {
+    const api = await import("./years.server");
+    return api.privateResponse((signal) => api.captureForDay(data, signal));
+  });
+
 export const approveYearFilm = createServerFn({ method: "POST" })
   .validator((input: import("../editorial/years").FilmApproval) => input)
   .handler(async ({ data }) => {
     const api = await import("./years.server");
-    return api.privateResponse(() => api.approvePhotoFilm(data));
+    return api.privateResponse((signal) => api.approvePhotoFilm(data, signal));
   });
 
 export const familyFolderChoices = createServerFn({ method: "POST" })

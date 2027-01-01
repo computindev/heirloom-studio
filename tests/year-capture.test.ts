@@ -14,6 +14,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
+import { cameraDays, fitsNote, type CameraPhoto } from "../src/one-day";
 import { cameraJpeg } from "./year-capture-fixture";
 
 const dir = mkdtempSync(join(tmpdir(), "year-capture-"));
@@ -301,4 +302,91 @@ test("retoma el primer archivo que no cupo en el presupuesto de bytes", async ()
   expect(second.checked).toBe(9);
   expect(second.next).toBeUndefined();
   expect(second.candidates.map((candidate) => candidate.year)).toEqual([2001]);
+});
+
+const photo = (
+  sourceHash: string,
+  day: number,
+  clock: string,
+  position: number,
+): CameraPhoto => ({
+  sourceHash,
+  year: 1998,
+  month: 10,
+  day,
+  clock,
+  position,
+});
+
+test("two camera days stay distinct across shuffled catalogs and tied clocks", () => {
+  const photos = [
+    photo("e", 9, "15:40:00", 0),
+    photo("c", 8, "16:12:02", 1),
+    photo("d", 9, "15:25:00", 2),
+    photo("a", 8, "16:12:02", 3),
+    photo("z", 8, "16:00:00", 4),
+    photo("single", 6, "10:00:00", 5),
+  ];
+  for (const input of [
+    photos,
+    [...photos].reverse(),
+    [...photos.slice(3), ...photos.slice(0, 3)],
+  ]) {
+    expect(
+      cameraDays(input).map((g) => [g.day, g.photos.map((x) => x.sourceHash)]),
+    ).toEqual([
+      ["1998-10-08", ["z", "a", "c"]],
+      ["1998-10-09", ["d", "e"]],
+    ]);
+  }
+});
+
+test("camera dates respect corrections, uncertainty and exclusion in an existing note", () => {
+  const original = photo("a", 8, "12:01:03", 0);
+  const note = {
+    sourceHash: "a",
+    year: 1998,
+    month: 10,
+    day: 8,
+    event: "Private",
+    evidence: "Private",
+  };
+  expect(fitsNote(original, undefined)).toBe(true);
+  expect(fitsNote(original, note)).toBe(true);
+  for (const correction of [
+    { day: 7 },
+    { year: 1999 },
+    { month: 11 },
+    { exclude: true },
+    { approximate: true },
+  ])
+    expect(fitsNote(original, { ...note, ...correction })).toBe(false);
+});
+
+test("la aprobación comprueba cada huella y vuelve a comprobar el original al guardar", async () => {
+  const { reviewJpegDates, verifyDayPhotos } =
+    await import("../src/server/functions/year-capture.server");
+  const originals = mkdtempSync(join(dir, "dia-"));
+  const early = cameraJpeg("2004:04:09 11:08:45");
+  const late = cameraJpeg("2004:04:09 14:58:07");
+  const other = cameraJpeg("2004:04:10 11:08:45");
+  const photos = [late, other, early];
+  const hashes = photos.map((b) =>
+    createHash("sha256").update(b).digest("hex"),
+  );
+  photos.forEach((b, i) => writeFileSync(join(originals, i + ".jpg"), b));
+  const page = await reviewJpegDates(originals, new Set(hashes), "day");
+  const [group] = cameraDays(page.candidates);
+  const verified = await verifyDayPhotos(originals, group.photos);
+  expect(verified.photos.map((c) => [c.position, c.clock])).toEqual([
+    [2, "11:08:45"],
+    [0, "14:58:07"],
+  ]);
+  expect(verified.recheck).not.toThrow();
+  await expect(
+    verifyDayPhotos(originals, [{ sourceHash: hashes[2], position: 1 }]),
+  ).rejects.toThrow();
+  writeFileSync(join(originals, "2.jpg"), other);
+  expect(verified.recheck).toThrow();
+  await expect(verifyDayPhotos(originals, group.photos)).rejects.toThrow();
 });

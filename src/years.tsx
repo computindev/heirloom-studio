@@ -216,28 +216,29 @@ function hasDraft(p: Project) {
   }
 }
 
-function FilmProposal({
+export function FilmProposal({
   p,
-  idea,
+  sources,
+  evidence,
   revision,
   busy,
+  onApproving,
 }: {
   p: Project;
-  idea: YearIdea;
+  sources: readonly string[];
+  onApproving?: (busy: boolean) => void;
+  evidence: { ideaId: string } | { day: string; positions: number[] };
   revision: number;
   busy: boolean;
 }) {
   const client = useQueryClient();
   const [slow, setSlow] = useState(false);
-  const longVersion = useMemo(
-    () => photoFilm(p, idea.sources, true),
-    [p, idea],
-  );
-  const standard = useMemo(() => photoFilm(p, idea.sources), [p, idea]);
+  const longVersion = useMemo(() => photoFilm(p, sources, true), [p, sources]);
+  const standard = useMemo(() => photoFilm(p, sources), [p, sources]);
   const extended = slow && !!longVersion.acts;
   const identity = [
     revision,
-    idea.id,
+    "ideaId" in evidence ? evidence.ideaId : evidence.day,
     extended,
     p.revision,
     p.run.id,
@@ -274,6 +275,7 @@ function FilmProposal({
     if (saving || busy || !onProposal || !film.acts) return;
     if (hasDraft(p)) return warn(draftWarning);
     save(true);
+    onApproving?.(true);
     warn("");
     document.dispatchEvent(new Event("heirloom:pause"));
     try {
@@ -282,14 +284,14 @@ function FilmProposal({
           projectId: p.id,
           revision: p.revision,
           notesRevision: revision,
-          ideaId: idea.id,
+          ...evidence,
           runId: p.run.id,
           outputId: p.output?.id ?? null,
           catalogHash: (p.edl ?? p.stories![0].edl).catalogHash,
           musicHash: p.grid!.musicHash,
           frames: film.frames,
           slow: extended,
-          clips: idea.sources.map(
+          clips: sources.map(
             (hash) =>
               p.catalog!.clips.find((c) => c.sourceHash === hash)!.clipId,
           ),
@@ -304,18 +306,20 @@ function FilmProposal({
       );
     } finally {
       save(false);
+      onApproving?.(false);
     }
   }
   return (
     <section className="yearFilm" aria-label="Propuesta de película">
       <strong>
         {first ? "Tu primera película" : "Crear una versión"} con estas{" "}
-        {idea.sources.length} fotos · {seconds(film.frames)}
+        {sources.length} fotos · {seconds(film.frames)}
       </strong>
       <small>
-        Solo estas fotos en orden de fecha, con la música del proyecto y cortes
-        directos. Sin audio de cámara, fechas impresas, títulos ni créditos. Las
-        notas siguen privadas.
+        Solo estas fotos en orden de{" "}
+        {"day" in evidence ? "hora de cámara" : "fecha"}, con la música del
+        proyecto y cortes directos. Sin audio de cámara, fechas impresas,
+        títulos ni créditos. Las notas siguen privadas.
       </small>
       {longVersion.acts && (
         <label className="yearPace">
@@ -547,7 +551,13 @@ function Connection({
           Descartar esta idea
         </button>
       </div>
-      <FilmProposal p={p} idea={idea} revision={revision} busy={busy} />
+      <FilmProposal
+        p={p}
+        sources={idea.sources}
+        evidence={{ ideaId: idea.id }}
+        revision={revision}
+        busy={busy}
+      />
     </section>
   );
 }

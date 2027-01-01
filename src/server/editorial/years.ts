@@ -5,7 +5,7 @@ import {
   familyContext,
   familyCredit,
 } from "../../family-contribution";
-import { mixedAlbumLimit } from "../../album";
+import { localMixedAlbumLimit, mixedAlbumLimit } from "../../album";
 import type { Catalog } from "../../schemas/contracts";
 import { hash } from "./bounds";
 
@@ -100,9 +100,8 @@ export const emptyNotes: YearState = {
 };
 export const decodeNotes = S.decodeUnknownSync(State, strict);
 export const ProjectId = text(100);
-export const FilmApproval = S.Struct({
+const reviewedFilm = {
   projectId: ProjectId,
-  ideaId: digest,
   revision: S.Natural,
   notesRevision: S.Natural,
   runId: text(100),
@@ -111,8 +110,22 @@ export const FilmApproval = S.Struct({
   musicHash: text(100),
   frames: S.Natural,
   slow: S.optionalKey(S.Boolean),
-  clips: S.Array(text(100)).check(S.isBetweenLength(2, mixedAlbumLimit)),
-});
+};
+export const FilmApproval = S.Union([
+  S.Struct({
+    ...reviewedFilm,
+    ideaId: digest,
+    clips: S.Array(text(100)).check(S.isBetweenLength(2, mixedAlbumLimit)),
+  }),
+  S.Struct({
+    ...reviewedFilm,
+    clips: S.Array(text(100)).check(S.isBetweenLength(2, localMixedAlbumLimit)),
+    day: S.String.check(S.isPattern(/^\d{4}-\d{2}-\d{2}$/)),
+    positions: S.Array(number(0, 4095)).check(
+      S.isBetweenLength(2, localMixedAlbumLimit),
+    ),
+  }),
+]);
 export type FilmApproval = typeof FilmApproval.Type;
 const Update = S.Struct({
   projectId: ProjectId,

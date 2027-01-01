@@ -413,3 +413,62 @@
   text-decoration: underline;
   text-underline-offset: 3px;
 }
+
+.oneDay {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  padding-block: 8px 16px;
+}
+.oneDay > p {
+  max-width: 70ch;
+}
+.oneDay > button,
+.oneDay > label {
+  justify-self: start;
+}
+.oneDayPhotos {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(145px, 100%), 1fr));
+  gap: 8px;
+  min-width: 0;
+  max-height: 420px;
+  overflow: auto;
+  border: 0;
+  padding: 0;
+}
+.oneDayPhotos legend {
+  margin-bottom: 8px;
+}
+.oneDayPhotos label {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-content: start;
+  align-items: center;
+  gap: 8px;
+  padding: 6px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  cursor: pointer;
+}
+.oneDayPhotos label:has(input:checked) {
+  background: #f1f5ed;
+  border-color: #819887;
+}
+.oneDayPhotos input {
+  grid-area: 2 / 1;
+  width: 18px;
+  height: 18px;
+  accent-color: #315b44;
+}
+.oneDayPhotos img {
+  grid-area: 1 / 1 / 2 / -1;
+  width: 100%;
+  height: clamp(68px, 12vw, 145px);
+  object-fit: contain;
+  background: #222622;
+  border-radius: 4px;
+}
+.oneDayPhotos span {
+  white-space: nowrap;
+}
