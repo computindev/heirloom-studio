@@ -542,7 +542,10 @@ export function DirectorChat({
                   {cuts.map((cut, i) => (
                     <option key={i} value={i + 1}>
                       {i + 1} · {((cut.outFrame - cut.inFrame) / 30).toFixed(1)}{" "}
-                      s{cut.muteMusic ? " · Sin música" : ""}
+                      s
+                      {cut.originalReduction &&
+                        ` · Original −${cut.originalReduction} dB`}
+                      {cut.muteMusic ? " · Sin música" : ""}
                     </option>
                   ))}
                 </select>

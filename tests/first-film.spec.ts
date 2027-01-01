@@ -89,6 +89,22 @@ test("elegir antes de crear y cambiar la foto sin perder el sonido", async ({
   const source = page.getByRole("button", { name: /Sonido original/ });
   if ((await source.getAttribute("aria-pressed")) === "false")
     await source.click();
+  const original = page.getByLabel("Nivel original de esta toma");
+  const monitor = page.locator(".bench .monitor video").first();
+  await expect(original).toHaveValue("0");
+  for (const level of [6, 9]) {
+    await original.selectOption(String(level));
+    await expect
+      .poll(() => monitor.evaluate((v) => (v as HTMLVideoElement).volume))
+      .toBeCloseTo(10 ** (-level / 20), 4);
+  }
+  for (const level of [6, 0]) {
+    await page.getByRole("button", { name: "Deshacer", exact: true }).click();
+    await expect(original).toHaveValue(String(level));
+    await expect
+      .poll(() => monitor.evaluate((v) => (v as HTMLVideoElement).volume))
+      .toBeCloseTo(10 ** (-level / 20), 4);
+  }
   const choose = page.getByLabel("Foto sobre la voz", { exact: true });
   const manual = choose.getByRole("option", {
     name: new RegExp("^" + index + " ·"),

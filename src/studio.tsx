@@ -1594,6 +1594,7 @@ export function ProjectView({
                     (c.keepOriginalAudio
                       ? "audio original"
                       : "sin audio original") +
+                    (c.originalReduction ? ` −${c.originalReduction} dB` : "") +
                     (c.muteMusic ? " · sin música)" : " · con música)"),
                 )
                 .join(" · ")}

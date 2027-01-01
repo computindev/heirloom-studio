@@ -250,6 +250,49 @@ test("the protected recording and its central photo move together through approv
     expect(restored.output?.receipt?.final.sha256).toBe(
       moved.output?.receipt?.final.sha256,
     );
+    // One protected voice fills half of this dry recording. Reducing
+    // both outside voices by 9 dB would require boosting the protected
+    // one to meet loudness. Preserve the export and make repair possible.
+    const dry = draft(start);
+    db.command({
+      action: "save",
+      projectId: restored.id,
+      commandId: "too-quiet",
+      expectedRevision: restored.revision,
+      draft: {
+        acts: dry.acts.map((act, i) =>
+          i === 1
+            ? act
+            : act.map((c) => ({
+                ...c,
+                muteMusic: true,
+                keepOriginalAudio: true,
+                originalReduction: 9,
+              })),
+        ),
+      },
+    });
+    await processJob(db.claim(restored.id)!);
+    const stopped = db.get(restored.id);
+    expect(stopped.run.status, stopped.run.error).toBe("failed");
+    expect(stopped.run.error).toMatch(/Montaje.*0 dB/);
+    expect(stopped.edl!.keptMoment).toEqual(restored.edl?.keptMoment);
+    expect(stopped.output).toEqual(restored.output);
+    expect(await sha256(db.artifact(stopped, stopped.output!.id))).toBe(
+      moved.output?.receipt?.final.sha256,
+    );
+    db.command({
+      action: "save",
+      projectId: restored.id,
+      commandId: "recover",
+      expectedRevision: stopped.revision,
+      draft: draft(start),
+    });
+    await processJob(db.claim(restored.id)!);
+    const recovered = db.get(restored.id);
+    expect(recovered.run.status, recovered.run.error).toBe("succeeded");
+    expect(recovered.edl?.keptMoment).toEqual(saved.edl?.keptMoment);
+    expect(recovered.output?.receipt?.final.passed).toBe(true);
     // Simulate a previously indexed, automatic project after the account
     // has been disconnected. Asking for a new order is still fully local.
     const sql = new DatabaseSync(join(work, "jobs.sqlite"));

@@ -10,6 +10,7 @@ export const operations = [
   "transition",
   "duck",
   "gain",
+  "shotGain",
   "scene",
   "intimate",
   "ending",

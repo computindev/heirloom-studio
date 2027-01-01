@@ -208,6 +208,85 @@ afterAll(() => {
 for (const provider of ["gemini", "openai"] as const) {
   const tokens = provider === "gemini" ? 20 : 24;
   test(
+    provider +
+      " acepta el nivel solicitado sin cambiar otras tomas ni abrir otro micrófono",
+    async () => {
+      const draft = turn().previous!;
+      const acts = draft.acts.map((act, i) =>
+        act.map((x) => ({ ...x, keepOriginalAudio: i === 2 })),
+      );
+      transport.mockResolvedValueOnce(
+        stream(
+          provider,
+          JSON.stringify({
+            reply: "",
+            actions: [{ op: "shotGain", shot: 3, amount: 9, text: "" }],
+          }),
+        ),
+      );
+      const result = await ask({
+        provider,
+        previous: { ...draft, acts },
+        message: "Baja el sonido original de la toma 3 en 9 dB",
+      });
+      expect(result.candidate?.acts.flat(), result.answer).toEqual([
+        ...acts.slice(0, 2).flat(),
+        { ...acts[2][0], originalReduction: 9 },
+      ]);
+      expect(result.tokens).toBe(tokens);
+    },
+  );
+  test.each([
+    ["Baja el sonido original de la toma 2 en 6 dB", "gain", 2, 6],
+    ["Baja el sonido original de la toma 2 en 6 dB", "shotGain", 1, 6],
+    ["Lower the original sound of shot 2 by 6 dB", "shotGain", 2, 9],
+    ["Restaura el nivel original de la toma 1", "gain", 1, 0],
+    ["Baja la música en 6 dB", "shotGain", 1, 6],
+    ["No bajes la voz de la toma 2", "shotGain", 2, 6],
+    ["Apaga el sonido original de la toma 2", "gain", 1, 12],
+  ] as const)(
+    provider + " mantiene el alcance y los decibelios · %s · %s · %i · %i",
+    async (message, op, shot, amount) => {
+      transport.mockResolvedValueOnce(
+        stream(
+          provider,
+          JSON.stringify({
+            reply: "",
+            actions: [{ op, shot, text: "", amount }],
+          }),
+        ),
+      );
+      const result = await ask({ provider, message });
+      expect(result).toMatchObject({ error: true, changes: [], tokens });
+      expect(result.answer).toContain("propuesta válida");
+      expect(result.candidate).toBeUndefined();
+    },
+  );
+  test(
+    provider +
+      " no autoriza un cambio de micrófono adicional al ajustar el nivel",
+    async () => {
+      transport.mockResolvedValueOnce(
+        stream(
+          provider,
+          JSON.stringify({
+            reply: "",
+            actions: [
+              { op: "scene", shot: 2, text: "con audio", amount: 0 },
+              { op: "shotGain", shot: 2, text: "", amount: 6 },
+            ],
+          }),
+        ),
+      );
+      const result = await ask({
+        provider,
+        message: "Baja el sonido original de la toma 2 en 6 dB",
+      });
+      expect(result).toMatchObject({ error: true, changes: [], tokens });
+      expect(result.answer).toContain("propuesta válida");
+    },
+  );
+  test(
     provider + " cannot use a remote operation to override a protected shot",
     async () => {
       db.command({
