@@ -400,7 +400,9 @@ export function localPlan(raw: string, focus: number, count: number): Plan {
     if (shotOps.includes(action.op)) {
       if (moved && !linked && !shotRef.test(normalize(input)))
         return { reply: reviewMovement, actions: [] };
-      linked = true;
+      // Adding photographs uses the focus as a preference for placement.
+      // It does not select a recording or change the scope of the mix.
+      if (action.op !== "photos") linked = true;
       if (action.op === "move") moved = true;
     }
     if (action.op === "move") selected = action.amount;
@@ -415,6 +417,9 @@ export function localPlan(raw: string, focus: number, count: number): Plan {
       (a) =>
         a.op === "photos" ||
         a.op === "intimate" ||
+        a.op === "gain" ||
+        a.op === "duck" ||
+        a.op === "shotGain" ||
         (a.op === "scene" && a.text === "con audio"),
     )
   ) {

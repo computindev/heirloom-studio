@@ -815,6 +815,44 @@ test("una sugerencia de fotos no abre otro micrófono ni esconde un abrazo", () 
   ).toBeUndefined();
 });
 
+test("añadir fotos a la película no selecciona el micrófono de la toma enfocada", () => {
+  const p = project({}, { hasAudio: true, moments: [] }, [
+    clip("photo", { photo: true }),
+  ]);
+  const acts = clean(p.edl!);
+  acts[0][0] = shot("talk", true);
+  acts[1][0] = shot("middle", true);
+  p.edl = compile({ acts }, p.catalog!, 7);
+  for (const request of [
+    "Include more photographs and lower the original sound by 6 dB",
+    "Añade más fotos y baja el sonido original en 12 dB",
+  ]) {
+    const amount = request.includes("12") ? 12 : 6;
+    expect(localPlan(request, 2, 3).actions.map((a) => a.op)).toEqual([
+      "gain",
+      "photos",
+    ]);
+    const v = propose(p, request, 2).candidate!;
+    expect(v.finish.sourceReduction).toBe(amount);
+    expect(v.acts.flat().some((c) => c.cutawayPhotoId)).toBe(true);
+    expect(v.acts.flat().some((c) => c.originalReduction)).toBe(false);
+  }
+  expect(
+    localPlan(
+      "Add photos to the sequence and lower music by 14 dB and lower original sound by 12 dB",
+      1,
+      3,
+    ).actions.map((a) => a.op),
+  ).toEqual(["duck", "gain", "photos"]);
+  expect(
+    localPlan(
+      "Keep the voice in shot 2, add more photos and lower the original sound by 6 dB",
+      1,
+      3,
+    ).actions,
+  ).toContainEqual({ op: "shotGain", shot: 2, amount: 6, text: "" });
+});
+
 test("letting this scene breathe extends the focused shot in both languages", () => {
   const p = project();
   const result = propose(p, "Let this scene breathe.", 3);
