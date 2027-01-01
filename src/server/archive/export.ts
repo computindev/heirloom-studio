@@ -1,3 +1,4 @@
+import type { ArchiveProgress } from "../../backup-progress";
 import { DatabaseSync } from "node:sqlite";
 import { readdir, realpath, lstat } from "node:fs/promises";
 import { extname, join } from "node:path";
@@ -194,7 +195,7 @@ export async function exportProject(
       notesRevision?: number;
       familyRevision?: number;
     };
-    progress?: (stage: string, completed: number, total: number) => void;
+    progress?: ArchiveProgress;
   },
 ) {
   projectId(id);
