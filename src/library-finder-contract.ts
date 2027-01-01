@@ -7,7 +7,8 @@ export const finderLimits = {
   results: 12,
 };
 
-export type FinderInput = { query: string; includeYearNotes: boolean };
+export type FinderClue = { query: string; includeYearNotes: boolean };
+export type FinderInput = FinderClue & { projectId?: string };
 export type MemoryReason =
   | "transcript"
   | "description"
@@ -50,15 +51,39 @@ export function finderInput(input: unknown): FinderInput | undefined {
   )
     return;
   if (
-    Object.keys(input).length !== 2 ||
+    Object.keys(input).some(
+      (key) =>
+        key !== "query" && key !== "includeYearNotes" && key !== "projectId",
+    ) ||
     typeof input.query !== "string" ||
     input.query.length > finderLimits.query ||
     typeof input.includeYearNotes !== "boolean"
   )
     return;
+  const scope = "projectId" in input ? input.projectId : undefined;
+  if (
+    "projectId" in input &&
+    (typeof scope !== "string" || !/^[a-z0-9_-]{1,128}$/i.test(scope))
+  )
+    return;
   const query = input.query.trim();
   if (/[\p{L}\p{N}]/u.test(query))
-    return { query, includeYearNotes: input.includeYearNotes };
+    return {
+      query,
+      includeYearNotes: input.includeYearNotes,
+      ...(typeof scope === "string" && { projectId: scope }),
+    };
+}
+
+export function hasFinderCatalog<
+  P extends Pick<Project, "id" | "mode" | "catalog">,
+>(project: P): project is P & { catalog: NonNullable<Project["catalog"]> } {
+  return (
+    project.mode !== "fixture" &&
+    project.catalog?.projectId === project.id &&
+    Array.isArray(project.catalog.clips) &&
+    project.catalog.clips.length > 0
+  );
 }
 
 export function clipForCue(project: Project | undefined, cue: MemoryCue) {

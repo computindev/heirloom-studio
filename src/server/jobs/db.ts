@@ -325,10 +325,14 @@ export function cataloguedProjects(limit: number) {
     .all(limit)
     .map((row) => readProject(row.data));
 }
-export function get(id: string): Project {
+export function findProject(id: string): Project | undefined {
   const row = db.prepare("SELECT data FROM projects WHERE id=?").get(id);
-  if (!row) throw Error("Proyecto inexistente.");
-  return readProject(row.data);
+  if (row) return readProject(row.data);
+}
+export function get(id: string): Project {
+  const project = findProject(id);
+  if (!project) throw Error("Proyecto inexistente.");
+  return project;
 }
 
 // Revision rows can also be checkpoints of cancelled jobs. A previous valid

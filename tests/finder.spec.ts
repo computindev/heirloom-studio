@@ -598,6 +598,211 @@ test("la frase con risa reproduce las palabras en el segundo uno", async ({
   await expect(video).toHaveJSProperty("paused", true);
 });
 
+test("busca una frase entre dos líneas en un proyecto fuera del límite", async ({
+  page,
+}, testInfo) => {
+  const id = "20200000-0000-4000-8000-000000000002";
+  const { WORKSPACE_ROOT: root } = JSON.parse(process.env.HS_TEST_ENV!);
+  const db = new DatabaseSync(join(root, "jobs.sqlite"));
+  db.exec("PRAGMA busy_timeout=5000");
+  const saved = String(
+    db.prepare("SELECT data FROM projects WHERE id=?").get(id)!.data,
+  );
+  const old: Project = JSON.parse(saved);
+  const duplicateName = "Álbum de prueba · Pasillo";
+  const renamed = JSON.stringify({ ...old, name: duplicateName });
+  const remove = db.prepare("DELETE FROM projects WHERE id=?");
+  const recentIds = Array.from({ length: 4 }, () => randomUUID());
+  const clip = old.catalog!.clips[0];
+  const insert = db.prepare("INSERT INTO projects(id,data) VALUES (?,?)");
+  try {
+    db.prepare("UPDATE projects SET data=? WHERE id=?").run(renamed, id);
+    for (const [index, recentId] of recentIds.entries()) {
+      insert.run(
+        recentId,
+        JSON.stringify({
+          ...old,
+          id: recentId,
+          name: duplicateName,
+          updated: old.updated + 86_400_000 * (Math.floor(index / 2) + 1),
+          catalog: {
+            ...old.catalog,
+            projectId: recentId,
+            clips: Array.from({ length: 1_150 }, (_, n) => ({
+              ...clip,
+              clipId: String(n),
+              description: "",
+              transcript: null,
+              reservedVoice: undefined,
+              moments: undefined,
+            })),
+          },
+        }),
+      );
+    }
+    await page.setViewportSize({ width: 375, height: 814 });
+    const sentence = "Mi risa se escucha en el pasillo";
+    const found = await searchFor(page, sentence);
+    await expect(page.getByRole("status")).toContainText(
+      "No encontramos coincidencias",
+    );
+    await expect(page.getByRole("status")).toContainText(
+      "una parte de los proyectos recientes",
+    );
+    await expect(found).toHaveCount(0);
+    const search = page.getByRole("search", {
+      name: "Buscar en la biblioteca local",
+    });
+    const scope = search.getByRole("combobox", {
+      name: "Buscar en",
+      exact: true,
+    });
+    const submit = search.getByRole("button", { name: "Buscar", exact: true });
+    await expect(scope).toHaveValue("", { timeout: 3_000 });
+    const options = scope.locator("option").filter({ hasText: duplicateName });
+    expect(new Set(await options.allTextContents()).size).toBe(5);
+    await scope.selectOption(id);
+    await expect(search.getByRole("searchbox")).toHaveValue(sentence);
+    await expect(search.getByRole("checkbox")).not.toBeChecked();
+    const reply = page.waitForResponse(
+      (response) =>
+        response.request().method() === "POST" &&
+        !!response.request().postData()?.includes(id),
+    );
+    await submit.click();
+    const response = await reply;
+    expect(response.headers()["cache-control"]).toContain("no-store");
+    expect(new URL(response.url()).search).toBe("");
+    expect(await response.text()).not.toMatch(
+      /Mi risa se escucha|en el pasillo/,
+    );
+    await expect(found.getByRole("listitem")).toHaveCount(1);
+    await expect(found).toContainText("Frase transcrita");
+    await expect(found).toContainText("0:01,00");
+
+    // Let the positive response arrive after the owner changes the project.
+    let release!: () => void;
+    let fetched!: () => void;
+    let completed!: () => void;
+    const fetchedOld = new Promise<void>((resolve) => (fetched = resolve));
+    const delay = new Promise<void>((resolve) => (release = resolve));
+    const completedOld = new Promise<void>((resolve) => (completed = resolve));
+    await page.route(response.url(), async (route) => {
+      if (!route.request().postData()?.includes(id)) return route.continue();
+      const oldResponse = await route.fetch();
+      fetched();
+      await delay;
+      await route.fulfill({ response: oldResponse }).catch(() => {});
+      completed();
+    });
+    await submit.click();
+    await fetchedOld;
+    await scope.selectOption(recentIds[0]);
+    await expect(found).toHaveCount(0);
+    await submit.click();
+    await expect(page.getByRole("status")).toContainText(
+      "No encontramos coincidencias",
+    );
+    release();
+    await completedOld;
+    await expect(found).toHaveCount(0);
+    await page.unroute(response.url());
+
+    // Removing the recent fixtures puts "Dos cometas" from the lake project
+    // inside the library-wide scan. The removed scope stays unavailable.
+    for (const recentId of recentIds) remove.run(recentId);
+    await scope.selectOption(id);
+    remove.run(id);
+    await search.getByRole("searchbox").fill("Dos cometas");
+    await submit.click();
+    await expect(scope).toHaveValue(id);
+    await expect(page.getByRole("alert")).toContainText(
+      "Este proyecto ya no tiene clips disponibles para la búsqueda.",
+    );
+    await expect(found).toHaveCount(0);
+
+    insert.run(id, renamed);
+    await search.getByRole("searchbox").fill(sentence);
+    await submit.click();
+    await expect(found.getByRole("listitem")).toHaveCount(1);
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth),
+    ).toBe(375);
+    await testInfo.attach("finder-scope-mobile", {
+      body: await page.screenshot(),
+      contentType: "image/png",
+    });
+
+    await found.getByRole("button", { name: /Escuchar en Clips/ }).click();
+    await expect(page).toHaveURL("/projects/" + id + "/catalog");
+    expect(
+      await page.evaluate(() => JSON.stringify(history.state)),
+    ).not.toMatch(/pasillo|inFrame|outFrame|clipId/i);
+    const dialog = page.getByRole("dialog");
+    await expect(dialog.locator("video")).toHaveAttribute("src", /^blob:/);
+    await expect(dialog.getByRole("status")).toContainText("1,00 s – 1,77 s");
+  } finally {
+    db.prepare("INSERT OR REPLACE INTO projects(id,data) VALUES (?,?)").run(
+      id,
+      saved,
+    );
+    for (const recentId of recentIds) remove.run(recentId);
+    db.close();
+  }
+});
+
+test("ofrece un proyecto aunque haya más de 48 catálogos recientes", async ({
+  page,
+}) => {
+  const oldId = "20200000-0000-4000-8000-000000000002";
+  const { WORKSPACE_ROOT: root } = JSON.parse(process.env.HS_TEST_ENV!);
+  const db = new DatabaseSync(join(root, "jobs.sqlite"));
+  db.exec("PRAGMA busy_timeout=5000");
+  const old: Project = JSON.parse(
+    String(db.prepare("SELECT data FROM projects WHERE id=?").get(oldId)!.data),
+  );
+  const ids = Array.from({ length: 48 }, () => randomUUID());
+  const insert = db.prepare("INSERT INTO projects(id,data) VALUES (?,?)");
+  const clip = {
+    ...old.catalog!.clips[0],
+    description: "",
+    transcript: null,
+    moments: undefined,
+  };
+  try {
+    for (const id of ids)
+      insert.run(
+        id,
+        JSON.stringify({
+          ...old,
+          id,
+          name: "Catálogo reciente",
+          updated: old.updated + 60_000,
+          catalog: { ...old.catalog, projectId: id, clips: [clip] },
+        }),
+      );
+    const found = await searchFor(page, "Mi risa se escucha en el pasillo");
+    await expect(page.getByRole("status")).toContainText(
+      "una parte de los proyectos recientes",
+    );
+    await expect(found).toHaveCount(0);
+    const search = page.getByRole("search", {
+      name: "Buscar en la biblioteca local",
+    });
+    await search
+      .getByRole("combobox", { name: "Buscar en" })
+      .selectOption(oldId);
+    await search.getByRole("button", { name: "Buscar", exact: true }).click();
+    await expect(found.getByRole("listitem")).toHaveCount(1);
+    await expect(found).toContainText("Frase transcrita");
+    await expect(page.getByRole("status")).toHaveText("1 coincidencia");
+  } finally {
+    const remove = db.prepare("DELETE FROM projects WHERE id=?");
+    for (const id of ids) remove.run(id);
+    db.close();
+  }
+});
+
 test("te quiero sin comillas recupera la frase", async ({ page }) => {
   const found = await searchFor(page, "te quiero");
   await expect(found.getByRole("listitem")).toHaveCount(1);

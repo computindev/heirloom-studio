@@ -6,7 +6,8 @@ import {
 import {
   finderInput,
   finderLimits,
-  type FinderInput,
+  hasFinderCatalog,
+  type FinderClue,
   type FinderResult,
   type MemoryMatch,
   type MemoryReason,
@@ -159,7 +160,7 @@ function spokenPhrase(clip: Clip, phrase: string) {
 
 export function findMemories<A extends SavedProject>(
   projects: readonly A[],
-  raw: FinderInput,
+  raw: FinderClue,
   loadNotes?: (projectId: string) => readonly YearNote[],
   canOpen?: (project: A, clip: Clip) => boolean,
 ): FinderResult {
@@ -204,9 +205,8 @@ export function findMemories<A extends SavedProject>(
       : undefined);
   let scanned = 0;
   for (const project of projects.slice(0, finderLimits.projects)) {
+    if (!hasFinderCatalog(project)) continue;
     const { id, catalog } = project;
-    if (!catalog || catalog.projectId !== id || project.mode === "fixture")
-      continue;
     const remaining = finderLimits.clips - scanned;
     if (catalog.clips.length > remaining) response.scanLimit = true;
     if (!remaining) break;
