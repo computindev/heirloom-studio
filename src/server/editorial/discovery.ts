@@ -330,8 +330,10 @@ export function discoverStories(
     // otherwise promote a different exchange on the arrival-order card.
     offer(
       "sequence",
-      "Tal como llegó",
-      "Desde el principio de la grabación, sin el sonido original.",
+      sound && sound.inFrame === 0 ? "Con música" : "Tal como llegó",
+      sound && sound.inFrame === 0
+        ? "Con música, sin el sonido original. Prueba el mismo tramo con su grabación antes de elegir."
+        : "Desde el principio de la grabación, sin el sonido original.",
       fit(storyDraft(cat, "classic", false), cat, revision),
     );
   } else {

@@ -75,7 +75,7 @@ export function ambientPassage(cat: Catalog, evidence: Project["evidence"]) {
     // holds the result in memory and bounds the file at 48 MiB.
     n < 45 ||
     n > 90 * fps ||
-    clip.frames < Math.max(30 * fps, n * 2)
+    n > clip.frames
   )
     return;
   const scan = evidence?.[clip.clipId];
@@ -88,7 +88,19 @@ export function ambientPassage(cat: Catalog, evidence: Project["evidence"]) {
     /[^0-9a-f]/.test(scan.levels)
   )
     return;
-  const start = steadyStart(scan.levels, clip.frames, n);
+  // When most of a short recording is already in the picture, compare
+  // that exact take with and without its sound. This makes no claim that
+  // the microphone is clean. An isolated spike or a sound after the cut
+  // is insufficient. Only count full 100 ms measurements in the picture.
+  let start: number | undefined;
+  if (clip.frames <= 30 * fps && 3 * n >= 2 * clip.frames) {
+    const body = scan.levels.slice(0, Math.floor(n / 3));
+    const audible = body.replaceAll("0", "").length;
+    if (audible < Math.max(5, body.length / 10)) return;
+    start = 0;
+  } else if (clip.frames >= Math.max(30 * fps, n * 2)) {
+    start = steadyStart(scan.levels, clip.frames, n);
+  }
   if (start === undefined) return;
   const shot = (i: number) => [
     {

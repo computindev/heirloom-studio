@@ -701,3 +701,83 @@ test("a igual continuidad elige bordes suaves para no cortar la última llamada"
   const chosen = soundChoices(locationClip, { levels })[1];
   expect(chosen.soundExcerpt).toMatchObject({ inFrame: 330, outFrame: 570 });
 });
+test("una toma breve permite oír lo que se grabó sin cambiar la imagen ni activar el micrófono en la opción inicial", () => {
+  const clip = { ...locationClip, frames: 371 };
+  const levels =
+    "0789a9999aaaa999899999899888999998868789888687779866689887775368998998887776767764576677888777776667877768887768776766887787";
+  expect(levels.length).toBe(Math.ceil(clip.frames / 3));
+  for (const n of [250, 329, 330, 371]) {
+    const result = soundChoices(clip, { levels }, n);
+    expect(result.map((s) => s.kind)).toEqual(["sequence", "ambience"]);
+    const [arrival, recording] = result;
+    const cuts = recording.edl.acts.flat();
+    expect(arrival.edl.acts.flat().every((c) => !c.keepOriginalAudio)).toBe(
+      true,
+    );
+    expect(arrival.detail).toContain("sin el sonido original");
+    expect(recording.soundExcerpt).toMatchObject({
+      clipId: "aire",
+      inFrame: 0,
+      outFrame: n,
+    });
+    expect(
+      cuts.every(
+        (c, i) =>
+          c.keepOriginalAudio &&
+          c.muteMusic &&
+          c.inFrame === (cuts[i - 1]?.outFrame ?? 0),
+      ),
+    ).toBe(true);
+    expect(cuts.at(-1)!.outFrame).toBe(n);
+    expect(
+      validate(recording.edl, singleRecording(clip, n)).durationFrames,
+    ).toBe(n);
+  }
+  for (const [frames, n] of [
+    [45, 45],
+    [46, 45],
+    [900, 900],
+  ]) {
+    expect(
+      soundChoices(
+        { ...clip, frames },
+        { levels: "3".repeat(Math.ceil(frames / 3)) },
+        n,
+      )[1]?.kind,
+    ).toBe("ambience");
+  }
+  for (const result of [
+    soundChoices(clip, { levels }, 150),
+    soundChoices(clip, { levels }, 330, false),
+    soundChoices({ ...clip, voice: null }, { levels }, 330),
+    soundChoices(
+      { ...clip, voice: [{ inFrame: 335, outFrame: 360 }] },
+      { levels },
+      330,
+    ),
+    soundChoices(
+      {
+        ...clip,
+        transcript: [{ inFrame: 335, outFrame: 360, text: "No grabes" }],
+      },
+      { levels },
+      330,
+    ),
+    soundChoices(
+      { ...clip, reservedVoice: [{ inFrame: 351, outFrame: 361 }] },
+      { levels },
+      330,
+    ),
+    soundChoices(
+      { ...clip, laughter: [{ inFrame: 111, outFrame: 126 }] },
+      { levels },
+      330,
+    ),
+    soundChoices({ ...clip, hasAudio: false }, { levels }, 330),
+    soundChoices(clip, { levels: "0".repeat(110) + "5".repeat(14) }, 330),
+    soundChoices(clip, { levels: "0".repeat(68) + "5" + "0".repeat(55) }, 330),
+    soundChoices(clip, { levels: levels.slice(1) }, 330),
+    soundChoices(clip, { levels, audioModel: "" }, 330),
+  ])
+    expect(result.some((s) => s.kind === "ambience")).toBe(false);
+});

@@ -113,3 +113,106 @@ test("volver del primer fallo, probar el ambiente y guardar el tramo elegido sin
   expect(saved.firstStoryExport).toBeUndefined();
   expect(imports).toHaveLength(1);
 });
+test("una toma vertical breve permite elegir su sonido sin escuchar antes de decidir", async ({
+  page,
+}, info) => {
+  test.setTimeout(140000);
+  const input = info.outputPath("La orilla.webm");
+  const { WORKSPACE_ROOT } = JSON.parse(process.env.HS_TEST_ENV!);
+  execFileSync("ffmpeg", [
+    "-v",
+    "error",
+    "-f",
+    "lavfi",
+    "-i",
+    "color=c=olive:s=180x320:r=30:d=7.2",
+    "-f",
+    "lavfi",
+    "-i",
+    "anoisesrc=amplitude=0.031:sample_rate=48000:seed=392:duration=7.2",
+    "-c:v",
+    "libvpx-vp9",
+    "-speed",
+    "7",
+    "-threads",
+    "1",
+    "-c:a",
+    "libopus",
+    input,
+  ]);
+  const button = (name: string) =>
+    page.getByRole("button", { name, exact: true });
+  const requested: string[] = [];
+  page.on("request", (r) => {
+    if (r.url().includes("moment=")) requested.push(r.url());
+  });
+  await page.setViewportSize({ width: 320, height: 700 });
+  await page.goto("/");
+  await button("Nuevo proyecto").click();
+  await page.getByLabel("Nombre del proyecto").fill("Un instante");
+  await page.getByLabel("Seleccionar archivos").setInputFiles(input);
+  await expect(page.getByText(/Importación lista/)).toBeVisible();
+  await page.getByLabel("Duración en segundos").fill("6");
+  await page.getByLabel("Formato de salida").selectOption("portrait");
+  await page.getByLabel("Pista musical").selectOption("walzer-memory");
+  await page.getByLabel(/Quiero elegir la historia/).check();
+  await button("Descubrir historias").click();
+  const listen = button("Escuchar el ambiente");
+  await expect(listen).toBeVisible({ timeout: 70000 });
+  await expect(listen).toHaveAccessibleDescription(/Puede incluir voces/);
+  await expect(button("Con música")).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByText("1 tramo continuo de vídeo")).toBeVisible();
+  await expect(page.getByText(/3 planos de vídeo/)).toHaveCount(0);
+  const picker = page.getByRole("region", { name: "Historias del álbum" });
+  const width = (selector: string) =>
+    picker
+      .locator(selector)
+      .evaluate((video) => video.getBoundingClientRect().width);
+  const scoreWidth = await width(".monitor");
+  expect(requested).toHaveLength(0);
+  await listen.click();
+  const v = picker.locator(".storyExcerpt video");
+  await expect(v).toHaveAttribute("src", /^blob:/);
+  await expect
+    .poll(() => v.evaluate((el: HTMLVideoElement) => el.currentTime))
+    .toBeGreaterThan(0.08);
+  const dim = await v.evaluate((video: HTMLVideoElement) => [
+    video.clientWidth,
+    video.clientHeight,
+    video.videoWidth,
+    video.videoHeight,
+  ]);
+  expect(Math.abs(dim[0] - scoreWidth)).toBeLessThanOrEqual(1);
+  expect(dim[1]).toBeGreaterThan(dim[0] * 1.7);
+  expect(dim[3]).toBeGreaterThan(dim[2]);
+  const qs = new URL(requested[0]).searchParams;
+  expect([qs.get("from"), qs.get("to")]).toEqual(["0", "180"]);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(
+    320,
+  );
+  await button("Crear esta película").click();
+  await expect(
+    page.getByRole("heading", { name: "Listo", exact: true }),
+  ).toBeVisible({ timeout: 65000 });
+  const saved: Project = JSON.parse(
+    readFileSync(
+      join(
+        WORKSPACE_ROOT,
+        new URL(page.url()).pathname.split("/")[2],
+        "manifest.json",
+      ),
+      "utf8",
+    ),
+  );
+  expect(saved.chosenStory).toBe("ambience");
+  expect(
+    saved.edl?.acts.flat().every((c) => c.keepOriginalAudio && c.muteMusic),
+  ).toBe(true);
+  expect(saved.qa?.final).toMatchObject({
+    passed: true,
+    width: 1080,
+    height: 1920,
+    frames: 180,
+    hasAudio: true,
+  });
+});
