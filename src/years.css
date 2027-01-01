@@ -399,6 +399,9 @@
   gap: 14px;
   margin-block: 14px;
 }
+.yearThreeSources {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 175px), 1fr));
+}
 .yearAlbumSources img {
   width: 100%;
   height: clamp(100px, 18vw, 160px);

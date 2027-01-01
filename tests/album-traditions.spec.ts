@@ -65,16 +65,18 @@ async function openAlbum(
   return page.getByRole("checkbox", { name: new RegExp(event) });
 }
 
-test("dos álbumes de un solo año, con permiso, fuentes y descarte", async ({
+test("tres años entre álbumes, con permiso, fuentes y descarte", async ({
   page,
   context,
 }, testInfo) => {
   test.setTimeout(180000);
-  await context.route("**/*", (route) =>
-    new URL(route.request().url()).hostname === "127.0.0.1"
-      ? route.continue()
-      : route.abort(),
-  );
+  const externalRequests: string[] = [];
+  await context.route("**/*", (route) => {
+    const { hostname } = new URL(route.request().url());
+    if (hostname === "127.0.0.1") return route.continue();
+    externalRequests.push(hostname);
+    return route.abort();
+  });
   const a = await openAlbum(page, 1991, "Mesa verde", "0x284a42");
   await expect(a).not.toBeChecked();
   await a.click();
@@ -161,6 +163,52 @@ test("dos álbumes de un solo año, con permiso, fuentes y descarte", async ({
     .getByRole("button", { name: /Restaurar ideas descartadas/ })
     .click();
   await expect(idea).toContainText("15 de octubre de 1991");
+  const thirdYear = idea.getByRole("button", { name: "Buscar un tercer año" });
+  await thirdYear.focus();
+  await other.keyboard.press("Enter");
+  await expect(idea.getByRole("heading", { name: event })).toBeFocused();
+  await expect(idea).toContainText("No se encontró otro año");
+  const middle = await context.newPage();
+  const c = await openAlbum(middle, 1998, "Mesa roja", "0x713a41");
+  await expect(idea.locator("figure")).toHaveCount(2);
+  await c.click();
+  await expect(c).toBeChecked();
+  const dates = idea.locator("figcaption strong");
+  await expect(dates).toHaveText([
+    "15 de octubre de 1991",
+    "14 de octubre de 1998",
+    "14 de octubre de 2005",
+  ]);
+  await expect(idea.locator("figure").nth(1)).toContainText(
+    "EXIF DateTimeOriginal",
+  );
+  await expect(
+    idea.getByRole("link", { name: /Revisar nota en Mesa roja/ }),
+  ).toBeVisible();
+  for (const width of [375, 1280]) {
+    await other.setViewportSize({ width, height: 800 });
+    expect(
+      await other.evaluate(() => document.documentElement.scrollWidth),
+    ).toBe(width);
+    const path = testInfo.outputPath(`another-year-${width}.png`);
+    await idea.screenshot({ path });
+    await testInfo.attach(`another-year-${width}`, {
+      path,
+      contentType: "image/png",
+    });
+  }
+  await c.click();
+  await expect(c).not.toBeChecked();
+  await expect(dates).toHaveText([
+    "15 de octubre de 1991",
+    "14 de octubre de 2005",
+  ]);
+  await expect(idea).not.toContainText("Mesa roja");
+  await expect(idea).toContainText("No se encontró otro año");
+  await idea
+    .getByRole("button", { name: "Volver a comparar dos álbumes" })
+    .click();
+  await expect(thirdYear).toBeVisible();
   await b.click();
   await expect(b).not.toBeChecked();
   await expect(idea).toHaveCount(0);
@@ -168,4 +216,5 @@ test("dos álbumes de un solo año, con permiso, fuentes y descarte", async ({
   await expect(
     other.getByRole("complementary", { name: "Recuerdo entre años" }),
   ).toHaveCount(0);
+  expect(externalRequests).toEqual([]);
 });
