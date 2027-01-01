@@ -1,3 +1,8 @@
+import {
+  checkSpace,
+  firstFilmMix,
+  WorkspaceSpaceError,
+} from "../../media/space";
 import { voiceSilence, voiceRanges } from "../../../voice-note";
 import { familyLocalNotice } from "../../../family-contribution";
 import { isFamilyDirectory, stageFamilyOriginals } from "../../family/source";
@@ -93,6 +98,11 @@ export async function processJob(p: Project, stop = new AbortController()) {
       (scratch) => Effect.sync(() => scratch.release()),
     );
     mkdirSync(artifact(p, ""), { recursive: true });
+    const minimumMix = firstFilmMix(p);
+    if (!p.catalog && minimumMix) {
+      stage("Comprobando espacio", 1);
+      yield* Effect.promise(() => checkSpace(tmp, minimumMix, "mix"));
+    }
     const mood = scoreFor(p.musicId);
     const length = p.edl?.durationFrames ?? p.targetFrames;
     let music = join(tmp, "score.wav");
@@ -883,6 +893,7 @@ export async function processJob(p: Project, stop = new AbortController()) {
         : e instanceof Error
           ? e.message
           : "";
+    if (e instanceof WorkspaceSpaceError) p.run.space = e.shortfall;
     p.run.error =
       reason.length < 180 && !reason.includes("/")
         ? reason

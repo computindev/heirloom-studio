@@ -765,3 +765,158 @@ test("una carpeta incompatible con el montaje no se envía ni sustituye los recu
     vi.restoreAllMocks();
   }
 });
+
+test("el primer álbum se detiene antes de preparar medios y explica en qué disco liberar espacio", async () => {
+  const db = await import("../src/server/jobs/db");
+  const { processJob } = await import("../src/server/effect/pipeline/run");
+  const { invoke } = await import("../src/server/agent/headless");
+  const score = await import("../src/server/media/score");
+  vi.stubEnv("GOOGLE_GENERATIVE_AI_API_KEY", "test-only");
+  const name = "Álbum privado";
+  const dir = join(root, name);
+  mkdirSync(dir);
+  writeFileSync(join(dir, "01.png"), png);
+  const { projectId } = db.command({
+    action: "create",
+    commandId: "space-preflight",
+    name,
+    photos: true,
+    mode: "automatic",
+    consent: true,
+    folderId: db.sources().folders.find((f) => f.label === name)!.id,
+    musicId: "walzer-tender",
+    targetFrames: 90,
+  });
+  const free = vi.spyOn(fs.promises, "statfs").mockResolvedValue({
+    blocks: 10000n,
+    bsize: 4096n,
+    bavail: 1n,
+  } as fs.BigIntStatsFs);
+  syncBuiltinESMExports();
+  const write = vi.spyOn(score, "writeScore");
+  const shot = (inFrame: number) => [
+    { clipId: "c1", inFrame, outFrame: inFrame + 30, keepOriginalAudio: false },
+  ];
+  const send = vi.fn(async (_url: unknown, init: RequestInit) => {
+    const prompt = JSON.parse(String(init.body)).contents[0].parts[0].text;
+    const response = prompt.startsWith("Describe")
+      ? { description: "Patrón", visualQuality: 0.8, emotionScore: 0.4 }
+      : { opening: shot(0), middle: shot(30), closing: shot(60) };
+    return Response.json({
+      candidates: [
+        {
+          content: {
+            role: "model",
+            parts: [{ text: JSON.stringify(response) }],
+          },
+          finishReason: "STOP",
+        },
+      ],
+      usageMetadata: { promptTokenCount: 1, candidatesTokenCount: 1 },
+    });
+  });
+  vi.stubGlobal("fetch", send);
+  try {
+    await processJob(db.claim(projectId)!);
+    const failed = db.get(projectId);
+    expect(write).not.toHaveBeenCalled();
+    expect(send).not.toHaveBeenCalled();
+    expect(failed.run.error).toMatch(
+      /4.096 bytes.*disco del proyecto.*Libera/s,
+    );
+    const status = await invoke(
+      "project",
+      { projectId },
+      {
+        write: false,
+        allowExternal: false,
+        labels: false,
+        transcripts: false,
+      },
+    );
+    expect(JSON.stringify(status)).toContain(failed.run.error);
+    expect(JSON.stringify(status)).not.toContain(name);
+    expect(readFileSync(join(dir, "01.png"))).toEqual(png);
+
+    free.mockRejectedValue(Error("unavailable /private/volume"));
+    db.command({
+      action: "retry",
+      projectId,
+      expectedRevision: 1,
+      runId: failed.run.id,
+      commandId: "space-unknown",
+    });
+    await processJob(db.claim(projectId)!);
+    expect(write).toHaveBeenCalledOnce();
+    const recovered = db.get(projectId);
+    expect(recovered.catalog?.clips).toHaveLength(1);
+    expect(recovered.run.status, recovered.run.error).toBe("succeeded");
+    expect(recovered.output?.frames).toBe(90);
+    expect(recovered.run.space).toBeUndefined();
+    expect(send).toHaveBeenCalledTimes(2);
+  } finally {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+    syncBuiltinESMExports();
+  }
+});
+
+test("una copia entre discos mide solo la copia pendiente y deja pasar un clon en el mismo disco", async () => {
+  const { Effect } = await import("effect");
+  const { MediaProbe } = await import("../src/server/effect/services");
+  const { MediaProbeLive } = await import("../src/server/media/ingest");
+  const db = await import("../src/server/jobs/db");
+  const dir = join(root, "Volúmenes");
+  mkdirSync(dir);
+  writeFileSync(join(dir, "01.png"), png);
+  const { projectId } = db.command({
+    action: "create",
+    commandId: "volumes",
+    name: "Volúmenes",
+    photos: true,
+    folderId: db.sources().folders.find((f) => f.label === "Volúmenes")!.id,
+    musicId: "walzer-tender",
+    targetFrames: 90,
+  });
+  const project = db.get(projectId);
+  mkdirSync(db.artifact(project, ""), { recursive: true });
+  const tmp = mkdtempSync(join(db.folder(project), "staging-test-"));
+  const ingest = () =>
+    Effect.runPromise(
+      Effect.gen(function* () {
+        return yield* (yield* MediaProbe).ingest("01.png");
+      }).pipe(Effect.provide(MediaProbeLive(project, dir, tmp))),
+    );
+  const copy = vi
+    .spyOn(fs.promises, "copyFile")
+    .mockRejectedValueOnce(
+      Object.assign(Error("cross volume"), { code: "EXDEV" }),
+    );
+  const free = vi.spyOn(fs.promises, "statfs").mockResolvedValue({
+    bsize: 1n,
+    blocks: 10000n,
+    bavail: BigInt(png.length - 1),
+  } as fs.BigIntStatsFs);
+  syncBuiltinESMExports();
+  try {
+    await expect(ingest()).rejects.toMatchObject({
+      _tag: "StorageError",
+      shortfall: {
+        purpose: "original",
+        availableBytes: png.length - 1,
+        neededBytes: png.length,
+      },
+    });
+    expect(free).toHaveBeenLastCalledWith(tmp, { bigint: true });
+    expect(readdirSync(tmp)).toEqual([]);
+    expect(readFileSync(join(dir, "01.png"))).toEqual(png);
+    copy.mockImplementationOnce(async (source, destination) =>
+      fs.copyFileSync(source, destination),
+    );
+    expect(await ingest()).toMatchObject({ photo: true, frames: 120 });
+    expect(free).toHaveBeenCalledTimes(1);
+  } finally {
+    vi.restoreAllMocks();
+    syncBuiltinESMExports();
+  }
+});

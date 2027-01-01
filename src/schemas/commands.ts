@@ -1,3 +1,4 @@
+import type { WorkspaceShortfall } from "../workspace-space";
 import { familyLimit } from "../family-contribution";
 import { Schema as S } from "effect";
 import {
@@ -152,6 +153,7 @@ export type Run = {
   operation?: string;
   retryClipId?: string;
   availableFrames?: number;
+  space?: WorkspaceShortfall;
   completedClips?: number;
   totalClips?: number;
   fallback?: string;

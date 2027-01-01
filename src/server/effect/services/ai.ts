@@ -1,3 +1,4 @@
+import { checkSpace, firstFilmMix } from "../../media/space";
 import { readFileSync, existsSync } from "node:fs";
 import { Effect, Layer, Schema as S } from "effect";
 import {
@@ -74,6 +75,7 @@ export function AiServiceLive(
   onAudio?: (id: string, result: AudioResult) => void,
 ) {
   const simulate = project.mode === "fixture";
+  const minimumMix = firstFilmMix(project);
   // Once a model's quota is exhausted, keep using validated cache entries
   // and leave its remaining clips pending for a new user-initiated attempt.
   const limited = new Set<string>();
@@ -81,7 +83,12 @@ export function AiServiceLive(
     return Effect.tryPromise({
       try: op,
       catch: (e) => {
-        if (e instanceof AiRateLimitError || e instanceof AiError) return e;
+        if (
+          e instanceof AiRateLimitError ||
+          e instanceof AiError ||
+          e instanceof StorageError
+        )
+          return e;
         if (isStorageFailure(e))
           return new StorageError({
             reason: "Error de almacenamiento durante el análisis.",
@@ -180,9 +187,16 @@ export function AiServiceLive(
           " · Se alcanzó el límite de Gemini. Inténtalo de nuevo más tarde.",
       });
     if (limited.has(model)) throw quota();
-    const payload = typeof content === "function" ? content() : content;
+    let payload: UserContent | undefined;
     let response;
     for (let attempt = 0; ; attempt++) {
+      signal.throwIfAborted();
+      await checkSpace(
+        artifact(project, ""),
+        minimumMix || 1,
+        minimumMix ? "mix" : "result",
+      );
+      payload ??= typeof content === "function" ? content() : content;
       signal.throwIfAborted();
       if (!canSendAi(project)) throw failure("El trabajo ya no está activo.");
       if (limited.has(model)) throw quota();

@@ -1,3 +1,4 @@
+import { checkSpace } from "./space";
 import { envelope } from "./envelope";
 import { indexPhoto } from "./photo";
 import { formats } from "../../schemas/formats";
@@ -10,9 +11,9 @@ import {
   renameSync,
   readFileSync,
 } from "node:fs";
-import { copyFile, rm } from "node:fs/promises";
+import { copyFile, rm, stat } from "node:fs/promises";
 import { createHash } from "node:crypto";
-import { extname, join } from "node:path";
+import { dirname, extname, join } from "node:path";
 import { pipeline } from "node:stream/promises";
 import { Effect, Layer, Schema as S } from "effect";
 import { artifact, atomic, inside, root } from "../jobs/db";
@@ -59,6 +60,11 @@ async function snapshotOriginal(
         !["ENOTSUP", "EOPNOTSUPP", "EXDEV", "ENOSYS", "EINVAL"].includes(code)
       )
         throw error;
+      await checkSpace(
+        dirname(destination),
+        (await stat(path)).size,
+        "original",
+      );
       const digest = createHash("sha256");
       await pipeline(
         createReadStream(path),
@@ -414,14 +420,16 @@ export function MediaProbeLive(p: Project, dir: string, tmp: string) {
       Effect.tryPromise({
         try: (signal) => ingest(name, signal),
         catch: (e) =>
-          isStorageFailure(e)
-            ? new StorageError({
-                reason:
-                  "No se pudo guardar el álbum. Revisa el espacio y los permisos de almacenamiento y vuelve a intentarlo.",
-              })
-            : new IngestError({
-                reason: e instanceof Error ? e.message : "Error de lectura",
-              }),
+          e instanceof StorageError
+            ? e
+            : isStorageFailure(e)
+              ? new StorageError({
+                  reason:
+                    "No se pudo guardar el álbum. Revisa el espacio y los permisos de almacenamiento y vuelve a intentarlo.",
+                })
+              : new IngestError({
+                  reason: e instanceof Error ? e.message : "Error de lectura",
+                }),
       }),
     analyzeMusic: (musicId) =>
       Effect.succeed({

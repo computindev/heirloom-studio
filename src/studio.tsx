@@ -1,3 +1,4 @@
+import { mixBytes } from "./workspace-space";
 import { voiceSilence } from "./voice-note";
 import { VoiceNoteForm } from "./voice-note-form";
 import { GoogleConnections } from "./google-connections";
@@ -853,6 +854,16 @@ function Create({
               generar costes. El análisis visual se solicita por clip distinto y
               el audio puede requerir otra solicitud por vídeo. Un álbum grande
               puede consumir más cuota. La música permanece local.
+              {seconds > 0 && Number.isFinite(seconds) && (
+                <small>
+                  Solo la mezcla final necesita{" "}
+                  {(
+                    mixBytes(Math.round(seconds * 30)) / 1_000_000
+                  ).toLocaleString("es-CL", { maximumFractionDigits: 3 })}{" "}
+                  MB en el disco del proyecto. Las copias temporales y el vídeo
+                  ocupan espacio adicional.
+                </small>
+              )}
               <small>
                 El nivel gratuito puede usar tus datos para mejorar modelos.
                 Para contenido privado, revisa las condiciones de tu cuenta o
