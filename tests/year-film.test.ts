@@ -118,6 +118,7 @@ test("a private pair becomes a reversible approved edit with one visible transit
     sourceHash: c.sourceHash,
     year: i ? 1934 : 1939,
     event: "PRIVATE-FESTIVAL",
+    place: "PRIVATE-COURTYARD",
     evidence: "PRIVATE-ALBUM",
   }));
   years.editYears({
@@ -125,7 +126,11 @@ test("a private pair becomes a reversible approved edit with one visible transit
     expectedRevision: 0,
     action: { kind: "import", json: JSON.stringify({ version: 1, entries }) },
   });
-  const idea = years.getYearNotes(id).ideas[0];
+  const ideas = years.getYearNotes(id).ideas;
+  const idea = ideas.find((candidate) => candidate.kind === "place")!;
+  expect(idea.sources).toEqual(
+    ideas.find((candidate) => candidate.kind === "event")?.sources,
+  );
   const plan = photoFilm(p, idea.sources);
   expect(plan.frames).toBe(216);
   expect(

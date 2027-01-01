@@ -639,6 +639,31 @@ test("la edición local y las órdenes sin consentimiento, inválidas o desactua
     expect((await ask(patch)).error).toBe(true);
   expect(transport).not.toHaveBeenCalled();
 });
+test.each([
+  "Show how this place has changed over the years.",
+  "Muéstrame cómo ha cambiado este lugar con los años.",
+  "¿Cómo ha cambiado este sitio con el paso de los años?",
+  "Enséñame cómo cambió este lugar a lo largo de los años",
+])(
+  "el cuaderno se ofrece en local aunque se haya elegido un proveedor: %s",
+  async (message) => {
+    const before = db.get(p.id);
+    const reply = await ask({ message, provider: "openai", remote: false });
+    expect(reply).toEqual({
+      answer: expect.stringMatching(/^(Compare images|Compara imágenes)/),
+      changes: [],
+      nextStep: {
+        kind: "open_place_history",
+        href: "/projects/" + p.id + "/catalog#lugares",
+        requiresConfirmation: true,
+        readOnly: true,
+      },
+    });
+    expect(transport).not.toHaveBeenCalled();
+    expect(db.get(p.id)).toEqual(before);
+  },
+);
+
 test("si la edición cambia durante la consulta se descarta la respuesta y se muestran los tokens", async () => {
   transport.mockImplementationOnce(async () => {
     db.command({
