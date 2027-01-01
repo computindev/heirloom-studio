@@ -1014,7 +1014,22 @@ function runCommand(
           ) {
             // An explicit refresh replaces the first selection. A retry,
             // shorter target or local assembly cannot use its previous catalog.
+            // A refresh still refers to the owner's existing recordings.
+            // Pin just the stream choice. No old words or timings are reusable.
+            if (p.catalog)
+              p.refreshAudio = Object.fromEntries(
+                p.catalog.clips
+                  .filter((c) => c.hasAudio)
+                  .map((c) => [
+                    c.sourceHash,
+                    {
+                      clipId: c.clipId,
+                      audioStream: p.evidence?.[c.clipId]?.audioStream,
+                    },
+                  ]),
+              );
             p.catalog = undefined;
+            p.excluded = [];
             p.selectionSummary = undefined;
             p.indexErrors = undefined;
             p.evidence = undefined;
@@ -1023,6 +1038,7 @@ function runCommand(
         if (a.action === "ingest" && !p.archive) {
           p.revision++;
           p.grid = undefined;
+          p.refreshAudio = undefined;
           p.catalog = undefined;
           p.selectionSummary = undefined;
           p.stories = undefined;
