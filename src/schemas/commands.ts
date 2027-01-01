@@ -125,7 +125,7 @@ export const AgentCommand = S.Union([
   }),
   S.Struct({
     ...base,
-    action: S.Literals(["cancel", "retry"]),
+    action: S.Literals(["cancel", "retry", "reopenStories"]),
     runId: Id,
   }),
   S.Struct({
@@ -210,6 +210,7 @@ export type Project = {
   discover?: boolean;
   speechLanguage?: "es" | "en";
   stories?: StoryOption[];
+  firstStoryExport?: { runId: string; edlHash: string; options: StoryOption[] };
   chosenStory?: StoryOption["kind"];
   fromGooglePhotos?: boolean;
   localAssembly?: boolean;

@@ -18,6 +18,7 @@ import { audioRequest, laughterRequest } from "../../arrange";
 import { recordingCheck } from "../../recording-check";
 import {
   canFinishHere,
+  canReopenStories,
   localOtherCut,
   otherCutNotices,
   readyForAssembly,
@@ -322,6 +323,7 @@ function summary(p: Project, permissions: Permissions) {
     mode: p.mode ?? "manual",
     localOnly: !!p.localOnly,
     canFinishHereInStudio: canFinishHere(p),
+    canReopenStories: canReopenStories(p),
     localAssembly: !!p.localAssembly,
     canAssembleLocally:
       ["failed", "cancelled"].includes(run.status) && readyForAssembly(p),
