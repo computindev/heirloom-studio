@@ -24,6 +24,7 @@ export function Portable({ p }: { p: Project }) {
     p.output?.revision === p.revision && p.run.status === "succeeded";
   const [opened, setOpened] = useState(false);
   const [approvedRevision, includeNotes] = useState<number>();
+  const [familyRevision, includeFamily] = useState<number>();
   const notebook = useQuery({
     queryKey: ["backup-notes", p.id, p.revision],
     queryFn: () => inspectBackupNotes({ data: p.id }),
@@ -34,6 +35,8 @@ export function Portable({ p }: { p: Project }) {
   });
   const available = notebook.data;
   const consent = !!available?.count && available.revision === approvedRevision;
+  const familyConsent =
+    !!available?.contributions && available.revision === familyRevision;
   const action = useMutation({
     mutationFn: () =>
       backupFilm({
@@ -44,11 +47,13 @@ export function Portable({ p }: { p: Project }) {
           originals,
           transcripts,
           ...(consent ? { notesRevision: approvedRevision } : {}),
+          ...(familyConsent ? { familyRevision } : {}),
         },
       }),
     retry: false,
     onSettled() {
       includeNotes(undefined);
+      includeFamily(undefined);
     },
   });
   const { data, isPending } = action;
@@ -66,7 +71,10 @@ export function Portable({ p }: { p: Project }) {
       className="portable"
       onToggle={(e) => {
         setOpened(e.currentTarget.open);
-        if (!e.currentTarget.open) includeNotes(undefined);
+        if (!e.currentTarget.open) {
+          includeNotes(undefined);
+          includeFamily(undefined);
+        }
       }}
     >
       <summary>Guardar una copia privada</summary>
@@ -109,6 +117,27 @@ export function Portable({ p }: { p: Project }) {
               Incluir subtítulos y transcripciones completas de los clips que se
               escuchan en alguna versión
             </label>
+            {!!available?.contributions && (
+              <>
+                <label className="consent">
+                  <input
+                    type="checkbox"
+                    checked={familyConsent}
+                    onChange={(e) =>
+                      includeFamily(
+                        e.target.checked ? available.revision : undefined,
+                      )
+                    }
+                  />
+                  Incluir créditos y relatos de los aportes familiares (
+                  {available.contributions})
+                </label>
+                <small>
+                  La copia privada guardará sin cifrar el crédito, el relato y
+                  las aclaraciones de cada original aportado.
+                </small>
+              </>
+            )}
             {available && available.count > 0 && (
               <>
                 <label className="consent">
@@ -152,6 +181,11 @@ export function Portable({ p }: { p: Project }) {
                   ? " · " + noteCount(data.notes)
                   : " · Sin notas privadas"}
               </small>
+              {data.contributions > 0 && (
+                <small>
+                  Aportes familiares con crédito y relato: {data.contributions}
+                </small>
+              )}
               <code>{data.path}</code>
               {typeof navigator !== "undefined" && navigator.clipboard && (
                 <button
@@ -466,6 +500,12 @@ function RecoveryPanel() {
                   : ""}
               </small>
               <small>
+                {info.contributions > 0 && (
+                  <>
+                    Aportes familiares con créditos y relatos sin cifrar:{" "}
+                    {info.contributions}.{" "}
+                  </>
+                )}
                 {info.notes > 0
                   ? noteCount(info.notes) +
                     " sin cifrar. Consulta las notas en Clips → Recuerdos entre años. Las sugerencias en Inicio quedarán desactivadas hasta que las actives."

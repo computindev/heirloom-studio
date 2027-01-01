@@ -145,7 +145,12 @@ export const ff = (
     signal,
     { onOutput },
   );
-export async function probe(file: string, signal?: AbortSignal, photo = false) {
+export async function probe(
+  file: string,
+  signal?: AbortSignal,
+  photo = false,
+  formats?: string,
+) {
   const { out } = await execute(
     process.env.FFPROBE_PATH || "ffprobe",
     [
@@ -157,6 +162,7 @@ export async function probe(file: string, signal?: AbortSignal, photo = false) {
       "json",
       "-show_format",
       "-show_streams",
+      ...(formats ? ["-format_whitelist", formats] : []),
       ...(photo
         ? [
             "-read_intervals",

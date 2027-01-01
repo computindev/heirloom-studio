@@ -35,3 +35,19 @@ export const approveYearFilm = createServerFn({ method: "POST" })
     const api = await import("./years.server");
     return api.privateResponse(() => api.approvePhotoFilm(data));
   });
+
+export const familyFolderChoices = createServerFn({ method: "POST" })
+  .validator((id: string) => id)
+  .handler(async ({ data }) => {
+    const api = await import("./years.server");
+    return api.privateResponse(async () => {
+      const { familyChoices } = await import("../jobs/db");
+      return familyChoices(data);
+    });
+  });
+export const previewFamilyOriginal = createServerFn({ method: "POST" })
+  .validator((data: { folderId: string; sourceHash: string }) => data)
+  .handler(async ({ data }) => {
+    const { familyPlayback } = await import("./years.server");
+    return familyPlayback(data);
+  });

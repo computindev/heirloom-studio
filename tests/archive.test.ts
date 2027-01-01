@@ -1227,3 +1227,24 @@ test("invalid notebook fields, foreign sources and duplicate notes invalidate ev
   expect(result.stdout + result.stderr).not.toContain("PRIVATE-DATA");
   expect(existsSync(dest)).toBe(false);
 });
+
+test("private family credits require a matching local-use project, unique actual sources and bounded text", () => {
+  const base = read(bundle);
+  const sourceHash = base.revisions[0].catalog.clips[0].sourceHash;
+  const row = {
+    sourceHash,
+    credit: "Aunt",
+    context: "Original account",
+    clarification: "Later correction",
+  };
+  const m = { ...base, familyLocal: true, contributions: [row] };
+  expect(readManifest(m).contributions).toEqual([row]);
+  for (const invalid of [
+    { ...m, familyLocal: undefined },
+    { ...m, contributions: [row, row] },
+    { ...m, contributions: [{ ...row, sourceHash: hash("another family") }] },
+    { ...m, contributions: [{ ...row, credit: "X".repeat(81) }] },
+    { ...m, contributions: [{ ...row, context: "Y".repeat(401) }] },
+  ])
+    expect(() => readManifest(invalid)).toThrow();
+});
