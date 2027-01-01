@@ -1,4 +1,6 @@
 import { expect, test } from "vitest";
+import { changedRanges, indexTimeline } from "../src/comparison";
+import { pictureKey } from "../src/server/render/cache";
 import type { Candidate } from "../src/agent/types";
 import { keepShot, momentConflict } from "../src/kept-moment";
 import type { Catalog } from "../src/schemas/contracts";
@@ -972,4 +974,53 @@ test("a laugh can close the film without changing its protected recording and mi
       );
     }
   }
+});
+
+test("selected recording reduction preserves the full shot and restores its exact mix", () => {
+  const p = project();
+  const cut = p.edl!.acts[0][0];
+  Object.assign(cut, { keepOriginalAudio: true });
+  const es = propose(p, "Baja el sonido original de la toma 1 en 9 dB");
+  expect(propose(p, "Lower the original sound of shot 1 by 9 dB")).toEqual(es);
+  expect(es.candidate?.acts.flat()[0]).toEqual({
+    ...shot("talk", true),
+    originalReduction: 9,
+  });
+  expect(es.changes.join(" ")).toContain("9 dB");
+  for (const request of [
+    "Baja el sonido original de la toma 1 en −9 dB",
+    "Bájale 9 dB al ruido del público en la toma 1",
+    "Baja 9 dB el sonido original de la toma 1",
+    "Lower the crowd in shot 1 by -9 dB",
+  ])
+    expect(propose(p, request)).toEqual(es);
+  expect(localPlan("Baja el sonido original en 6 dB", 1, 3).actions[0].op).toBe(
+    "gain",
+  );
+  expect(
+    localPlan("Sube el sonido original de la toma 1 en 6 dB", 1, 3).actions,
+  ).toEqual([]);
+  expect(
+    localPlan("Baja el sonido original de la toma 1 en 6,9 dB", 1, 3).actions,
+  ).toEqual([]);
+  expect(propose(p, "Lower original sound of this shot by 9 dB")).toEqual(es);
+  const edited = proposedEdit(p, es.candidate!);
+  expect(edited.durationFrames).toBe(180);
+  expect(pictureKey(edited, p.finish)).toBe(pictureKey(p.edl!, p.finish));
+  expect(
+    changedRanges(
+      indexTimeline(p.edl!.acts.flat()),
+      indexTimeline(edited.acts.flat()),
+    ),
+  ).toEqual([0]);
+  expect(edited.acts.slice(1)).toEqual(p.edl!.acts.slice(1));
+  expect(es.candidate!.finish).toEqual(p.finish);
+  expect(() => propose(p, "Lower original sound of shot 1 by 3 dB")).toThrow();
+  expect(() => propose(p, "Lower original sound of shot 2 by 6 dB")).toThrow();
+  const restored = propose(p, "Restore original level", 1, es.candidate);
+  expect(restored.candidate?.acts.flat()[0]).toEqual(shot("talk", true));
+  p.edl = { ...p.edl!, keptMoment: keepShot(cut, p.catalog!) };
+  expect(() => propose(p, "Lower original sound of shot 1 by 6 dB")).toThrow(
+    expect.objectContaining({ reason: momentConflict }),
+  );
 });

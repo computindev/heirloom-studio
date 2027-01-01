@@ -264,12 +264,13 @@ export function review(
         Math.round(center - length / 2),
       ),
     );
+    const { originalReduction, ...previous } = c;
     add(
       "Variar dos planos parecidos",
       "Prueba otra toma del álbum sin cambiar la duración ni la música.",
       i,
       replaceAt(acts, i, {
-        ...c,
+        ...previous,
         clipId: candidate.clipId,
         inFrame: start,
         outFrame: start + length,

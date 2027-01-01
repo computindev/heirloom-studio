@@ -66,6 +66,7 @@ export const BeatGrid = S.Struct({
 });
 const Pick = S.Struct({
   cutawayPhotoId: S.optionalKey(Id),
+  originalReduction: S.optionalKey(S.Literals([6, 9])),
   muteMusic: S.optionalKey(S.Boolean),
   clipId: Id,
   inFrame: Frame,
