@@ -244,6 +244,7 @@ function mix(f: Project["finish"], { labels }: Permissions) {
     dissolve: f?.dissolve ?? false,
     crossfade: f?.crossfade ?? false,
     sourceReduction: f?.sourceReduction ?? 0,
+    ...(f?.largeCards ? { largeCards: true } : {}),
     ...(f?.quietEnding ? { quietEnding: true } : {}),
     ...(f?.softenAmbience ? { softenAmbience: true } : {}),
     duckDb: f?.duckDb ?? 14,

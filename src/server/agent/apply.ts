@@ -98,6 +98,7 @@ function snapshot(acts: Sequence, finish: Look) {
     finish.sourceReduction ?? 0,
     !!finish.softenAmbience,
     !!finish.quietEnding,
+    !!finish.largeCards,
   ]);
 }
 const sameWindow = (a: Piece, b: Piece) =>
@@ -662,6 +663,77 @@ export function applyPlan(
           amount === 1
             ? "Bajo el volumen del último tramo con música si supera el nivel de acompañamiento. Conservo las grabaciones y las pausas."
             : "Recupero la música del final sin cambiar las pausas.",
+        );
+        break;
+      }
+      case "grandparents": {
+        if (amount || text)
+          fail("Pide la versión para los abuelos sin parámetros adicionales.");
+        const mark = edl.keptMoment;
+        let room =
+          (scoreFor(p.musicId) ? 18000 : (p.musicFrames ?? 0)) -
+          edl.durationFrames;
+        for (const [index, piece] of cuts.entries()) {
+          const clip = catalog.clips.find((c) => c.clipId === piece.clipId)!;
+          // A divided still can already span several shots. Keep deliberate
+          // reprises, pauses, protected sources and pending manual trims intact.
+          if (
+            !clip.photo ||
+            clip.hasAudio ||
+            piece.muteMusic ||
+            piece.cutawayPhotoId ||
+            mark?.clipId === piece.clipId ||
+            cuts.some(
+              (other, j) => j !== index && other.clipId === piece.clipId,
+            ) ||
+            !saved.some((c) => sameWindow(c, piece))
+          )
+            continue;
+          const extra = Math.min(
+            105 - lengthOf(piece),
+            room,
+            handles(cuts, index, editableFrames(clip)).after,
+          );
+          if (extra <= 0) continue;
+          acts = replaceAt(acts, index, {
+            ...piece,
+            outFrame: piece.outFrame + extra,
+          });
+          room -= extra;
+          const seconds = ((lengthOf(piece) + extra) / 30)
+            .toFixed(1)
+            .replace(".", ",");
+          changes.push(
+            `Toma ${index + 1} · La foto permanece ${seconds} s en pantalla para verla con calma (+${extra} f).`,
+          );
+        }
+        const protectedMix = mark?.keepOriginalAudio && !mark.muteMusic;
+        const duck = finish.duckDb ?? 14;
+        if (
+          !protectedMix &&
+          duck < 20 &&
+          cuts.some((c) => c.keepOriginalAudio && !c.muteMusic) &&
+          duck === (p.finish?.duckDb ?? 14)
+        ) {
+          finish = { ...finish, duckDb: 20 };
+          changes.push(
+            `Para oír mejor la grabación, la música baja 20 dB donde se mezclan ambas pistas (antes, ${duck} dB).`,
+          );
+        }
+        if (
+          (finish.title.trim() || finish.credit.trim()) &&
+          !finish.largeCards &&
+          !p.finish?.largeCards
+        ) {
+          finish = { ...finish, largeCards: true };
+          changes.push(
+            "Rótulos más grandes sobre fondo oscuro para leerlos a distancia. Conservé las palabras.",
+          );
+        }
+        notices.push(
+          changes.length > changeIndex
+            ? "Compara la prueba con la versión guardada antes de elegir."
+            : "Las fotos, los rótulos y la mezcla ya tienen esos ajustes o han alcanzado sus límites. Conservé el montaje.",
         );
         break;
       }

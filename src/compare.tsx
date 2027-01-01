@@ -28,6 +28,7 @@ function finishDescription(look: Look, onlyPhotos = false) {
         ? "Fundido a negro"
         : "Corte directo",
     look.title && "Título «" + look.title + "»",
+    look.largeCards && (look.title || look.credit) && "Rótulos grandes",
     look.credit && "Crédito «" + look.credit + "»",
     !onlyPhotos && "Música con voces " + reduction(look.duckDb ?? 14),
     !onlyPhotos && "Sonido original " + reduction(look.sourceReduction ?? 0),

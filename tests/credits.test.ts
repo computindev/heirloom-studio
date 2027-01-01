@@ -252,3 +252,56 @@ test("only visible closing credits retire old render receipts", async () => {
     expect(p.run.renderKey === previous).toBe(!credit.trim());
   }
 });
+
+test.each(["wide", "portrait"] as const)(
+  "large cards share fitted words and backing in %s",
+  (format) => {
+    const dir = scratch();
+    const { width, height } = formats[format];
+    const graph = finishFilters(
+      { ...look, largeCards: true, title: museum, credit: spanish },
+      { ...plan, width, height },
+      dir,
+    );
+    for (const [index, raw] of [museum, spanish].entries()) {
+      const layout = creditLayout(raw, width, height, index ? true : "title")!;
+      expect(layout.size).toBeGreaterThan(
+        creditLayout(raw, width, height)!.size,
+      );
+      expect(readFileSync(join(dir, `caption-${index}.txt`), "utf8")).toBe(
+        layout.text,
+      );
+      expect(layout.text.replaceAll("\n", " ")).toBe(raw);
+      expect(graph).toContain(`:fontsize=${layout.size}`);
+    }
+    expect(graph.match(/box=1/g)).toHaveLength(2);
+    const pixels = execFileSync("ffmpeg", [
+      "-v",
+      "error",
+      "-filter_threads",
+      "1",
+      "-f",
+      "lavfi",
+      "-i",
+      `color=white:size=${width}x${height}:r=30`,
+      "-vf",
+      graph + ",select='eq(n,12)+eq(n,53)',scale=160:90,format=gray",
+      "-fps_mode",
+      "passthrough",
+      "-frames:v",
+      "2",
+      "-f",
+      "rawvideo",
+      "-",
+    ]);
+    for (let frame = 0; frame < 2; frame++) {
+      const picture = pixels.subarray(frame * 14400, (frame + 1) * 14400);
+      expect(picture.length).toBe(14400);
+      const ink = Array.from(picture.keys()).filter((i) => picture[i] < 150);
+      expect(ink.length).toBeGreaterThan(50);
+      expect(Math.min(...ink.map((i) => i % 160))).toBeGreaterThan(4);
+      expect(Math.max(...ink.map((i) => i % 160))).toBeLessThan(155);
+      expect(ink.at(-1)!).toBeLessThan(14400 - 160);
+    }
+  },
+);

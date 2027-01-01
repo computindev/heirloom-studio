@@ -1820,3 +1820,76 @@ test("removed frames map through an independent extension and mix adjustment but
     ),
   ).toEqual([]);
 });
+
+test("grandparents version fits existing cards and lets short photographs settle", () => {
+  const p = project({}, { photo: true });
+  const original = JSON.stringify(p);
+  const result = propose(p, "Make a version for the grandparents.");
+  const next = result.candidate!;
+  expect(next.acts[1][0].outFrame).toBe(115);
+  expect(next.finish).toMatchObject({
+    title: "Verano",
+    credit: "Elena",
+    largeCards: true,
+  });
+  expect(next.finish.duckDb).toBeUndefined();
+  expect(result.changes.join(" ")).toContain("Toma 2");
+  expect(
+    propose(p, "Haz una versión para los abuelos", 1, next).candidate,
+  ).toBeUndefined();
+  expect(pictureKey(p.edl!, p.finish)).not.toBe(
+    pictureKey(p.edl!, next.finish),
+  );
+  expect(JSON.stringify(p)).toBe(original);
+});
+
+test("grandparents version respects protected pictures, active trims and a full-length soundtrack", () => {
+  const p = project({}, { photo: true });
+  const saved = p.edl!;
+  p.edl = { ...saved, keptMoment: keepShot(saved.acts[1][0], p.catalog!) };
+  expect(
+    propose(p, "Haz una versión para los abuelos").candidate!.acts,
+  ).toEqual(clean(p.edl!));
+  p.edl = saved;
+  // The prior draft deliberately ends the photograph earlier.
+  const acts = clean(p.edl!);
+  acts[1][0] = { ...acts[1][0], outFrame: 64 };
+  const trimmed = { acts, finish: p.finish! };
+  expect(
+    propose(p, "Haz una versión para los abuelos", 1, trimmed).candidate!.acts,
+  ).toEqual(trimmed.acts);
+  p.musicFrames = p.edl!.durationFrames;
+  expect(
+    propose(p, "Haz una versión para los abuelos").candidate!.acts,
+  ).toEqual(clean(p.edl!));
+});
+
+test("grandparents music choice keeps recording levels, score pauses and deliberate mix decisions", () => {
+  const p = project();
+  const acts = clean(p.edl!);
+  acts[0][0] = { ...acts[0][0], keepOriginalAudio: true, originalReduction: 6 };
+  acts[2][0] = { ...acts[2][0], muteMusic: true };
+  p.edl = compile({ acts }, p.catalog!, 7);
+  p.finish = {
+    ...p.finish!,
+    sourceReduction: 12,
+    title: "",
+    credit: "",
+    quietEnding: true,
+  };
+  const before = JSON.stringify(p);
+  const candidate = propose(p, "Haz una versión para los abuelos").candidate!;
+  expect(candidate.finish).toEqual({ ...p.finish, duckDb: 20 });
+  expect(candidate.acts).toEqual(acts);
+  expect(JSON.stringify(p)).toBe(before);
+  expect(
+    propose(p, "Haz una versión para los abuelos", 1, {
+      acts,
+      finish: { ...p.finish, duckDb: 7 },
+    }).candidate,
+  ).toBeUndefined();
+  p.edl = { ...p.edl, keptMoment: keepShot(acts[0][0], p.catalog!) };
+  expect(
+    propose(p, "Haz una versión para los abuelos").candidate,
+  ).toBeUndefined();
+});

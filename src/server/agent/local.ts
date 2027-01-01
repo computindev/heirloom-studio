@@ -141,6 +141,12 @@ function actionFor(
   }
   const s = normalize(input).replace(/[¿¡]/g, "").replace(/\s+/g, " ").trim();
   if (
+    /^(?:(?:make |prepare )?a version for (?:the|my|our) grandparents|(?:haz |prepara )?una version para (?:los|mis|nuestros) abuelos)$/.test(
+      s,
+    )
+  )
+    return a("grandparents");
+  if (
     /^(?:quita|borra|elimina|sin|remove|clear) (?:el |los |the )?(?:titulo|creditos?|title|credits?)$/.test(
       s,
     )
