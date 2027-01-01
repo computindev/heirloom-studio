@@ -225,7 +225,7 @@ test("encuentra dos años tras un lote sin fechas en una carpeta mixta", async (
     .getByLabel("Carpeta de vídeos")
     .selectOption({ label: basename(album) });
   await page.getByLabel("Duración en segundos").fill("6");
-  await page.getByLabel(/Incluir fotos JPG/).check();
+  await page.getByRole("radio", { name: "Incluir fotos y vídeos" }).check();
   await page.getByLabel("Pista musical").selectOption("walzer-tender");
   await page.getByLabel(/Quiero elegir la historia/).check();
   await page.getByRole("button", { name: "Descubrir historias" }).click();
