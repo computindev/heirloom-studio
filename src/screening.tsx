@@ -2,11 +2,22 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Airplay, Maximize2, Tv, X } from "lucide-react";
 import { CaptionControls } from "./caption-controls";
 import { OwnerCaptions } from "./owner-captions";
-import { editableCaptionEdition } from "./owner-caption-track";
+import {
+  editableCaptionEdition,
+  type CaptionEdition,
+} from "./owner-caption-track";
 import { captionsFor } from "./captions";
 import { activateTV, screenFilm, tvManager } from "./server/functions/api";
 import type { Manager } from "./tv/ports";
 import type { Project } from "./schemas/commands";
+
+const publicationKey = (edition: CaptionEdition) =>
+  [
+    edition.projectId,
+    edition.revision,
+    edition.artifactId,
+    edition.sha256,
+  ].join("/");
 
 export function Screening({
   p,
@@ -18,7 +29,18 @@ export function Screening({
   native: boolean;
 }) {
   const output = p.output!;
-  const edition = editableCaptionEdition(p);
+  const current = editableCaptionEdition(p);
+  // Keep the editor (including an unfinished input) mounted during a job.
+  // The movie and TV controls always follow the live publication.
+  const [pin, setPin] = useState<{
+    edition: CaptionEdition;
+    frames: number;
+  } | null>(null);
+  const edition = pin?.edition ?? current;
+  const detached = Boolean(
+    pin &&
+    (!current || publicationKey(pin.edition) !== publicationKey(current)),
+  );
   const captions = useMemo(() => {
     const archived = p.archive?.films?.some(
       (f) => f.id === output.id && f.revision === output.revision,
@@ -32,8 +54,62 @@ export function Screening({
       return [];
     return captionsFor(p);
   }, [p, output]);
-  const dialog = useRef<HTMLDialogElement>(null),
-    video = useRef<HTMLVideoElement>(null);
+  const video = useRef<HTMLVideoElement>(null);
+  return (
+    <>
+      <video
+        key={output.id}
+        ref={video}
+        controls
+        playsInline
+        preload="metadata"
+        src={src}
+      />
+      {edition ? (
+        <OwnerCaptions
+          key={publicationKey(edition)}
+          edition={edition}
+          frames={pin?.frames ?? output.frames}
+          studioCues={captions}
+          studioLanguage={p.speechLanguage}
+          video={video}
+          detached={detached}
+          hold={(active) =>
+            setPin(active ? { edition, frames: output.frames } : null)
+          }
+        />
+      ) : (
+        captions.length > 0 && (
+          <CaptionControls
+            key={"cc-" + output.id}
+            cues={captions}
+            language={p.speechLanguage}
+            video={video}
+            revision={output.revision}
+          />
+        )
+      )}
+      <ScreeningOptions
+        key={output.id + "-" + p.revision}
+        p={p}
+        native={native}
+        video={video}
+      />
+    </>
+  );
+}
+
+function ScreeningOptions({
+  p,
+  native,
+  video,
+}: {
+  p: Project;
+  native: boolean;
+  video: React.RefObject<HTMLVideoElement | null>;
+}) {
+  const output = p.output!;
+  const dialog = useRef<HTMLDialogElement>(null);
   const [status, say] = useState(""),
     [busy, wait] = useState(false);
   const [showManager, setShowManager] = useState(false);
@@ -41,6 +117,10 @@ export function Screening({
   const ready = verified && output.revision === p.revision;
   useEffect(() => {
     const v = video.current!;
+    const failed = () =>
+      say("Revisa el archivo o vuelve a exportar la película.");
+    if (v.error) failed();
+    v.addEventListener("error", failed);
     const stopped = () => {
       v.pause();
       say(
@@ -53,6 +133,7 @@ export function Screening({
     window.addEventListener("offline", stopped);
     document.addEventListener("fullscreenchange", route);
     return () => {
+      v.removeEventListener("error", failed);
       window.removeEventListener("offline", stopped);
       document.removeEventListener("fullscreenchange", route);
     };
@@ -109,42 +190,6 @@ export function Screening({
   }
   return (
     <>
-      <video
-        key={output.id}
-        ref={video}
-        controls
-        playsInline
-        preload="metadata"
-        src={src}
-        onError={() =>
-          say("Revisa el archivo o vuelve a exportar la película.")
-        }
-      />
-      {edition ? (
-        <OwnerCaptions
-          key={[
-            edition.projectId,
-            edition.revision,
-            edition.artifactId,
-            edition.sha256,
-          ].join("/")}
-          edition={edition}
-          frames={output.frames}
-          studioCues={captions}
-          studioLanguage={p.speechLanguage}
-          video={video}
-        />
-      ) : (
-        captions.length > 0 && (
-          <CaptionControls
-            key={"cc-" + output.id}
-            cues={captions}
-            language={p.speechLanguage}
-            video={video}
-            revision={output.revision}
-          />
-        )
-      )}
       {verified ? (
         <button
           className="primary tvOpen"

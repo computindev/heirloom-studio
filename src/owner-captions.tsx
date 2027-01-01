@@ -128,11 +128,15 @@ export function OwnerCaptions({
   studioCues,
   studioLanguage,
   video,
+  hold,
+  detached,
 }: {
   edition: CaptionEdition;
   frames: number;
   studioCues: readonly FilmCue[];
   studioLanguage?: "en" | "es";
+  hold: (active: boolean) => void;
+  detached: boolean;
   video: Player;
 }) {
   const [opened, setOpened] = useState(false);
@@ -149,7 +153,7 @@ export function OwnerCaptions({
   const client = useQueryClient();
   const { data, queryKey: key } = useSavedCaptions(
     edition,
-    requested,
+    requested && !detached,
     !draft && deleting === null,
   );
   const save = useMutation({
@@ -162,6 +166,7 @@ export function OwnerCaptions({
     retry: false,
     onSuccess: (state) => {
       client.setQueryData(key, state);
+      hold(false);
       setDraft(null);
       setDeleting(null);
       setReview(null);
@@ -175,6 +180,7 @@ export function OwnerCaptions({
     if (!data.data) return;
     save.reset();
     setNotice("");
+    hold(true);
     setDraft({
       generation: data.data.generation,
       track,
@@ -182,12 +188,13 @@ export function OwnerCaptions({
     });
   }
   function cancel(refresh = true) {
+    hold(false);
     setDraft(null);
     setReview(null);
     setDeleting(null);
     save.reset();
     setNotice("");
-    if (refresh) void data.refetch();
+    if (refresh && !detached) void data.refetch();
   }
   async function openSaved() {
     if (!window.confirm("¿Descartar este borrador y abrir la pista guardada?"))
@@ -207,7 +214,14 @@ export function OwnerCaptions({
   const cues = local?.cues ?? studioCues;
   return (
     <div className="localCaptions">
-      {stored && studioCues.length > 0 && !review && (
+      {detached && (
+        <p role="status">
+          Tu borrador sigue en esta pestaña. La exportación de la versión{" "}
+          {edition.revision} ya no está disponible para editar. Revisa las
+          frases y conserva el SRT antes de cancelar la edición.
+        </p>
+      )}
+      {!detached && stored && studioCues.length > 0 && !review && (
         <label>
           Pista de subtítulos
           <select value={source} onChange={(e) => setSource(e.target.value)}>
@@ -216,7 +230,7 @@ export function OwnerCaptions({
           </select>
         </label>
       )}
-      {cues.length > 0 && (
+      {!detached && cues.length > 0 && (
         <CaptionControls
           cues={cues}
           video={video}
@@ -232,7 +246,7 @@ export function OwnerCaptions({
           if (e.target !== e.currentTarget) return;
           const open = e.currentTarget.open;
           setOpened(open);
-          if (open && requested) void data.refetch();
+          if (open && requested && !detached) void data.refetch();
           if (open) request(true);
         }}
       >
@@ -249,6 +263,7 @@ export function OwnerCaptions({
             <TrackEditor
               video={video}
               frames={frames}
+              detached={detached}
               initial={draft.track}
               newTrack={draft.newTrack}
               review={review}
@@ -256,8 +271,9 @@ export function OwnerCaptions({
               busy={save.isPending}
               cancel={() => cancel()}
               requestDelete={
-                stored
+                !detached && stored
                   ? () => {
+                      hold(false);
                       setDeleting(draft.generation);
                       setDraft(null);
                       setReview(null);
@@ -343,7 +359,7 @@ export function OwnerCaptions({
               abierto.
             </small>
           )}
-          {save.isError && review && (
+          {(save.isError || detached) && review && (
             <div className="captionActions">
               <button
                 onClick={() =>
@@ -359,12 +375,14 @@ export function OwnerCaptions({
               >
                 Conservar borrador en SRT
               </button>
-              <button
-                disabled={data.isFetching}
-                onClick={() => void openSaved()}
-              >
-                Abrir pista guardada
-              </button>
+              {!detached && (
+                <button
+                  disabled={data.isFetching}
+                  onClick={() => void openSaved()}
+                >
+                  Abrir pista guardada
+                </button>
+              )}
             </div>
           )}
           {save.isError && <small role="alert">{save.error.message}</small>}
@@ -380,6 +398,7 @@ function TrackEditor({
   video,
   frames,
   initial,
+  detached,
   newTrack,
   review,
   setReview,
@@ -391,6 +410,7 @@ function TrackEditor({
   video: Player;
   frames: number;
   initial: OwnerCaptionTrack;
+  detached: boolean;
   newTrack: boolean;
   review: OwnerCaptionTrack | null;
   setReview: (value: OwnerCaptionTrack | null) => void;
@@ -440,7 +460,7 @@ function TrackEditor({
     const c = cues[index];
     setSelected(index);
     setLine(fields(c));
-    seek(video, c.inFrame);
+    if (!detached) seek(video, c.inFrame);
     textInput.current?.focus();
   }
   function clear() {
@@ -503,7 +523,7 @@ function TrackEditor({
             Volver a editar
           </button>
           <button
-            disabled={busy}
+            disabled={busy || detached}
             className="primary"
             onClick={() => commit(review)}
           >
@@ -565,8 +585,9 @@ function TrackEditor({
           >
             {selected !== null && <strong>Editar frase {selected + 1}</strong>}
             <small>
-              Marca los tiempos mientras ves la película o escribe el fotograma
-              (30 por segundo).
+              {detached
+                ? "Escribe los fotogramas de la película anterior (30 por segundo)."
+                : "Marca los tiempos mientras ves la película o escribe el fotograma (30 por segundo)."}
             </small>
             <div className="localCaptionTimes">
               {(["start", "end"] as const).map((field) => (
@@ -587,7 +608,11 @@ function TrackEditor({
                       }
                     />
                   </label>
-                  <button type="button" onClick={() => mark(field)}>
+                  <button
+                    type="button"
+                    disabled={detached}
+                    onClick={() => mark(field)}
+                  >
                     {field === "start" ? "Marcar inicio" : "Marcar fin"}
                   </button>
                 </div>
@@ -637,7 +662,10 @@ function TrackEditor({
                 </span>
                 <p>{c.text}</p>
                 {review ? (
-                  <button onClick={() => seek(video, c.inFrame)}>
+                  <button
+                    disabled={detached}
+                    onClick={() => seek(video, c.inFrame)}
+                  >
                     Ir a la frase {i + 1}
                   </button>
                 ) : (
