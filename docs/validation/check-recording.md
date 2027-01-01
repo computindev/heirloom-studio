@@ -22,7 +22,7 @@ These checks used eight saved National Park Service test edits. Field G and H us
 | Expedition A and B | 15 | 55.27–60.50 | 54.27–61.50 |
 | Expedition C, E and F | None | C had no strong candidate. E and F lacked a usable reference after the restore. | |
 
-An isolated Chromium run at 390 px played the actual 180-second H export. Its play event occurred at 64.400000 s and its stop at 72.366666 s. Keyboard review focused the level control for shot 16. The saved project record was byte-for-byte identical after the audition and selection.
+An isolated Chromium run at 390 px played the actual 180-second H export. Its play event occurred at 64.400000 s and its stop at 72.366666 s. Keyboard review focused the level control for shot 16. The saved project record was byte-for-byte identical after the audition and selection. After integration with the comparison controls, the same H excerpt ran from 64.40 s to 72.366666 s. A 9 dB draft reduction hid the cue. Undo brought it back. Chat selected shot 16 and dismissal removed the suggestion from both surfaces. The final run made zero external requests and received no HTTP errors.
 
 The coarse mono envelope missed the chorus frogs in these edits. It omits the frequency weighting, stereo image, score and final mastering. This cue can direct someone to a recording worth hearing. It cannot establish whether voices are masked, how comfortable the final mix sounds, or which gain the family will prefer.
 
