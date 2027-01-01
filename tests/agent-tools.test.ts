@@ -1536,6 +1536,69 @@ test("MCP proposes the music bridge without changing the approved revision", asy
   expect(db.get(projectId).revision).toBe(p.revision);
 });
 
+test("MCP can propose and inspect the new photo ending on an existing quiet cut", async () => {
+  const { p, env, projectId, db } = await workspace();
+  const field = { ...clip("field"), transcript: null, voice: [], moments: [] };
+  p.catalog = {
+    ...p.catalog!,
+    clips: [
+      field,
+      {
+        ...field,
+        clipId: "photo",
+        sourceHash: "photo",
+        photo: true,
+        hasAudio: false,
+      },
+    ],
+  };
+  const still = {
+    clipId: "photo",
+    inFrame: 0,
+    outFrame: 30,
+    keepOriginalAudio: false,
+  };
+  p.edl = compile(
+    {
+      acts: [
+        [still],
+        [{ ...still, clipId: "field", keepOriginalAudio: true }],
+        [{ ...still, inFrame: 30, outFrame: 60 }],
+      ],
+    },
+    p.catalog,
+    p.revision,
+  );
+  p.finish = {
+    ...p.finish!,
+    title: "",
+    credit: "",
+    duckDb: 18,
+    quietEnding: true,
+  };
+  db.update(p, "succeeded");
+  const { call, send } = await connect(env, "--propose-only");
+  const proposal = await call("director", {
+    projectId,
+    expectedRevision: p.revision,
+    expectedCatalogHash: p.edl.catalogHash,
+    message: "Mantener la música baja al pasar a las fotos",
+  });
+  expect(proposal).toMatchObject({
+    ok: true,
+    operations: ["ending"],
+    command: {
+      action: "propose",
+      finish: { quietEnding: true, photoEnding: true },
+    },
+  });
+  expect(await send(proposal.command)).toMatchObject({ ok: true });
+  const state = await call("project", { projectId });
+  expect(state).toHaveProperty("proposal.finish.photoEnding", true);
+  expect(state).not.toHaveProperty("finish.photoEnding");
+  expect(db.get(projectId).revision).toBe(p.revision);
+});
+
 test("read-only project inspection exposes the same local listening coordinates without labels or transcripts", async () => {
   const { db, p, env, projectId } = await workspace();
   const shot = (clipId: string, inFrame: number, outFrame: number) => ({

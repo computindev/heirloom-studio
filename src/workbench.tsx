@@ -1,6 +1,9 @@
 import { RecordingWindow } from "./recording-window";
 import { archivalSilence } from "./archival-silence";
 import {
+  closingGain,
+  closingMix,
+  closingPhotos,
   connectedRecording,
   bridgeAudition,
   photoRuns,
@@ -276,12 +279,20 @@ export function Preview({
   const probeRun = finish.musicBridge
     ? (run ?? runs.find((r) => r.first === at + 1))
     : undefined;
-  const leftMic = useMicReading(meterFor(probeRun?.before, true));
+  const closing = useMemo(
+    () => closingMix(finish, draft.acts.flat(), p.catalog!.clips),
+    [finish, draft.acts, p.catalog],
+  );
+  const closingStill = closing && at > closing.before ? closing : undefined;
+  const leftMic = useMicReading(
+    meterFor(closingStill?.before ?? probeRun?.before, true),
+  );
   const rightMic = useMicReading(meterFor(probeRun?.after, true));
   const meterUrl =
     cut.keepOriginalAudio &&
     !cut.muteMusic &&
     (quietReturnGain(pauses, start) < 1 ||
+      closing?.before === at ||
       runs.some((r) => r.before === at || r.after === at))
       ? meterFor(at)
       : undefined;
@@ -297,9 +308,13 @@ export function Preview({
     [run, leftMic.audible, rightMic.audible],
   );
   const pendingMeter =
-    currentMic.pending || (!!run && (leftMic.pending || rightMic.pending));
+    currentMic.pending ||
+    (!!closingStill && leftMic.pending) ||
+    (!!run && (leftMic.pending || rightMic.pending));
   const unknownMeter =
-    currentMic.unknown || (!!run && (leftMic.unknown || rightMic.unknown));
+    currentMic.unknown ||
+    (!!closingStill && leftMic.unknown) ||
+    (!!run && (leftMic.unknown || rightMic.unknown));
   const duck = cut.keepOriginalAudio && currentMic.audible !== false;
   const volume = (delta: number) =>
     0.8 *
@@ -307,6 +322,7 @@ export function Preview({
       duck ? attenuation(finish.duckDb) : 1,
       finish.quietEnding ? endingGain(total, start + delta, pauses) : 1,
       bridgeGain(curves, start + delta, finish.duckDb),
+      closingGain(leftMic.audible ? closingStill : undefined, start + delta),
       finish.quietReturn ? quietReturnGain(pauses, start + delta) : 1,
     ) *
     bedVolume(pauses, start + delta);
@@ -498,6 +514,7 @@ export function Preview({
     audition.url,
     pendingMeter,
     curves,
+    leftMic.audible,
     duck,
   ]);
   function locate(n: number, resume = false) {
@@ -516,6 +533,8 @@ export function Preview({
   useImperativeHandle(auditionRef, () => (shot, offset = 0) => {
     document.dispatchEvent(new Event("heirloom:pause"));
     if (audition.failed) audition.retry();
+    // Audition the transition even if the owner was looping one shot.
+    repeat(false);
     locate(
       cuts.slice(0, shot).reduce((n, c) => n + lengthOf(c), offset),
       true,
@@ -619,7 +638,8 @@ export function Preview({
       {pendingMeter && (
         <small role="status">Comprobando el nivel de la grabación…</small>
       )}
-      {run && rightMic.audible === false && (
+      {((run && rightMic.audible === false) ||
+        (closingStill && leftMic.audible === false)) && (
         <small>
           Esta entrada conserva la música habitual porque la grabación es
           silenciosa o ya tiene un fundido de ambiente.
@@ -738,6 +758,7 @@ export function Workbench({
   const fine = useRef<HTMLDetailsElement>(null);
   const level = useRef<HTMLSelectElement>(null);
   const entrance = firstReturnShot(cuts);
+  const closing = closingPhotos(cuts, p.catalog!.clips, finish.duckDb);
   const bridgeRun =
     finish.duckDb === 0
       ? undefined
@@ -1419,7 +1440,10 @@ export function Workbench({
                 type="checkbox"
                 checked={!!finish.quietEnding}
                 onChange={(e) =>
-                  finishWith({ quietEnding: e.currentTarget.checked })
+                  finishWith({
+                    quietEnding: e.currentTarget.checked,
+                    photoEnding: e.currentTarget.checked ? true : undefined,
+                  })
                 }
               />
               Un final más tranquilo
@@ -1428,6 +1452,34 @@ export function Workbench({
               La música baja poco a poco en el último tramo con música. Se
               conservan las pausas y las grabaciones.
             </small>
+            {closing && (
+              <>
+                {finish.quietEnding && !finish.photoEnding ? (
+                  <button
+                    type="button"
+                    onClick={() => finishWith({ photoEnding: true })}
+                  >
+                    Mantener la música baja al pasar a las fotos
+                  </button>
+                ) : (
+                  <small>
+                    Con el cierre tranquilo, si se oye el ambiente sin un
+                    fundido, la música sigue baja al pasar a las fotos.
+                  </small>
+                )}
+                <button
+                  type="button"
+                  onClick={() =>
+                    audition.current?.(
+                      closing.before,
+                      Math.max(0, lengthOf(cuts[closing.before]) - 45),
+                    )
+                  }
+                >
+                  Escuchar el paso a las fotos del cierre
+                </button>
+              </>
+            )}
           </div>
         )}
         {!archival && (

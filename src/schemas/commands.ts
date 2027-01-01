@@ -18,6 +18,8 @@ export const Finish = S.Struct({
   largeCards: S.optional(S.Boolean),
   lowerTitle: S.optional(S.Boolean),
   quietEnding: S.optional(S.Boolean),
+  // Earlier quiet endings retain their original release on replay.
+  photoEnding: S.optional(S.Literal(true)),
   musicBridge: S.optional(S.Boolean),
   quietReturn: S.optional(S.Boolean),
   sourceReduction: S.optional(S.Literals([0, 6, 12, 18])),

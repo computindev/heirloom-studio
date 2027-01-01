@@ -49,3 +49,15 @@ The two rescue cases and the existing isolated chapter-restore case passed toget
 One browser-created backup contained a 1,411,781-byte MP4 with SHA-256 `04d5af3374e34445f5e5844990baa21668486d6914ff066f98dd35b772889bb7`, identical to its saved output receipt. FFprobe reported six seconds, 180 H.264 frames at 1920×1080, and stereo 48 kHz AAC. Six sampled frames showed the red portrait source followed by the moving color pattern. FFmpeg measured a mean audio level of −16.2 dB and a maximum of −12.8 dB on the decoded synthetic track.
 
 This trial exercises recovery on a local Linux filesystem. Family footage, subjective listening quality, removable-drive failure and physical TV playback were outside the trial. The MP4 download remains available separately. Editable recovery requires the matching complete edit and its media. Studio checks pinned film and soundtrack bytes against their receipts. It decodes editing masters and hashes the copies it makes. Older masters without an original master-byte digest have no independent byte-for-byte baseline.
+
+## A second trial with a real field recording
+
+From an isolated copy of **Hora de dormir**, I selected a deliberately unreadable soundtrack in Studio. Attempt 5 failed. The 390 × 844 preview still offered **Versión 4 · Copia 712999d299**. This ten-second Bloodshot export includes wind and birdsong from an NPS recording. [An approved story](keep-edition.md) used version 3.
+
+| Owner action | Observed result |
+| --- | --- |
+| Leave the history option selected and verify | Four films, 28 checksummed entries, 37,859,542 bytes on disk across all files. Opening the copy created a new project at revision 4 with three earlier edits. |
+| Move the first export out of the test library, ask for history again | A visible warning stopped the backup. It explained the separate choice available for one edition. No smaller backup was selected automatically. |
+| Choose **Solo esta exportación y su montaje** and verify | One film, 25 checksummed entries, 27,885,182 bytes across all files. A second new project opened at revision 4, with no earlier edits. |
+
+Both copies passed an independent check of every entry in `SHA256SUMS`. In both projects the film played through, with SHA-256 `211c46d7c485fbd8dad21328cf16f47bc7f58490b4e929a2d21866d92226c485`. The earlier project remained in its failed state. The separate approved story and its earlier edition continued to play. The browser issued no off-device requests. All four input files retained their preparation hashes. These runs used a local test volume. A disconnected external drive and review with a family remain open.
