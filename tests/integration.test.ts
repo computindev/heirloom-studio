@@ -1177,3 +1177,152 @@ test("archival silence checks both decoded channels and keeps the ordinary loudn
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("a closing photograph keeps a restrained chord after a quiet field recording through AAC mastering", async () => {
+  const { Effect } = await import("effect");
+  const { mkdirSync } = await import("node:fs");
+  const { captionProject } = await import("./caption-project");
+  const { artifact } = await import("../src/server/jobs/db");
+  const { RenderEngine } = await import("../src/server/effect/services");
+  const { FfmpegEngineLive, verify } =
+    await import("../src/server/render/ffmpeg");
+  const { findRender } = await import("../src/server/render/cache");
+  const { writeScore } = await import("../src/server/media/score");
+  const { scores } = await import("../src/scores");
+  const p = captionProject(null, { voice: [] });
+  const [mic, still] = p.catalog!.clips;
+  Object.assign(still, { photo: true, hasAudio: false });
+  const [first, middle, last] = p.edl!.acts.flat();
+  const photo = { clipId: still.clipId, inFrame: 0, keepOriginalAudio: false };
+  const plan: RenderPlan = {
+    edl: {
+      ...p.edl!,
+      durationFrames: 300,
+      acts: [
+        [{ ...first, ...photo, outFrame: 100 }],
+        [{ ...middle, clipId: mic.clipId, inFrame: 0, outFrame: 81 }],
+        [{ ...last, ...photo, outFrame: 119 }],
+      ],
+    },
+    musicId: "music.wav",
+    mixId: "end",
+    width: 1920,
+    height: 1080,
+    sources: [mic, still].map((c) => ({
+      clipId: c.clipId,
+      sourceId: "slate.mp4",
+    })),
+  };
+  p.run.effective = "ffmpeg";
+  p.finish = {
+    title: "",
+    credit: "",
+    color: "natural",
+    dissolve: false,
+    duckDb: 18,
+    quietEnding: true,
+    musicBridge: true,
+  };
+  const dir = artifact(p, ""),
+    slate = join(dir, "slate.mp4");
+  const ff = (...args: string[]) =>
+    execFileSync("ffmpeg", ["-v", "error", "-filter_threads", "1", ...args], {
+      maxBuffer: 5000000,
+    });
+  const sig = new AbortController().signal;
+  mkdirSync(dir, { recursive: true });
+  try {
+    await writeScore(scores[0], 300, join(dir, plan.musicId), sig);
+    ff(
+      "-f",
+      "lavfi",
+      "-i",
+      "color=s=64x48:r=30:d=10",
+      "-c:v",
+      "libx264",
+      "-threads",
+      "1",
+      slate,
+    );
+    ff(
+      "-f",
+      "lavfi",
+      "-i",
+      "sine=f=416:r=48000:d=2.7",
+      "-af",
+      "volume=-26dB",
+      "-ac",
+      "2",
+      join(dir, mic.clipId + ".wav"),
+    );
+    async function run(name: string) {
+      const tmp = join(dir, name);
+      mkdirSync(tmp);
+      await findRender(p, plan, sig);
+      const id = await Effect.runPromise(
+        Effect.gen(function* () {
+          return yield* (yield* RenderEngine).render(plan);
+        }).pipe(Effect.provide(FfmpegEngineLive(p, tmp, slate))),
+      );
+      const path = join(dir, id);
+      expect(
+        (await verify(path, 300, sig, { width: 64, height: 48 })).passed,
+      ).toBe(true);
+      const decode = (file: string) =>
+        ff("-i", file, "-vn", "-f", "f32le", "-");
+      return {
+        key: p.run.renderKey,
+        pcm: decode(join(tmp, "mix.wav")),
+        aac: decode(path),
+      };
+    }
+    const old = await run("original");
+    p.finish = { ...p.finish, photoEnding: true };
+    const next = await run("quiet");
+    expect(next.key).not.toEqual(old.key);
+    const diff = (format: "pcm" | "aac", from: number, to: number) => {
+      const power = (bytes: Buffer) => {
+        let sum = 0;
+        for (let i = from * 12800; i < to * 12800; i += 4)
+          sum += bytes.readFloatLE(i) ** 2;
+        return sum;
+      };
+      return 10 * Math.log10(power(next[format]) / power(old[format]));
+    };
+    expect(
+      next.pcm
+        .subarray(0, 181 * 12800)
+        .equals(old.pcm.subarray(0, 181 * 12800)),
+    ).toBe(true);
+    expect(diff("pcm", 183, 190)).toBeLessThan(-9);
+    expect(diff("aac", 183, 190)).toBeLessThan(-8);
+    expect(diff("aac", 201, 207)).toBeLessThan(-4);
+    expect(Math.abs(diff("aac", 101, 179))).toBeLessThan(0.8);
+    expect(Math.abs(diff("aac", 10, 96))).toBeLessThan(0.8);
+    // A per-shot trim still compares against the untrimmed source. Keep
+    // the usual final chord on its reference channel too, so the piano
+    // cannot be boosted by a fresh pass over the edited gain curve.
+    Object.assign(plan.edl.acts[1][0], { originalReduction: 6 });
+    const trimmed = await run("trimmed");
+    const reference = ff(
+      "-i",
+      join(dir, "trimmed", "reference.wav"),
+      "-vn",
+      "-f",
+      "f32le",
+      "-",
+    );
+    expect(reference.equals(old.pcm)).toBe(true);
+    expect(
+      trimmed.pcm.subarray(181 * 12800).equals(next.pcm.subarray(181 * 12800)),
+    ).toBe(true);
+    Object.assign(mic, { voice: null });
+    await findRender(p, plan, sig);
+    const unmeasured = p.run.renderKey;
+    p.finish = { ...p.finish, photoEnding: undefined };
+    await findRender(p, plan, sig);
+    expect(p.run.renderKey).toEqual(unmeasured);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}, 60000);

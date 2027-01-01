@@ -407,6 +407,7 @@ function mix(f: Project["finish"], { labels }: Permissions) {
       ? { lowerTitle: f.lowerTitle }
       : {}),
     ...(f?.quietEnding ? { quietEnding: true } : {}),
+    ...(f?.quietEnding && f.photoEnding ? { photoEnding: true } : {}),
     ...(f?.musicBridge ? { musicBridge: true } : {}),
     ...(f?.quietReturn ? { quietReturn: true } : {}),
     ...(f?.softenAmbience ? { softenAmbience: true } : {}),

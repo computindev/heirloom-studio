@@ -1,5 +1,10 @@
 import { archivalSilence } from "./archival-silence";
-import { bridgeAudition, photoRuns } from "./music-bridge";
+import {
+  bridgeAudition,
+  photoRuns,
+  closingMix,
+  closingCue,
+} from "./music-bridge";
 import {
   useEffect,
   useEffectEvent,
@@ -28,7 +33,11 @@ import { timecode } from "./trim";
 type Look = NonNullable<Project["finish"]>;
 const base: Look = { color: "natural", dissolve: false, title: "", credit: "" };
 
-function finishDescription(look: Look, onlyPhotos = false) {
+function finishDescription(
+  look: Look,
+  onlyPhotos = false,
+  photoEnding = false,
+) {
   const reduction = (db: number) => (db ? "−" + db : "0") + " dB";
   return [
     { natural: "Color natural", sun: "Color cálido", silver: "Blanco y negro" }[
@@ -46,7 +55,10 @@ function finishDescription(look: Look, onlyPhotos = false) {
     !onlyPhotos && "Música bajo el original " + reduction(look.duckDb ?? 14),
     !onlyPhotos && "Sonido original " + reduction(look.sourceReduction ?? 0),
     look.softenAmbience && "Ambiente suave al exportar",
-    look.quietEnding && "Cierre tranquilo",
+    look.quietEnding &&
+      (photoEnding
+        ? "Cierre tranquilo al pasar a las fotos"
+        : "Cierre tranquilo"),
     look.musicBridge && "Música suave entre las tomas",
     look.quietReturn && "Vuelta suave de la música",
   ]
@@ -111,7 +123,9 @@ export function CompareEdits({
       (cardSizeChanged && !!finish?.credit.trim() && !finish?.title.trim())) &&
     (finish?.title ?? "") === (p.finish?.title ?? "") &&
     (!finish?.title || !!finish.lowerTitle === !!p.finish?.lowerTitle);
-  const endingChanged = !!finish?.quietEnding !== !!p.finish?.quietEnding;
+  const endingChanged =
+    !!finish?.quietEnding !== !!p.finish?.quietEnding ||
+    !!finish?.photoEnding !== !!p.finish?.photoEnding;
   const pauses = useMemo(() => musicPauses(acts.flat()), [acts]);
   const firstReturn =
     !!finish?.quietReturn !== !!p.finish?.quietReturn
@@ -134,7 +148,9 @@ export function CompareEdits({
     (creditOnly
       ? after.shots.at(-1)!.start
       : endingChanged
-        ? endingRamp(after.frames, pauses).start
+        ? (closingCue(finish, acts.flat(), p.catalog!.clips) ??
+          closingCue(p.finish, p.edl!.acts.flat(), p.catalog!.clips) ??
+          endingRamp(after.frames, pauses).start)
         : 0);
   const [open, setOpen] = useState(false);
   const [useNew, select] = useState(first < after.frames);
@@ -372,7 +388,15 @@ export function CompareEdits({
           />
           <small>
             {seconds} s · {cuts.length} {onlyPhotos ? "fotos" : "tomas"} ·{" "}
-            {finishDescription(look, onlyPhotos || archival)}
+            {finishDescription(
+              look,
+              onlyPhotos || archival,
+              !!closingMix(
+                look,
+                (useNew ? acts : p.edl!.acts).flat(),
+                p.catalog!.clips,
+              ),
+            )}
           </small>
           <small>
             Prueba con copias ligeras. Las transiciones y el acabado final se

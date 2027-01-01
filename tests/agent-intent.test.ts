@@ -2444,3 +2444,82 @@ test("mover la grabación completa acepta una hora explícita, sin tocar las tom
   p.catalog = { ...catalog, clips: [{ ...catalog.clips[0], hasAudio: true }] };
   expect(() => propose(p, "Empieza la grabación en 1:09")).toThrow(/sonido/);
 });
+
+test("pido un cierre sobre fotos, comparo una edición anterior y vuelvo a mezclar sin tocar el micrófono", async () => {
+  const { reviewVersion, finishChanges, reviewStops } =
+    await import("../src/proposal-review");
+  const p = project({}, { hasAudio: true, voice: [] }, [
+    clip("photo", { photo: true }),
+  ]);
+  p.edl = compile(
+    { acts: [[shot("talk")], [shot("middle", true)], [shot("photo")]] },
+    p.catalog!,
+    7,
+  );
+  p.finish = { ...p.finish!, quietEnding: true, duckDb: 18 };
+  const saved = reviewVersion(clean(p.edl), p.catalog!, p.finish);
+  const q = propose(p, "Un final más tranquilo");
+  expect(q.candidate).toBeDefined();
+  const candidate = q.candidate!;
+  expect(candidate.finish).toMatchObject({
+    quietEnding: true,
+    photoEnding: true,
+  });
+  expect(candidate.acts).toEqual(clean(p.edl));
+  expect(propose(p, "Mantener la música baja al pasar a las fotos")).toEqual(q);
+  expect(propose(p, "Keep the piano low over the last photo")).toEqual(q);
+  expect(
+    propose(project(), "Keep the music quiet on the final photo"),
+  ).toMatchObject({ changes: [], hasUnconfirmedRequests: true });
+  expect(
+    propose(p, "No dejes el piano bajo en la última foto").candidate,
+  ).toBeUndefined();
+  const proposed = reviewVersion(candidate.acts, p.catalog!, candidate.finish);
+  expect(reviewStops(saved, proposed)).toContainEqual({
+    kind: "ending",
+    side: "proposal",
+    label: "Música del cierre",
+    frame: 75,
+  });
+  expect(finishChanges(saved, proposed)).toEqual([
+    {
+      label: "Cierre tranquilo",
+      saved: "Sí",
+      proposal: "Sí, también al pasar a las fotos",
+    },
+  ]);
+  expect(propose(p, "Make the ending quieter")).toEqual(q);
+  expect(
+    propose(p, "Un final más tranquilo", 1, candidate).candidate,
+  ).toBeUndefined();
+  const again = propose(
+    p,
+    "Recupera la música del final",
+    1,
+    candidate,
+  ).candidate!;
+  expect(again.finish.quietEnding).toBe(false);
+  expect(again.finish.photoEnding).toBeUndefined();
+  expect(again.acts).toEqual(candidate.acts);
+  p.edl = compile(
+    {
+      acts: [
+        [shot("talk")],
+        [shot("middle", true)],
+        [shot("photo", false, 0, 30)],
+      ],
+    },
+    p.catalog!,
+    7,
+  );
+  for (const instruction of [
+    "Un final más tranquilo; Baja la música en 20 dB",
+    "Baja la música en 20 dB; Un final más tranquilo",
+  ]) {
+    expect(propose(p, instruction).candidate?.finish).toMatchObject({
+      duckDb: 20,
+      quietEnding: true,
+      photoEnding: true,
+    });
+  }
+});
