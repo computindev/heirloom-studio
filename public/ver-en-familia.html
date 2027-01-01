@@ -137,7 +137,8 @@
         max-width: 32rem;
         margin: 0 0 1rem;
       }
-      @media (min-width: 58rem) {
+      @media (min-width: 58rem),
+        (min-width: 36rem) and (max-height: 32rem) and (orientation: landscape) {
         .layout:has(#notes:not([hidden])) {
           display: grid;
           grid-template-columns: minmax(0, 1.8fr) minmax(18rem, 1fr);
@@ -149,6 +150,38 @@
           border-top: 0;
           border-left: 1px solid var(--line);
           padding: 0 0 0 1.5rem;
+        }
+      }
+      @media (min-width: 36rem) and (max-height: 32rem) and (orientation: landscape) {
+        main:has(video) {
+          padding: 0.75rem;
+        }
+        main:has(video) header {
+          margin-bottom: 0.75rem;
+          padding-bottom: 0.5rem;
+        }
+        main:has(video) header h1 {
+          font-size: 1.8rem;
+        }
+        main:has(video) header p {
+          display: none;
+        }
+        .layout:has(#notes:not([hidden])) {
+          grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr);
+          gap: 0.75rem;
+        }
+        .layout .notes {
+          padding-left: 0.75rem;
+        }
+        .viewer:has(video) {
+          display: flex;
+          flex-direction: column;
+        }
+        #screen {
+          order: -1;
+        }
+        video {
+          margin: 0 0 0.65rem;
         }
       }
       section {
@@ -249,6 +282,10 @@
                 <option value="other">Prefiero otra versión</option>
               </select>
             </label>
+            <p class="status" id="withdrawal" hidden>
+              Has retirado todas tus elecciones. Si quieres comunicarlo, guarda
+              esta respuesta y entrégala como reemplazo de la anterior.
+            </p>
             <div class="bar">
               <button class="primary" id="save" type="button" disabled>
                 Guardar mi respuesta
@@ -281,10 +318,11 @@
         filmURL,
         fingerprint,
         marks = [],
-        saved = "";
+        saved = null;
       const state = () => JSON.stringify([el("preference").value, marks]);
       const hasResponse = () => Boolean(marks.length || el("preference").value);
-      const dirty = () => hasResponse() && state() !== saved;
+      const withdrawal = () => saved !== null && !hasResponse();
+      const dirty = () => (saved === null ? hasResponse() : state() !== saved);
       const mayReplace = () =>
         !dirty() ||
         confirm(
@@ -295,6 +333,16 @@
       };
       function clock(seconds) {
         const tenths = Math.floor(seconds * 10);
+        // Keep ordinary labels short. Within one displayed tenth, distinguish
+        // each marked playhead using its exact saved time in seconds.
+        if (
+          marks.some(
+            (mark) =>
+              mark.seconds !== seconds &&
+              Math.floor(mark.seconds * 10) === tenths,
+          )
+        )
+          return String(seconds).replace(".", ",") + " s";
         return (
           Math.floor(tenths / 600) +
           ":" +
@@ -332,7 +380,11 @@
           row.append(go, remove);
           list.append(row);
         });
-        el("save").disabled = !hasResponse();
+        el("save").disabled = saved === null && !hasResponse();
+        el("save").textContent = withdrawal()
+          ? "Guardar respuesta retirada"
+          : "Guardar mi respuesta";
+        el("withdrawal").hidden = !(withdrawal() && dirty());
       }
       function mark(choice) {
         video.pause();
@@ -445,7 +497,7 @@
         el("filename").textContent = file.name;
         marks = [];
         el("preference").value = "";
-        saved = state();
+        saved = null;
         showMarks();
         el("notes").hidden = false;
         el("actions").disabled = true;
@@ -491,8 +543,7 @@
           !/^[a-f0-9]{64}$/.test(data.sha256) ||
           ![null, "this", "other"].includes(data.preference) ||
           !Array.isArray(data.marks) ||
-          data.marks.length > maxMarks ||
-          (!data.marks.length && !data.preference)
+          data.marks.length > maxMarks
         )
           throw new Error("El archivo no contiene una respuesta válida.");
         if (data.sha256 !== fingerprint)
@@ -540,7 +591,9 @@
           say(
             marks.length
               ? "Respuesta abierta. Elige una marca para ver ese momento y conversar sobre el montaje."
-              : "Respuesta abierta. Puedes ver la preferencia de versión.",
+              : data.preference
+                ? "Respuesta abierta. Puedes ver la preferencia de versión."
+                : "Respuesta retirada. Quien la guardó dejó esta edición sin marcas ni preferencia.",
           );
         } catch (error) {
           say(error.message);
@@ -550,7 +603,7 @@
         }
       };
       el("save").onclick = () => {
-        if (!fingerprint || !hasResponse()) return;
+        if (!fingerprint || el("save").disabled) return;
         const data = {
           format,
           sha256: fingerprint,
@@ -570,6 +623,7 @@
         download.remove();
         setTimeout(() => URL.revokeObjectURL(url), 30000);
         saved = state();
+        el("withdrawal").hidden = true;
         say(
           "Descarga solicitada. Comprueba que tienes el archivo antes de cerrar. Puedes entregarlo en mano o por el medio que elijas.",
         );

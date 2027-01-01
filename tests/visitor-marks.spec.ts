@@ -261,26 +261,99 @@ test("an unavailable digest leaves playback available and disables unbound respo
     .toBeGreaterThan(0.1);
 });
 
-test("a preference alone is portable and removing the last choice returns to watching", async ({
+test("a viewer can explicitly withdraw a saved or imported response", async ({
   page,
 }) => {
   await page.goto(viewer);
   await chooseFilm(page);
   const pref = page.getByLabel("Si has visto varias versiones");
   const save = page.getByRole("button", { name: "Guardar mi respuesta" });
+  const withdrawn = page.getByRole("button", {
+    name: "Guardar respuesta retirada",
+  });
+  const keep = page.getByRole("button", { name: "Conservar este momento" });
+  const remove = page.getByRole("button", { name: /^Quitar/ });
+  // A never-saved draft can return to simply watching.
+  await keep.click();
+  await remove.click();
+  await expect(save).toBeDisabled();
   await pref.selectOption("other");
   const delivery = page.waitForEvent("download");
   await save.click();
-  const data = JSON.parse(
-    readFileSync((await (await delivery).path())!, "utf8"),
-  );
-  expect(data.preference).toBe("other");
-  expect(data.marks).toEqual([]);
+  const previous = readFileSync((await (await delivery).path())!);
+  expect(JSON.parse(previous.toString()).marks).toEqual([]);
+  expect(JSON.parse(previous.toString()).preference).toBe("other");
   await pref.selectOption("");
-  await expect(save).toBeDisabled();
-  await page.getByRole("button", { name: "Conservar este momento" }).click();
-  await page.getByRole("button", { name: /^Quitar/ }).click();
-  await expect(save).toBeDisabled();
+  await expect(withdrawn).toBeEnabled();
+  await expect(page.locator("#withdrawal")).toBeVisible();
+  page.once("dialog", (d) => d.dismiss());
+  await openResponse(page, previous);
+  await expect(withdrawn).toBeEnabled();
+  page.once("dialog", (d) => d.accept());
+  await openResponse(page, previous);
+  await expect(pref).toHaveValue("other");
+  await keep.click();
+  await pref.selectOption("");
+  await remove.click();
+  page.once("dialog", (d) => d.dismiss());
+  await page
+    .getByLabel("Elegir película MP4")
+    .setInputFiles({
+      name: "otra.mp4",
+      mimeType: "video/mp4",
+      buffer: edition,
+    });
+  await expect(page.getByLabel("Elegir película MP4")).toBeEnabled();
+  await expect(page.locator("#filename")).toHaveText("Nombre privado.mp4");
+  await expect(withdrawn).toBeEnabled();
+  const revised = page.waitForEvent("download");
+  await withdrawn.click();
+  const payload = readFileSync((await (await revised).path())!);
+  expect(JSON.parse(payload.toString())).toEqual({
+    ...JSON.parse(previous.toString()),
+    marks: [],
+    preference: null,
+  });
+  await expect(page.locator("#withdrawal")).toBeHidden();
+  // A fresh recipient can read both messages. The new file retires the earlier choices.
+  await page.reload();
+  await chooseFilm(page);
+  await openResponse(page, previous);
+  await expect(pref).toHaveValue("other");
+  await openResponse(page, payload);
+  await expect(page.locator("#note-status")).toHaveText(/Respuesta retirada/);
+  await expect(pref).toHaveValue("");
+  await expect(page.getByRole("button", { name: /^Ir a/ })).toHaveCount(0);
+  await expect(page.locator("#withdrawal")).toBeHidden();
+});
+
+test("landscape shows the film and both marking controls together; adjacent marks have distinct times", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 667, height: 375 });
+  await page.goto(viewer);
+  await chooseFilm(page);
+  const keep = page.getByRole("button", { name: "Conservar este momento" });
+  const skip = page.getByRole("button", { name: "Saltaría este momento" });
+  await expect(page.locator("video")).toBeInViewport({ ratio: 1 });
+  await expect(keep).toBeInViewport({ ratio: 1 });
+  await expect(skip).toBeInViewport({ ratio: 1 });
+  await seek(page, 1.01);
+  await keep.click();
+  await seek(page, 1.09);
+  await skip.click();
+  await expect(
+    page.getByRole("button", { name: "Ir a 1,01 s · Conservar" }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Ir a 1,09 s · Saltar" }),
+  ).toBeVisible();
+  expect(
+    await page.evaluate(() => [
+      window.scrollY,
+      document.documentElement.scrollWidth,
+    ]),
+  ).toEqual([0, 667]);
 });
 
 test("a film above the memory limit stays watchable without trying to buffer it", async ({
