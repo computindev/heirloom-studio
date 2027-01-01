@@ -351,3 +351,15 @@
 .yearFilm small {
   max-width: 80ch;
 }
+
+.yearPlacePair img {
+  display: block;
+  object-fit: contain;
+  background: #20221e;
+}
+.yearPlacePair figcaption {
+  position: static;
+  padding: 4px 7px;
+  border-radius: 0;
+  background: #343930;
+}

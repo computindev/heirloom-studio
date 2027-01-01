@@ -24,4 +24,20 @@ In Director, choose **Haz una versión para los abuelos**, compare the preview, 
 
 Independent checks caught a repeated numeric command and an unchanged 58 px portrait credit. A ducking amount supplied in the same request now takes precedence even when it equals the saved value. A credit that already occupies the full width cannot by itself produce a new proposal. Comparison of a size change to a closing credit alone opens at the last shot. A brief closing shot stays on its original boundary. If less than 1½ seconds or two frames per character remain at full strength, the Director suggests a longer closing image or fewer words. The family still needs to assess readability at viewing distance.
 
-Initial verification on the feature branch passed TypeScript compilation and 175 tests across agent intent, mocked BYOK, headless tools, saved-version recovery and rendered credits. No remote model was called. The licensed rehearsal here validates edit metadata. The pixel checks use synthetic footage.
+Initial verification on the feature branch passed TypeScript compilation and 175 tests across agent intent, mocked BYOK, headless tools, saved-version recovery and rendered credits. No remote model was called.
+
+## Watching the approved film
+
+On 1 January 2027, starting from the preserved version of [the crowd scene](recording-level.md), try the English request in the local CLI. In Studio, add the owner's words “La espera” and “Yellowstone · National Park Service” to the Spanish request. In the comparison, check the opening, the changed photo block and the closing text. Undo once, make the request again and approve. The saved timeline matched the proposal. The 390 px browser showed both lines of the closing card. A second check on the actual movie sampled frames 37 and 5,397. This rehearses the display treatment. No relative or viewing distance is assumed.
+
+| Measured | Revision 12 · Yellowstone-Abuelos.mp4 |
+| --- | --- |
+| File | 68,965,424 bytes · SHA-256 `4580e97f8a3bded094ef416092dd6f6b771068db6d4e05e373a9715724695da2` |
+| Format | 5,453 frames · 181.767 s · H.264 1920 × 1080 at 30 fps · AAC stereo 48 kHz |
+| Export | 142.741 s including preparation and checks, FFmpeg 7.1.5 on the development machine |
+| Sound | −14.79 LUFS integrated, −1.77 dBTP. The only silence longer than 350 ms was at the tail. Zero measured lag relative to each of 11 audible microphone windows. Two silent windows cannot establish alignment. |
+| Picture | Checked 200 decoded frames covering 39 transitions, including inserts. The four lengthened photographs each got 3½ s. No missing view or black flash found. |
+| Outside Studio | Chromium played through at normal speed with no network requests. With other work running it reported 212 drops in 5,449 display frames. The quiet repeat ended at 181.872 s elapsed with 15 drops. Display counters measure playback on this host. |
+| Recovery | A compact restore lacked originals. Full export stopped until all 53 matching sources were available. Verified 373 files and restored 12 revisions into an isolated library. The edit, finish, source catalog and exported movie digest matched. |
+
+**Editorial assessment.** The title now reads clearly and the birds have room at the end. All four longer holds come early. They add no listening time at the crowd. Compared with the previous interpretation, the laugh is 2.11 dB quieter in the measured passage, the crowd 0.25 dB quieter. I prefer the earlier mix as a general cut and this title treatment for legibility. The piano still returns abruptly after two laughs. Try delaying the return before making a stronger default. No family member has assessed the pace or intelligibility.
