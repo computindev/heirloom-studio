@@ -177,6 +177,33 @@ function actionFor(
   )
     return a("ending", "", 0);
   if (
+    /^(?:suavizar? la vuelta de la musica|(?:deja )?que (?:el piano|la musica) vuelva poco a poco(?: despues de cada pausa)?)$/.test(
+      s,
+    ) ||
+    /^(?:ease the (?:music|piano) back in|let the (?:music|piano) come back gently)(?: after each pause)?$/.test(
+      s,
+    )
+  )
+    return a("quietReturn", "", 1);
+  if (
+    /^(?:recupera la entrada habitual de la musica|restore the usual music return)$/.test(
+      s,
+    )
+  )
+    return a("quietReturn", "", 0);
+  if (
+    /^(?:suavizar? la musica entre las tomas|smooth the music between shots)$/.test(
+      s,
+    )
+  )
+    return a("musicBridge", "", 1);
+  if (
+    /^(?:recupera la musica habitual entre las tomas|restore the usual music between shots)$/.test(
+      s,
+    )
+  )
+    return a("musicBridge", "", 0);
+  if (
     /^(?:remove (?:the )?(?:repetitive|repeated|duplicate) shots|(?:quita|elimina|retira) (?:las (?:tomas|escenas)|los planos) (?:repetitiv[ao]s|repetid[ao]s|duplicad[ao]s|que se repiten))$/.test(
       s,
     )
@@ -392,6 +419,8 @@ export const shotOps: readonly Operation[] = [
   "photos",
   "cutaway",
 ];
+export const returnScope =
+  "La vuelta suave se aplica a todas las pausas de música. Para probarla en toda la película, pide «Suaviza la vuelta de la música».";
 export const reviewMovement =
   "Pide primero el movimiento. Después elige una toma en el nuevo orden.";
 
@@ -417,6 +446,14 @@ export function localPlan(raw: string, focus: number, count: number): Plan {
       selected = focus;
       linked = false;
     }
+    const eventScoped = normalize(input).match(
+      /^(.+) (?:despues de (?:la risa|la voz)|after (?:the laugh|speech))$/,
+    );
+    if (
+      eventScoped &&
+      actionFor(eventScoped[1], selected, count)?.op === "quietReturn"
+    )
+      return { actions: [], reply: returnScope };
     const action = actionFor(input, selected, count);
     if (!action || actions.length === 8)
       return {

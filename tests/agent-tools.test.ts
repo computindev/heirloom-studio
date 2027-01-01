@@ -1232,3 +1232,122 @@ test("a concurrent proposal remains available and stale orders require a fresh r
     },
   });
 }, 30000);
+
+test("MCP proposes and reports quiet return using the existing finish contract", async () => {
+  const { p, env, projectId, db } = await workspace();
+  p.finish = { ...p.finish!, title: "", credit: "" };
+  db.update(p, "succeeded");
+  const { call, send } = await connect(env, "--propose-only");
+  const request = (message: string) =>
+    call("director", {
+      projectId,
+      expectedRevision: p.revision,
+      expectedCatalogHash: p.edl!.catalogHash,
+      message,
+    });
+  const scoped = await request(
+    "Let the piano come back gently after the laugh",
+  );
+  expect(scoped.ok).toBe(false);
+  expect(JSON.stringify(scoped)).toContain("todas las pausas");
+  const partial = await request(
+    "Suaviza la vuelta de la música; blanco y negro",
+  );
+  expect(partial).toMatchObject({
+    ok: true,
+    hasUnconfirmedRequests: true,
+    recovery: { next: { kind: "review_partial_draft" } },
+  });
+  const response = await request(
+    "Suaviza la vuelta de la música; toma 1 sin música",
+  );
+  expect(response).toMatchObject({
+    ok: true,
+    operations: ["quietReturn", "scene"],
+    command: { action: "propose", finish: { quietReturn: true } },
+  });
+  expect(await send(response.command)).toMatchObject({ ok: true });
+  const state = await call("project", { projectId });
+  expect(state).toHaveProperty("proposal.finish.quietReturn", true);
+  expect(state).not.toHaveProperty("finish.quietReturn");
+  expect(db.get(projectId).revision).toBe(p.revision);
+});
+
+test("MCP proposes the music bridge without changing the approved revision", async () => {
+  const { p, env, projectId, db } = await workspace();
+  const field = { ...clip("field"), transcript: null, voice: [], moments: [] };
+  p.catalog = {
+    ...p.catalog!,
+    clips: [field, { ...field, clipId: "photo", photo: true, hasAudio: false }],
+  };
+  const shot = (clipId: string, from: number, to: number) => ({
+    clipId,
+    inFrame: from,
+    outFrame: to,
+    keepOriginalAudio: clipId === "field",
+  });
+  p.edl = compile(
+    {
+      acts: [
+        [shot("field", 0, 30)],
+        [shot("photo", 0, 30)],
+        [shot("field", 60, 90)],
+      ],
+    },
+    p.catalog,
+    p.revision,
+  );
+  p.finish = { ...p.finish!, title: "", credit: "" };
+  db.update(p, "succeeded");
+  const { call, send } = await connect(env, "--propose-only");
+  const proposal = await call("director", {
+    projectId,
+    expectedRevision: p.revision,
+    expectedCatalogHash: p.edl.catalogHash,
+    message: "Suaviza la música entre las tomas",
+  });
+  expect(proposal).toMatchObject({
+    ok: true,
+    operations: ["musicBridge"],
+    command: { action: "propose", finish: { musicBridge: true } },
+  });
+  expect(await send(proposal.command)).toMatchObject({ ok: true });
+  const state = await call("project", { projectId });
+  expect(state).toHaveProperty("proposal.finish.musicBridge", true);
+  expect(state).not.toHaveProperty("finish.musicBridge");
+  expect(db.get(projectId).revision).toBe(p.revision);
+});
+
+test("el catálogo autorizado conserva ambas omisiones, incluso al buscar una frase", async () => {
+  const { p, env, projectId, publish } = await workspace();
+  Object.assign(p.catalog!.clips[0].transcript![0], {
+    omissionBefore: true,
+    omissionAfter: true,
+  });
+  const draft = assemble(p.catalog!);
+  draft.acts[0][0].keepOriginalAudio = true;
+  p.edl = compile(draft, p.catalog!, 1);
+  publish();
+  const { call } = await connect(env, "--transcripts");
+  expect(await call("catalog", { projectId, alias: "c1" })).toMatchObject({
+    clips: [
+      {
+        transcript: [
+          {
+            text: "Diálogo privado",
+            omissionBefore: true,
+            omissionAfter: true,
+          },
+        ],
+      },
+    ],
+  });
+  expect(
+    await call("search", { projectId, text: "diálogo", limit: 1 }),
+  ).toMatchObject({
+    hits: [{ text: "… Diálogo privado …" }],
+  });
+  expect(await call("captions", { projectId })).toMatchObject({
+    cues: [{ text: "… Diálogo privado …" }],
+  });
+});

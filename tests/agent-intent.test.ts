@@ -2094,3 +2094,145 @@ test("avisa si la imagen final deja poco tiempo para leer el crédito", () => {
   expect(r.candidate?.acts).toEqual(acts);
   expect(r.answer).toMatch(/imagen final|última imagen/);
 });
+
+test("quiet return is an explicit reversible finish and keeps a protected laugh intact", () => {
+  const p = project();
+  const acts = clean(p.edl!);
+  acts[0][0] = { ...acts[0][0], keepOriginalAudio: true, muteMusic: true };
+  const edl = compile({ acts }, p.catalog!, 7);
+  p.edl = { ...edl, keptMoment: keepShot(acts[0][0], p.catalog!) };
+  p.finish = { ...p.finish!, quietEnding: true };
+  const before = JSON.stringify(p);
+  const request = "Suaviza la vuelta de la música";
+  const on = propose(p, request).candidate;
+  expect(on?.finish).toEqual({ ...p.finish, quietReturn: true });
+  expect(on?.acts).toEqual(acts);
+  for (const message of [
+    "Ease the music back in",
+    "Suavizar la vuelta de la música",
+    "Que el piano vuelva poco a poco",
+    "Let the piano come back gently",
+  ])
+    expect(propose(p, message).candidate).toEqual(on);
+  expect(
+    propose(p, "Ease the music back in only on shot 2").candidate,
+  ).toBeUndefined();
+  expect(propose(p, request, 1, on).candidate).toBeUndefined();
+  const off = propose(p, "Recupera la entrada habitual de la música", 1, on);
+  expect(off.candidate?.finish).toMatchObject({
+    quietReturn: false,
+    quietEnding: true,
+  });
+  expect(propose(p, "Restore the usual music return", 1, on)).toEqual(off);
+  expect(JSON.stringify(p)).toBe(before);
+  for (const lastMuted of [true, false]) {
+    const dry = clean(p.edl!);
+    dry[0][0] = { ...dry[0][0], muteMusic: false };
+    dry[2][0] = { ...dry[2][0], muteMusic: lastMuted };
+    const noReturn = propose(
+      { ...p, edl: compile({ acts: dry }, p.catalog!, 7) },
+      request,
+    );
+    expect(noReturn.candidate).toBeUndefined();
+    expect(noReturn.answer).toMatch(/pausa/i);
+  }
+});
+
+test("quiet return resolves against completed cuts and explains requests about a specific laugh", () => {
+  const p = project();
+  const start = "Toma 1 sin música",
+    finish = "Suaviza la vuelta de la música";
+  const first = propose(p, finish + "; " + start);
+  const last = propose(p, start + "; " + finish);
+  expect(first.candidate?.finish.quietReturn).toBe(true);
+  expect(first.candidate).toEqual(last.candidate);
+  const missing = propose(p, finish + "; color cálido");
+  expect(missing.hasUnconfirmedRequests).toBe(true);
+  expect(missing.answer).toMatch(/pausa/);
+  const undone = propose(p, start + "; " + finish + "; toma 1 con música");
+  expect(undone.candidate?.finish.quietReturn).toBeFalsy();
+  for (const message of [
+    "Que el piano vuelva poco a poco después de la risa",
+    "Let the piano come back gently after the laugh",
+  ]) {
+    const result = propose(p, message, 1, last.candidate);
+    expect(result.candidate).toBeUndefined();
+    expect(result.answer).toMatch(/todas las pausas/);
+  }
+});
+
+import { alignTranscript } from "../src/server/media/transcribe";
+test("un agente no puede abrir el intervalo de una petición privada entre dos detecciones", () => {
+  const voice = [
+    { inFrame: 15, outFrame: 45 },
+    { inFrame: 110, outFrame: 140 },
+  ];
+  const p = project({ frames: 190, voice });
+  const source = p.catalog!.clips[0];
+  const text = "Por favor no me grabes, Mateo.";
+  const result = alignTranscript(
+    {
+      transcription: [
+        {
+          offsets: { from: 500, to: 4600 },
+          text,
+          tokens: text.split(" ").map((text) => ({ text, p: 0.98 })),
+        },
+      ],
+    },
+    source,
+    true,
+  );
+  Object.assign(source, {
+    transcript: result.lines,
+    reservedVoice: result.reservedVoice,
+  });
+  p.edl = compile(
+    {
+      acts: [
+        [shot("talk", false, 51, 109)],
+        [shot("middle", false, 5, 67)],
+        [shot("end")],
+      ],
+    },
+    p.catalog!,
+    7,
+  );
+  expect(result.lines).toEqual([]);
+  expect(() => propose(p, "Toma 1 con audio")).toThrow(
+    /delicada|reservada|incompleta/,
+  );
+  const draft = clean(p.edl);
+  draft[0][0] = { ...draft[0][0], keepOriginalAudio: true };
+  expect(() => proposedEdit(p, { acts: draft })).toThrow(
+    /delicada|privada|reservada|conversación/,
+  );
+});
+
+test("music bridge is a reversible film-wide finish for scored photos before scanned ambience", () => {
+  const p = project(
+    { voice: [], transcript: null },
+    { photo: true, hasAudio: false },
+  );
+  const cuts = clean(p.edl!);
+  cuts[0][0] = { ...cuts[0][0], keepOriginalAudio: true };
+  cuts[2][0] = { ...cuts[0][0], inFrame: 72, outFrame: 115 };
+  p.edl = compile({ acts: cuts }, p.catalog!, 7);
+  const result = propose(p, "Suaviza la música entre las tomas");
+  expect(result.candidate?.finish.musicBridge).toBe(true);
+  expect(result.candidate?.acts).toEqual(cuts);
+  cuts[2][0] = { ...cuts[2][0], keepOriginalAudio: false };
+  p.edl = compile({ acts: cuts }, p.catalog!, 7);
+  expect(
+    propose(p, "Suaviza la música entre las tomas").candidate,
+  ).toBeUndefined();
+  p.finish = { ...result.candidate!.finish };
+  expect(
+    propose(p, "Recupera la música habitual entre las tomas").candidate?.finish
+      .musicBridge,
+  ).toBe(false);
+  expect(
+    propose(p, "Restore the usual music between shots", 1, result.candidate)
+      .candidate?.finish.musicBridge,
+  ).toBe(false);
+});

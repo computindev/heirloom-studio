@@ -18,6 +18,9 @@ const Segment = S.Struct({
   outFrame: Length,
   text: S.String,
   intent: S.optional(Intent),
+  // A rejected line breaks exact quotations, even if its timing was brief.
+  omissionBefore: S.optionalKey(S.Boolean),
+  omissionAfter: S.optionalKey(S.Boolean),
 });
 const Events = S.NullOr(
   S.Array(S.Struct({ inFrame: Frame, outFrame: Length })),
@@ -45,8 +48,19 @@ const Clip = S.Struct({
   photo: S.optional(S.Boolean),
   transcript: S.NullOr(S.Array(Segment)),
   voice: Events,
-  // Text-free speech windows in a portable copy. Never open them automatically.
-  reservedVoice: S.optionalKey(Events),
+  // Withheld words, including private exchanges in a portable copy. Never open automatically.
+  reservedVoice: S.optionalKey(
+    S.NullOr(
+      S.Array(
+        S.Struct({
+          inFrame: Frame,
+          outFrame: Length,
+          // A local ASR guard already includes the associated voice exchange.
+          bounded: S.optionalKey(S.Boolean),
+        }),
+      ),
+    ),
+  ),
   laughter: Events,
   emotionScore: S.NullOr(Score),
   visualQuality: S.NullOr(Score),
