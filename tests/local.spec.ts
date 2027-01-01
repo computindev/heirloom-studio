@@ -124,7 +124,9 @@ test("crear, revisar, acortar, cerrar y recuperar la revisión exportada", async
       await expect(manager.getByText(/Desde Studio/)).toContainText(
         "Recuerdos · Versión 2",
       );
-      const [project, film] = href!.split("/").slice(-2);
+      const download = new URL(href!, next.url());
+      expect(download.searchParams.get("view")).toBe("1");
+      const [project, film] = download.pathname.split("/").slice(-2);
       expect(new URL(manager.url()).origin).toBe("http://127.0.0.1:" + port);
       expect(new URL(manager.url()).hash).toBe("#" + project + "/2/" + film);
       await expect(manager.getByLabel("Código de la TV")).toBeVisible();
@@ -288,7 +290,9 @@ test("crear, revisar, acortar, cerrar y recuperar la revisión exportada", async
     const previous = await other
       .getByRole("link", { name: "Descargar B · Versión 1" })
       .getAttribute("href");
-    const [project, film] = previous!.split("/").slice(-2);
+    const download = new URL(previous!, other.url());
+    expect(download.searchParams.get("view")).toBe("1");
+    const [project, film] = download.pathname.split("/").slice(-2);
     await expect(
       other.getByRole("link", { name: "Gestionar pantallas" }),
     ).toHaveAttribute("href", managerAddress + "#" + project + "/1/" + film);
@@ -495,7 +499,11 @@ test("la publicación de una copia local sigue visible si se pierde la respuesta
     if (new URL(r.url()).pathname === "/api/import") requests.push(r.url());
   });
   const folder = page.getByLabel("Carpeta de vídeos");
-  const before = await folder.locator("option").allTextContents();
+  const before = await folder
+    .locator("option")
+    .evaluateAll((options) =>
+      options.map((o) => (o as HTMLOptionElement).value),
+    );
   const picker = page.getByLabel("Seleccionar archivos");
   const file = {
     name: "detalle.jpg",
@@ -512,6 +520,24 @@ test("la publicación de una copia local sigue visible si se pierde la respuesta
   await expect(
     page.getByRole("button", { name: "Crear montaje" }),
   ).toBeDisabled();
+  // Read the server receipt in the harness. Neither the page nor its
+  // retry logic receives it. A second import can finish in another tab
+  // while the first page waits for confirmation.
+  const { body, base64Encoded } = await session.send("Fetch.getResponseBody", {
+    requestId: response.requestId,
+  });
+  const { folderId } = JSON.parse(
+    base64Encoded ? Buffer.from(body, "base64").toString("utf8") : body,
+  );
+  expect(folderId).toMatch(/^[a-f0-9]{64}$/);
+  expect(before).not.toContain(folderId);
+  const other = await page.request.post("/api/import", {
+    headers: { "x-heirloom-import": "1" },
+    multipart: { media: { ...file, name: "otro.jpg" } },
+  });
+  expect(other.status()).toBe(200);
+  const otherId = (await other.json()).folderId;
+  expect(otherId).not.toBe(folderId);
   await session.send("Fetch.failRequest", {
     requestId: response.requestId,
     errorReason: "ConnectionReset",
@@ -519,7 +545,8 @@ test("la publicación de una copia local sigue visible si se pierde la respuesta
   await expect(page.getByRole("alert")).toContainText(
     "No se recibió la confirmación",
   );
-  await expect(folder.locator("option")).toHaveCount(before.length + 1);
+  for (const id of [folderId, otherId])
+    await expect(folder.locator('option[value="' + id + '"]')).toHaveCount(1);
   await picker.setInputFiles(file);
   await expect(
     page.getByRole("button", { name: /Arrastra archivos/ }),

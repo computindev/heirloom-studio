@@ -1,15 +1,22 @@
 import type { ViewingRequest, ViewingSelection } from "../chapters/viewing";
 import { createServerFn } from "@tanstack/react-start";
-import type { DecideChapter } from "../../chapters";
+import type { ChapterFilm, DecideChapter } from "../../chapters";
 import type { ChapterProposal } from "./chapters.server";
 
 // The server validates each complete value after the owner check. A request
-// never supplies a file path or the verification digest of a film.
+// never supplies a file path. A reviewed digest can only narrow a selection;
+// verification always uses the receipt in the publication ledger.
 export const openChapters = createServerFn({ method: "POST" })
   .validator((input: string) => input)
   .handler(async ({ data }) => {
     const api = await import("./chapters.server");
     return api.privateChapterResponse(() => api.workspace(data));
+  });
+export const chapterDestinations = createServerFn({ method: "POST" })
+  .validator((input: ChapterFilm) => input)
+  .handler(async ({ data }) => {
+    const api = await import("./chapters.server");
+    return api.privateChapterResponse(() => api.destinations(data));
   });
 export const prepareChapter = createServerFn({ method: "POST" })
   .validator((input: ChapterProposal) => input)

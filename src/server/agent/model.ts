@@ -7,7 +7,7 @@ import {
   geminiSetting,
   parseAgentKey,
 } from "../google/credentials";
-import { localPlan, reviewMovement, returnScope } from "./local";
+import { localPlan, reviewMovement, returnScope, windScope } from "./local";
 import { proposedEdit } from "./proposal";
 
 const instructions = [
@@ -19,6 +19,7 @@ const instructions = [
   "status informa duración y mezcla. review revisa la película. fix usa amount 1, 2 o 3 para una sugerencia de la revisión local.",
   "title o credit usan text literal de hasta 44 caracteres, vacío para limpiar. color usa text sun, natural o silver. transition usa text cut, cross o dip.",
   "duck reduce la música durante el sonido original de 0 a 24 dB en amount. shotGain ajusta solo la toma shot en 0, 6 o 9 dB. gain reduce el micrófono de toda la película en 0, 6, 12 o 18 dB en amount.",
+  "reduceWind usa amount 1 para «Reduce el viento», «Baja el viento» o «Menos viento» y 0 para «Deja el sonido original sin filtro» o «Quita el filtro de viento». Solo como petición única para la grabación completa. Usa text vacío y shot igual a focus. El estudio comprueba en local si hay una grabación compatible.",
   "ending limita la música al final sin reducir la grabación ni cambiar cortes. Usa amount 1 si pide un final más tranquilo y 0 para recuperar la música del final. Para mantener la música baja al pasar a las fotos del cierre usa amount 1 y text foto. En otros cierres usa text vacío.",
   "musicBridge suaviza la música entre las tomas, solo durante fotos antes de un ambiente audible analizado. Usa amount 1 para activarlo y 0 para recuperar la mezcla habitual.",
   "quietReturn limita cómo vuelve la música tras una toma sin música. Usa amount 1 para suavizar la vuelta y 0 para recuperar la entrada habitual.",
@@ -198,7 +199,8 @@ export async function remotePlan(
       turn.shot,
       (turn.previous?.acts ?? p.edl!.acts).flat().length,
     );
-    if (expected.reply === returnScope) return { plan: expected, tokens };
+    if (expected.reply === returnScope || expected.reply === windScope)
+      return { plan: expected, tokens };
     if (plan.actions.length && expected.reply === reviewMovement)
       throw Error("unconfirmed move target");
     // Check the complete request when changing duration or recording levels.
@@ -206,6 +208,7 @@ export async function remotePlan(
     const scopeSensitive = (actions: typeof plan.actions) =>
       actions.some(
         (a) =>
+          a.op === "reduceWind" ||
           a.op === "passage" ||
           a.op === "deduplicate" ||
           a.op === "shorterFilm" ||

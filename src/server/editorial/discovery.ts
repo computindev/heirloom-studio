@@ -121,9 +121,13 @@ function exchangeReading(lines: Lines) {
   return tones.size > 1 ? "ambiguous" : "consistent";
 }
 
-// A timestamp is evidence for an audition, not for a speaker's identity.
-function singleRecordingVoices(cat: Catalog, cues: Span[]) {
-  const clip = cat.clips[0];
+// Check the whole recording before suggesting any excerpt. A privacy
+// request in a different turn of the same recording still counts.
+export function eligibleExchanges(
+  clip: Clip,
+  cues: Span[],
+  checkTiming = true,
+) {
   const lines = clip.transcript ?? [];
   if (
     clip.reservedVoice?.length ||
@@ -141,20 +145,33 @@ function singleRecordingVoices(cat: Catalog, cues: Span[]) {
   // Only join words inside one exchange. A line ending in "no" must not
   // change the meaning of a different conversation minutes later.
   const ordered = [...lines].sort((a, b) => a.inFrame - b.inFrame);
-  if (cues.length > 1 && !tracksAgree(clip.voice, ordered)) return null;
+  if (checkTiming && !tracksAgree(clip.voice, ordered)) return null;
 
-  const windows: NonNullable<ReturnType<typeof voiceWindow>>[] = [];
   let lineAt = 0;
-  for (const [i, cue] of cues.entries()) {
+  const consistent = new Set<Span>();
+  for (const cue of cues) {
     const firstLine = lineAt;
     while (lineAt < ordered.length && ordered[lineAt].inFrame < cue.outFrame)
       lineAt++;
     const reading = exchangeReading(ordered.slice(firstLine, lineAt));
     if (reading === "private") return null;
-    if (reading === "ambiguous") {
-      if (cues.length === 1) return null;
-      continue;
-    }
+    if (reading === "consistent") consistent.add(cue);
+    else if (cues.length === 1) return null;
+  }
+  return consistent;
+}
+
+function singleRecordingVoices(cat: Catalog, cues: Span[]) {
+  const clip = cat.clips[0];
+  const eligible = eligibleExchanges(clip, cues, cues.length > 1);
+  if (!eligible) return null;
+  // A whole recording has no alternate window. It still needs the same
+  // privacy decision as a cut one frame shorter.
+  if (clip.frames === cat.targetFrames)
+    return eligible.size === cues.length ? [] : null;
+  const windows: NonNullable<ReturnType<typeof voiceWindow>>[] = [];
+  for (const [i, cue] of cues.entries()) {
+    if (!eligible.has(cue)) continue;
     const window = voiceWindow(cat, cue, cues.length > 1);
     if (
       !window ||
@@ -304,11 +321,11 @@ export function discoverStories(
     listen &&
     cat.clips.length === 1 &&
     !clip.photo &&
-    clip.frames > cat.targetFrames
+    clip.frames >= cat.targetFrames
       ? exchanges(clip)
       : [];
   const voices = cues.length ? singleRecordingVoices(cat, cues) : [];
-  const compareVoices = cues.length > 1;
+  const compareVoices = clip.frames > cat.targetFrames && cues.length > 1;
   const sound = listen && ambientPassage(cat, evidence);
   // null vetoes automatic audio. An empty list can simply mean that
   // a safe line fits the first cut but has too little room for a preview.
@@ -317,8 +334,10 @@ export function discoverStories(
     // otherwise promote a different exchange on the arrival-order card.
     offer(
       "sequence",
-      "Tal como llegó",
-      "Desde el principio de la grabación, sin el sonido original.",
+      sound && sound.inFrame === 0 ? "Con música" : "Tal como llegó",
+      sound && sound.inFrame === 0
+        ? "Con música, sin el sonido original. Prueba el mismo tramo con su grabación antes de elegir."
+        : "Desde el principio de la grabación, sin el sonido original.",
       fit(storyDraft(cat, "classic", false), cat, revision),
     );
   } else {

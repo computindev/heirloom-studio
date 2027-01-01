@@ -69,3 +69,31 @@ export const googleAction = createServerFn({ method: "POST" })
     const { manageGoogle } = await import("./google.server");
     return manageGoogle(getRequest(), data);
   });
+
+// Confirm the persisted subject before showing or applying a private file.
+// The browser sends only the local project's ID.
+export const draftReviewSignal = createServerFn({ method: "GET" })
+  .validator((id: string) => {
+    if (typeof id !== "string" || !id || id.length > 100)
+      throw Error("Proyecto no válido.");
+    return id;
+  })
+  .handler(async ({ data }) => {
+    const { getRequest, setResponseHeader } =
+      await import("@tanstack/react-start/server");
+    const { local } = await import("./local.server");
+    local(getRequest());
+    setResponseHeader("Cache-Control", "private, no-store");
+    const { get } = await import("../jobs/db");
+    const { hash } = await import("../editorial/bounds");
+    const { projectSignal } = await import("../../agent/project-signal");
+    const p = get(data);
+    if (
+      p.id !== data ||
+      p.catalog?.projectId !== data ||
+      p.edl?.revision !== p.revision ||
+      p.edl.catalogHash !== hash(p.catalog)
+    )
+      return null;
+    return projectSignal(p);
+  });

@@ -290,6 +290,31 @@ test("a private pair becomes a reversible approved edit with one visible transit
   await expect(years.approvePhotoFilm(approved)).rejects.toThrow(/fotos/);
   expect(db.get(id)).toEqual(p);
   renameSync(master + ".missing", master);
+  // Simulate a replacement while a lossless photo waits for its encoder.
+  // No movie or receipt for the other shot may be installed on that run.
+  const { deliveryInputs } =
+    await import("../src/server/media/delivery-inputs");
+  const { preparePhoto } = await import("../src/server/media/photo");
+  const signal = new AbortController().signal;
+  const media = await deliveryInputs(p, [red], p.grid!.musicHash, signal);
+  const record = db.artifact(p, red.clipId + "-photo-encoder.json");
+  const previousRecord = readFileSync(record);
+  renameSync(master, master + ".safe");
+  writeFileSync(
+    master,
+    readFileSync(db.artifact(p, blue.clipId + "-still.mkv")),
+  );
+  try {
+    await expect(
+      preparePhoto(p, temp, red.clipId, signal, media.original(red)),
+    ).rejects.toThrow(/huella/);
+    expect(readFileSync(record)).toEqual(previousRecord);
+  } finally {
+    renameSync(master + ".safe", master);
+  }
+  // A valid but wrong generated movie can survive a cleanup. The still is
+  // intact, so rebuild the derivative from the photograph before rendering.
+  writeFileSync(mov, readFileSync(db.artifact(p, blue.clipId + ".mov")));
   expect(await years.approvePhotoFilm(approved)).toMatchObject({ revision: 2 });
   await expect(years.approvePhotoFilm(approved)).rejects.toThrow();
   const queued = db.get(id);

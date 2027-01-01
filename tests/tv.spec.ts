@@ -247,6 +247,18 @@ test("approve once, play, resume, interrupt, add a historical cut, withdraw, rev
     owner.getByText(/Deja la ventana de la TV visible/),
   ).toBeVisible();
   expect((await guest.request.head(path)).status()).toBe(200);
+  const historical = await guest.request.get(path);
+  expect(historical.status()).toBe(200);
+  const delivered = await historical.body();
+  expect(delivered.includes(Buffer.from("Private fixture"))).toBe(false);
+  expect(createHash("sha256").update(delivered).digest("hex")).not.toBe(
+    pendingGuest.grants[0].sha256,
+  );
+  const tail = await guest.request.get(path, {
+    headers: { Range: "bytes=-32" },
+  });
+  expect(tail.status()).toBe(206);
+  expect(await tail.body()).toEqual(delivered.subarray(-32));
   await expect(button(guest, "Ver juntos")).toBeFocused();
   await expect(guest.locator("body")).not.toContainText("Borrador privado");
   await guest.keyboard.press("Enter");
