@@ -150,6 +150,7 @@ JSON
 - `discard` descarta la propuesta con su `proposalId`. `cancel` y `retry` requieren el `runId` visto por el cliente.
 - `catalog` devuelve hasta 50 clips por página. Usa `nextOffset` y `catalogHash` para continuar en el mismo catálogo. El alias `c1` identifica el primer clip de esa lista. Envía el `clipId` completo en las órdenes.
 - `create` emplea `folderId` y `musicId` de `sources`. Elige una duración con `targetFrames`. Para un montaje local usa `mode: "manual"`.
+- Si el material distinto o la pista no alcanzan para el primer montaje, `project` y `wait` pueden devolver `shorterTargetFrames`. Propón ese valor a la persona. Con su autorización, envía `shorterTarget` con ese número de fotogramas como `targetFrames`, una orden nueva y la revisión actual. Se conservan los permisos del proyecto. El modo automático puede iniciar análisis de pago.
 - `edit` y `save` crean una revisión y exportan. `qa` revisa fotogramas, `render` exporta de nuevo y `music` cambia de pista. Si aparece `canAssembleLocally: true`, `localAssembly` permite terminar el primer montaje con el análisis guardado.
 - El campo `commandSchema` de `capabilities` procede del mismo contrato Effect que valida las órdenes. Al enviar un borrador conserva solo los campos de corte admitidos. Omite `finish` para mantener los títulos y el acabado actuales.
 

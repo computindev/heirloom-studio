@@ -16,7 +16,7 @@ import {
 } from "../../agent/place-history";
 import { audioRequest, laughterRequest } from "../../arrange";
 import { recordingCheck } from "../../recording-check";
-import { readyForAssembly } from "../../assembly";
+import { readyForAssembly, shorterTarget } from "../../assembly";
 import { captionFile, captionsFor, searchCaptions } from "../../captions";
 import { searchClips } from "../../clip-search";
 import { Command, ProposalCommand, type Project } from "../../schemas/commands";
@@ -303,6 +303,7 @@ function summary(p: Project, permissions: Permissions) {
     canAssembleLocally:
       ["failed", "cancelled"].includes(run.status) && readyForAssembly(p),
     targetFrames: p.targetFrames,
+    shorterTargetFrames: shorterTarget(p),
     durationFrames: p.edl?.durationFrames,
     clipCount: p.catalog?.clips.length ?? 0,
     pendingAnalysis: Object.keys(p.indexErrors ?? {}).length,

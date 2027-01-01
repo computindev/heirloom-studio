@@ -307,6 +307,42 @@ test("un duplicado se prepara una vez y una duración imposible se rechaza antes
     });
     expect(prepare).toHaveBeenCalledTimes(1);
     expect(paid).not.toHaveBeenCalled();
+    const { invoke } = await import("../src/server/agent/headless");
+    const local = {
+      write: false,
+      allowExternal: false,
+      labels: false,
+      transcripts: false,
+    };
+    for (const method of ["project", "wait"]) {
+      const state = await invoke(
+        method,
+        method === "project"
+          ? { projectId }
+          : { projectId, after: "prior", timeoutMs: 0 },
+        local,
+      );
+      expect(state).toMatchObject({
+        ok: true,
+        status: "failed",
+        clipCount: 0,
+        targetFrames: 180,
+        shorterTargetFrames: 120,
+      });
+      expect(JSON.stringify(state)).not.toMatch(
+        /Copias|bed\.wav|Solo hay|001\.jpg/,
+      );
+    }
+    const { shorterTarget } = await import("../src/assembly");
+    const failed = db.get(projectId);
+    expect(shorterTarget({ ...failed, musicFrames: 80 })).toBe(80);
+    expect(shorterTarget({ ...failed, musicFrames: 44 })).toBeUndefined();
+    expect(
+      shorterTarget({ ...failed, indexErrors: { alpha: "pending" } }),
+    ).toBeUndefined();
+    expect(
+      shorterTarget({ ...failed, run: { ...failed.run, status: "running" } }),
+    ).toBeUndefined();
     db.command({
       action: "shorterTarget",
       commandId: "shorten",
@@ -314,6 +350,7 @@ test("un duplicado se prepara una vez y una duración imposible se rechaza antes
       expectedRevision: 1,
       targetFrames: 120,
     });
+    expect(shorterTarget(db.get(projectId))).toBeUndefined();
     await processJob(db.claim(projectId)!);
     expect(paid).toHaveBeenCalledOnce();
   } finally {
