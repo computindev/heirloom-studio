@@ -48,70 +48,81 @@ function Photo({
   choose?: (cell: number) => void;
   onReady?: (file: File, ok: boolean) => void;
 }) {
+  // In older Chromium the children of a size-query container can
+  // disappear when the image changes inside an open <details>.
+  // Fit the photo and its grid to the very same box after each resize.
+  const frame = useRef<HTMLDivElement>(null);
+  const [box, fit] = useState<{ width: number; height: number }>();
+  useEffect(() => {
+    if (!frame.current) return;
+    const observer = new ResizeObserver(([entry]) => {
+      const { width, height } = entry.contentRect;
+      fit({ width, height });
+    });
+    observer.observe(frame.current);
+    return () => observer.disconnect();
+  }, []);
   const src = usePreview(file);
   const [size, measure] = useState<{ src: string; ratio: number }>();
   const ratio = size?.src === src ? size?.ratio : undefined;
   const view = cell === undefined ? undefined : detailView(cell);
-  return src ? (
-    <div className="storyFrame">
-      <div
-        style={
-          ratio
-            ? { width: `min(100cqw, ${100 * ratio}cqh)`, aspectRatio: ratio }
-            : undefined
-        }
-      >
-        <img
-          key={src}
-          src={src}
-          alt={file.name}
-          onLoad={(e) => {
-            const img = e.currentTarget;
-            measure({ src, ratio: img.naturalWidth / img.naturalHeight });
-            onReady?.(file, true);
-          }}
-          onError={() => {
-            measure(undefined);
-            onReady?.(file, false);
-          }}
-          style={
-            view && !choose
-              ? {
-                  transform: `scale(${detailZoom})`,
-                  transformOrigin: `${view.x * 100}% ${view.y * 100}%`,
-                }
-              : undefined
-          }
-        />
-        {choose && ratio && (
-          <div role="group" aria-label="Zona de la foto">
-            {regions.map((text, i) => (
-              <button
-                type="button"
-                key={text}
-                aria-label={text}
-                aria-pressed={cell === i}
-                title={text}
-                onClick={() => choose(i)}
-              />
-            ))}
-            {view && (
-              <span
-                className="detailArea"
-                aria-hidden
-                style={{
-                  left: view.left * 100 + "%",
-                  top: view.top * 100 + "%",
-                  width: view.size * 100 + "%",
-                  height: view.size * 100 + "%",
-                }}
-              />
-            )}
-          </div>
-        )}
-      </div>
+  const width = ratio && box ? Math.min(box.width, box.height * ratio) : 0;
+  return (
+    <div className="storyFrame" ref={frame}>
+      {src && (
+        <div style={ratio ? { width, height: width / ratio } : undefined}>
+          <img
+            key={src}
+            src={src}
+            alt={file.name}
+            onLoad={(e) => {
+              const img = e.currentTarget;
+              measure({ src, ratio: img.naturalWidth / img.naturalHeight });
+              onReady?.(file, true);
+            }}
+            onError={() => {
+              measure(undefined);
+              onReady?.(file, false);
+            }}
+            style={
+              view && !choose
+                ? {
+                    transform: `scale(${detailZoom})`,
+                    transformOrigin: `${view.x * 100}% ${view.y * 100}%`,
+                  }
+                : undefined
+            }
+          />
+          {choose && width > 0 && (
+            <div role="group" aria-label="Zona de la foto">
+              {regions.map((text, i) => (
+                <button
+                  type="button"
+                  key={text}
+                  aria-label={text}
+                  aria-pressed={cell === i}
+                  title={text}
+                  onClick={() => choose(i)}
+                />
+              ))}
+              {view && (
+                <span
+                  className="detailArea"
+                  aria-hidden
+                  style={{
+                    left: view.left * 100 + "%",
+                    top: view.top * 100 + "%",
+                    width: view.size * 100 + "%",
+                    height: view.size * 100 + "%",
+                  }}
+                />
+              )}
+            </div>
+          )}
+        </div>
+      )}
     </div>
-  ) : null;
+  );
 }
 
 function DetailPicker({

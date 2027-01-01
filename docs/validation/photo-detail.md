@@ -7,7 +7,7 @@ In [Dos Navidades](helsinki.md) the narrator asks us to notice Eugenie's flowers
 ## Contract before implementation
 
 - A local voice story still accepts three to five distinct photographs. No change to a project without this choice. Make the extra framing optional and try it before permission. Allow a correction or removal with a keyboard and on a narrow phone. Changing the pictures, timing or framing invalidates the previous approval.
-- Use a third of each dimension of the oriented picture. Pick one of nine positions. Use the same centered time as the existing photograph over a recording, at most four seconds. Play the whole picture on either side. If a corrected audio duration changes those boundaries, ask the teller to listen again.
+- Start with one third of each dimension of the oriented picture. The visual trial below changed that to 40% with the same nine anchors. Pick one of nine positions. Use the same centered time as the existing photograph over a recording, at most four seconds. Play the whole picture on either side. If a corrected audio duration changes those boundaries, ask the teller to listen again.
 - Keep the prepared recording and all supplied photos intact. Save the insert as a labeled local derivative in the same private batch. Bind it by digest. Apply it using the normal picture overlay so the voice is uninterrupted and the existing editor can remove or reinstate it. No new movie format or external request.
 - Reject malformed choices, missing sources, stale approvals and mismatched replays. Check the compact and full archive. Play a licensed 845-frame example, examine the cut at both ends, compare the exported audio and inspect the result outside Studio. Try the choice that leaves out the flowers too.
 
@@ -36,3 +36,9 @@ pnpm exec playwright test tests/voice-timing.spec.ts tests/first-film.spec.ts --
 ```
 
 The editing decision remains a single centered, fixed crop in a narrated story. There is no invented movement, face detection or voice cloning. The shot can be removed like any other picture over a recording. Changing the initial region or its cue requires a new story from the originals.
+
+### When the photo was loaded but the grid disappeared
+
+The first two hosted browser jobs on Chrome 158 reached the right photograph and then stalled at different keyboard selections. Chrome 159 ran that same journey 12 times without error. On Chromium 156, 19 of 20 runs timed out. The failure trace and direct measurements showed a loaded image, an open selector and nine buttons in the DOM. Inside a 220 × 193 px photo frame, the image wrapper and all nine targets measured 0 × 0. Scrolling did not repair the geometry. The menu remained present.
+
+Replacing the size-query container with a measured frame keeps the same image rectangle for the picture, the guidance marks and keyboard targets. The original unmodified keyboard journey then passed 20 of 20 runs on Chromium 156. Six further runs checked every target and required the image and grid to coincide within one CSS pixel on a switch and two resizes (320 → 1024 → 320). The keypress and no-upload assertions remain in place.
