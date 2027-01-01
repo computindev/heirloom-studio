@@ -1423,8 +1423,12 @@ test("review a recovered film's saved local translation and authorize it for one
 
 async function openFamilyNight(tv: Page, proof = false) {
   const shelf = tv.getByRole("button", { name: /^Películas \(/ });
-  await tv.keyboard.press("ArrowRight");
-  if (!(await shelf.evaluate((b) => b === document.activeElement)))
+  await expect(tv.locator(".home [data-start]")).toBeFocused();
+  for (
+    let i = 0;
+    i < 3 && !(await shelf.evaluate((b) => b === document.activeElement));
+    i++
+  )
     await tv.keyboard.press("ArrowRight");
   await expect(shelf).toBeFocused();
   await select(tv);

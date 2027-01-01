@@ -128,7 +128,7 @@ export function useRemote(view: string, goBack: () => void, film?: string) {
     first?.focus({ preventScroll: true });
     if (view === "shelf") first?.scrollIntoView({ block: "nearest" });
   }, [view, film]);
-  useEffect(() => {
+  useLayoutEffect(() => {
     function press(e: KeyboardEvent) {
       if (e.altKey || e.ctrlKey || e.metaKey) return;
       if (back(e)) {
