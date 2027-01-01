@@ -52,3 +52,11 @@ The owner selected **Conservar el silencio original** for two new, unrelated fil
 Every film decoded to zero on each channel at 48 kHz, including the padding. The AAC clock ended at exactly 1,600 samples per output frame. The 521-frame 1080p movie streamed in full to a paired 1920 × 1080 browser. The player was unmuted. It reported two dropped display frames during capture. The bytes matched the local MP4 and the link returned 404 after revocation. The 310-frame cut played unmuted outside Studio, offline, with zero reported drops. These are software-player checks. No physical TV, living-room speaker or audience trial is implied.
 
 An independent import review caught a JPEG with an additional recording and a separate CAF file. The negative tests cover an appended MP4, native and XMP motion markers across a chunk boundary, a recorded sibling and the preserved prior edition. The guard runs before cache reuse. A suspected compound photo is refused even when its hidden video might be silent. Export a standalone still to choose the frame deliberately. This check covers known formats and markers. It cannot certify every proprietary camera bundle.
+
+### Damaged AAC across decoder versions
+
+For a 59-frame film, the track must cover 94,400 samples per channel before possible AAC padding. Replaced the middle AAC packet with 0xff. Ubuntu FFmpeg 6.1.1 ended decoding at 47,104 samples and returned status zero. Its report failed the sample check. FFmpeg 7.1.5 and 8.1.4 stopped with a media processing error. Neither path reaches publication. The first test only accepted a thrown error and failed in CI. Reproduced it on 6.1.1 locally and checked the specific failure outcomes on all three versions, retaining the second-channel, missing audio, extra audio and ordinary loudness cases.
+
+```sh
+pnpm exec vitest run tests/integration.test.ts --maxWorkers=1 -t 'archival silence checks'
+```

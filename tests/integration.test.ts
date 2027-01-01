@@ -1150,7 +1150,22 @@ test("archival silence checks both decoded channels and keeps the ordinary loudn
       Number(packet.pos) + Number(packet.size),
     );
     writeFileSync(movie, damaged);
-    await expect(verify(movie, frames, undefined, silent)).rejects.toThrow();
+    // FFmpeg 6 can return success from the process with only the first
+    // half decoded. Versions 7 and 8 abort the process. Neither outcome
+    // may authorize this film. An unrelated exception still fails the test.
+    const [check] = await Promise.allSettled([
+      verify(movie, frames, undefined, silent),
+    ]);
+    if (check.status === "fulfilled") {
+      expect(check.value.passed).toBe(false);
+      expect(check.value.archivalSilence?.samplesPerChannel).toBeLessThan(
+        samples,
+      );
+    } else {
+      expect(check.reason).toMatchObject({
+        message: "Error de procesamiento multimedia.",
+      });
+    }
     mux(zero, ["-map", "1:a"]);
     expect((await verify(movie, frames, undefined, silent)).passed).toBe(false);
     mux(zero, [], samples - 1600);
