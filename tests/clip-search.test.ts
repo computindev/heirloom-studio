@@ -1,6 +1,7 @@
 import { expect, test } from "vitest";
 import {
   searchClips,
+  previewClock,
   previewRange,
   type ClipFilters,
 } from "../src/clip-search";
@@ -349,4 +350,11 @@ test("subtítulos completos en el reloj del fragmento y sin palabras de un inter
   expect(
     clipCaptions({ ...source, hasAudio: false }, 0, source.frames),
   ).toEqual([]);
+});
+
+test("el reloj del fragmento conserva los centésimos al pasar del primer minuto", () => {
+  expect(previewClock(30, 53)).toBe("1,00 s – 1,77 s");
+  expect(previewClock(1799, 1801)).toBe("0:59,97 – 1:00,03");
+  expect(previewClock(16706, 16842)).toBe("9:16,87 – 9:21,40");
+  expect(previewClock(108000, 108045)).toBe("60:00,00 – 60:01,50");
 });

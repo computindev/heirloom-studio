@@ -43,3 +43,11 @@ env -u WHISPER_PATH -u WHISPER_MODEL pnpm exec playwright test tests/hidden-voic
 The [discovery tests](../../tests/discovery.test.ts) cover selection and rejection. The [browser trial](../../tests/which-exchange.spec.ts) creates its forty-second source, checks switching and replay, exports the approved story and compares decoded picture and sound. Local runs used temporary library roots, one browser worker and unshared ports. The full unit run passed 574 tests, and both first-film browser cases passed in 50 seconds.
 
 The detector can miss speech or join turns incorrectly. Timing cannot establish a conversation's meaning, privacy or importance. Synthetic speech and color fields validate the decision path and timing. Emotional quality, noisy overlapping conversations and family preferences remain unmeasured.
+
+## Independent checks
+
+A listening review found that showing 556.87 seconds made the chosen 9:17 passage hard to recognize. The source range now reads **9:16,87 – 9:21,40**. Both endpoints share the clock when one crosses the first minute. Tests cover the boundary, centiseconds, an hour and established short-clip labels.
+
+Two short replies lost their original sound when the extra audition card had too little room. One was only 34 frames long. The other started five frames into the recording. The initial edit now keeps the previous mix when the voice is safe and whole. In a separate case, two unrelated lines 25 seconds apart accidentally formed a privacy request. Interpret the words within one timed exchange and still withhold all voice suggestions if any exchange asks for privacy. Reject inconsistent evidence and keep reserved audio closed. These three regression cases failed on the first implementation. The corrected tests include a request spanning two lines within the same exchange and an explicit privacy annotation.
+
+The short browser case now decodes the actual media received before approval and compares its waveform to the third source passage. It checks that replay advances with sound and verifies the corresponding exported samples independently. All 24 discovery cases and both recording journeys passed with the corrected selection.
