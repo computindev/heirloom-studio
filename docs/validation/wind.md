@@ -36,6 +36,10 @@ An independent tester killed a worker after **Buscando historias**. Originally t
 
 A historical edition with no saved adjustments originally inherited a later −6 dB mix during preview. Both the default and filtered historical proposals now play their own sound. Adding a second clip while reduction is active preserves the current catalog, approved film and matched audition. Once the owner turns the filter off, the larger catalog can be saved without the stale receipt. An independent three-revision, 17-file archive passed export and verification. The repeatable check also restores the larger catalog in a separate process. Export and recovery now check the same microphone binding.
 
+A valid but different WAV replaced the approved recording twice, once per wind setting. On the pre-verification worker the audition rejected it but the cache still returned success. With [delivery input verification](phone-recording.md) in place both requests fail. Each previous film remains available. Replacing the correct WAV allows reuse of that film. The next veto retains the latest successful delivery receipt.
+
+In the companion offline comparison, a keyboard shortcut used to leave focus on the page after changing mix. The new player takes focus if the old one had it. At 320 CSS pixels the three settings fit directly under the picture. Replayed all three eleven-second copies with no outbound requests or script errors. This exercise used a browser, with no assessment on a physical phone.
+
 ```sh
 pnpm exec vitest run tests/wind-cycle.test.ts tests/agent-tools.test.ts --maxWorkers=1
 pnpm exec playwright test tests/field-recording.spec.ts --workers=1
