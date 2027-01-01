@@ -242,3 +242,11 @@ test("el ajuste de lectura no atribuye palabras a otro corte ni alarga un silenc
     ["C", "Ahora."],
   ]);
 });
+
+test("los subtítulos no unen respuestas al omitir una palabra incierta", () => {
+  const p = captionProject([
+    { inFrame: 42, outFrame: 51, text: "I think" },
+    { inFrame: 53, outFrame: 64, text: "so", omissionBefore: true },
+  ]);
+  expect(captionsFor(p).map((c) => c.text)).toEqual(["I think", "so"]);
+});

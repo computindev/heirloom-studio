@@ -528,12 +528,15 @@ function catalog(query: typeof inputs.catalog.Type, permissions: Permissions) {
     ...(permissions.transcripts
       ? {
           transcript:
-            c.transcript?.map(({ inFrame, outFrame, text: line, intent }) => ({
-              inFrame,
-              outFrame,
-              text: text(line),
-              intent,
-            })) ?? null,
+            c.transcript?.map(
+              ({ inFrame, outFrame, text: line, intent, omissionBefore }) => ({
+                ...(omissionBefore ? { omissionBefore } : {}),
+                inFrame,
+                outFrame,
+                text: text(line),
+                intent,
+              }),
+            ) ?? null,
         }
       : {}),
   }));

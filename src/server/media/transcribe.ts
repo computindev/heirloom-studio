@@ -4,6 +4,11 @@ import { join, delimiter, isAbsolute } from "node:path";
 import type { Catalog } from "../../schemas/contracts";
 import { execute, ff, isStorageFailure } from "./process";
 import { Schema as S } from "effect";
+import {
+  exchanges,
+  interpretSpanish,
+  exchangePauseFrames,
+} from "../../dialogue";
 type Clip = Catalog["clips"][number];
 function file(path: string, mode: number) {
   if (!isAbsolute(path)) return false;
@@ -32,15 +37,36 @@ const Whisper = S.Struct({
     S.Struct({
       offsets: S.Struct({ from: S.Natural, to: S.Natural }),
       text: S.String,
+      tokens: S.optional(S.Array(S.Struct({ text: S.String, p: S.Finite }))),
     }),
   ),
 });
-// Whisper timestamps can overrun the last frame. Keep speech supported by
-// the local detector and trim excess silence, retaining Silero's handles.
-export function alignWords(raw: unknown, clip: Clip) {
+// The detector supports a listening window, not the spelling of a quote.
+// Whisper supplies probabilities for word pieces in full JSON. Ignore
+// punctuation and control tokens. Weak guesses are unsafe to index as words.
+function reliable(
+  tokens: readonly { text: string; p: number }[] | undefined,
+  requireTokens: boolean,
+) {
+  if (!tokens) return !requireTokens;
+  const words = tokens.filter(
+    (t) => !t.text.startsWith("[_") && /[\p{L}\p{N}]/u.test(t.text),
+  );
+  return (
+    words.length > 0 &&
+    words.every((t) => t.p >= 0.3 && t.p <= 1) &&
+    words.reduce((sum, t) => sum + t.p, 0) >= 0.65 * words.length
+  );
+}
+
+export function alignTranscript(
+  raw: unknown,
+  clip: Clip,
+  requireTokens = false,
+) {
   const { transcription } = S.decodeUnknownSync(Whisper)(raw);
   const voice = clip.voice ?? [];
-  return transcription.flatMap(({ offsets, text }) => {
+  const candidates = transcription.flatMap(({ offsets, text, tokens }) => {
     text = text
       .trim()
       .replace(/^"(.+)"$/, "$1")
@@ -49,16 +75,74 @@ export function alignWords(raw: unknown, clip: Clip) {
       b = Math.min(clip.frames, Math.ceil(offsets.to * 0.03));
     if (!text || b <= a || /^\[.*\]$/.test(text)) return [];
     const hits = voice.filter((v) => v.inFrame < b && a < v.outFrame);
-    if (!hits.length) return [];
+    const covered = hits.reduce(
+      (sum, v) => sum + Math.min(b, v.outFrame) - Math.max(a, v.inFrame),
+      0,
+    );
+    const crossesGap = hits.some(
+      (v, i) => i > 0 && v.inFrame - hits[i - 1].outFrame > exchangePauseFrames,
+    );
+    // Very brief intersections cannot support a whole sentence. Dead air
+    // between replies contributes no evidence for the words.
+    const supported =
+      covered >= Math.max(6, (b - a) / 5) &&
+      !crossesGap &&
+      reliable(tokens, requireTokens);
     return [
       {
-        inFrame: Math.max(a, hits[0].inFrame),
-        outFrame: Math.min(b, hits.at(-1)!.outFrame),
+        a,
+        b,
         text,
-        intent: "unknown" as const,
+        supported,
+        inFrame: hits.length ? Math.max(a, hits[0].inFrame) : a,
+        outFrame: hits.length ? Math.min(b, hits.at(-1)!.outFrame) : b,
       },
     ];
   });
+  // A rejected word can complete “no me grabes” just outside the VAD edge.
+  // Classify each detector exchange independently. Never let an uncertain
+  // line merge two distant exchanges, or persist its text as evidence.
+  const reservedVoice = candidates.some((c) => !c.supported)
+    ? exchanges({ ...clip, transcript: null }).filter((v) => {
+        const nearby = candidates.filter(
+          (c) =>
+            c.a < v.outFrame + exchangePauseFrames &&
+            v.inFrame - exchangePauseFrames < c.b,
+        );
+        if (!nearby.some((c) => !c.supported)) return false;
+        const direct = nearby.filter(
+          (c) => c.inFrame < v.outFrame && v.inFrame < c.outFrame,
+        );
+        return [nearby, direct].some(
+          (group) =>
+            interpretSpanish(group.map((c) => c.text).join(" ")) === "delicate",
+        );
+      })
+    : [];
+  let omitted = false;
+  const lines: NonNullable<Clip["transcript"]>[number][] = [];
+  for (const { supported, inFrame, outFrame, text } of candidates) {
+    if (
+      !supported ||
+      reservedVoice.some((v) => v.inFrame < outFrame && inFrame < v.outFrame)
+    ) {
+      omitted = true;
+      continue;
+    }
+    lines.push({
+      inFrame,
+      outFrame,
+      text,
+      intent: "unknown",
+      ...(omitted && lines.length ? { omissionBefore: true } : {}),
+    });
+    omitted = false;
+  }
+  return { lines, ...(reservedVoice.length ? { reservedVoice } : {}) };
+}
+
+export function alignWords(raw: unknown, clip: Clip) {
+  return alignTranscript(raw, clip).lines;
 }
 export async function transcribe(
   wav: string,
@@ -96,7 +180,7 @@ export async function transcribe(
         language,
         "-f",
         base + ".wav",
-        "-oj",
+        "-ojf",
         "-of",
         base,
         "-t",
@@ -108,9 +192,11 @@ export async function transcribe(
       ],
       signal,
     );
-    return {
-      lines: alignWords(JSON.parse(readFileSync(base + ".json", "utf8")), clip),
-    };
+    return alignTranscript(
+      JSON.parse(readFileSync(base + ".json", "utf8")),
+      clip,
+      true,
+    );
   } catch (error) {
     signal.throwIfAborted();
     if (isStorageFailure(error)) throw error;

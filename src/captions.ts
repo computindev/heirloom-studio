@@ -77,6 +77,9 @@ export function captionsFor(p: Project): Caption[] {
       if (
         at < 0 ||
         exchange.outFrame + offsets[at] > final.frames ||
+        clip.reservedVoice?.some(
+          (v) => v.inFrame < exchange.outFrame && exchange.inFrame < v.outFrame,
+        ) ||
         group.some((line) => line.intent === "delicate") ||
         interpretSpanish(group.map((line) => line.text).join(" ")) ===
           "delicate"
@@ -108,6 +111,7 @@ export function captionsFor(p: Project): Caption[] {
           // is unreadable as a separate flash. Keep both words, the first
           // onset and final release. Never join two clips or long lines.
           if (
+            !line.omissionBefore &&
             gap >= -1 &&
             gap <= 2 &&
             (prev.outFrame - prev.inFrame < 12 || outFrame - inFrame < 12) &&

@@ -1559,10 +1559,244 @@ fs.writeFileSync(process.argv[process.argv.indexOf("-of") + 1] + ".json", '{"tra
       { mode: 0o700 },
     );
     expect(await run()).toEqual({ lines: [] });
+    writeFileSync(
+      binary,
+      `#!${process.execPath}
+const fs = require("node:fs");
+if (!process.argv.includes("-ojf")) process.exit(1);
+fs.writeFileSync(process.argv[process.argv.indexOf("-of") + 1] + ".json", JSON.stringify({transcription:[
+  {text:"No se pudo comprobar.",offsets:{from:0,to:1600}},
+  {text:"Vamos",offsets:{from:1600,to:2300},tokens:[{text:"Vamos",p:.94}]}
+]}));
+`,
+    );
+    const mixed = await transcribe(
+      wav,
+      { ...clips[1], voice: [{ inFrame: 0, outFrame: 120 }] },
+      tmp,
+      new AbortController().signal,
+    );
+    expect(mixed).toEqual({
+      lines: [{ inFrame: 48, outFrame: 69, text: "Vamos", intent: "unknown" }],
+    });
     writeFileSync(binary, "#!/bin/sh\nexit 1\n");
     expect(await run()).toEqual({ issue: "failed" });
   } finally {
     vi.unstubAllEnvs();
     rmSync(tmp, { recursive: true, force: true });
   }
+});
+
+import { canUseOriginalAudio } from "../src/dialogue";
+import {
+  extendVoiceTiming,
+  needsAnotherListen,
+} from "../src/server/media/speech";
+import { alignTranscript } from "../src/server/media/transcribe";
+
+const voiceSpan = (inFrame: number, outFrame: number) => ({
+  inFrame,
+  outFrame,
+});
+test("una pregunta y su eco se conservan en una grabación exterior sin promover un chirrido aislado", () => {
+  const first = [voiceSpan(27, 51), voiceSpan(528, 571)];
+  const second = [
+    voiceSpan(26, 50),
+    voiceSpan(278, 354),
+    voiceSpan(357, 456),
+    voiceSpan(473, 722),
+  ];
+  expect(needsAnotherListen(first, 722)).toBe(true);
+  const voice = extendVoiceTiming(first, second);
+  expect(exchanges({ ...clips[1], frames: 722, voice })).toEqual([
+    voiceSpan(27, 51),
+    voiceSpan(278, 722),
+  ]);
+  expect(first).toEqual([voiceSpan(27, 51), voiceSpan(528, 571)]);
+  expect(extendVoiceTiming([], [voiceSpan(30, 52)])).toEqual([]);
+  expect(
+    extendVoiceTiming([], [voiceSpan(361, 395), voiceSpan(406, 435)]),
+  ).toEqual([voiceSpan(361, 395), voiceSpan(406, 435)]);
+  expect(
+    extendVoiceTiming([], [voiceSpan(30, 48), voiceSpan(97, 120)]),
+  ).toEqual([]);
+  expect(
+    extendVoiceTiming(
+      [voiceSpan(134, 159), voiceSpan(631, 662)],
+      [voiceSpan(129, 157), voiceSpan(631, 660)],
+    ),
+  ).toEqual([voiceSpan(134, 159), voiceSpan(631, 662)]);
+});
+test("la segunda escucha respeta voces continuas, tiempo de proceso e intervalos ya protegidos", () => {
+  expect(needsAnotherListen([], 2100)).toBe(true);
+  expect(needsAnotherListen([], 36000)).toBe(false);
+  expect(needsAnotherListen([voiceSpan(30, 133)], 902)).toBe(false);
+  expect(needsAnotherListen([voiceSpan(30, 75), voiceSpan(98, 135)], 190)).toBe(
+    false,
+  );
+  expect(
+    extendVoiceTiming(
+      [voiceSpan(0, 30), voiceSpan(47, 80)],
+      [voiceSpan(2, 70)],
+    ),
+  ).toEqual([voiceSpan(0, 30), voiceSpan(47, 80)]);
+  expect(
+    extendVoiceTiming(
+      [voiceSpan(0, 30), voiceSpan(47, 80)],
+      [voiceSpan(2, 128)],
+    ),
+  ).toEqual([voiceSpan(0, 128)]);
+});
+const timedText = (
+  from: number,
+  to: number,
+  text: string,
+  confidences?: number[],
+) => ({
+  offsets: { from, to },
+  text,
+  ...(confidences
+    ? {
+        tokens: confidences.map((p, i) => ({
+          text: text.split(" ")[i] ?? ".",
+          p,
+        })),
+      }
+    : {}),
+});
+test("una frase de un fotograma o una conjetura de Whisper no se convierte en subtítulo ni en cita", () => {
+  const clip = {
+    ...clips[1],
+    frames: 722,
+    voice: [voiceSpan(27, 51), voiceSpan(528, 571)],
+  };
+  expect(
+    alignWords(
+      {
+        transcription: [
+          timedText(0, 1000, "Ah."),
+          timedText(1000, 2000, "(laughs)"),
+          timedText(
+            17000,
+            19000,
+            "Is that really all?",
+            [0.95, 0.91, 0.16, 0.96],
+          ),
+          timedText(19000, 20000, "Is that happening?"),
+        ],
+      },
+      clip,
+    ),
+  ).toEqual([
+    { inFrame: 30, outFrame: 51, text: "(laughs)", intent: "unknown" },
+  ]);
+  // The gap between two tiny intersections is not acoustic support.
+  expect(
+    alignWords(
+      { transcription: [timedText(1600, 17700, "An entire sentence.")] },
+      { ...clip, voice: [voiceSpan(27, 50), voiceSpan(529, 571)] },
+    ),
+  ).toEqual([]);
+  expect(
+    alignWords(
+      {
+        transcription: [
+          timedText(1000, 2100, "Was that it?", [0.84, 0.99, 0.97]),
+        ],
+      },
+      clip,
+    ),
+  ).toHaveLength(1);
+});
+test("una petición de privacidad entrecortada sigue reservada sin publicar palabras dudosas", () => {
+  const clip = {
+    ...clips[1],
+    frames: 210,
+    voice: [voiceSpan(0, 61), voiceSpan(150, 207)],
+  };
+  const result = alignTranscript(
+    {
+      transcription: [
+        timedText(0, 2000, "No me"),
+        timedText(2000, 3000, "grabes"),
+        timedText(5000, 7000, "Te acuerdas"),
+      ],
+    },
+    clip,
+  );
+  expect(result.lines.map((s) => s.text)).toEqual(["Te acuerdas"]);
+  expect(result.reservedVoice).toEqual([voiceSpan(0, 61)]);
+  const scanned = {
+    ...clip,
+    transcript: result.lines,
+    reservedVoice: result.reservedVoice,
+  };
+  expect(canUseOriginalAudio(scanned, voiceSpan(0, 90))).toBe(false);
+  expect(canUseOriginalAudio(scanned, voiceSpan(128, 210))).toBe(true);
+});
+
+test.each([
+  ["No me", "grabes", 0, 60],
+  ["Stop", "recording", 60, 120],
+])(
+  "la palabra justo al borde completa «%s %s» sin volver la frase buscable",
+  (first, second, start, end) => {
+    const safeClip = {
+      ...clips[1],
+      frames: 240,
+      voice: [voiceSpan(start, end), voiceSpan(188, 238)],
+    };
+    const result = alignTranscript(
+      {
+        transcription: [
+          timedText(0, 2000, first),
+          timedText(2000, 4000, second),
+          timedText(6300, 7400, "Otro recuerdo"),
+        ],
+      },
+      safeClip,
+    );
+    expect(result.lines.map((x) => x.text)).toEqual(["Otro recuerdo"]);
+    expect(result.reservedVoice).toHaveLength(1);
+    expect(
+      canUseOriginalAudio(
+        {
+          ...safeClip,
+          reservedVoice: result.reservedVoice,
+          transcript: result.lines,
+        },
+        voiceSpan(start, end),
+      ),
+    ).toBe(false);
+  },
+);
+
+test("una breve coincidencia no justifica todo el texto de una respuesta larga", () => {
+  const clip = { ...clips[1], frames: 200, voice: [voiceSpan(12, 19)] };
+  const text = timedText(0, 5100, "An entire sentence.", [0.99, 0.98, 0.95]);
+  expect(alignWords({ transcription: [text] }, clip)).toHaveLength(0);
+});
+test("un descarte no une intercambios distantes ni apaga la voz de otro momento", () => {
+  const clip = {
+    ...clips[1],
+    frames: 360,
+    voice: [voiceSpan(0, 48), voiceSpan(135, 250)],
+  };
+  const result = alignTranscript(
+    {
+      transcription: [
+        timedText(
+          0,
+          1600,
+          "Por favor no me grabes",
+          [0.9, 0.8, 0.85, 0.08, 0.8],
+        ),
+        timedText(1530, 4600, "Dudoso", [0.1]),
+        timedText(4600, 7000, "Mi infancia"),
+      ],
+    },
+    clip,
+  );
+  expect(result.lines.map((l) => l.text)).toEqual(["Mi infancia"]);
+  expect(result.reservedVoice).toEqual([voiceSpan(0, 48)]);
 });

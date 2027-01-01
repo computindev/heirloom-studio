@@ -127,7 +127,10 @@ function spokenPhrase(clip: Clip, phrase: string) {
       continue;
     }
     const previous = window.at(-1);
-    if (previous && inFrame - previous.outFrame > exchangePauseFrames)
+    if (
+      line.omissionBefore ||
+      (previous && inFrame - previous.outFrame > exchangePauseFrames)
+    )
       window.length = 0;
     for (const word of text.split(" ")) {
       if (window.length === words.length) window.shift();

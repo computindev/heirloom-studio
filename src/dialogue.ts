@@ -156,18 +156,25 @@ export function reading(clip: Clip, window: Span) {
       label: "Voz reservada",
       tone: "delicate" as const,
       reason:
-        "La copia omite el texto de esta voz. Escúchala antes de activarla.",
+        "Se ha omitido el texto de esta voz. Escúchala antes de activarla.",
       quote: "",
       inFrame: window.inFrame,
       outFrame: window.outFrame,
     };
   const lines = clip.transcript?.filter((t) => overlap(t, window)) ?? [];
   if (!clip.hasAudio || !lines.some((t) => t.intent !== undefined)) return;
-  const quote = lines.map((t) => t.text.trim()).join(" ");
-  const tone = interpretSpanish(
+  const quote = lines
+    .map((t, i) => (i && t.omissionBefore ? "… " : "") + t.text.trim())
+    .join(" ");
+  const interpretation = interpretSpanish(
     quote,
     lines.map((t) => t.intent ?? "unknown"),
   );
+  const tone =
+    interpretation !== "delicate" &&
+    lines.some((t, i) => i > 0 && t.omissionBefore)
+      ? "unknown"
+      : interpretation;
   return {
     ...directions[tone],
     tone,
