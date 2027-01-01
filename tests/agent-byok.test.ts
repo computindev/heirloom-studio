@@ -307,6 +307,8 @@ for (const provider of ["gemini", "openai"] as const) {
     ["Color cálido", "deduplicate", 1, 0],
     ["Make a version for the grandparents.", "shorterFilm", 2, 0],
     ["Color cálido", "grandparents", 2, 0],
+    ["Un final más tranquilo", "quietReturn", 2, 1],
+    ["Ease the music back in", "ending", 2, 1],
     ["No bajes la voz de la toma 2", "shotGain", 2, 6],
     ["Apaga el sonido original de la toma 2", "gain", 1, 12],
     ["Move shot 1 to the end; lower the crowd by 9 dB", "shotGain", 2, 9],

@@ -1194,3 +1194,30 @@ test("a concurrent proposal remains available and stale orders require a fresh r
     },
   });
 }, 30000);
+
+test("MCP proposes and reports quiet return using the existing finish contract", async () => {
+  const { p, env, projectId, db } = await workspace();
+  p.finish = { ...p.finish!, title: "", credit: "" };
+  const { clean } = await import("../src/arrange");
+  const acts = clean(p.edl!);
+  acts[0][0] = { ...acts[0][0], muteMusic: true };
+  p.edl = compile({ acts }, p.catalog!, p.revision);
+  db.update(p, "succeeded");
+  const { call, send } = await connect(env, "--propose-only");
+  const response = await call("director", {
+    projectId,
+    expectedRevision: p.revision,
+    expectedCatalogHash: p.edl.catalogHash,
+    message: "Ease the music back in",
+  });
+  expect(response).toMatchObject({
+    ok: true,
+    operations: ["quietReturn"],
+    command: { action: "propose", finish: { quietReturn: true } },
+  });
+  expect(await send(response.command)).toMatchObject({ ok: true });
+  const state = await call("project", { projectId });
+  expect(state).toHaveProperty("proposal.finish.quietReturn", true);
+  expect(state).not.toHaveProperty("finish.quietReturn");
+  expect(db.get(projectId).revision).toBe(p.revision);
+});

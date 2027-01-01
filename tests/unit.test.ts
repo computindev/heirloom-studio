@@ -1566,3 +1566,23 @@ fs.writeFileSync(process.argv[process.argv.indexOf("-of") + 1] + ".json", '{"tra
     rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test("quiet return follows only the latest completed music pause in movie time", async () => {
+  const { quietReturnGain } = await import("../src/mix");
+  const pauses = [
+    { start: 35, end: 67 },
+    { start: 172, end: 205 },
+  ];
+  const gain = (frame: number) => quietReturnGain(pauses, frame);
+  expect(quietReturnGain([], 500)).toBe(1);
+  expect(gain(66)).toBe(1);
+  expect(gain(67)).toBe(0.4);
+  expect(gain(112)).toBe(0.4);
+  expect(gain(157)).toBeCloseTo(0.4 + 0.3 * (1 - Math.SQRT1_2), 10);
+  expect(gain(202)).toBeCloseTo(0.7, 10);
+  expect(gain(205)).toBe(0.4);
+  expect(gain(250)).toBe(0.4);
+  expect(gain(340)).toBeCloseTo(0.7, 10);
+  expect(gain(430)).toBe(1);
+  expect(gain(500)).toBe(1);
+});

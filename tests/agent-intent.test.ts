@@ -1977,3 +1977,46 @@ test("avisa si la imagen final deja poco tiempo para leer el crédito", () => {
   expect(r.candidate?.acts).toEqual(acts);
   expect(r.answer).toMatch(/imagen final|última imagen/);
 });
+
+test("quiet return is an explicit reversible finish and keeps a protected laugh intact", () => {
+  const p = project();
+  const acts = clean(p.edl!);
+  acts[0][0] = { ...acts[0][0], keepOriginalAudio: true, muteMusic: true };
+  const edl = compile({ acts }, p.catalog!, 7);
+  p.edl = { ...edl, keptMoment: keepShot(acts[0][0], p.catalog!) };
+  p.finish = { ...p.finish!, quietEnding: true };
+  const before = JSON.stringify(p);
+  const request = "Suaviza la vuelta de la música";
+  const on = propose(p, request).candidate;
+  expect(on?.finish).toEqual({ ...p.finish, quietReturn: true });
+  expect(on?.acts).toEqual(acts);
+  for (const message of [
+    "Ease the music back in",
+    "Suavizar la vuelta de la música",
+    "Que el piano vuelva poco a poco después de la risa",
+    "Let the piano come back gently after the laugh",
+  ])
+    expect(propose(p, message).candidate).toEqual(on);
+  expect(
+    propose(p, "Ease the music back in only on shot 2").candidate,
+  ).toBeUndefined();
+  expect(propose(p, request, 1, on).candidate).toBeUndefined();
+  const off = propose(p, "Recupera la entrada habitual de la música", 1, on);
+  expect(off.candidate?.finish).toMatchObject({
+    quietReturn: false,
+    quietEnding: true,
+  });
+  expect(propose(p, "Restore the usual music return", 1, on)).toEqual(off);
+  expect(JSON.stringify(p)).toBe(before);
+  for (const lastMuted of [true, false]) {
+    const dry = clean(p.edl!);
+    dry[0][0] = { ...dry[0][0], muteMusic: false };
+    dry[2][0] = { ...dry[2][0], muteMusic: lastMuted };
+    const noReturn = propose(
+      { ...p, edl: compile({ acts: dry }, p.catalog!, 7) },
+      request,
+    );
+    expect(noReturn.candidate).toBeUndefined();
+    expect(noReturn.answer).toMatch(/pausa/i);
+  }
+});

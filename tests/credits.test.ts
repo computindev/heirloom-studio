@@ -305,3 +305,29 @@ test.each(["wide", "portrait"] as const)(
     }
   },
 );
+
+test("quiet return reuses an approved mix when disabled or without a return, and reuses its picture when enabled", async () => {
+  const { findRender, pictureKey } = await import("../src/server/render/cache");
+  for (const mutedShot of [0, 2, -1]) {
+    const changed = structuredClone(plan);
+    if (mutedShot >= 0)
+      Object.assign(changed.edl.acts[mutedShot][0], { muteMusic: true });
+    const p = {
+      id: "return",
+      run: { effective: "ffmpeg" },
+      finish: look,
+    } as Project;
+    const signal = new AbortController().signal;
+    await findRender(p, changed, signal);
+    const legacyKey = p.run.renderKey;
+    const picture = pictureKey(changed.edl, p.finish);
+    for (const quietReturn of [false, true]) {
+      p.finish = { ...look, quietReturn };
+      await findRender(p, changed, signal);
+      expect(p.run.renderKey === legacyKey).toBe(
+        !quietReturn || mutedShot !== 0,
+      );
+      expect(pictureKey(changed.edl, p.finish)).toBe(picture);
+    }
+  }
+});
