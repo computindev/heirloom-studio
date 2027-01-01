@@ -43,7 +43,7 @@ import "./years.css";
 type Clip = Catalog["clips"][number];
 const image = (p: Project, c: Clip) =>
   "/api/media/" + p.id + "/" + c.keyframeIds[1];
-const privateQuery = {
+export const privateQuery = {
   gcTime: 0,
   retry: false,
   networkMode: "always",
@@ -78,6 +78,13 @@ const ideaCopy = {
 };
 const anchor = "#recuerdos-";
 
+export function announceNotebookChange() {
+  if (typeof BroadcastChannel === "undefined") return;
+  const channel = new BroadcastChannel("heirloom-year-notes");
+  channel.postMessage("changed");
+  channel.close();
+}
+
 function useNotes(
   projectId: string,
   revision: number,
@@ -104,11 +111,7 @@ function useNotes(
         warn(result.error);
         return false;
       }
-      if (typeof BroadcastChannel !== "undefined") {
-        const channel = new BroadcastChannel("heirloom-year-notes");
-        channel.postMessage("changed");
-        channel.close();
-      }
+      announceNotebookChange();
       await refresh();
       report(success);
       return true;
@@ -217,7 +220,10 @@ export function FilmProposal({
   p: Project;
   sources: readonly string[];
   onApproving?: (busy: boolean) => void;
-  evidence: { ideaId: string } | { day: string; positions: number[] };
+  evidence:
+    | { ideaId: string }
+    | { day: string; positions: number[] }
+    | { followup: { openingId: string; id: string; review: string } };
   revision: number;
   busy: boolean;
 }) {
@@ -228,7 +234,11 @@ export function FilmProposal({
   const extended = slow && !!longVersion.acts;
   const identity = [
     revision,
-    "ideaId" in evidence ? evidence.ideaId : evidence.day,
+    "ideaId" in evidence
+      ? evidence.ideaId
+      : "followup" in evidence
+        ? evidence.followup.review
+        : evidence.day,
     extended,
     p.revision,
     p.run.id,
@@ -306,10 +316,12 @@ export function FilmProposal({
         {sources.length} fotos · {seconds(film.frames)}
       </strong>
       <small>
-        Solo estas fotos en orden de{" "}
-        {"day" in evidence ? "hora de cámara" : "fecha"}, con la música del
-        proyecto y cortes directos. Sin audio de cámara, fechas impresas,
-        títulos ni créditos. Las notas siguen privadas.
+        Solo estas fotos{" "}
+        {"followup" in evidence
+          ? "en el orden de la lista"
+          : "en orden de " + ("day" in evidence ? "hora de cámara" : "fecha")}
+        , con la música del proyecto y cortes directos. Sin audio de cámara,
+        fechas impresas, títulos ni créditos. Las notas siguen privadas.
       </small>
       {longVersion.acts && (
         <label className="yearPace">
@@ -1382,7 +1394,9 @@ function AlbumTraditions({
           <p>
             Elige qué notas pueden mostrar su fecha, miniatura y fuente en otros
             álbumes de este estudio. Marca también una nota en el otro álbum. Si
-            corriges una nota, tendrás que volver a marcarla.
+            corriges una nota, tendrás que volver a marcarla. Si activas las
+            ideas de Inicio en ambos álbumes, estas notas también pueden sugerir
+            una continuación de una película.
           </p>
           <fieldset>
             <legend>Notas de este álbum</legend>

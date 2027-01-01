@@ -406,6 +406,13 @@
   background: #20221e;
   border-radius: 6px;
 }
+.yearAlbumSources > figure:only-child {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  align-items: start;
+  gap: 14px;
+}
 .yearAlbumSources figcaption p {
   margin-block: 5px;
 }

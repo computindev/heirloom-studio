@@ -464,6 +464,15 @@ function previousEdit(
     return;
   }
 }
+// A live EDL can coexist with an older export. A source supports a published
+// film only when the completed checkpoint and the live edition agree.
+export function matchesCurrentPublishedEdit(p: Project) {
+  const row = db
+    .prepare("SELECT data FROM revisions WHERE project=? AND rev=?")
+    .get(p.id, p.revision);
+  return !!row && !!previousEdit(p, p.revision, row.data, true);
+}
+
 export function editVersions(projectId: string, expectedRevision: number) {
   const p = get(projectId);
   if (p.revision !== expectedRevision)
@@ -942,17 +951,13 @@ function runCommand(
       p = get(a.projectId);
       const reviewed = context?.reviewed;
       if (reviewed) {
-        const row = db
-          .prepare("SELECT data FROM revisions WHERE project=? AND rev=?")
-          .get(p.id, p.revision);
         reviewed.recheck();
         if (
           a.action !== "save" ||
           p.run.status !== "succeeded" ||
           p.proposal ||
           hash(reviewed.p) !== hash(p) ||
-          (!choosingFirstFilm(p) &&
-            (!row || !previousEdit(p, p.revision, row.data, true)))
+          (!choosingFirstFilm(p) && !matchesCurrentPublishedEdit(p))
         )
           throw Error("Revisa la película guardada antes de exportar.");
       }

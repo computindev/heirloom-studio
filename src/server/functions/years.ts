@@ -65,3 +65,38 @@ export const previewFamilyOriginal = createServerFn({ method: "POST" })
     const { familyPlayback } = await import("./years.server");
     return familyPlayback(data);
   });
+
+export const homeFollowup = createServerFn({ method: "POST" }).handler(
+  async () => {
+    const { privateResponse } = await import("./years.server");
+    const { featuredFollowup } = await import("./notebook-followup.server");
+    return privateResponse(featuredFollowup);
+  },
+);
+
+export const notebookFollowup = createServerFn({ method: "POST" })
+  .validator((input: import("../editorial/years").FollowupKey) => input)
+  .handler(async ({ data }) => {
+    const { privateResponse } = await import("./years.server");
+    const { reviewFollowup } = await import("./notebook-followup.server");
+    return privateResponse(() => reviewFollowup(data));
+  });
+
+export const hideFollowup = createServerFn({ method: "POST" })
+  .validator((input: import("../editorial/years").FollowupDecision) => input)
+  .handler(async ({ data }) => {
+    const { privateResponse } = await import("./years.server");
+    const { dismissFollowup } = await import("./notebook-followup.server");
+    return privateResponse(() => {
+      dismissFollowup(data);
+      return true;
+    });
+  });
+
+export const prepareFollowup = createServerFn({ method: "POST" })
+  .validator((input: import("../editorial/years").FollowupDecision) => input)
+  .handler(async ({ data }) => {
+    const { privateResponse } = await import("./years.server");
+    const { previewFollowup } = await import("./notebook-followup.server");
+    return privateResponse(() => previewFollowup(data));
+  });

@@ -1,0 +1,38 @@
+# An opening film and two photos from a later year
+
+H101 covers STORY-004 and the living-story job in JTBD-10. On the starting revision, two independently authorized notebooks could show a possible recurring event inside Clips. Even with Home ideas enabled, an owner had to remember the older film, find the photos and assemble a continuation themselves.
+
+## Try it in Studio
+
+1. Open an exported film and go to **Clips → Recuerdos entre años**. Document the event and date on an original actually used in its current export.
+2. In a different local project, select **Quiero elegir la historia** and finish discovery. Document the same event on two still photos from one later year. The album can also contain unrelated media.
+3. In each notebook, enable **Sugerir en Inicio con fechas y miniaturas**. Under **Comparar un evento entre álbumes**, mark the individual notes to compare.
+4. Open **Mis proyectos**. The card names the opening film and the newer album, shows both documented years, and asks whether they tell the same story. **Revisar las 2 fotos** opens the older supporting image and the exact proposed photos with their dates and citations. From each caption you can open the original note in another tab.
+5. Use **Probar con música** to preview just the newer photos. **Aprobar y exportar** saves their film in the newer project. After export, **Preparar vista previa del capítulo** opens the ordinary chapter player for the reviewed editions. Watch them there before choosing **Aprobar capítulo** or **Descartar propuesta**.
+
+Home’s **Descartar idea** survives reload and can be reversed from **Restaurar ideas descartadas** in the newer album. Editing a note clears its cross-album permission. The open review rechecks the notebooks and resets its photo preview when the evidence changes.
+
+## What the suggestion establishes
+
+The matching key is a dated event label in both notebooks. It preserves accents and normalizes case and whitespace. The opening must have a completed editing checkpoint, a compatible publication receipt and a current cut containing the documented source, including a displayed cutaway photo. A note on an unused original cannot ground a sequel. The later photos must be distinct, individually authorized stills with no camera audio. The proposal omits originals already in the opening cut, uncertain dates, disputed dates on shared bytes, excluded notes and dismissed comparisons. A match establishes what was documented. The owner decides what it means.
+
+Only the local Studio endpoints read the private notebooks. Home receives project names, years, thumbnail identities and a photo count. The label and citations are available in Clips. The film receives the reviewed source intervals and the project's music. Chapters receive ordinary project titles and verified edition identities. Dismissal data stays in the local private store. Existing explicit private-note backup and transfer controls still apply. Dismissing a prepared chapter suppresses that same pair of editions while it remains the latest chapter decision. A new export of the same cut has its own review.
+
+## Reproduce
+
+```sh
+pnpm exec vitest run tests/notebook-followup.test.ts tests/years.test.ts tests/chapters.test.ts --maxWorkers=1
+pnpm typecheck
+pnpm exec playwright test tests/notebook-followup.spec.ts --workers=1
+```
+
+The store contract first failed on the starting revision because Home had no continuation query. Its isolated SQLite libraries use synthetic catalog entries and small byte fixtures to exercise publication identity, stale decisions, independent permissions, persistence and chapter state. The Chromium scenario generates five labeled JPEGs with fictional camera dates. It uses the local renderer and records screenshots and the continuation MP4 as Playwright attachments.
+
+## Local evidence on January 1, 2027
+
+- All 28 tests in the three suites above passed. With a private event active, the agent catalog response and TV candidate list matched their pre-notebook values. A damaged opening MP4 blocked the new film save. Withdrawing the opening note while that save was verifying files left the new project without an edit.
+- The first repeated-edition trial resurfaced a pair immediately after the owner dismissed its chapter preview. The revised lookup honors that decision. Re-exporting the same photos to a new file permits a fresh review. A concurrent re-export of the opening invalidated the pending preparation. After a second, successful preparation, another export left the films in the final approved story pinned to the reviewed copies.
+- The 375 px Chromium journey exercised discovery, persisted dismissal, restoration, an open photo preview losing permission from another tab, explicit reauthorization and export. The two thumbnails on Home kept their years. The initial evidence layout left empty space beside the older image. The revised layout places the older image and citation side by side, followed by the two later photos and their individual date sources.
+- In the media rehearsal, the six-second opening had 180 frames. The 7.2-second continuation had 216 frames at 1920 × 1080 and 30 fps. Its receipt measured −14.65 LUFS and −1.48 dBTP. Decoded frames at one and five seconds visibly read **Papel** on red and **Faroles** on green. The unrelated blue **Paraguas** was absent from the approved edit. The original opening and rendered continuation both matched the approved chapter playback responses byte for byte. The continuation in this run had SHA-256 `65cd9834a5d6462cdf0b5f2eec575cdc22fbbdd9367814107b966e8267943e31`.
+
+The scope is one documented opening and one later year at a time. Projects without independently marked event notes need an owner to supply that context. Historical significance and emotional value await family review.

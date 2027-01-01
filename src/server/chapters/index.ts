@@ -24,6 +24,7 @@ export function readStory(work: string, projectId: string): LivingStory {
 export async function proposeChapter(
   work: string,
   input: ProposeChapter,
+  recheckSelection?: () => void,
 ): Promise<LivingStory> {
   const { projectId, expectedVersion, first, next } = safe(() =>
     S.decodeUnknownSync(ProposeChapter, strict)(input),
@@ -54,6 +55,7 @@ export async function proposeChapter(
     const id = previewId(db, version, films);
     ensure(id === plan.id);
     recheck();
+    recheckSelection?.();
     const proposal = first ? { id, first, next } : { id, next };
     return save(db, { ...story, version, proposal });
   });

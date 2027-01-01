@@ -6,7 +6,7 @@ import { NoteError, ProjectId, yearLabel } from "../editorial/years";
 import { isConfirmedNote } from "../../year-date";
 import { get, root } from "../jobs/db";
 
-function participatingAlbum(id: string, db: DatabaseSync) {
+export function participatingAlbum(id: string, db: DatabaseSync) {
   const { state, revision } = readRow(id, db);
   if (!state.albumEvents?.length) return;
   const project = get(id);
@@ -42,11 +42,18 @@ function participatingAlbum(id: string, db: DatabaseSync) {
       },
     ];
   });
-  return { id, notes, revision, dismissed: state.dismissed };
+  return {
+    id,
+    project,
+    notes,
+    revision,
+    home: state.home,
+    dismissed: state.dismissed,
+  };
 }
 
-type Album = NonNullable<ReturnType<typeof participatingAlbum>>;
-function comparePair(current: Album, peer: Album) {
+export type Album = NonNullable<ReturnType<typeof participatingAlbum>>;
+export function disputedSources(current: Album, peer: Album) {
   // Two authorized versions of one original can disagree. Using a different
   // photo for the other half does not resolve that original's disputed date.
   const peerSources = new Map(
@@ -63,10 +70,23 @@ function comparePair(current: Album, peer: Album) {
     )
       disputed.add(source.sourceHash);
   }
+  return disputed;
+}
+
+export function albumEventId(a: string, b: string, event: string) {
+  return hash([
+    "album-event",
+    ...[a, b].sort((x, y) => x.localeCompare(y)),
+    event,
+  ]);
+}
+
+function comparePair(current: Album, peer: Album) {
+  const disputed = disputedSources(current, peer);
   const pair = [current, peer].sort((a, b) => a.id.localeCompare(b.id));
   for (const a of pair[0].notes) {
     if (disputed.has(a.source.sourceHash)) continue;
-    const id = hash(["album-event", pair[0].id, pair[1].id, a.event]);
+    const id = albumEventId(current.id, peer.id, a.event);
     if (current.dismissed.includes(id) || peer.dismissed.includes(id)) continue;
     const b = pair[1].notes.find(
       (n) =>
