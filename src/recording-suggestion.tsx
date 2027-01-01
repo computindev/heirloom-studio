@@ -94,7 +94,14 @@ export function RecordingSuggestion({
       // Use a fragment as a seek hint. Only play from the approved export.
       audio.preload = "auto";
       audio.src =
-        "/api/media/" + p.id + "/" + p.output!.id + "#t=" + start + "," + end;
+        "/api/media/" +
+        p.id +
+        "/" +
+        p.output!.id +
+        "?view=1#t=" +
+        start +
+        "," +
+        end;
     } else playFromStart();
   }
   return (

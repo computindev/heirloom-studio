@@ -1,4 +1,10 @@
-import { editingDigest, editingFiles, changedRecording } from "./editing-files";
+import { privateTags } from "./metadata";
+import {
+  auditionDigest,
+  editingDigest,
+  editingFiles,
+  changedRecording,
+} from "./editing-files";
 import { unchangedFile } from "./verified";
 import { archivalSilence } from "../../archival-silence";
 import { checkStill } from "./motion-photo";
@@ -31,7 +37,7 @@ import {
 } from "../effect/services";
 import { hash } from "../editorial/bounds";
 import { representativeFrames, shotFeatures } from "./visual";
-import { chooseAudio, ff, isStorageFailure, probe } from "./process";
+import { chooseAudio, ff, isStorageFailure, opusStart, probe } from "./process";
 
 export async function fingerprint(file: string, signal?: AbortSignal) {
   const h = createHash("sha256");
@@ -169,7 +175,9 @@ export function MediaProbeLive(p: Project, dir: string, tmp: string) {
     sourceHash: string,
     photo: boolean,
     signal: AbortSignal,
-  ) {
+    legacyRepair = false,
+  ): Promise<typeof Asset.Type> {
+    const tags = legacyRepair ? [] : privateTags;
     const { width, height } = formats[p.format ?? "wide"];
     const identity = [
       sourceHash,
@@ -209,8 +217,15 @@ export function MediaProbeLive(p: Project, dir: string, tmp: string) {
         : streams.find(
             (s) => s.codec_type === "audio" && s.index === savedStream,
           );
+    // A corrected start must never replace an approved WAV or reuse an
+    // abandoned job’s packet-aligned cache. Keep the old timing for old IDs.
+    const opusId =
+      audio?.codec_name === "opus"
+        ? hash([...identity, "opus-presentation-v1", audio.index])
+        : undefined;
     const clipId =
       saved?.clipId ??
+      opusId ??
       (audio && audio.index !== legacy?.index
         ? hash([...identity, "audio-stream", audio.index])
         : legacyId);
@@ -243,6 +258,11 @@ export function MediaProbeLive(p: Project, dir: string, tmp: string) {
           sums.set(id, await fingerprint(path, signal));
         }
         const digest = editingDigest(recording, (id) => sums.get(id)!);
+        // An older private master can only be reconstructed byte for byte
+        // with its original metadata. Retry once, only for a missing pinned
+        // artifact. Nothing moves unless the full original receipt matches.
+        if (receipt && receipt !== digest && generated.length && !legacyRepair)
+          return prepare(path, name, sourceHash, photo, signal, true);
         if (
           (receipt !== undefined && receipt !== digest) ||
           (asset.editingDigest !== undefined && asset.editingDigest !== digest)
@@ -251,8 +271,14 @@ export function MediaProbeLive(p: Project, dir: string, tmp: string) {
         for (const check of checks) check();
         for (const id of generated) renameSync(temp(id), artifact(p, id));
         const result = { ...asset, editingDigest: digest };
-        if (fresh) atomic(index, result);
-        return result;
+        if (fresh)
+          atomic(index, { ...result, ...(!receipt && { strippedTags: 1 }) });
+        return result.wavId && !result.photo && result.frames <= 900
+          ? {
+              ...result,
+              auditionDigest: auditionDigest(recording, (id) => sums.get(id)!),
+            }
+          : result;
       } catch (error) {
         signal.throwIfAborted();
         if (isStorageFailure(error)) throw error;
@@ -262,8 +288,12 @@ export function MediaProbeLive(p: Project, dir: string, tmp: string) {
     if (existsSync(index)) {
       const text = readFileSync(index, "utf8");
       try {
-        const cached = S.decodeUnknownSync(Asset)(JSON.parse(text));
+        const raw = JSON.parse(text);
+        const cached = S.decodeUnknownSync(Asset)(raw);
+        // Rebuild an interrupted import's old unpinned derivatives. Never
+        // rewrite a saved edition just to remove its original camera tags.
         if (
+          (saved || receipt || raw.strippedTags === 1) &&
           cached.clipId === clipId &&
           cached.sourceHash === sourceHash &&
           (cached.audioStream === undefined
@@ -339,6 +369,7 @@ export function MediaProbeLive(p: Project, dir: string, tmp: string) {
           height > width,
           signal,
           picture?.prefix,
+          tags,
         )),
         clipId,
         sourceHash,
@@ -352,6 +383,7 @@ export function MediaProbeLive(p: Project, dir: string, tmp: string) {
     const encoder = await normalize(
       [...input, "-map", "0:" + video.index, "-vf", filter],
       [
+        ...tags,
         temp(videoId),
         "-map",
         "0:" + video.index,
@@ -372,11 +404,12 @@ export function MediaProbeLive(p: Project, dir: string, tmp: string) {
     if (!Number.isInteger(frames) || frames < 45)
       throw Error("Vídeo incompleto");
     let offset = 0;
-    if (wavId) {
-      offset = Math.round(
-        (Number(audio?.start_time || 0) - Number(video.start_time || 0)) *
-          48000,
-      );
+    if (wavId && audio) {
+      const start =
+        clipId === opusId
+          ? await opusStart(path, audio.index, signal)
+          : Number(audio.start_time || 0);
+      offset = Math.round((start - Number(video.start_time || 0)) * 48000);
       const adjust =
         offset >= 0
           ? "adelay=" + offset + "S:all=1"
@@ -385,7 +418,7 @@ export function MediaProbeLive(p: Project, dir: string, tmp: string) {
         [
           ...input,
           "-map",
-          "0:" + audio!.index,
+          "0:" + audio.index,
           "-af",
           "aresample=48000," +
             adjust +
@@ -393,6 +426,7 @@ export function MediaProbeLive(p: Project, dir: string, tmp: string) {
             frames * 1600,
           "-ac",
           "2",
+          ...tags,
           temp(wavId),
         ],
         signal,
@@ -416,6 +450,7 @@ export function MediaProbeLive(p: Project, dir: string, tmp: string) {
         ...cpu,
         "-crf",
         "25",
+        ...tags,
         temp(proxyId),
         "-map",
         "0:v:0",
@@ -427,6 +462,7 @@ export function MediaProbeLive(p: Project, dir: string, tmp: string) {
         "vfr",
         "-q:v",
         "3",
+        ...tags,
         temp(framePattern),
         ...(wavId
           ? [
