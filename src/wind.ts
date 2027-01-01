@@ -16,6 +16,7 @@ export function canReduceWind(
   const clip = p.catalog?.clips[0];
   if (
     !clip ||
+    !p.fieldRecording ||
     p.mode !== "manual" ||
     !p.protectVoices ||
     p.voiceNote ||
@@ -67,10 +68,34 @@ export function withWind(finish: Finish, enabled: boolean): Finish {
   return enabled ? { ...rest, reduceWind: true } : rest;
 }
 
+export function fieldMix(p: Project) {
+  if (!p.edl || p.chosenStory !== "ambience" || !p.fieldRecording) return;
+  for (const [edl, finish] of [
+    [p.edl, p.finish],
+    [p.proposal, p.proposalFinish ?? p.finish],
+  ] as const) {
+    if (
+      edl &&
+      edl.durationFrames === p.targetFrames &&
+      canReduceWind(p, edl.acts, finish, !!edl.keptMoment)
+    )
+      return { edl, finish };
+  }
+}
+
+export function compatibleFinish(p: Project, edl: Edl, finish = p.finish) {
+  return finish?.reduceWind &&
+    !canReduceWind(p, edl.acts, finish, !!edl.keptMoment)
+    ? withWind(finish, false)
+    : finish;
+}
+
 export function checkWind(p: Project, edl?: Edl, finish = p.finish) {
   if (
     finish?.reduceWind &&
-    (!edl ||
+    ((p.chosenStory !== "ambience" &&
+      !p.stories?.some((s) => windOption(p, s))) ||
+      !edl ||
       edl.durationFrames !== p.targetFrames ||
       !canReduceWind(p, edl.acts, finish, !!edl.keptMoment))
   )

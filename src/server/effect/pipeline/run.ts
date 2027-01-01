@@ -290,6 +290,7 @@ export async function processJob(p: Project, stop = new AbortController()) {
       (p.fromGooglePhotos ?? fromGoogle(sourceDirectory(p)))
     )
       throw Error(limitedUseNotice);
+    let audition: string | undefined;
     if (willIndex) {
       let clips: Catalog["clips"][number][] = [];
       let receipts = p.editingDigests;
@@ -433,6 +434,7 @@ export async function processJob(p: Project, stop = new AbortController()) {
               audioOffsetSamples: a.audioOffsetSamples ?? 0,
               provider: "local",
             };
+        audition = assets.find((a) => a?.auditionDigest)?.auditionDigest;
         receipts = { ...p.editingDigests };
         for (const a of assets)
           if (a?.editingDigest) receipts[a.clipId] = a.editingDigest;
@@ -703,6 +705,9 @@ export async function processJob(p: Project, stop = new AbortController()) {
               (await canDeliverRecording(p, tmp, recording.edl, musicId, s)),
           );
         }
+        // Keep an option only for the exact microphone and picture
+        // checked together above. A new import must earn its own receipt.
+        p.fieldRecording = ready && recording ? audition : undefined;
         p.stories = ready
           ? stories
           : discoverStories(cat, p.grid, p.revision, false);
@@ -781,7 +786,7 @@ export async function processJob(p: Project, stop = new AbortController()) {
       p.localAssembly = localAssembly || undefined;
       p.changes = adjusted.changes;
     }
-    if (operation === "music") {
+    if (operation === "music" && !p.finish?.reduceWind) {
       const changed = snapToBeat(p.edl, p.grid, cat);
       p.edl = changed.edl;
       p.changes = changed.changes;

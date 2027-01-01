@@ -1,4 +1,4 @@
-import { canReduceWind, windOption } from "../../wind";
+import { canReduceWind, windOption, fieldMix } from "../../wind";
 import { delivery } from "../media/delivery";
 import { unchangedFile, sha256 } from "../archive/files";
 import { createReadStream, existsSync, statSync } from "node:fs";
@@ -155,7 +155,7 @@ export async function listenMoment(
         outFrame > clip.frames
       )
         throw Error();
-      let edl;
+      let edl, finish;
       if (mastered) {
         if (
           still ||
@@ -177,23 +177,26 @@ export async function listenMoment(
           (s) =>
             windOption(p, s) && s.soundExcerpt?.clipSnapshot === hash(clip),
         );
-        edl = p.edl ?? story?.edl;
+        const candidate = fieldMix(p);
+        edl = candidate?.edl ?? story?.edl;
+        finish = candidate?.finish ?? p.finish;
         if (
           !edl ||
           edl.durationFrames !== outFrame ||
           edl.catalogHash !== hash(p.catalog) ||
-          !canReduceWind(p, edl.acts, p.finish, !!edl.keptMoment)
+          !canReduceWind(p, edl.acts, finish, !!edl.keptMoment)
         )
           throw Error();
       }
       return {
         clip,
         edl,
+        finish,
         selection: hash([url.pathname + url.search, hash(clip)]),
       };
     }
     const p = get(projectId);
-    const { clip, selection, edl } = snapshot(p);
+    const { clip, selection, edl, finish } = snapshot(p);
     const range = still
       ? { inFrame: frame, outFrame }
       : previewRange(clip, frame, outFrame);
@@ -223,7 +226,12 @@ export async function listenMoment(
       edl
         ? async () => {
             const { auditionRecording } = await import("../media/recording");
-            return auditionRecording(p, edl, wind === "1", req.signal);
+            return auditionRecording(
+              { ...p, finish },
+              edl,
+              wind === "1",
+              req.signal,
+            );
           }
         : undefined,
     );

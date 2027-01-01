@@ -343,7 +343,6 @@ export function ClipPreview(props: Preview) {
         props.clipSnapshot,
         props.homeVoice,
         props.recording?.runId,
-        props.recording?.reduceWind,
       ].join("/")}
       {...props}
       reviewAudio={reviewAudio}
@@ -364,28 +363,45 @@ function Player({
   recording,
 }: Preview) {
   const player = useRef<HTMLVideoElement | null>(null);
-  const settings = useRef<{ muted: boolean; volume: number; rate: number }>(
-    null,
-  );
-  const attachPlayer = useCallback((video: HTMLVideoElement | null) => {
-    player.current = video;
-    if (!video) return;
-    const saved = settings.current;
-    if (saved) {
-      video.muted = saved.muted;
-      video.volume = saved.volume;
-      video.defaultPlaybackRate = video.playbackRate = saved.rate;
-    }
-    return () => {
-      settings.current = {
-        muted: video.muted,
-        volume: video.volume,
-        rate: video.playbackRate,
+  const settings = useRef<{
+    muted: boolean;
+    volume: number;
+    rate: number;
+    offset?: number;
+    paused?: boolean;
+  }>(null);
+  const matched = !!recording;
+  const attachPlayer = useCallback(
+    (video: HTMLVideoElement | null) => {
+      player.current = video;
+      if (!video) return;
+      const saved = settings.current;
+      if (saved) {
+        video.muted = saved.muted;
+        video.volume = saved.volume;
+        video.defaultPlaybackRate = video.playbackRate = saved.rate;
+      }
+      return () => {
+        // The intermediate, source-less video must not overwrite the
+        // listener's position, pause, mute, volume or speed during a switch.
+        if (!matched || (video.hasAttribute("src") && video.readyState > 0))
+          settings.current = {
+            ...(matched && video.readyState
+              ? {
+                  offset: video.ended ? 0 : video.currentTime,
+                  paused: !video.ended && video.paused,
+                }
+              : {}),
+            muted: video.muted,
+            volume: video.volume,
+            rate: video.playbackRate,
+          };
+        video.pause();
+        player.current = null;
       };
-      video.pause();
-      player.current = null;
-    };
-  }, []);
+    },
+    [matched],
+  );
   const range = previewRange(clip, frame, outFrame);
   const timed = outFrame !== undefined;
   const [limited, setLimited] = useState(timed);
@@ -422,6 +438,12 @@ function Player({
     : src;
   const source = awaitingReview || limited ? passage.video : fullSource;
   const failed = broken || (!!url && passage.failed);
+  useLayoutEffect(() => {
+    if (recording) {
+      setBroken(false);
+      setEnded(false);
+    }
+  }, [recording?.reduceWind]);
   const start = limited ? range.inFrame : 0;
   const end = limited ? range.outFrame : clip.frames;
   const trackText = useMemo(() => {
@@ -528,14 +550,18 @@ function Player({
         }}
         onLoadedMetadata={(e) => {
           if (awaitingReview) return;
-          recording?.ready(true);
           const video = e.currentTarget;
+          const saved = recording && settings.current;
+          if (saved?.offset && saved.offset < video.duration)
+            video.currentTime = saved.offset;
           if (!limited && resumeAt.current > 0)
             video.currentTime = resumeAt.current;
           // If the browser requires another gesture, its native play control
           // still has only the recording the owner just chose.
-          if (!document.hidden) void video.play().catch(() => {});
+          if (!document.hidden && !saved?.paused)
+            void video.play().catch(() => {});
         }}
+        onCanPlay={() => recording?.ready(true)}
         onSeeking={() => setEnded(false)}
         onEnded={() => setEnded(true)}
         onPlay={() => setEnded(false)}

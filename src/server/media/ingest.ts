@@ -1,5 +1,10 @@
 import { privateTags } from "./metadata";
-import { editingDigest, editingFiles, changedRecording } from "./editing-files";
+import {
+  auditionDigest,
+  editingDigest,
+  editingFiles,
+  changedRecording,
+} from "./editing-files";
 import { unchangedFile } from "./verified";
 import { archivalSilence } from "../../archival-silence";
 import { checkStill } from "./motion-photo";
@@ -268,7 +273,12 @@ export function MediaProbeLive(p: Project, dir: string, tmp: string) {
         const result = { ...asset, editingDigest: digest };
         if (fresh)
           atomic(index, { ...result, ...(!receipt && { strippedTags: 1 }) });
-        return result;
+        return result.wavId && !result.photo && result.frames <= 900
+          ? {
+              ...result,
+              auditionDigest: auditionDigest(recording, (id) => sums.get(id)!),
+            }
+          : result;
       } catch (error) {
         signal.throwIfAborted();
         if (isStorageFailure(error)) throw error;

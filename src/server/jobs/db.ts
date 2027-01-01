@@ -1,4 +1,4 @@
-import { checkWind, windOption, withWind } from "../../wind";
+import { compatibleFinish, checkWind, windOption, withWind } from "../../wind";
 import { archivalSilence, archivalSoundNotice } from "../../archival-silence";
 import { audioRequest } from "../../arrange";
 import { voiceSilence } from "../../voice-note";
@@ -575,7 +575,15 @@ function save(p: Project, checkpoint = false) {
   }
   if (p.proposalSource !== "history") {
     p.proposalFromRevision = undefined;
-    if (p.proposalSource !== "agent") p.proposalFinish = undefined;
+    // A scene or local recut inherits the existing look. Recompute the
+    // optional microphone treatment from the actual proposed shots so that
+    // comparison and acceptance agree, including after reopening Studio.
+    if (p.proposalSource !== "agent") {
+      p.proposalFinish =
+        p.proposal && p.finish?.reduceWind
+          ? compatibleFinish(p, p.proposal)
+          : undefined;
+    }
   }
   // Preserve edition-bound child rows on ordinary project updates.
   db.prepare(
@@ -1049,6 +1057,8 @@ function runCommand(
               mark,
             );
           }
+          if (a.action === "edit" || !a.finish)
+            p.finish = compatibleFinish(p, p.edl);
           if (p.edl.durationFrames > editFrameLimit(p))
             throw Error("La selección supera la duración de la pista.");
           p.edl = { ...p.edl, beatsHash: hash(p.grid ?? []) };
@@ -1119,7 +1129,6 @@ function runCommand(
           p.proposalFinish = undefined;
           p.proposal = suggestScene(p.edl, p.catalog, a.cutId, a.instruction);
           p.proposalId = randomUUID();
-          checkWind(p, p.proposal);
           p.proposalSource = "scene";
           p.proposalChanges = p.changes?.filter((c) => c.cutId !== a.cutId);
         }
@@ -1129,6 +1138,8 @@ function runCommand(
               "Acepta o descarta la propuesta pendiente antes de recuperar otra versión.",
             );
           const previous = versionForProposal(p, a.revision);
+          if (previous.finish?.reduceWind)
+            checkWind(p, previous.edl, previous.finish);
           p.proposal = previous.edl;
           p.proposalId = randomUUID();
           p.proposalSource = "history";
@@ -1144,7 +1155,7 @@ function runCommand(
           p.proposal = proposedEdit(p, a.draft);
           if (p.edl && reorderedShots(p, p.proposal))
             rememberOtherCut(p, p.proposal);
-          p.proposalFinish = a.finish ?? p.finish;
+          p.proposalFinish = a.finish ?? compatibleFinish(p, p.proposal);
           checkWind(p, p.proposal, p.proposalFinish);
           p.proposalId = randomUUID();
           p.proposalSource = "agent";
@@ -1258,6 +1269,7 @@ function runCommand(
           p.selectionSummary = undefined;
           p.stories = undefined;
           p.chosenStory = undefined;
+          p.fieldRecording = undefined;
           p.localAssembly = undefined;
           p.indexErrors = undefined;
           p.evidence = undefined;
@@ -1279,6 +1291,8 @@ function runCommand(
             p.finish = p.proposalFinish;
           } else if (p.proposalSource === "agent" && p.proposalFinish) {
             p.finish = p.proposalFinish;
+          } else if (p.finish?.reduceWind) {
+            p.finish = compatibleFinish(p, p.proposal);
           }
           if (!p.edl || !p.catalog) throw Error("Falta el montaje.");
           const comparing =
@@ -1428,6 +1442,8 @@ export function startReimportedEdit(p: Project) {
     p.changes = undefined;
     p.stories = undefined;
     p.chosenStory = undefined;
+    p.fieldRecording = undefined;
+    if (p.finish?.reduceWind) p.finish = withWind(p.finish, false);
     p.proposal = undefined;
     p.localAssembly = undefined;
     p.run.operation = undefined;

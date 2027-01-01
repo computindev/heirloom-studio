@@ -205,8 +205,54 @@ test("una toma vertical breve permite elegir su sonido sin escuchar antes de dec
   await expect(wind).not.toBeChecked();
   const qs = new URL(requested[0]).searchParams;
   expect(qs.get("wind")).toBe("0");
+  await v.evaluate((video: HTMLVideoElement) => {
+    video.pause();
+    video.currentTime = 2.5;
+    video.muted = true;
+    video.volume = 0.15;
+    video.playbackRate = 0.8;
+  });
+  await expect
+    .poll(() => v.evaluate((video: HTMLVideoElement) => video.seeking))
+    .toBe(false);
   const first = await v.elementHandle();
-  await wind.check();
+  const dir = join(WORKSPACE_ROOT, new URL(page.url()).pathname.split("/")[2]);
+  const read = (): Project =>
+    JSON.parse(readFileSync(join(dir, "manifest.json"), "utf8"));
+  const clip = read().catalog!.clips[0];
+  // The verified listening pair is sufficient if the full-size movie is offline.
+  const offline = join(dir, "artifacts", clip.clipId + ".mov");
+  renameSync(offline, offline + ".absent");
+  try {
+    await expect(v).toHaveJSProperty("paused", true);
+    await expect(v).toHaveJSProperty("currentTime", 2.5);
+    await wind.check();
+    await expect(button("Crear esta película")).toBeEnabled({ timeout: 20000 });
+    await expect(v).toHaveJSProperty("paused", true);
+    await expect(v).toHaveJSProperty("volume", 0.15);
+    await expect(v).toHaveJSProperty("muted", true);
+    await expect(v).toHaveJSProperty("playbackRate", 0.8);
+    await expect
+      .poll(() => v.evaluate((v: HTMLVideoElement) => v.currentTime), {
+        timeout: 2500,
+      })
+      .toBeCloseTo(2.5, 1);
+    await wind.uncheck();
+    await expect(v).toHaveAttribute("src", /^blob:/, { timeout: 20000 });
+  } finally {
+    renameSync(offline + ".absent", offline);
+  }
+  // A missing approved microphone must not fall back to the proxy's soundtrack.
+  const wav = join(dir, "artifacts", clip.clipId + ".wav");
+  renameSync(wav, wav + ".absent");
+  try {
+    await wind.check();
+    await expect(picker.getByRole("alert")).toContainText(/menos viento/);
+    await expect(button("Crear esta película")).toBeDisabled();
+  } finally {
+    renameSync(wav + ".absent", wav);
+  }
+  await button("Reintentar fragmento").click();
   await expect(v).toHaveAttribute("src", /^blob:/, { timeout: 20000 });
   await expect
     .poll(() => v.evaluate((el: HTMLVideoElement) => el.currentTime))
@@ -249,4 +295,24 @@ test("una toma vertical breve permite elegir su sonido sin escuchar antes de dec
     frames: 180,
     hasAudio: true,
   });
+  await page.getByText("Montaje", { exact: true }).click();
+  await page
+    .getByText("Ajuste fino y sonido de la toma", { exact: true })
+    .click();
+  await expect(wind).toBeChecked();
+  const video = page.locator(".bench .monitor video");
+  await expect(video).toHaveAttribute("src", /^blob:/, { timeout: 20000 });
+  await button("Reproducir montaje").click();
+  const time = () => video.evaluate((e: HTMLVideoElement) => e.currentTime);
+  await expect.poll(time).toBeGreaterThan(0.55);
+  await button("Pausar montaje").click();
+  const was = await time();
+  await wind.uncheck();
+  await expect.poll(time, { timeout: 15000 }).toBeCloseTo(was, 0);
+  await expect(video).toHaveJSProperty("paused", true);
+  await button("Deshacer").click();
+  await expect(wind).toBeChecked();
+  await button("Rehacer").click();
+  await expect(wind).not.toBeChecked();
+  await expect(button("Guardar y exportar")).toBeEnabled();
 });

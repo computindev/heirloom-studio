@@ -727,11 +727,11 @@ export function trackEncoder(p: Project, tmp: string) {
       const input = await meter(mix, loud, signal);
       const level = Number(input.input_i);
       if (Number.isFinite(level)) {
-        const gain = -14.5 - level;
-        for (const extra of [0, 2.1]) {
+        let gain = -14.5 - level;
+        for (let attempt = 0; attempt < 2; attempt++) {
           const filter =
             "volume=" +
-            (gain + extra).toFixed(2) +
+            gain.toFixed(2) +
             "dB," +
             "aresample=192000,alimiter=limit=0.82:attack=5:release=60:level=false:latency=true," +
             "aresample=48000,apad,atrim=end_sample=" +
@@ -741,8 +741,16 @@ export function trackEncoder(p: Project, tmp: string) {
           const result = await meter(track, loud, signal);
           if (mixPasses(Number(result.input_i), Number(result.input_tp)))
             return;
-          if (Number(result.input_i) >= -15 || Number(result.input_tp) > -1)
+          const measured = Number(result.input_i);
+          if (
+            !Number.isFinite(measured) ||
+            measured >= -15 ||
+            Number(result.input_tp) > -1
+          )
             break;
+          // Compensate only the measured deficit. Avoid pumping a quiet
+          // recording through a series of increasingly hard limiters.
+          gain += Math.min(3, -14 - measured);
         }
       }
     }

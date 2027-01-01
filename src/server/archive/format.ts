@@ -1,3 +1,4 @@
+import { checkWind } from "../../wind";
 import { editingFiles } from "../media/editing-files";
 export { masterId } from "../media/editing-files";
 import { archivalSilence } from "../../archival-silence";
@@ -59,6 +60,7 @@ const Revision = S.Struct({
   musicFrames: length,
   scoreId: S.optionalKey(token),
   finish: S.optionalKey(Finish),
+  fieldRecording: S.optionalKey(S.String.check(S.isPattern(/^[0-9a-f]{64}$/))),
   photos: S.Boolean,
   protectVoices: S.Boolean,
   speechLanguage: S.optionalKey(S.Literals(["en", "es"])),
@@ -190,6 +192,7 @@ export function readManifest(value: unknown) {
         "La copia no corresponde a un proyecto local con originales sin audio.",
       );
     validate(edl, catalog);
+    if (r.finish?.reduceWind) checkWind(recovered(m, r), edl);
     for (const c of catalog.clips) {
       requireArchive(
         digestPattern.test(c.clipId) &&
@@ -383,6 +386,9 @@ export function captureRevision(
       ? { scoreId: p.musicId }
       : {}),
     ...(p.finish ? { finish: p.finish } : {}),
+    ...(p.fieldRecording && p.chosenStory === "ambience"
+      ? { fieldRecording: p.fieldRecording }
+      : {}),
     photos: !!p.photos,
     protectVoices: !!p.protectVoices,
     ...(captioned && p.speechLanguage !== undefined
@@ -426,6 +432,9 @@ export function recovered(m: Manifest, r: Revision): Project {
     photos: r.photos,
     protectVoices: r.protectVoices,
     finish: r.finish,
+    ...(r.fieldRecording
+      ? { fieldRecording: r.fieldRecording, chosenStory: "ambience" as const }
+      : {}),
     ...(r.speechLanguage !== undefined
       ? { speechLanguage: r.speechLanguage }
       : {}),

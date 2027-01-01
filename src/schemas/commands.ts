@@ -221,6 +221,8 @@ export type Project = {
   stories?: StoryOption[];
   firstStoryExport?: { runId: string; edlHash: string; options: StoryOption[] };
   chosenStory?: StoryOption["kind"];
+  // Verified preview and microphone of the single, reviewed field take.
+  fieldRecording?: string;
   fromGooglePhotos?: boolean;
   localAssembly?: boolean;
   localOnly?: true;

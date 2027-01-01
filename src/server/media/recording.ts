@@ -6,7 +6,7 @@ import type { Edl } from "../../schemas/contracts";
 import { checkWind, withWind } from "../../wind";
 import { artifact, inside, jobScratch } from "../jobs/db";
 import { trackEncoder } from "../render/ffmpeg";
-import { editingDigest, editingFiles } from "./editing-files";
+import { auditionDigest } from "./editing-files";
 import { fingerprint } from "./ingest";
 import { unchangedFile } from "./verified";
 import { ff, probe } from "./process";
@@ -30,16 +30,15 @@ export async function auditionRecording(
   checkWind(p, edl, finish);
   const path = (id: string) => inside(artifact(p, ""), artifact(p, id));
   const checks = [unchangedFile(path(musicId))];
+  if ((await fingerprint(path(musicId), signal)) !== musicId.split(".")[0])
+    throw Error();
   const sums = new Map<string, string>();
-  for (const id of editingFiles(clip)) {
+  for (const id of [clip.proxyId, clip.clipId + ".wav"]) {
     const file = path(id);
     checks.push(unchangedFile(file));
     sums.set(id, await fingerprint(file, signal));
   }
-  if (
-    editingDigest(clip, (id) => sums.get(id)!) !==
-    p.editingDigests?.[clip.clipId]
-  )
+  if (auditionDigest(clip, (id) => sums.get(id)!) !== p.fieldRecording)
     throw Error();
   const tmp = jobScratch(p);
   try {

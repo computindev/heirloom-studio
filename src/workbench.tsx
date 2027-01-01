@@ -1,4 +1,4 @@
-import { canReduceWind, windQuery, withWind } from "./wind";
+import { canReduceWind, fieldMix, windQuery, withWind } from "./wind";
 import { momentUrl } from "./clip-search";
 import { RecordingWindow } from "./recording-window";
 import { archivalSilence } from "./archival-silence";
@@ -146,9 +146,11 @@ export function Preview({
   initialPassage,
   onPosition,
   memory,
+  onWindReady,
 }: {
   p: Project;
-  draft: Pick<Revision, "acts" | "finish">;
+  draft: Pick<Revision, "acts" | "finish" | "keptMoment">;
+  onWindReady?: (ready: boolean) => void;
   at: number;
   jump: (to: number) => void;
   auditionRef?: Ref<(shot: number, offset?: number) => void>;
@@ -207,8 +209,16 @@ export function Preview({
   const start = cuts.slice(0, at).reduce((n, c) => n + lengthOf(c), 0);
   const total = cuts.reduce((n, x) => n + lengthOf(x), 0);
   const archival = p.musicId === archivalSilence;
+  const checkedRecording =
+    !passage &&
+    p.run.status === "succeeded" &&
+    fieldMix(p) &&
+    canReduceWind(p, draft.acts, draft.finish, !!draft.keptMoment);
   const hasScore =
-    !archival && !!p.grid?.musicHash && !(passage && cut.muteMusic);
+    !archival &&
+    !checkedRecording &&
+    !!p.grid?.musicHash &&
+    !(passage && cut.muteMusic);
   const audition = useAudition(
     p.musicId,
     total,
@@ -231,16 +241,10 @@ export function Preview({
         from: String(passage.level.sourceInFrame),
         to: String(passage.level.sourceOutFrame),
       });
-  const fieldSound =
-    !passage &&
-    p.run.status === "succeeded" &&
-    p.edl &&
-    p.editingDigests?.[clip.clipId] &&
-    canReduceWind(p, p.edl.acts, p.finish, !!p.edl.keptMoment) &&
-    canReduceWind(p, draft.acts, draft.finish)
-      ? momentUrl(sourceUrl, clip.clipId, 0, p.targetFrames) +
-        windQuery(p.run.id, !!draft.finish.reduceWind)
-      : undefined;
+  const fieldSound = checkedRecording
+    ? momentUrl(sourceUrl, clip.clipId, 0, p.targetFrames) +
+      windQuery(p.run.id, !!draft.finish.reduceWind)
+    : undefined;
   const levelMedia = usePassageMedia(
     fieldSound ?? excerptUrl,
     excerptUrl && hasScore && !audition.recompose
@@ -248,7 +252,14 @@ export function Preview({
       : undefined,
     fieldSound ? JSON.stringify(clip) : undefined,
   );
-  const videoUrl = passage || fieldSound ? levelMedia.video : sourceUrl;
+  // An explicitly filtered edit must never play an unfiltered proxy under
+  // the same label, even if the underlying project became unavailable.
+  const wantsWind = !!draft.finish.reduceWind && !passage;
+  const videoUrl =
+    passage || fieldSound || wantsWind ? levelMedia.video : sourceUrl;
+  useEffect(() => {
+    onWindReady?.(!!fieldSound && !!videoUrl && !!draft.finish.reduceWind);
+  }, [onWindReady, fieldSound, videoUrl, draft.finish.reduceWind]);
   useEffect(() => {
     if (levelMedia.failed) play(false);
   }, [levelMedia.failed]);
@@ -436,7 +447,8 @@ export function Preview({
       play(false);
     };
     const pauseHidden = () => {
-      if (listenUntil.current !== undefined && document.hidden) stop();
+      if ((listenUntil.current !== undefined || fieldSound) && document.hidden)
+        stop();
     };
     const reachedEnd = () => {
       const end = listenUntil.current;
@@ -456,6 +468,7 @@ export function Preview({
         v.pause();
         a?.pause();
         if (loop) {
+          if (fieldSound) target.current = { key, frame: 0 };
           v.currentTime = proxyTime(0);
           seek(0);
           if (a) a.currentTime = scoreTime(start);
@@ -475,6 +488,7 @@ export function Preview({
         }
         return;
       }
+      if (fieldSound) target.current = { key, frame: delta };
       seek(delta);
       if (a && v.readyState >= 3) {
         a.volume = volume(delta);
@@ -484,7 +498,7 @@ export function Preview({
       } else a?.pause();
       tick = requestAnimationFrame(next);
     };
-    if (playing && listenUntil.current !== undefined) {
+    if (playing && (listenUntil.current !== undefined || fieldSound)) {
       document.addEventListener("visibilitychange", pauseHidden);
       v.addEventListener("ended", reachedEnd);
       pauseHidden();
@@ -519,6 +533,7 @@ export function Preview({
   }, [
     at,
     draft,
+    fieldSound,
     videoUrl,
     hasScore,
     playing,
@@ -614,7 +629,14 @@ export function Preview({
           </div>
         )}
         <span>
-          {loop ? "En bucle" : "Prueba local"} · {at + 1}/{cuts.length}
+          {loop
+            ? "En bucle"
+            : fieldSound
+              ? draft.finish.reduceWind
+                ? "Viento reducido"
+                : "Sin filtro"
+              : "Prueba local"}{" "}
+          · {at + 1}/{cuts.length}
         </span>
       </div>
       {p.grid?.musicHash && hasScore && (
@@ -632,11 +654,23 @@ export function Preview({
         />
       )}
       {levelMedia.pending && (
-        <small role="status">Preparando el fragmento compartido…</small>
+        <small role="status">
+          {fieldSound
+            ? "Preparando el sonido de la película…"
+            : "Preparando el fragmento compartido…"}
+        </small>
+      )}
+      {wantsWind && !fieldSound && (
+        <div role="alert">
+          No pude verificar esta grabación. Recupera los archivos o desmarca
+          «Reducir viento».
+        </div>
       )}
       {levelMedia.failed && (
         <div role="alert">
-          No se pudo preparar el fragmento compartido.{" "}
+          {fieldSound
+            ? "No pude verificar la imagen y el sonido de la toma. Comprueba los archivos e inténtalo de nuevo."
+            : "No se pudo preparar el fragmento compartido."}{" "}
           <button
             type="button"
             onClick={() => {
@@ -768,6 +802,7 @@ export function Workbench({
   const active = stack[cursor].edit,
     cuts = active.acts.flat(),
     finish = active.finish;
+  const [windReady, setWindReady] = useState(false);
   const fine = useRef<HTMLDetailsElement>(null);
   const level = useRef<HTMLSelectElement>(null);
   const entrance = firstReturnShot(cuts);
@@ -974,6 +1009,7 @@ export function Workbench({
         <Preview
           p={p}
           draft={active}
+          onWindReady={setWindReady}
           at={at}
           jump={jump}
           auditionRef={audition}
@@ -1147,7 +1183,12 @@ export function Workbench({
               </button>
               <button
                 className="primary"
-                disabled={disabled || silent || conflict}
+                disabled={
+                  disabled ||
+                  silent ||
+                  conflict ||
+                  (!!finish.reduceWind && !p.finish?.reduceWind && !windReady)
+                }
                 onClick={() => save(active)}
               >
                 Guardar y exportar
@@ -1440,8 +1481,7 @@ export function Workbench({
             </label>
             {(finish.reduceWind ||
               (p.run.status === "succeeded" &&
-                !!p.editingDigests?.[p.catalog!.clips[0].clipId] &&
-                canReduceWind(p, p.edl!.acts, p.finish, !!p.edl!.keptMoment) &&
+                !!fieldMix(p) &&
                 canReduceWind(
                   p,
                   active.acts,
