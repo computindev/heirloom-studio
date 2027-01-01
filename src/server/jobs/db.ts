@@ -28,6 +28,7 @@ import { geminiSetting } from "../google/credentials";
 import { suggestScene } from "../editorial/story";
 import { proposedEdit } from "../agent/proposal";
 import { DatabaseSync } from "node:sqlite";
+import { initializeJobs } from "./initialize";
 import {
   statSync,
   existsSync,
@@ -67,16 +68,7 @@ export const imports = localRoot(process.env.IMPORT_ROOT || "imports");
 const databasePath = join(root, "jobs.sqlite");
 const db = new DatabaseSync(databasePath);
 export const openedDatabaseFile = statSync(databasePath, { bigint: true });
-db.exec(`PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL;
-CREATE TABLE IF NOT EXISTS projects(id TEXT PRIMARY KEY,data TEXT);
-CREATE TABLE IF NOT EXISTS commands(id TEXT PRIMARY KEY,signature TEXT,receipt TEXT);
-CREATE TABLE IF NOT EXISTS revisions(project TEXT,rev INTEGER,data TEXT,PRIMARY KEY(project,rev));
-CREATE TABLE IF NOT EXISTS published_films(
-  project TEXT,rev INTEGER,movie TEXT,data TEXT,
-  PRIMARY KEY(project,rev,movie)
-);
-CREATE TABLE IF NOT EXISTS recovery_stages(project TEXT PRIMARY KEY,pid INTEGER,data TEXT);
-CREATE TABLE IF NOT EXISTS runs(id TEXT PRIMARY KEY,data TEXT);`);
+initializeJobs(db);
 export function inside(base: string, path: string) {
   const real = realpathSync(path);
   if (real !== resolve(path) || !real.startsWith(realpathSync(base) + sep))
