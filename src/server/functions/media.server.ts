@@ -1,7 +1,13 @@
-import { createReadStream, statSync } from "node:fs";
+import { createReadStream, existsSync, statSync } from "node:fs";
 import { Readable } from "node:stream";
+import { basename } from "node:path";
 import { artifact, inside, mediaFile, get } from "../jobs/db";
+import { hash } from "../editorial/bounds";
+import { scoreFor } from "../../scores";
 import { range } from "../../tv/stream";
+import { previewNeedsReview, previewRange } from "../../clip-search";
+import type { PassageInput } from "../media/passage";
+import type { Project } from "../../schemas/commands";
 import { local } from "./local.server";
 // Return the audibility or ordinary-ambience decision for a catalogued proxy. The stereo
 // source WAV stays local, including when the shot is a user's temporary trim.
@@ -47,14 +53,249 @@ export async function measureMic(
   }
 }
 
+const noStore = { "Cache-Control": "private, no-store" };
+function recordingAudio(p: Project, clipId: string, proxy: string) {
+  if (/^[a-f0-9]{64}$/.test(clipId)) {
+    const wav = artifact(p, clipId + ".wav");
+    if (existsSync(wav)) return inside(artifact(p, ""), wav);
+  }
+  return proxy;
+}
+
+let preparing = 0;
+async function preparePassage(
+  req: Request,
+  media: PassageInput,
+  current: () => boolean,
+  selection?: string,
+) {
+  if (preparing >= 4)
+    return new Response(null, { status: 429, headers: noStore });
+  preparing++;
+  try {
+    const { renderPassage } = await import("../media/passage");
+    const bytes = await renderPassage(media, req.signal);
+    if (!current() || req.signal.aborted) throw Error();
+    return new Response(new Uint8Array(bytes), {
+      headers: {
+        "Content-Type": media.video ? "video/mp4" : "audio/mp4",
+        ...noStore,
+        "X-Heirloom-Passage": "1",
+        ...(selection && { "X-Heirloom-Selection": selection }),
+        "Cross-Origin-Resource-Policy": "same-origin",
+        "X-Content-Type-Options": "nosniff",
+      },
+    });
+  } finally {
+    preparing--;
+  }
+}
+
+// Bind the response to the exact clip snapshot seen by the owner, range and
+// consent choice. An old search or delayed response cannot load another cue.
+export async function listenMoment(
+  req: Request,
+  projectId: string,
+  proxyId: string,
+) {
+  try {
+    local(req);
+    if (req.method !== "GET")
+      return new Response(null, { status: 405, headers: noStore });
+    const url = new URL(req.url);
+    const params = url.searchParams;
+    const clipId = params.get("moment");
+    const start = params.get("from") ?? "",
+      end = params.get("to") ?? "";
+    const frame = Number(start),
+      outFrame = Number(end);
+    const reviewed = params.get("reviewed");
+    const still = params.get("still");
+    if (
+      basename(projectId) !== projectId ||
+      projectId === "." ||
+      projectId === ".." ||
+      !/^\d{1,10}$/.test(start) ||
+      !/^\d{1,10}$/.test(end) ||
+      (reviewed !== null && reviewed !== "1") ||
+      (still !== null && (still !== "1" || reviewed || outFrame !== frame + 1))
+    )
+      throw Error();
+    function snapshot(p: Project) {
+      if (
+        p.id !== projectId ||
+        p.catalog?.projectId !== projectId ||
+        p.catalog.fps !== 30 ||
+        !clipId ||
+        Object.hasOwn(p.indexErrors ?? {}, clipId)
+      )
+        throw Error();
+      const clip = p.catalog.clips.find(
+        (c) => c.clipId === clipId && c.proxyId === proxyId,
+      );
+      if (
+        !clip ||
+        !Number.isSafeInteger(clip.frames) ||
+        frame >= outFrame ||
+        outFrame > clip.frames
+      )
+        throw Error();
+      return { clip, selection: hash([url.pathname + url.search, hash(clip)]) };
+    }
+    const p = get(projectId);
+    const { clip, selection } = snapshot(p);
+    const range = still
+      ? { inFrame: frame, outFrame }
+      : previewRange(clip, frame, outFrame);
+    if (
+      selection !== req.headers.get("X-Heirloom-Selection") ||
+      range.outFrame - range.inFrame > 18000 ||
+      (!still && !reviewed && previewNeedsReview(clip, frame, outFrame))
+    )
+      throw Error();
+    const proxy = mediaFile(p, proxyId);
+    if (!proxy?.endsWith(".mp4") || !statSync(proxy).isFile()) throw Error();
+    const audio =
+      !still && clip.hasAudio && !clip.photo
+        ? recordingAudio(p, clip.clipId, proxy)
+        : undefined;
+    return await preparePassage(
+      req,
+      {
+        audio,
+        video: proxy,
+        from: range.inFrame,
+        to: range.outFrame,
+        photo: clip.photo,
+      },
+      () => snapshot(get(projectId)).selection === selection,
+      selection,
+    );
+  } catch {
+    return new Response(null, { status: 404, headers: noStore });
+  }
+}
+
+// Resolve the score position for the current pending review on the server.
+export async function listen(req: Request, projectId: string, proxyId: string) {
+  try {
+    local(req);
+    if (req.method !== "GET")
+      return new Response(null, { status: 405, headers: noStore });
+    const p = get(projectId);
+    const params = new URL(req.url).searchParams;
+    if (
+      basename(projectId) !== projectId ||
+      projectId === "." ||
+      projectId === ".." ||
+      p.id !== projectId ||
+      p.catalog?.projectId !== projectId ||
+      p.catalog.fps !== 30 ||
+      p.edl?.fps !== 30 ||
+      p.proposal?.fps !== 30 ||
+      p.proposal.catalogHash !== p.edl.catalogHash ||
+      p.edl.catalogHash !== hash(p.catalog) ||
+      !p.proposalId ||
+      p.proposalId !== params.get("listen")
+    )
+      throw Error();
+    const clip = p.catalog?.clips.find(
+      (c) =>
+        c.proxyId === proxyId &&
+        c.clipId === params.get("clip") &&
+        !c.photo &&
+        c.hasAudio === true,
+    );
+    const from = params.get("from") ?? "",
+      to = params.get("to") ?? "";
+    const start = Number(from),
+      end = Number(to);
+    const score = params.get("score");
+    if (
+      !clip ||
+      !Number.isSafeInteger(clip.frames) ||
+      !/^\d{1,10}$/.test(from) ||
+      !/^\d{1,10}$/.test(to) ||
+      start >= end ||
+      end > clip.frames ||
+      end - start > 18000 ||
+      (score !== null && score !== "saved" && score !== "proposal")
+    )
+      throw Error();
+    const { indexTimeline } = await import("../../comparison");
+    const { recordingLevelChanges } = await import("../../proposal-review");
+    const passage = recordingLevelChanges(
+      indexTimeline(p.edl.acts.flat()),
+      indexTimeline(p.proposal.acts.flat()),
+    ).find(
+      (change) =>
+        change.clipId === clip.clipId &&
+        change.sourceInFrame === start &&
+        change.sourceOutFrame === end,
+    );
+    if (!passage) throw Error();
+    const proxy = mediaFile(p, proxyId);
+    if (!proxy || !proxy.endsWith(".mp4") || !statSync(proxy).isFile())
+      throw Error();
+    let audio = proxy,
+      first = start;
+    if (score) {
+      const version = score === "saved" ? p.edl : p.proposal;
+      if (
+        !p.grid ||
+        !/^[a-f0-9]{64}\.(wav|mp3)$/.test(p.grid.musicHash) ||
+        version.acts.flat()[passage[score].shot - 1].muteMusic ||
+        passage[score].frame + end - start > version.durationFrames
+      )
+        throw Error();
+      const track = mediaFile(p, p.grid.musicHash);
+      if (!track) throw Error();
+      audio = track;
+      first = passage[score].frame;
+    } else audio = recordingAudio(p, clip.clipId, proxy);
+    if (!Number.isSafeInteger(first) || first < 0 || !statSync(audio).isFile())
+      throw Error();
+    return await preparePassage(
+      req,
+      {
+        audio,
+        video: score ? undefined : proxy,
+        from: first,
+        to: first + end - start,
+        importedScoreEnd:
+          score && !scoreFor(p.musicId) ? p.musicFrames : undefined,
+      },
+      () => get(projectId).proposalId === p.proposalId,
+    );
+  } catch {
+    return new Response(null, { status: 404, headers: noStore });
+  }
+}
+
 export function stream(req: Request, projectId: string, id: string) {
   try {
     local(req);
-    const path = mediaFile(get(projectId), id);
+    const p = get(projectId),
+      params = new URL(req.url).searchParams;
+    const full = params.get("continuous");
+    if (full !== null) {
+      const clip = p.catalog?.clips.find(
+        (c) => c.clipId === full && c.proxyId === id,
+      );
+      if (
+        p.catalog?.projectId !== projectId ||
+        !clip ||
+        Object.hasOwn(p.indexErrors ?? {}, full) ||
+        hash(clip) !== params.get("snapshot") ||
+        (previewNeedsReview(clip, 0) && params.get("reviewed") !== "1")
+      )
+        throw Error();
+    }
+    const path = mediaFile(p, id);
     if (!path) throw Error();
-    return sendMedia(req, path);
+    return sendMedia(req, path, full !== null ? noStore : {});
   } catch {
-    return new Response(null, { status: 404 });
+    return new Response(null, { status: 404, headers: noStore });
   }
 }
 

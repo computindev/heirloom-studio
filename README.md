@@ -144,6 +144,8 @@ La primera apertura descomprime el estudio por versión en `~/Library/Applicatio
 
 En **Vista previa → Ver en TV** puedes usar AirPlay desde la app de Mac o pantalla completa con HDMI. Para elegir qué películas puede ver cada pantalla, pulsa **Activar Heirloom TV** si está apagado y abre **Gestionar pantallas**. Funciona en este equipo mientras Studio esté abierto. [Cómo vincular una pantalla y retirar permisos](docs/architecture/television.md) · [Plan para las apps de TV](docs/roadmap-tv.md).
 
+Para regalar una versión completa, ve a **Abrir capítulos → Crear una copia para ver en familia**. Elige si quieres incluir algún subtítulo y comparte la carpeta con `Ver.html`. Esta [copia sin conexión](docs/portability.md#compartir-una-historia-para-ver-en-familia) es permanente y se guarda sin cifrar.
+
 ## Google Fotos y Gemini
 
 Si Gemini falla al elegir los cortes y ya existe un catálogo completo, abre **Clips → Montar en local** para terminar la primera edición sin nuevas llamadas. **Reintentar con Gemini** puede consumir cuota. [Cómo recuperar la película y comprobar los modelos efectivos](docs/google-fotos.md#recuperar-un-montaje-de-gemini).
@@ -207,5 +209,9 @@ En **Clips → Recuerdos entre años** confirma las fechas de cámara o anota el
 En **Clips** busca palabras de una descripción o transcripción, con o sin tildes. Filtra por fotos, vídeos, voz, risas, gestos, uso en el montaje o análisis pendiente. Al abrir una coincidencia con tiempo conocido se reproduce ese tramo. Puedes repetirlo o seguir con la grabación. La búsqueda usa solo el catálogo local.
 
 En **Vista previa**, si la exportación actual tiene diálogo transcrito, activa **Subtítulos**, busca una frase o pulsa la línea para ir a ese momento. Solo se incluyen frases completas cuyo sonido se conserva. Se omiten las intervenciones marcadas como delicadas. Revisa el texto y posibles errores de detección antes de compartirlo. Los archivos WebVTT y SRT se descargan por separado del MP4.
+
+En **Vista previa → Subtítulos locales** puedes añadir o corregir una pista de la película exportada. Marca el inicio y el final de cada frase, revisa la pista y guárdala. También funciona con una copia recuperada sin transcripción. La pista pertenece solo a esa exportación y se guarda en la biblioteca de este equipo. Descárgala aparte si quieres conservarla al cambiar de equipo. [Detalles de la edición local](docs/validation/owner-captions.md).
+
+Para leer esa pista en una sola TV, abre **Gestionar pantallas**, elige la pantalla y la película, pulsa **Revisar la pista local** y marca **Incluir esta pista local en la TV**. Puedes elegir una pista o compartir sin texto. Si más adelante corriges la pista, retira la película de esa pantalla y vuelve a compartirla. [Prueba con dos pantallas](docs/validation/caption-grant.md).
 
 Abre **Historial de edición** para proponer uno de los últimos 20 montajes anteriores que tengan una exportación compatible. Se recuperan los cortes y el acabado con la música actual. En **Comparar cortes y sonido** puedes alternar entre la versión guardada y la propuesta desde el primer cambio. La prueba local usa copias ligeras. Solo **Aceptar y exportar** crea otra versión. Consultar, proponer o descartar no invoca al director de Gemini.

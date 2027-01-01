@@ -68,6 +68,8 @@ Una ejecución terminada con `stories` espera tu elección. En `project` revisa 
 {"action":"chooseStory","projectId":"ID","expectedRevision":1,"commandId":"seleccion-01","storyId":"HISTORIA","runId":"EJECUCION"}
 ```
 
+Si la persona ya comparó las imágenes y eligió otra foto para esa historia, añade `"photoChoices":[{"cutId":"0-0","clipId":"FOTO"}]` a la orden. Usa el `cutId` de la toma de la historia y consulta en `catalog` el identificador de la foto elegida (por ejemplo, `c2` para «Foto 2»). Cada sustitución requiere una foto parecida que no aparezca ya en la historia, tampoco sobre una voz. La duración y el sonido se mantienen. Sin una elección expresa, omite el campo.
+
 El comando requiere la ejecución que generó las historias. Una segunda elección con una ejecución antigua se rechaza. Si hay `frameProgress`, los campos `done` y `total` son fotogramas de la etapa actual. El valor puede reiniciarse al pasar de exportar a verificar. Antes de entregar el resultado confirma que `output.current` sea verdadero y que el estado sea `succeeded`.
 
 Una toma puede tener `cutawayPhotoId` cuando la foto aparece sobre la grabación. Conserva ese campo al proponer otros cambios. Para retirar la imagen puedes pedir «Quita la foto de la segunda escena». La voz sigue activa. La propuesta íntima también puede incluir `finish.softenAmbience`.
@@ -108,6 +110,12 @@ Pedir una voz o una risa en una escena requiere `--transcripts`. Para elegir un 
 Entrega el objeto `command` de la respuesta a `pnpm --silent agent command --propose-only` por la entrada estándar. En MCP, envíalo a `heirloom_command` dentro de `{"command":...}`. Esto deja una propuesta para revisar en el estudio. Aceptarla es un paso posterior.
 
 Para recuperar cortes y acabado de una edición anterior, elige una revisión de `project.versions`. Por ejemplo, la orden `{"action":"restoreVersion","projectId":"ID","commandId":"recuperar-1","expectedRevision":3,"revision":1}` crea una propuesta con `proposalSource: "history"`. Se mantiene la pista actual. Una versión sin acabado restaura los valores predeterminados, incluidos los títulos vacíos. Revisa la propuesta antes de aceptar o descartar.
+
+### Elegir un tramo de la grabación
+
+En una película continua de un vídeo más largo sin pista de audio, fotos intercaladas ni toma protegida, `project.recordingWindow` muestra el inicio actual, la duración y el último inicio permitido en fotogramas a 30 fps. Si hay una propuesta pendiente o un trabajo en curso, revísalo antes de mover el tramo.
+
+Envía a `director` una petición independiente como «Empieza la grabación en 1:09,40» o «Start the recording at 69.4 seconds». La operación `passage` mueve las tomas juntas a partir del fotograma 2082 y conserva sus duraciones. Es un tiempo absoluto del original. Para desplazar una sola toma se mantiene `slip`. Compara la primera y la última imagen en Studio antes de aprobar el cambio.
 
 ## Revisar una propuesta desde la CLI
 
@@ -176,6 +184,8 @@ La CLI devuelve `ok: false` y código de salida 1 si falla. MCP devuelve el mism
 | `requires_authorization`, `review_in_studio` | Detén el intento y pide a la persona que revise el permiso o el impedimento en Studio.                                                                                                                                                                                                |
 
 `recovery.effect: "unchanged"` indica que esta petición dejó intactos el montaje guardado, la propuesta, la exportación y la cola. Con `"unknown"`, comprueba el estado antes de volver a enviar una orden. `recovery.project` muestra lo que se pudo observar al responder. Puede reflejar cambios de otro cliente. Revisa `proposalId` y `output`, que pueden ser `null`. Una salida anterior puede seguir disponible con `current: false`, `filePresent: true` y `verified: true`. `filePresent` comprueba que existe el archivo gestionado con datos y `verified` refleja el resultado registrado al exportar. Para otras versiones disponibles, consulta `project.versions`.
+
+Si al proponer un corte recibes `review_in_studio` por el audio, deja a la persona revisar el original en **Montaje**. Conserva la voz y los permisos actuales mientras esperas. La respuesta es la misma si el corte interrumpe una conversación o incluye audio que requiere revisión. Si el montaje excede la duración de una pista importada, `revise_request` te permite plantear una versión más breve dentro de lo autorizado. Usa un `commandId` nuevo para una orden distinta.
 
 Si llega otra propuesta con el mismo número de revisión, la CLI y MCP conservan la que ya está pendiente. El control se aplica al guardar, incluso con `--write` o con una orden directa como `scene`, `edit` o `music`. Para seguir, revisa el `proposalId` vigente con la persona y pide su decisión. Aceptar o descartar exige ese identificador. Una orden ya aplicada y repetida con su mismo `commandId` devuelve el recibo original. La cancelación de un trabajo sigue requiriendo su propio `runId`.
 

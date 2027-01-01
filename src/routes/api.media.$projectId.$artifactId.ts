@@ -6,9 +6,14 @@ async function serve({
   request: Request;
   params: { projectId: string; artifactId: string };
 }) {
-  const { stream, measureMic } =
+  const { stream, measureMic, listen, listenMoment } =
     await import("../server/functions/media.server");
-  if (new URL(request.url).searchParams.has("micIn"))
+  const paramsQuery = new URL(request.url).searchParams;
+  if (paramsQuery.has("moment"))
+    return listenMoment(request, params.projectId, params.artifactId);
+  if (paramsQuery.has("listen"))
+    return listen(request, params.projectId, params.artifactId);
+  if (paramsQuery.has("micIn"))
     return measureMic(request, params.projectId, params.artifactId);
   return stream(request, params.projectId, params.artifactId);
 }

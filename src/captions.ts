@@ -3,21 +3,57 @@ import {
   exchanges,
   interpretLines,
   quoteText,
+  sensitiveAudio,
 } from "./dialogue";
+import type { Catalog } from "./schemas/contracts";
 import type { Project } from "./schemas/commands";
 
-export type Caption = {
-  inFrame: number;
-  outFrame: number;
-  cutId: string;
-  text: string;
-};
+export type FilmCue = { inFrame: number; outFrame: number; text: string };
+export type Caption = FilmCue & { cutId: string };
 
 const clean = (text: string) =>
   text
     .normalize("NFC")
     .replace(/[\p{Cc}\s]+/gu, " ")
     .trim();
+
+// Clip auditions run on a local clock starting at zero. A line crossing
+// either edge has no reliable word timing, so keep only complete lines.
+export function clipCaptions(
+  clip: Catalog["clips"][number],
+  start: number,
+  end: number,
+): Caption[] {
+  if (!clip.hasAudio || clip.photo || !clip.transcript?.length) return [];
+  const privateExchanges = exchanges(clip).filter((span) =>
+    sensitiveAudio(clip, span),
+  );
+  return clip.transcript
+    .flatMap((line) => {
+      if (
+        !line.text.trim() ||
+        !Number.isSafeInteger(line.inFrame) ||
+        !Number.isSafeInteger(line.outFrame) ||
+        line.inFrame < start ||
+        line.outFrame > end ||
+        line.inFrame >= line.outFrame ||
+        privateExchanges.some(
+          (span) =>
+            span.inFrame < line.outFrame && span.outFrame > line.inFrame,
+        )
+      )
+        return [];
+      return [
+        {
+          inFrame: line.inFrame - start,
+          outFrame: line.outFrame - start,
+          cutId: clip.clipId,
+          text: quoteText(line),
+        },
+      ];
+    })
+    .sort((a, b) => a.inFrame - b.inFrame);
+}
 
 // Never use a proposal, a proxy, or the last QA run as proof of what the
 // published film contains. A later QA-only run can have no final report.
@@ -156,7 +192,10 @@ function searchKey(text: string) {
     .trim();
 }
 
-export function searchCaptions(cues: readonly Caption[], query: string) {
+export function searchCaptions<T extends FilmCue>(
+  cues: readonly T[],
+  query: string,
+) {
   const term = searchKey(query);
   return cues.filter((cue) => !term || searchKey(cue.text).includes(term));
 }
@@ -176,7 +215,7 @@ export function captionTimestamp(frame: number, format: Format = "vtt") {
   );
 }
 
-export function captionFile(cues: readonly Caption[], format: Format) {
+export function captionFile(cues: readonly FilmCue[], format: Format) {
   const srt = format === "srt";
   const lines = srt ? [] : ["WEBVTT", ""];
   let count = 0;

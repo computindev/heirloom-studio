@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { spawn, type ChildProcess } from "node:child_process";
+import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
 import { createHash } from "node:crypto";
 import { join } from "node:path";
@@ -12,6 +12,7 @@ const receiverPort = port(process.env.TV_TEST_PORT, 3241);
 const manager = ownerAddress(ownerPort);
 const receiver = "http://localhost:" + receiverPort;
 let host: ChildProcess;
+let fixtureLibrary: string;
 test.beforeAll(async () => {
   host = spawn(process.execPath, ["--import", "tsx", "tests/tv.fixture.ts"], {
     env: {
@@ -19,8 +20,9 @@ test.beforeAll(async () => {
       TV_OWNER_PORT: ownerPort,
       TV_PORT: String(receiverPort),
     },
-    stdio: ["ignore", "pipe", "inherit"],
+    stdio: ["ignore", "pipe", "inherit", "ipc"],
   });
+  const library = once(host, "message");
   await new Promise<void>((resolve, reject) => {
     host.stdout!.on("data", (buf) => {
       if (buf.toString().includes("Ready")) resolve();
@@ -28,6 +30,7 @@ test.beforeAll(async () => {
     host.once("error", reject);
     host.once("exit", () => reject(Error("Test fixture stopped")));
   });
+  [fixtureLibrary] = await library;
 });
 test.afterAll(async () => {
   if (host.exitCode === null && host.kill("SIGTERM")) await once(host, "exit");
@@ -521,6 +524,9 @@ test("Select and Enter reconnect from the offline screen without starting playba
       await expect(
         tv.getByRole("heading", { name: "Sin conexión" }),
       ).toBeVisible();
+      await expect(
+        tv.getByText(/equipo donde vinculaste esta pantalla/),
+      ).toBeVisible();
       await expect(tv.locator("video,img")).toHaveCount(0);
       await expect(button(tv, "Reintentar")).toBeFocused();
       offline = false;
@@ -542,6 +548,51 @@ test("Select and Enter reconnect from the offline screen without starting playba
       await expect(tv.locator("video")).toHaveCount(0);
     });
   }
+});
+
+test("leave the opening clear and reserve space for subtitles over each title card", async ({
+  page: tv,
+}) => {
+  await screening(tv, "La primera sonrisa");
+  // The private track can be provided with a restored edition. It carries
+  // no information about the position of the words baked into the video.
+  await tv.route("**/captions.vtt", (r) =>
+    r.fulfill({
+      contentType: "text/vtt",
+      body: "WEBVTT\n\n00:00:00.000 --> 00:00:04.333\n[Piano y viento]\n\n00:00:05.000 --> 00:00:08.000\nYa vuelven.\n\n00:00:13.000 --> 00:00:14.900\n[Risas]\n",
+    }),
+  );
+  await tv.keyboard.press("Enter");
+  const video = tv.locator("video");
+  const cue = tv.locator(".subtitles");
+  const controls = tv.locator(".overlay");
+  await expect.poll(async () => (await state(tv)).time).toBeGreaterThan(0.1);
+  expect(await controls.count()).toBe(0);
+  await tv.keyboard.press("ArrowUp");
+  await expect(cue).toHaveText("[Piano y viento]");
+  expect(await controls.count()).toBe(0);
+  const top = async () =>
+    await cue.evaluate((el) => el.getBoundingClientRect().bottom / innerHeight);
+  expect(await top()).toBeLessThan(0.35);
+  await tv.keyboard.press("Enter");
+  await expect(controls).toBeVisible();
+  await expect(button(tv, "OK · Continuar")).toBeVisible();
+  expect(await top()).toBeLessThan(0.35);
+  const seek = async (t: number) =>
+    video.evaluate((v: HTMLVideoElement, t) => {
+      v.currentTime = t;
+    }, t);
+  await seek(4.1);
+  await expect(cue).toHaveText("[Piano y viento]");
+  expect(await top()).toBeLessThan(0.35);
+  await seek(5.5);
+  await expect(cue).toHaveText("Ya vuelven.");
+  expect(await top()).toBeGreaterThan(0.55);
+  await seek(13.5);
+  await expect(cue).toHaveText("[Risas]");
+  expect(await top()).toBeLessThan(0.35);
+  await tv.keyboard.press("Escape");
+  await expect(video).toHaveCount(0);
 });
 
 test("Tab reveals controls, focus stays visible and Select activates the focused control", async ({
@@ -1067,4 +1118,141 @@ test("retry a stalled seek without starting a deliberately paused film", async (
   } finally {
     restore();
   }
+});
+
+test("review a recovered film's saved local translation and authorize it for one TV", async ({
+  page: tv,
+  browser,
+  request,
+}) => {
+  const owner = await browser.newPage({
+    viewport: { width: 360, height: 800 },
+  });
+  const { candidates } = await dashboard(owner);
+  const film = candidates.find((c) => c.ownerCaptionGeneration === 1)!;
+  const selection = {
+    project: film.project,
+    revision: film.revision,
+    artifactId: film.artifactId,
+    sha256: film.sha256,
+  };
+  const review = { action: "review-captions", ...selection };
+  const manage = manager + "/manage";
+  for (const url of [receiver + "/manage", receiver + "/watch/remote"])
+    expect(
+      (
+        await request.post(url, { data: review, headers: { Origin: receiver } })
+      ).status(),
+    ).toBe(404);
+  expect(
+    (
+      await request.post(manage, {
+        data: review,
+        headers: { Origin: receiver },
+      })
+    ).status(),
+  ).toBe(404);
+  await owner.goto(
+    manager + "/#" + film.project + "/" + film.revision + "/" + film.artifactId,
+  );
+  await tv.goto(receiver);
+  const code = (await tv.locator(".code").innerText()).replaceAll(" ", "");
+  await button(owner, "Vincular TV").click();
+  await owner.getByLabel("Código de la TV").fill(code);
+  await owner.getByLabel("Nombre de la pantalla").fill("Con traducción");
+  await button(owner, "Autorizar pantalla").click();
+  const localReview = button(owner, "Revisar la pista local");
+  const include = owner.getByLabel("Incluir esta pista local en la TV");
+  const studio = owner.getByLabel("Incluir los subtítulos de Studio");
+  const share = button(owner, "Compartir con Con traducción");
+  const screen = async () =>
+    (await dashboard(owner)).screens.find((s) => s.name === "Con traducción")!;
+  await localReview.click();
+  await expect(
+    owner.getByRole("list", { name: "Frases de la pista local" }),
+  ).toContainText("We came back at dusk.");
+  await expect(include).not.toBeChecked();
+  await expect(studio).not.toBeChecked();
+  expect((await screen()).grants).toHaveLength(0);
+  await share.click();
+  await expect(owner.locator(".grant")).toHaveCount(1);
+  const withoutCaptions = (await screen()).grants[0];
+  const cc = (id: string) => receiver + "/watch/" + id + "/captions.vtt";
+  expect(withoutCaptions.film.subtitles).toBe(false);
+  expect((await tv.request.get(cc(withoutCaptions.film.id))).status()).toBe(
+    404,
+  );
+  await button(owner, "Retirar").click();
+  await expect(owner.locator(".grant")).toHaveCount(0);
+  await localReview.click();
+  await studio.check();
+  await include.check();
+  await expect(studio).not.toBeChecked();
+  const changeSavedTrack = (generation: number, text: string | null) => {
+    const edition = {
+      projectId: film.project,
+      revision: film.revision,
+      artifactId: film.artifactId,
+      sha256: film.sha256,
+    };
+    const track = text && {
+      language: "en",
+      cues: [{ inFrame: 0, outFrame: 420, text }],
+    };
+    execFileSync(
+      process.execPath,
+      [
+        "--import",
+        "tsx",
+        "--input-type=module",
+        "-e",
+        'import {writeOwnerCaptionTrack} from "./src/server/owner-captions.ts"; await writeOwnerCaptionTrack(JSON.parse(process.argv[1]));',
+        JSON.stringify({ edition, generation, track }),
+      ],
+      { env: { ...process.env, WORKSPACE_ROOT: fixtureLibrary } },
+    );
+  };
+  // Freeze the submitted review while a second owner process saves a correction.
+  await owner.route("**/manage", async (route) => {
+    if (route.request().postDataJSON().action === "publish") {
+      changeSavedTrack(1, "We returned at dusk.");
+    }
+    return route.continue();
+  });
+  await share.click();
+  await expect(
+    owner.getByRole("alert").filter({
+      hasText: "La pista local cambió antes de completar la entrega",
+    }),
+  ).toBeVisible();
+  await owner.unroute("**/manage");
+  expect((await screen()).grants).toHaveLength(0);
+  await localReview.click();
+  await expect(
+    owner.getByRole("list", { name: "Frases de la pista local" }),
+  ).toContainText("We returned at dusk.");
+  await expect(include).not.toBeChecked();
+  await include.check();
+  await share.click();
+  await expect(owner.locator(".grant")).toHaveCount(1);
+  const grant = (await screen()).grants[0];
+  expect(grant.film).toMatchObject({ subtitles: true, captionLanguage: "en" });
+  const address = cc(grant.film.id);
+  expect((await request.get(address)).status()).toBe(404);
+  changeSavedTrack(2, null);
+  const response = await tv.request.get(address);
+  expect(response.headers()["cache-control"]).toContain("no-store");
+  expect(await response.text()).toBe(
+    "WEBVTT\n\n00:00:00.000 --> 00:00:14.000\nWe returned at dusk.\n\n",
+  );
+  await expect(button(tv, "Ver juntos")).toBeFocused();
+  await tv.keyboard.press("Enter");
+  await expect.poll(async () => (await state(tv)).frames).toBeGreaterThan(0);
+  await tv.keyboard.press("ArrowUp");
+  await expect(tv.locator(".subtitles")).toHaveText("We returned at dusk.");
+  expect(await tv.locator("video track").getAttribute("srclang")).toBe("en");
+  await button(owner, "Retirar").click();
+  await expect(owner.locator(".grant")).toHaveCount(0);
+  expect((await tv.request.get(address)).status()).toBe(404);
+  await owner.close();
 });

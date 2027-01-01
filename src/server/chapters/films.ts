@@ -10,17 +10,16 @@ import { ChapterError, ensure, library } from "./store";
 
 const missing =
   "Falta una película verificada o cambió su contenido. Recupera la copia original.";
-const stale =
-  "Una película cambió o tiene trabajo pendiente. Revisa sus exportaciones.";
 
-function publication(id: string, output: Project["output"]): ChapterFilm {
+function publication(id: string, output: Project["output"]) {
   const o = portableOutput(output);
-  return {
+  const film: ChapterFilm = {
     projectId: id,
     revision: o.revision,
     movieId: o.id,
     sha256: o.receipt.final.sha256,
   };
+  return { film, output: o };
 }
 
 function table(db: DatabaseSync, name: string) {
@@ -65,9 +64,9 @@ function* legacy(db: DatabaseSync, id: string) {
 
 function recorded(id: string, row: Record<string, unknown>) {
   try {
-    const film = publication(id, JSON.parse(String(row.data)));
-    ensure(film.movieId === row.movie && film.revision === row.rev);
-    return film;
+    const value = publication(id, JSON.parse(String(row.data)));
+    ensure(value.film.movieId === row.movie && value.film.revision === row.rev);
+    return value;
   } catch {
     throw new ChapterError(missing);
   }
@@ -87,13 +86,13 @@ export function publishedChoices(work: string, id: string): ChapterFilm[] {
         .iterate(id)) {
         seen.add(row.rev + "-" + row.movie);
         try {
-          films.push(recorded(id, row));
+          films.push(recorded(id, row).film);
         } catch {
           // Incompatible publication.
         }
       }
     }
-    for (const film of legacy(db, id)) {
+    for (const { film } of legacy(db, id)) {
       const key = film.revision + "-" + film.movieId;
       if (seen.has(key)) continue;
       seen.add(key);
@@ -114,44 +113,35 @@ export function published(db: DatabaseSync, film: ChapterFilm) {
         "SELECT rev,movie,data FROM published_films WHERE project=? AND rev=? AND movie=?",
       )
       .get(projectId, revision, movieId);
-  if (row) return ensure(recorded(projectId, row).sha256 === sha256, missing);
-  for (const prior of legacy(db, projectId)) {
-    if (prior.revision === revision && prior.movieId === movieId)
-      return ensure(prior.sha256 === sha256, missing);
+  if (row) {
+    const entry = recorded(projectId, row);
+    ensure(entry.film.sha256 === sha256, missing);
+    return entry.output;
+  }
+  for (const { film: prior, output } of legacy(db, projectId)) {
+    if (prior.revision === revision && prior.movieId === movieId) {
+      ensure(prior.sha256 === sha256, missing);
+      return output;
+    }
   }
   throw new ChapterError(missing);
 }
 
-// Pin all current edits while the owner reviews the proposal. A prior chapter
-// can refer to a historical output, even one absent from the comparison menu.
+// A review belongs to these published editions and their order, titles and
+// credits. A later edit of a source project does not change that selection.
 export function previewId(
   db: DatabaseSync,
   version: number,
   films: readonly Chapter[],
 ) {
-  const current = db.prepare(`SELECT json_extract(data, '$.run.id') AS run,
-    json_extract(data, '$.output') AS output,
-    json_extract(data, '$.revision') AS rev
-    FROM projects WHERE id=? AND json_extract(data, '$.id')=id
-    AND json_extract(data, '$.run.status')='succeeded'
-    AND json_extract(data, '$.proposal') IS NULL
-    AND json_extract(data, '$.edl.revision')=json_extract(data, '$.revision')`);
-  const edits = films.map((film, index) => {
+  const project = db.prepare(
+    "SELECT 1 FROM projects WHERE id=? AND json_extract(data, '$.id')=id",
+  );
+  for (const film of films) {
+    ensure(project.get(film.projectId), missing);
     published(db, film);
-    const row = current.get(film.projectId);
-    ensure(row && typeof row.run === "string" && row.run, stale);
-    const o = portableOutput(JSON.parse(String(row.output)));
-    ensure(row.rev === o.revision && o.revision >= film.revision, stale);
-    if (index === films.length - 1)
-      ensure(
-        o.id === film.movieId &&
-          o.revision === film.revision &&
-          o.receipt.final.sha256 === film.sha256,
-        stale,
-      );
-    return [row.rev, row.run, o.id, o.receipt.final.sha256];
-  });
-  return hash([version, films, edits]);
+  }
+  return hash([version, films]);
 }
 
 // Keep the hash outside the write lock and recheck every movie at commit.

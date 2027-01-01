@@ -1,6 +1,6 @@
 import { editableFrames } from "./photo-time";
 import { cutawayWindow } from "./cutaway";
-import { scoreFor } from "./scores";
+import { editFrameLimit } from "./scores";
 import { Schema as S } from "effect";
 import { Finish, type Project } from "./schemas/commands";
 import { Draft, KeptMoment } from "./schemas/contracts";
@@ -35,7 +35,7 @@ export function recover(p: Project, raw: string, reviewOlder = false) {
     if (
       duration !== p.edl.durationFrames &&
       ((!reviewOlder && duration < p.edl.durationFrames) ||
-        duration > (scoreFor(p.musicId) ? 18000 : (p.musicFrames ?? 0)))
+        duration > editFrameLimit(p))
     )
       return;
     if (

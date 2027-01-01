@@ -5,6 +5,7 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import fs from "node:fs";
@@ -73,6 +74,15 @@ test.each([
       root,
       entries.find((f) => !f.endsWith(".wav"))!,
     );
+    const { albumPreview } = await import("../src/server/jobs/db");
+    expect(albumPreview(batch.folderId)).toEqual({
+      photos,
+      videos,
+      emptyPhotos: 0,
+      emptyVideos: 0,
+      fromGoogle: false,
+      version: batch.albumVersion,
+    });
     const { selectionFiles } = await import("../src/server/jobs/selection");
     const media = selectionFiles(folder, photos > 0);
     expect(media).toHaveLength(videos + photos);
@@ -147,6 +157,73 @@ test.each([
   },
 );
 
+test("la revisión del álbum se limita a la carpeta visible y caduca si cambia una toma", async () => {
+  const { albumPreview, command, projects, sources } =
+    await import("../src/server/jobs/db");
+  const { hash } = await import("../src/server/editorial/bounds");
+  const { pickerMarker } = await import("../src/server/jobs/selection");
+  const { familyMarker } = await import("../src/server/family/source");
+  const make = (name: string) => {
+    const dir = join(root, name);
+    mkdirSync(dir);
+    return dir;
+  };
+  const dir = make("Álbum con fotos privadas");
+  const id = hash("Álbum con fotos privadas");
+  make(".ingest-prueba");
+  const family = make("Aportes familiares 1234567890abcdef");
+  writeFileSync(join(family, familyMarker), "");
+  writeFileSync(join(dir, "memoria.JPG"), "original");
+  writeFileSync(join(dir, "pista.wav"), "música");
+  symlinkSync(join(dir, "memoria.JPG"), join(dir, "enlace.png"));
+  symlinkSync(dir, join(root, "atajo"));
+  expect(albumPreview(id)).toMatchObject({ photos: 1, videos: 0 });
+  const before = albumPreview(id).version;
+  writeFileSync(join(dir, "memoria.JPG"), "otra foto");
+  const current = albumPreview(id).version;
+  expect(current).not.toBe(before);
+  const create = {
+    action: "create",
+    commandId: "reopen-stale",
+    folderId: id,
+    musicId: "walzer-tender",
+    name: "Una foto",
+    photos: true,
+    mode: "manual",
+    targetFrames: 90,
+  };
+  expect(() => command(create, before)).toThrow("La carpeta cambió");
+  expect(projects().some((p) => p.folderId === id)).toBe(false);
+  const receipt = command(create, current);
+  rmSync(join(dir, "memoria.JPG"));
+  expect(command(create, current)).toEqual(receipt);
+  expect(albumPreview(id)).toMatchObject({ photos: 0, videos: 0 });
+  writeFileSync(join(dir, "vacío.webm"), "");
+  expect(albumPreview(id)).toMatchObject({
+    photos: 0,
+    videos: 1,
+    emptyVideos: 1,
+  });
+  writeFileSync(join(dir, pickerMarker), "");
+  expect(albumPreview(id).fromGoogle).toBe(true);
+  expect(JSON.stringify(albumPreview(id))).not.toMatch(
+    /memoria|privadas|vacío|webm/,
+  );
+  expect(sources().folders.find((f) => f.id === id)).not.toHaveProperty(
+    "version",
+  );
+  for (const unavailable of [
+    "../",
+    "atajo",
+    "Aportes familiares 1234567890abcdef",
+    ".ingest-prueba",
+  ])
+    expect(() => albumPreview(hash(unavailable))).toThrow();
+  rmSync(dir, { recursive: true });
+  rmSync(join(root, ".ingest-prueba"), { recursive: true });
+  expect(() => albumPreview(id)).toThrow();
+});
+
 test("ni una selección excesiva ni una pista sobrante dejan copias parciales", async () => {
   const before = readdirSync(root);
   for (const [photos, videos] of [
@@ -170,6 +247,10 @@ test("ni una selección excesiva ni una pista sobrante dejan copias parciales", 
 });
 
 test("cancelar durante la copia elimina los archivos preparados", async () => {
+  // A second import can already be preparing a selection in the same root.
+  const other = join(root, ".ingest-!previous");
+  mkdirSync(other);
+  writeFileSync(join(other, "source"), "unrelated");
   const before = readdirSync(root);
   const controller = new AbortController();
   const body = new ReadableStream<Uint8Array>({
@@ -197,8 +278,8 @@ test("cancelar durante la copia elimina los archivos preparados", async () => {
   );
   try {
     await vi.waitFor(() => {
-      const pending = readdirSync(root).find((name) =>
-        name.startsWith(".ingest-"),
+      const pending = readdirSync(root).find(
+        (name) => name.startsWith(".ingest-") && !before.includes(name),
       );
       expect(pending && readdirSync(join(root, pending))).toContain("track");
     });
@@ -207,6 +288,8 @@ test("cancelar durante la copia elimina los archivos preparados", async () => {
   }
   expect((await response).status).toBe(400);
   expect(readdirSync(root)).toEqual(before);
+  expect(readFileSync(join(other, "source"), "utf8")).toBe("unrelated");
+  rmSync(other, { recursive: true });
 });
 
 test("un álbum anterior conserva el orden y los lotes de Google conservan sus límites", async () => {
@@ -226,6 +309,29 @@ test("un álbum anterior conserva el orden y los lotes de Google conservan sus l
   for (let i = 0; i < 200; i++) writeFileSync(join(dir, i + ".jpg"), "foto");
   expect(() => selectionFiles(dir, true)).toThrow("230");
 });
+
+// Stand in for the decoder only. The worker still checks and publishes the
+// master, proxy and posters before making any provider request.
+const prepareTestPhoto: typeof import("../src/server/media/photo").indexPhoto =
+  async (_input, _filter, clipId, temp) => {
+    const proxyId = clipId + "-6.mp4";
+    const keyframeIds = [1, 2, 3].map((i) => clipId + "-6-" + i + ".jpg");
+    for (const id of [clipId + "-still.mkv", proxyId, ...keyframeIds])
+      writeFileSync(temp(id), id);
+    return {
+      frames: 120,
+      proxyId,
+      keyframeIds,
+      sampleFrames: [1, 2, 3],
+      encoder: "ffv1",
+      motion: 0,
+      signature: "0",
+      photoRgb: "",
+      focusFrame: 60,
+      wavId: null,
+      audioOffsetSamples: 0,
+    };
+  };
 
 test("un duplicado se prepara una vez y una duración imposible se rechaza antes de analizar", async () => {
   const db = await import("../src/server/jobs/db");
@@ -285,19 +391,9 @@ test("un duplicado se prepara una vez y una duración imposible se rechaza antes
     onsets: [],
     confidence: null,
   }));
-  const prepare = vi.spyOn(photo, "indexPhoto").mockResolvedValue({
-    frames: 120,
-    proxyId: "mock.mp4",
-    keyframeIds: ["a", "b", "c"],
-    sampleFrames: [1, 2, 3],
-    encoder: "ffv1",
-    motion: 0,
-    signature: "0",
-    photoRgb: "",
-    focusFrame: 60,
-    wavId: null,
-    audioOffsetSamples: 0,
-  });
+  const prepare = vi
+    .spyOn(photo, "indexPhoto")
+    .mockImplementation(prepareTestPhoto);
   const paid = vi.spyOn(index, "indexClips").mockImplementation(() => {
     throw Error("analysis started");
   });
@@ -554,28 +650,14 @@ test("acortar o reintentar una actualización fallida usa el álbum actual", asy
     onsets: [],
     confidence: null,
   }));
-  vi.spyOn(photo, "indexPhoto").mockResolvedValue({
-    frames: 120,
-    proxyId: "mock.mp4",
-    keyframeIds: ["a", "b", "c"],
-    sampleFrames: [1, 2, 3],
-    encoder: "ffv1",
-    motion: 0,
-    signature: "0",
-    photoRgb: "",
-    focusFrame: 60,
-    wavId: null,
-    audioOffsetSamples: 0,
-  });
-  const indexed = vi
-    .spyOn(index, "indexClips")
-    .mockImplementation((p, clips) =>
-      Effect.succeed({
-        clips: [...clips],
-        errors: {},
-        evidence: p.evidence ?? {},
-      }),
-    );
+  vi.spyOn(photo, "indexPhoto").mockImplementation(prepareTestPhoto);
+  const indexed = vi.spyOn(index, "indexClips").mockImplementation((p, clips) =>
+    Effect.succeed({
+      clips: [...clips],
+      errors: {},
+      evidence: p.evidence ?? {},
+    }),
+  );
   const direct = vi.fn(() => Effect.die(Error("dirección simulada")));
   vi.spyOn(ai, "AiServiceLive").mockReturnValue(
     Layer.succeed(AiService, {
@@ -643,6 +725,126 @@ test("acortar o reintentar una actualización fallida usa el álbum actual", asy
       initial.catalog?.clips[1].sourceHash,
     );
     expect(shortened.selectionSummary).toMatchObject({ files: 1, distinct: 1 });
+  } finally {
+    vi.restoreAllMocks();
+  }
+});
+
+test("si falla el espacio para una foto no se cobra un álbum parcial ni se excluye la toma", async () => {
+  const { Effect } = await import("effect");
+  const db = await import("../src/server/jobs/db");
+  const index = await import("../src/server/effect/pipeline/index-clips");
+  const { processJob } = await import("../src/server/effect/pipeline/run");
+  const name = "Sin espacio";
+  const dir = join(root, name);
+  mkdirSync(dir);
+  writeFileSync(join(dir, "01.png"), png);
+  writeFileSync(join(dir, "02.png"), Buffer.concat([png, Buffer.alloc(1)]));
+  const { projectId } = db.command({
+    action: "create",
+    commandId: "espacio",
+    name,
+    photos: true,
+    mode: "fixture",
+    folderId: db.sources().folders.find((f) => f.label === name)!.id,
+    musicId: "walzer-tender",
+    targetFrames: 90,
+  });
+  const paid = vi
+    .spyOn(index, "indexClips")
+    .mockImplementation(() => Effect.die(Error("analysis started")));
+  const copy = fs.promises.copyFile;
+  vi.spyOn(fs.promises, "copyFile").mockImplementation(async (...args) => {
+    if (args[0] === join(dir, "02.png"))
+      throw Object.assign(new Error("full"), { code: "ENOSPC" });
+    return copy(...args);
+  });
+  syncBuiltinESMExports();
+  try {
+    await processJob(db.claim(projectId)!);
+    const failed = db.get(projectId);
+    expect(paid).not.toHaveBeenCalled();
+    expect(failed.run).toMatchObject({
+      status: "failed",
+      error: expect.stringMatching(/almacenamiento|espacio/i),
+    });
+    expect(failed.excluded).toEqual([]);
+    expect(failed.catalog).toBeUndefined();
+    expect(failed.usage).toEqual([]);
+  } finally {
+    vi.restoreAllMocks();
+    syncBuiltinESMExports();
+  }
+});
+
+test("una carpeta incompatible con el montaje no se envía ni sustituye los recuentos", async () => {
+  const { Effect } = await import("effect");
+  const db = await import("../src/server/jobs/db");
+  const index = await import("../src/server/effect/pipeline/index-clips");
+  const { processJob } = await import("../src/server/effect/pipeline/run");
+  const { assemble, compile } = await import("../src/server/editorial/bounds");
+  const name = "Otra carpeta";
+  const dir = join(root, name);
+  mkdirSync(dir);
+  for (const n of ["01.png", "02.png", "03.png"])
+    writeFileSync(join(dir, n), png);
+  const { projectId } = db.command({
+    action: "create",
+    commandId: "incompatible",
+    name,
+    photos: true,
+    mode: "fixture",
+    folderId: db.sources().folders.find((f) => f.label === name)!.id,
+    musicId: "walzer-tender",
+    targetFrames: 90,
+  });
+  const p = db.claim(projectId)!;
+  p.selectionSummary = { files: 2, distinct: 2, duplicates: 0, excluded: 0 };
+  const photo = (id: string) => ({
+    clipId: id,
+    sourceHash: id,
+    photo: true,
+    frames: 120,
+    hasAudio: false,
+    proxyId: id + ".mp4",
+    keyframeIds: ["a", "b", "c"],
+    description: id,
+    transcript: null,
+    voice: null,
+    laughter: null,
+    emotionScore: null,
+    visualQuality: null,
+  });
+  p.catalog = {
+    version: 1,
+    fps: 30,
+    projectId,
+    targetFrames: 90,
+    clips: [photo("a"), photo("b")],
+  };
+  p.edl = compile(assemble(p.catalog), p.catalog, p.revision);
+  expect(db.update(p, "succeeded")).toBe(true);
+  db.command({
+    action: "index",
+    commandId: "otra",
+    projectId,
+    expectedRevision: 1,
+  });
+  const paid = vi.spyOn(index, "indexClips").mockImplementation((p, clips) =>
+    Effect.succeed({
+      clips: [...clips],
+      errors: {},
+      evidence: p.evidence ?? {},
+    }),
+  );
+  try {
+    await processJob(db.claim(projectId)!);
+    const stopped = db.get(projectId);
+    expect(stopped.run.status).toBe("failed");
+    expect.soft(stopped.edl).toEqual(p.edl);
+    expect(stopped.catalog).toEqual(p.catalog);
+    expect.soft(stopped.selectionSummary).toEqual(p.selectionSummary);
+    expect(paid).not.toHaveBeenCalled();
   } finally {
     vi.restoreAllMocks();
   }

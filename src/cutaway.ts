@@ -11,8 +11,13 @@ export function cutawayWindow(
   cut: Pick<Cut, "inFrame" | "outFrame" | "cutawayPhotoId">,
   photoFrames = 120,
 ) {
-  const length = cut.outFrame - cut.inFrame;
-  if (!cut.cutawayPhotoId || length < 60 || photoFrames < 30) return null;
+  return cut.cutawayPhotoId
+    ? photoWindow(cut.outFrame - cut.inFrame, photoFrames)
+    : null;
+}
+
+export function photoWindow(length: number, photoFrames = 120) {
+  if (length < 60 || photoFrames < 30) return null;
   const duration = Math.min(Math.floor(length / 2), photoFrames, 120);
   const start = Math.floor((length - duration) / 2);
   return { start, end: start + duration };

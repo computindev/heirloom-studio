@@ -298,6 +298,8 @@ for (const provider of ["gemini", "openai"] as const) {
     ["Restaura el nivel original de la toma 1", "gain", 1, 0],
     ["Baja la música en 6 dB", "shotGain", 1, 6],
     ["Remove the repetitive shots.", "shorterFilm", 1, 0],
+    ["Empieza la grabación en 1:09,40", "slip", 1, 30],
+    ["Desplaza la toma 1 en 1 segundo", "passage", 1, 0],
     [
       "Make a shorter version without losing the important moments.",
       "shorten",
@@ -723,6 +725,22 @@ test.each(["gemini", "openai"] as const)(
       changes: [],
     });
     expect(transport).toHaveBeenCalledTimes(1);
+  },
+);
+test.each(["gemini", "openai"] as const)(
+  "%s vuelve a comprobar el proyecto al enviar una consulta ya autorizada",
+  async (provider) => {
+    const answer = ask({ provider });
+    // The initial snapshot is valid. Another action supersedes it while
+    // the adapter loads, before the request is handed to fetch.
+    db.command({
+      action: "render",
+      commandId: crypto.randomUUID(),
+      projectId: p.id,
+      expectedRevision: p.revision,
+    });
+    expect(await answer).toMatchObject({ error: true });
+    expect(transport).not.toHaveBeenCalled();
   },
 );
 test("no inicia una consulta cancelada ni envía claves mal formadas o cruzadas", async () => {

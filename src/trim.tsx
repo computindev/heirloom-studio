@@ -269,10 +269,15 @@ export function Trim({
                   );
                 }}
               >
-                <option value="">Solo el vídeo</option>
+                <option value="">
+                  {p.voiceNote?.detail
+                    ? "Sin ampliación ni foto superpuesta"
+                    : "Solo el vídeo"}
+                </option>
                 {photos.map(({ c: x, index }) => (
                   <option key={x.clipId} value={x.clipId}>
-                    {index} · {x.description}
+                    {!p.voiceNote && index + " · "}
+                    {x.description}
                   </option>
                 ))}
               </select>
@@ -284,8 +289,9 @@ export function Trim({
                   alt={chosenPhoto.description}
                 />
                 <small>
-                  La voz continúa bajo la foto. Elige «Solo el vídeo» para poder
-                  silenciarla.
+                  {p.voiceNote?.detail
+                    ? "La voz sigue sonando. Elige «Sin ampliación ni foto superpuesta» para recuperar la imagen completa."
+                    : "La voz continúa bajo la foto. Elige «Solo el vídeo» para poder silenciarla."}
                 </small>
               </>
             ) : (

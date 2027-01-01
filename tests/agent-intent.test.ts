@@ -13,6 +13,10 @@ import { compile, hash } from "../src/server/editorial/bounds";
 import { applyPlan } from "../src/server/agent/apply";
 import { localPlan } from "../src/server/agent/local";
 import { readPlan } from "../src/server/agent/contract";
+import {
+  nextLocalCut,
+  rememberOtherCut,
+} from "../src/server/editorial/other-cut";
 import { proposedEdit } from "../src/server/agent/proposal";
 import { cutawayWindow } from "../src/cutaway";
 import { clean } from "../src/arrange";
@@ -370,6 +374,21 @@ test("distingue silencio de micrófono, música y atenuaciones globales", () => 
   expect(propose(p, "Duración", 1, a).answer).toMatch(
     /2,0 s de sonido original y 2,0 s sin música/,
   );
+});
+
+test("el primer título usa la franja inferior y una corrección conserva el estilo aprobado", () => {
+  const p = project();
+  expect(propose(p, "Título: La tarde").candidate!.finish).not.toHaveProperty(
+    "lowerTitle",
+  );
+  p.finish = { ...p.finish!, title: "" };
+  const next = propose(p, "Título: La tarde").candidate!;
+  expect(next.finish).toMatchObject({ title: "La tarde", lowerTitle: true });
+  expect(
+    propose(p, "Título: Al fin", 1, next).candidate!.finish.lowerTitle,
+  ).toBe(true);
+  p.finish = { ...p.finish, lowerTitle: false };
+  expect(propose(p, "Título: Un día").candidate!.finish.lowerTitle).toBe(false);
 });
 
 test("respeta citas, tildes, cifras y puntuación de títulos y créditos", () => {
@@ -1180,6 +1199,65 @@ test("an alternate reorders whole passages and carries staged and saved sound an
   expect(propose(p, phrase, 1, next).candidate?.acts[0][0].clipId).not.toBe(
     "talk",
   );
+});
+
+test("the local proposal keeps the illustrated exchange, locks and mix when the saved length has changed", () => {
+  const p = project({ voice: [{ inFrame: 45, outFrame: 83 }] }, {}, [
+    clip("photo", { photo: true }),
+    clip("last"),
+  ]);
+  const covered = { ...shot("talk", true, 0, 60), cutawayPhotoId: "photo" };
+  const reply = {
+    ...shot("talk", true, 60, 109),
+    muteMusic: true,
+    originalReduction: 9 as const,
+  };
+  p.edl = compile(
+    { acts: [[covered], [reply, shot("middle")], [shot("last")]] },
+    p.catalog!,
+    p.revision,
+  );
+  p.edl = { ...p.edl, keptMoment: keepShot(reply, p.catalog!) };
+  const before = structuredClone(p);
+  const next = nextLocalCut(p)!;
+  const order = clean(next).flat();
+  const start = order.findIndex((c) => c.clipId === "talk");
+  expect(order.slice(start, start + 2)).toEqual([covered, reply]);
+  expect(order).toEqual(expect.arrayContaining(clean(before.edl!).flat()));
+  expect(next.keptMoment).toEqual(before.edl!.keptMoment);
+  expect(next.acts.flat().every((c) => c.locked)).toBe(true);
+  expect(next.durationFrames).toBe(229);
+  expect(next.durationFrames).not.toBe(p.targetFrames);
+  expect(p.edl).toEqual(before.edl);
+  expect(p.finish).toEqual(before.finish);
+});
+
+test("the director ignores a new revision, act boundaries or technical splits of the same source sequence", () => {
+  const p = project();
+  p.edl = compile(
+    {
+      acts: [
+        [shot("talk", true, 0, 20)],
+        [shot("talk", true, 20, 70)],
+        [shot("end")],
+      ],
+    },
+    p.catalog!,
+    p.revision,
+  );
+  const same = compile(
+    {
+      acts: [
+        [shot("talk", true, 0, 40)],
+        [shot("talk", true, 40, 70)],
+        [shot("end")],
+      ],
+    },
+    p.catalog!,
+    p.revision + 1,
+  );
+  expect(rememberOtherCut(p, same)).toBe(false);
+  expect(p.otherCuts).toBeUndefined();
 });
 
 test("an alternate reports why a single continuous passage cannot be reordered", () => {
@@ -2300,4 +2378,69 @@ test("music bridge is a reversible film-wide finish for scored photos before sca
     propose(p, "Restore the usual music between shots", 1, result.candidate)
       .candidate?.finish.musicBridge,
   ).toBe(false);
+});
+
+test("mover la grabación completa acepta una hora explícita, sin tocar las tomas aisladas", () => {
+  const p = project();
+  const catalog: Catalog = {
+    ...p.catalog!,
+    clips: [clip("cinta", { frames: 36000 })],
+  };
+  p.catalog = catalog;
+  p.edl = compile(
+    {
+      acts: [0, 60, 120].map((start) => [
+        shot("cinta", false, start, start + 60),
+      ]),
+    },
+    catalog,
+    7,
+  );
+  const before = structuredClone(p);
+  for (const [text, frame] of [
+    ["Empieza la grabación en 1:09,40.", 2082],
+    ["Start the recording at 69.4 seconds", 2082],
+    ["Empieza la grabación en 19:54", 35820],
+  ] as const) {
+    const out = propose(p, text, 2);
+    expect(out.candidate?.acts.flat().map((c) => c.inFrame)).toEqual([
+      frame,
+      frame + 60,
+      frame + 120,
+    ]);
+    expect(out.candidate?.finish).toEqual(p.finish);
+    expect(
+      propose(p, "Empieza la grabación en 0:00", 1, out.candidate).candidate
+        ?.acts,
+    ).toEqual(clean(p.edl));
+  }
+  for (const text of [
+    "No empieces la grabación en 1:09",
+    "Toma 2, empieza la grabación en 1:09",
+    "Empieza la grabación en 1:09 y borra el resto",
+    "¿Empieza la grabación en 1:09?",
+    "Empieza la grabación en 10",
+    "Empieza la grabación en -1:00",
+    "Start the recording at 0:60",
+    "Start the recording at 2 minutes",
+    "Título: Empieza la grabación en 1:09",
+  ]) {
+    expect(
+      localPlan(text, 1, 3).actions.some((a) => a.op === "passage"),
+      text,
+    ).toBe(false);
+  }
+  expect(() => propose(p, "Empieza la grabación en 19:54,04")).toThrow(
+    /margen|inicio/i,
+  );
+  expect(p).toEqual(before);
+  const pinned = {
+    ...p,
+    edl: { ...p.edl, keptMoment: keepShot(clean(p.edl)[1][0], catalog) },
+  };
+  expect(() => propose(pinned, "Empieza la grabación en 1:09")).toThrow(
+    /protegi/,
+  );
+  p.catalog = { ...catalog, clips: [{ ...catalog.clips[0], hasAudio: true }] };
+  expect(() => propose(p, "Empieza la grabación en 1:09")).toThrow(/sonido/);
 });

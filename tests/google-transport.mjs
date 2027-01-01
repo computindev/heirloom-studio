@@ -26,6 +26,18 @@ const items = ["PHOTO", "VIDEO"].map((type, index) => ({
   },
 }));
 function answer(prompt) {
+  // The 117-frame synthetic recording in finish-here.spec exercises an
+  // image failure *after* the audio result was accepted.
+  if (prompt.startsWith("Transcribe") && prompt.includes("hasta 117.")) {
+    const span = { inFrame: 6, outFrame: 25 };
+    return {
+      transcript: [{ ...span, text: "Prueba de luciérnagas" }],
+      voice: [span],
+      laughter: [],
+    };
+  }
+  if (prompt.startsWith("Describe") && prompt.includes("Prueba de luciérnagas"))
+    return { description: "", emotionScore: 0.4, visualQuality: 0.8 };
   if (prompt.includes("el color") || prompt.startsWith("Describe"))
     return {
       description: "Patrón de colores",
