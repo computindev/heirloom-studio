@@ -19,6 +19,7 @@ import {
 import { clean, type Sequence } from "./arrange";
 import type { Project } from "./schemas/commands";
 import { Preview } from "./workbench";
+import type { RecordingLevelChange } from "./proposal-review";
 import { momentAt } from "./kept-moment";
 import { timecode } from "./trim";
 
@@ -49,7 +50,12 @@ function finishDescription(look: Look, onlyPhotos = false) {
     .filter(Boolean)
     .join(" · ");
 }
-export type InspectMoment = (side: "saved" | "proposal", frame: number) => void;
+type LevelAudition = { level: RecordingLevelChange; play?: boolean };
+export type InspectMoment = (
+  side: "saved" | "proposal",
+  frame: number,
+  audition?: LevelAudition,
+) => void;
 
 export function CompareEdits({
   p,
@@ -130,6 +136,8 @@ export function CompareEdits({
   const [useNew, select] = useState(first < after.frames);
   const [position, setPosition] = useState(0);
   const [offset, startAt] = useState(0);
+  const pairedLevel = useRef<RecordingLevelChange | undefined>(undefined);
+  const [listenEnd, setListenEnd] = useState<number>();
   const [seekNumber, restart] = useState(0);
   const memory = useRef({ frame: first, mute: false, loop: false });
   const timeline = useNew ? after : before;
@@ -142,14 +150,35 @@ export function CompareEdits({
       onReview?.(next);
     }
   }
+  function counterpart(frame: number, fromProposal: boolean) {
+    const level = pairedLevel.current;
+    if (level) {
+      const offset = frame - level[fromProposal ? "proposal" : "saved"].frame;
+      if (offset >= 0 && offset < level.sourceOutFrame - level.sourceInFrame)
+        return level[fromProposal ? "saved" : "proposal"].frame + offset;
+    }
+  }
   function follow(frame: number, toNew = false) {
-    const state = toNew ? "proposal" : comparisonSide(before, after, frame);
+    const proposedFrame = toNew ? frame : (counterpart(frame, false) ?? frame);
+    const state = toNew
+      ? "proposal"
+      : comparisonSide(before, after, frame, proposedFrame);
     report(state);
     if (state === "different" || state === "missing") return;
-    const shot = after.locate(frame).index + 1;
+    const shot = after.locate(proposedFrame).index + 1;
     if (cursor && cursor.shot !== shot) cursor.focus(shot);
   }
-  function visit(toNew: boolean, time: number) {
+  function visit(toNew: boolean, time: number, audition?: LevelAudition) {
+    pairedLevel.current = audition?.level;
+    setListenEnd(
+      audition?.play
+        ? time + audition.level.sourceOutFrame - audition.level.sourceInFrame
+        : undefined,
+    );
+    if (audition?.play) {
+      document.dispatchEvent(new Event("heirloom:pause"));
+      memory.current.mute = false;
+    }
     const where = (toNew ? after : before).locate(time);
     select(toNew);
     startAt(where.offset);
@@ -158,7 +187,16 @@ export function CompareEdits({
     follow(where.frame, toNew);
   }
   function switchVersion(toNew: boolean) {
-    if (toNew !== useNew) visit(toNew, memory.current.frame);
+    if (toNew === useNew) return;
+    const frame = memory.current.frame;
+    const other = counterpart(frame, useNew);
+    visit(
+      toNew,
+      other ?? frame,
+      other !== undefined && pairedLevel.current
+        ? { level: pairedLevel.current }
+        : undefined,
+    );
   }
   // Picking a shot explicitly, including via the browser agent, always
   // refers to the proposed edit. Following playback never causes a seek.
@@ -170,14 +208,18 @@ export function CompareEdits({
     if (useNew) cursor?.focus(index + 1);
   }
   const panel = useRef<HTMLDetailsElement>(null);
-  const requested = useRef<{ toNew: boolean; frame: number } | null>(null);
-  useImperativeHandle(inspectRef, () => (side, frame) => {
+  const requested = useRef<{
+    toNew: boolean;
+    frame: number;
+    audition?: LevelAudition;
+  } | null>(null);
+  useImperativeHandle(inspectRef, () => (side, frame, audition) => {
     const element = panel.current;
     if (!element) return;
     const toNew = side === "proposal";
-    if (element.open) visit(toNew, frame);
+    if (open && element.open) visit(toNew, frame, audition);
     else {
-      requested.current = { toNew, frame };
+      requested.current = { toNew, frame, audition };
       element.open = true;
     }
     element.querySelector("summary")?.focus();
@@ -208,7 +250,11 @@ export function CompareEdits({
           document.dispatchEvent(new Event("heirloom:pause"));
           const target = requested.current;
           requested.current = null;
-          visit(target?.toNew ?? useNew, target?.frame ?? memory.current.frame);
+          visit(
+            target?.toNew ?? useNew,
+            target?.frame ?? memory.current.frame,
+            target?.audition,
+          );
         } else report("closed");
         setOpen(showing);
       }}
@@ -292,7 +338,8 @@ export function CompareEdits({
               : cuts[selected].keepOriginalAudio
                 ? "Audio original"
                 : "Sin audio original"}{" "}
-            {cuts[selected].originalReduction &&
+            {cuts[selected].keepOriginalAudio &&
+              cuts[selected].originalReduction &&
               ` · −${cuts[selected].originalReduction} dB`}
             {!onlyPhotos && " · "}
             {cuts[selected].muteMusic ? "Sin música" : "Con música"}
@@ -311,6 +358,7 @@ export function CompareEdits({
             jump={jump}
             memory={memory}
             initialOffset={offset}
+            initialListenEnd={listenEnd}
             onPosition={useNew ? undefined : follow}
           />
           <small>

@@ -269,3 +269,208 @@ test("keyboard audition skips the shared cake photo and pause to inspect the add
     db.close();
   }
 });
+
+test("a keyboard listener compares both local levels after an inserted photo and leaves the saved edit intact", async ({
+  page,
+}) => {
+  const { WORKSPACE_ROOT: root } = JSON.parse(process.env.HS_TEST_ENV!);
+  const p = captionProject(null, {
+    frames: 300,
+    description: "Grabación del patio",
+    proxyId: "a".repeat(64) + ".mp4",
+  });
+  p.id = randomUUID();
+  p.output = undefined;
+  const source = p.catalog!.clips[0];
+  const photo = {
+    ...source,
+    clipId: "photo",
+    sourceHash: "still",
+    description: "El patio",
+    photo: true,
+    hasAudio: false,
+    frames: 120,
+  };
+  p.catalog = { ...p.catalog!, projectId: p.id, clips: [source, photo] };
+  const cut = (
+    inFrame: number,
+    outFrame: number,
+    originalReduction?: 6 | 9,
+  ) => ({
+    clipId: source.clipId,
+    inFrame,
+    outFrame,
+    keepOriginalAudio: true,
+    ...(originalReduction ? { originalReduction } : {}),
+  });
+  const intro = cut(0, 60, 6);
+  const shifted = cut(255, 285, 6);
+  p.edl = compile(
+    { acts: [[intro], [cut(60, 150)], [cut(150, 240, 9), cut(240, 255)]] },
+    p.catalog,
+    p.revision,
+  );
+  p.proposal = compile(
+    {
+      acts: [
+        [
+          { ...cut(0, 45), clipId: photo.clipId, keepOriginalAudio: false },
+          intro,
+        ],
+        [cut(70, 150, 9)],
+        [cut(150, 240), shifted],
+      ],
+    },
+    p.catalog,
+    p.revision + 1,
+  );
+  p.proposalSource = "history";
+  p.proposalId = randomUUID();
+  const { db, saved } = seedReview(root, p);
+  try {
+    const initial = saved();
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto("/projects/" + p.id + "/director");
+    const review = page.getByRole("region", { name: "Propuesta pendiente" });
+    const groups = review.getByRole("group", {
+      name: /^Toma .*Grabación del patio/,
+    });
+    await expect(groups).toHaveCount(2, { timeout: 8000 });
+    const first = groups.first();
+    await expect(first).toHaveAccessibleName(
+      "Toma 3 · Grabación del patio · 00:03:15",
+    );
+    const savedCue = first.getByRole("button", {
+      name: /Escuchar guardada.*toma 2.*0 dB/i,
+    });
+    const proposalCue = first.getByRole("button", {
+      name: /Escuchar propuesta.*−9 dB/i,
+    });
+    const compare = review.getByRole("region", {
+      name: "Comparación de montaje",
+    });
+    const accept = review.getByRole("button", { name: "Aceptar y exportar" });
+    await review
+      .getByLabel("Momento para comparar")
+      .selectOption({ label: "Toma 3 · Original de 0 dB a −9 dB · propuesta" });
+    await review.getByRole("button", { name: /Ir al momento/ }).click();
+    await expect(compare.getByLabel("Posición del montaje")).toHaveValue("105");
+    await expect(
+      compare.getByRole("button", { name: "Reproducir montaje" }),
+    ).toBeVisible();
+    const player = compare.locator("video");
+    await page.evaluate(() => {
+      document.addEventListener(
+        "seeking",
+        (event) => {
+          const v = event.target;
+          if (v instanceof HTMLVideoElement && v.closest(".compareEdits"))
+            v.dataset.firstSeek ??= String(v.currentTime);
+        },
+        true,
+      );
+    });
+    for (const [button, frame, volume, side] of [
+      [savedCue, 70, 1, "Versión guardada"],
+      [proposalCue, 105, 10 ** (-9 / 20), "Propuesta"],
+    ] as const) {
+      await button.focus();
+      await page.keyboard.press("Enter");
+      await expect(
+        compare.getByRole("button", { name: side, exact: true }),
+      ).toHaveAttribute("aria-pressed", "true");
+      await expect(player).toHaveJSProperty("muted", false);
+      await expect
+        .poll(async () => Number(await player.getAttribute("data-first-seek")))
+        .toBeCloseTo(70 / 30, 1);
+      expect(
+        await player.evaluate((v: HTMLVideoElement) => v.volume),
+      ).toBeCloseTo(volume);
+      await expect
+        .poll(() => player.evaluate((v: HTMLVideoElement) => v.currentTime))
+        .toBeGreaterThan(70 / 30 + 0.05);
+      await expect
+        .poll(async () =>
+          Number(await compare.getByLabel("Posición del montaje").inputValue()),
+        )
+        .toBeGreaterThan(frame);
+      if (side === "Versión guardada") {
+        await expect(accept).toBeDisabled();
+        await expect(compare).not.toContainText(
+          "La imagen cambia en la propuesta",
+        );
+      } else await expect(accept).toBeEnabled();
+    }
+    const position = compare.getByLabel("Posición del montaje");
+    // Allow the short preview to finish, then move back inside the changed interval.
+    await expect(
+      compare.getByRole("button", { name: "Reproducir montaje" }),
+    ).toBeVisible({ timeout: 5000 });
+    await expect(position).toHaveValue("184");
+    await position.fill("112");
+    await compare.getByRole("button", { name: "Versión guardada" }).click();
+    await expect(position).toHaveValue("77");
+    expect(
+      await player.evaluate((v: HTMLVideoElement) => v.currentTime),
+    ).toBeCloseTo(77 / 30, 1);
+    await compare
+      .getByRole("button", { name: "Propuesta", exact: true })
+      .click();
+    await expect(position).toHaveValue("112");
+    const restore = groups.last();
+    await expect(restore).toHaveAccessibleName(
+      "Toma 4 · Grabación del patio · 00:06:05",
+    );
+    await expect(
+      restore.getByRole("button", {
+        name: /Escuchar guardada.*toma 3.*−9 dB/i,
+      }),
+    ).toBeVisible();
+    await restore
+      .getByRole("button", { name: /Escuchar propuesta.*0 dB/i })
+      .click();
+    await expect(player).toHaveJSProperty("volume", 1);
+    await expect
+      .poll(() => player.evaluate((v: HTMLVideoElement) => v.currentTime))
+      .toBeGreaterThan(5.05);
+    // Simulate a background tab even if headless Chromium keeps it visible.
+    const pausedOnHide = await player.evaluate((el: HTMLVideoElement) => {
+      Object.defineProperty(document, "hidden", {
+        configurable: true,
+        value: true,
+      });
+      document.dispatchEvent(new Event("visibilitychange"));
+      const stopped = el.paused;
+      Reflect.deleteProperty(document, "hidden");
+      document.dispatchEvent(new Event("visibilitychange"));
+      return stopped;
+    });
+    expect(pausedOnHide).toBe(true);
+    await expect(
+      compare.getByRole("button", { name: "Reproducir montaje" }),
+    ).toBeVisible();
+    await expect(player).toHaveJSProperty("paused", true);
+    for (const [legend, label, frame, side] of [
+      [/Guardada · Toma 4/, "Ver fragmento · 0 dB", "240", "Versión guardada"],
+      [/Propuesta · Toma 5/, "Ver fragmento · −6 dB", "275", "Propuesta"],
+    ] as const) {
+      await review
+        .getByRole("group", { name: legend })
+        .getByRole("button", { name: label })
+        .click();
+      await expect(
+        compare.getByRole("button", { name: side, exact: true }),
+      ).toHaveAttribute("aria-pressed", "true");
+      await expect(compare.getByLabel("Posición del montaje")).toHaveValue(
+        frame,
+      );
+      await expect(player).toHaveJSProperty("paused", true);
+    }
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth),
+    ).toBe(390);
+    expect(saved()).toBe(initial);
+  } finally {
+    db.close();
+  }
+});

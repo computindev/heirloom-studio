@@ -1,7 +1,7 @@
 import { cutawayWindow } from "./cutaway";
 import { lengthOf, type Piece } from "./arrange";
 
-// Movie time is the only shared coordinate. A photo inserted in the middle
+// Movie time is the default comparison coordinate. A photo inserted in the middle
 // of a run can move every later shot number without moving the recordings.
 export function indexTimeline(
   cuts: readonly Piece[],
@@ -42,10 +42,11 @@ export function comparisonSide(
   before: Timeline,
   after: Timeline,
   frame: number,
+  proposedFrame = frame,
 ): ReviewSide {
-  if (frame >= after.frames) return "missing";
+  if (proposedFrame >= after.frames) return "missing";
   const at = before.locate(frame),
-    to = after.locate(frame);
+    to = after.locate(proposedFrame);
   function photo(t: Timeline, pos: typeof at) {
     const { overlay, cut } = t.shots[pos.index];
     return overlay && pos.offset >= overlay.start && pos.offset < overlay.end
