@@ -111,6 +111,12 @@ Entrega el objeto `command` de la respuesta a `pnpm --silent agent command --pro
 
 Para recuperar cortes y acabado de una edición anterior, elige una revisión de `project.versions`. Por ejemplo, la orden `{"action":"restoreVersion","projectId":"ID","commandId":"recuperar-1","expectedRevision":3,"revision":1}` crea una propuesta con `proposalSource: "history"`. Se mantiene la pista actual. Una versión sin acabado restaura los valores predeterminados, incluidos los títulos vacíos. Revisa la propuesta antes de aceptar o descartar.
 
+### Elegir un tramo de la grabación
+
+En una película continua de un vídeo más largo sin pista de audio, fotos intercaladas ni toma protegida, `project.recordingWindow` muestra el inicio actual, la duración y el último inicio permitido en fotogramas a 30 fps. Si hay una propuesta pendiente o un trabajo en curso, revísalo antes de mover el tramo.
+
+Envía a `director` una petición independiente como «Empieza la grabación en 1:09,40» o «Start the recording at 69.4 seconds». La operación `passage` mueve las tomas juntas a partir del fotograma 2082 y conserva sus duraciones. Es un tiempo absoluto del original. Para desplazar una sola toma se mantiene `slip`. Compara la primera y la última imagen en Studio antes de aprobar el cambio.
+
 ## Revisar una propuesta desde la CLI
 
 La CLI recibe un objeto JSON por la entrada estándar o como último argumento. Sustituye los identificadores, la revisión y el corte por los de tu proyecto. Para datos privados usa la entrada estándar y evita incluirlos en el historial del intérprete de órdenes.
