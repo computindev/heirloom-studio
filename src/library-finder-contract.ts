@@ -16,6 +16,7 @@ export type FinderClue = {
 export type FinderInput = FinderClue & { projectId?: string };
 export type MemoryReason =
   | "transcript"
+  | "ownerVoice"
   | "description"
   | "voice"
   | "laughter"
@@ -43,6 +44,7 @@ export type MemoryMatch = MemoryCue & {
 export type YearPhraseMatch = Omit<MemoryMatch, "clipId"> & {
   clipId?: never;
   documentedYear: number;
+  yearReview?: string;
   outFrame: number;
 };
 export type FinderResult = {

@@ -42,6 +42,8 @@ import {
   announceNotebookChange,
   useNotebookChanges,
 } from "./notebook-notifications";
+import { VoiceMarkEditor } from "./voice-mark-editor";
+import type { VoiceMark } from "./server/editorial/years";
 import "./years.css";
 
 type Clip = Catalog["clips"][number];
@@ -913,11 +915,13 @@ type DraftEditor = {
 function NoteForm({
   p,
   entries,
+  voiceMarks,
   editor,
   editing,
 }: {
   p: Project;
   entries: readonly YearNote[];
+  voiceMarks: readonly VoiceMark[];
   editor: DraftEditor;
   editing: Editing;
 }) {
@@ -930,6 +934,7 @@ function NoteForm({
     clips[0];
   const { sourceHash } = current;
   const note = notes.get(sourceHash);
+  const voiceMark = voiceMarks.find((m) => m.sourceHash === sourceHash);
   const saved = noteFields(note);
   const savedKey = JSON.stringify(saved);
   const draft = drafts.get(sourceHash);
@@ -961,7 +966,7 @@ function NoteForm({
       return next;
     });
   }
-  return (
+  const noteForm = (
     <form
       className="yearNote"
       autoComplete="off"
@@ -985,6 +990,13 @@ function NoteForm({
           ...(fields.exclude && { exclude: true }),
           evidence: fields.evidence.trim(),
         };
+        if (
+          voiceMark &&
+          !window.confirm(
+            "Si modificas esta nota se quitará la frase marcada. ¿Guardar los cambios?",
+          )
+        )
+          return;
         if (await edit({ kind: "save", entry }, "Nota guardada.")) discard();
       }}
     >
@@ -1220,7 +1232,9 @@ function NoteForm({
                 onClick={() => {
                   if (
                     window.confirm(
-                      "¿Eliminar esta nota y quitar el original de la idea?",
+                      voiceMark
+                        ? "¿Eliminar la nota junto con su frase marcada?"
+                        : "¿Eliminar esta nota y quitar el original de la idea?",
                     )
                   )
                     void edit(
@@ -1236,6 +1250,35 @@ function NoteForm({
         </div>
       </div>
     </form>
+  );
+  return (
+    <>
+      {noteForm}
+      {!draft &&
+        note &&
+        isConfirmedNote(note) &&
+        current.hasAudio &&
+        !current.photo &&
+        !current.reservedVoice?.length &&
+        p.mode !== "fixture" &&
+        p.evidence?.[current.clipId]?.provider !== "fixture" &&
+        !Object.hasOwn(p.indexErrors ?? {}, current.clipId) && (
+          <VoiceMarkEditor
+            key={JSON.stringify([
+              savedKey,
+              current.sourceHash,
+              current.frames,
+              voiceMark,
+            ])}
+            clip={current}
+            saved={voiceMark}
+            projectId={p.id}
+            year={note.year}
+            busy={busy}
+            edit={edit}
+          />
+        )}
+    </>
   );
 }
 
@@ -1700,6 +1743,7 @@ function YearNotebook({
         <NoteForm
           p={p}
           entries={entries}
+          voiceMarks={data.voiceMarks}
           editing={editing}
           editor={draftEditor}
         />
@@ -1757,6 +1801,13 @@ function YearNotebook({
           indica la fuente en evidence. Omite month, day y approximate en ese
           caso.
         </p>
+        {!!data.voiceMarks.length && (
+          <p>
+            Las frases marcadas se guardan solo en este estudio. El JSON y la
+            copia del proyecto no incluyen ese texto. El audio original puede
+            escucharse en las grabaciones y las películas.
+          </p>
+        )}
         {revision > 0 && (
           <button
             disabled={busy}

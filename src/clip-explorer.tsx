@@ -322,6 +322,8 @@ type Preview = {
   captions?: boolean;
   clipSnapshot?: string;
   homeVoice?: string;
+  yearReview?: string;
+  onUnavailable?: () => void;
 };
 export function ClipPreview(props: Preview) {
   const reviewAudio =
@@ -336,6 +338,7 @@ export function ClipPreview(props: Preview) {
         reviewAudio,
         props.clipSnapshot,
         props.homeVoice,
+        props.yearReview,
       ].join("/")}
       {...props}
       reviewAudio={reviewAudio}
@@ -353,6 +356,8 @@ function Player({
   captions,
   clipSnapshot,
   homeVoice,
+  yearReview,
+  onUnavailable,
 }: Preview) {
   const player = useRef<HTMLVideoElement | null>(null);
   const settings = useRef<{ muted: boolean; volume: number; rate: number }>(
@@ -397,10 +402,14 @@ function Player({
     ? momentUrl(src, clip.clipId, stillFrame, stillFrame + 1) + "&still=1"
     : limited && timed
       ? momentUrl(src, clip.clipId, frame, outFrame, reviewed) +
-        (homeVoice ? "&homeVoice=" + homeVoice : "")
+        (homeVoice ? "&homeVoice=" + homeVoice : "") +
+        (yearReview ? "&yearReview=" + yearReview : "")
       : undefined;
   const identity = useMemo(() => JSON.stringify(clip), [clip]);
   const passage = usePassageMedia(url, undefined, identity, clipSnapshot);
+  useEffect(() => {
+    if (passage.failed) onUnavailable?.();
+  }, [passage.failed, onUnavailable]);
   const fullSource = fullSnapshot.current
     ? src +
       "?" +

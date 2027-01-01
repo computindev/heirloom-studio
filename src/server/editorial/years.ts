@@ -9,6 +9,7 @@ import { localMixedAlbumLimit, mixedAlbumLimit } from "../../album";
 import type { Catalog } from "../../schemas/contracts";
 import { StoryProject } from "../../chapters";
 import { hash } from "./bounds";
+import { canMarkRange, markLimits, safeMarkWords } from "../../voice-mark";
 import { isConfirmedNote, type ConfirmedNote } from "../../year-date";
 
 export class NoteError extends Error {}
@@ -18,6 +19,14 @@ const text = (max: number) =>
   S.NonEmptyString.check(S.isMaxLength(max), S.isPattern(/\S/u));
 const number = (minimum: number, maximum: number) =>
   S.Int.check(S.isBetween({ minimum, maximum }));
+const VoiceMark = S.Struct({
+  sourceHash: digest,
+  words: text(markLimits.words).check(S.makeFilter(safeMarkWords)),
+  inFrame: S.Natural,
+  outFrame: S.Natural,
+});
+export type VoiceMark = typeof VoiceMark.Type;
+
 const Year = number(1000, 9999);
 const Interval = S.Struct({ from: Year, to: Year }).check(
   S.makeFilter(({ from, to }) => from < to),
@@ -92,6 +101,16 @@ export function readSidecar(json: string) {
 const State = S.Struct({
   version: S.Literal(1),
   entries: YearEntries,
+  // Keep these out of sidecars, album events and even opt-in note exports.
+  voiceMarks: S.optionalKey(
+    S.Array(VoiceMark).check(
+      S.isMaxLength(mixedAlbumLimit),
+      S.makeFilter(
+        (marks) =>
+          new Set(marks.map((m) => m.sourceHash)).size === marks.length,
+      ),
+    ),
+  ),
   contributions: S.optionalKey(FamilyEntries),
   albumEvents: S.optionalKey(
     S.Array(digest).check(S.isMaxLength(mixedAlbumLimit)),
@@ -159,6 +178,8 @@ const Update = S.Struct({
   expectedRevision: S.Natural,
   action: S.Union([
     S.Struct({ kind: S.Literal("save"), entry: Entry }),
+    S.Struct({ kind: S.Literal("markVoice"), mark: VoiceMark }),
+    S.Struct({ kind: S.Literal("unmarkVoice"), sourceHash: digest }),
     S.Struct({
       kind: S.Literal("clarify"),
       sourceHash: digest,
@@ -263,19 +284,27 @@ export function applyYearChange(
 ): YearState {
   function revised(entries: readonly YearNote[]) {
     const editions = new Set(matchingIdeas(entries, catalog).map(edition));
+    const next = new Map(entries.map((n) => [n.sourceHash, n]));
+    const previous = new Map(state.entries.map((n) => [n.sourceHash, n]));
+    const unchanged = (source: string) => {
+      const before = previous.get(source),
+        after = next.get(source);
+      return (
+        !!before &&
+        !!after &&
+        isDeepStrictEqual(withDefaults(before), withDefaults(after))
+      );
+    };
     return {
       ...state,
       entries,
       ...(state.albumEvents && {
-        albumEvents: state.albumEvents.filter((source) => {
-          const before = state.entries.find((n) => n.sourceHash === source);
-          const after = entries.find((n) => n.sourceHash === source);
-          return (
-            before &&
-            after &&
-            isDeepStrictEqual(withDefaults(before), withDefaults(after))
-          );
-        }),
+        albumEvents: state.albumEvents.filter(unchanged),
+      }),
+      ...(state.voiceMarks && {
+        voiceMarks: state.voiceMarks.filter((mark) =>
+          unchanged(mark.sourceHash),
+        ),
       }),
       opened: state.opened.filter((id) => editions.has(id)),
     };
@@ -306,6 +335,30 @@ export function applyYearChange(
             ...(text ? { clarification: text } : {}),
           };
         }),
+      };
+    }
+    case "unmarkVoice":
+      return {
+        ...state,
+        voiceMarks:
+          state.voiceMarks?.filter((m) => m.sourceHash !== action.sourceHash) ??
+          [],
+      };
+    case "markVoice": {
+      const { mark } = action;
+      const note = state.entries.find((n) => n.sourceHash === mark.sourceHash);
+      if (!note || !isConfirmedNote(note))
+        throw new NoteError("Guarda primero una nota con la fecha confirmada.");
+      const clip = catalog.clips.find((c) => c.sourceHash === mark.sourceHash);
+      if (!clip || !canMarkRange(clip, mark.inFrame, mark.outFrame))
+        throw new NoteError(
+          "Elige entre 0,2 y 30 segundos de una grabación sin audio reservado ni conversación delicada.",
+        );
+      const remaining =
+        state.voiceMarks?.filter((m) => m.sourceHash !== mark.sourceHash) ?? [];
+      return {
+        ...state,
+        voiceMarks: [...remaining, { ...mark, words: mark.words.trim() }],
       };
     }
     case "albumEvent": {

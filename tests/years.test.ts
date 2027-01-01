@@ -576,3 +576,73 @@ test("una tercera ficha tiene su propio permiso y un descarte afecta solo a los 
   expect(years.firstAlbumTradition(p.id)).toBeNull();
   expect(years.getYearNotes(third.id).albumEvents).toEqual([]);
 });
+
+test("an owner can mark a missed line without changing the recording, dated notes or library exports", async () => {
+  const { read, change, p, db, years, path } = await setup();
+  const before = db.get(p.id);
+  const note = entry(1, 1989);
+  const mark = {
+    sourceHash: hash(1),
+    inFrame: 8,
+    outFrame: 90,
+    words: "Palabras de casa",
+  };
+  const pin = { kind: "markVoice", mark };
+  expect(() => change(pin)).toThrow(/confirmada/);
+  change({ kind: "import", json: json(note, entry(2, 1990), entry(3, 2001)) });
+  const saved = read();
+  for (const bad of [
+    { sourceHash: hash(2) },
+    { sourceHash: hash(4) },
+    { inFrame: 90 },
+    { inFrame: -1 },
+    { inFrame: 5.1 },
+    { outFrame: 181 },
+    { outFrame: 9 },
+    { words: "  " },
+    { words: "..." },
+    { words: "no me grabes" },
+    { words: "A\nB" },
+    { words: "x".repeat(141) },
+    { extra: "HIDDEN" },
+  ])
+    expect(() =>
+      change({ kind: "markVoice", mark: { ...mark, ...bad } }),
+    ).toThrow();
+  expect(read()).toEqual(saved);
+  expect(() => change(pin, saved.revision - 1)).toThrow(/otra pestaña/);
+  change(pin);
+  expect(read().voiceMarks).toEqual([mark]);
+  expect(read().entries).toEqual(saved.entries);
+  expect(
+    JSON.stringify([
+      read().entries,
+      read().ideas,
+      years.featuredYearIdea(),
+      db.get(p.id),
+    ]),
+  ).not.toContain(mark.words);
+  expect(() => readSidecar(json({ ...note, voiceMarks: [mark] }))).toThrow();
+  expect(db.get(p.id)).toEqual(before);
+  change({ kind: "markVoice", mark: { ...mark, words: "Hablamos temprano" } });
+  expect(read().voiceMarks).toEqual([{ ...mark, words: "Hablamos temprano" }]);
+  change({ kind: "unmarkVoice", sourceHash: hash(1) });
+  expect(read().voiceMarks).toEqual([]);
+  for (const action of [
+    { kind: "save", entry: { ...note, year: 1991 } },
+    { kind: "save", entry: { ...note, approximate: true } },
+    { kind: "save", entry: { ...note, exclude: true } },
+    { kind: "remove", sourceHash: hash(1) },
+    { kind: "clear" },
+  ]) {
+    change({ kind: "save", entry: note });
+    change(pin);
+    change({ kind: "save", entry: entry(3, 1988) });
+    expect(read().voiceMarks).toEqual([mark]);
+    change(action);
+    expect(read().voiceMarks).toEqual([]);
+    expect(readFileSync(path).includes(Buffer.from(mark.words))).toBe(false);
+    if (action.kind === "save" && action.entry?.year === 1989)
+      expect(() => change(pin)).toThrow(/confirmada/);
+  }
+});

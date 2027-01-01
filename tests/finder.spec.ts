@@ -1494,7 +1494,57 @@ test("la misma frase en distintos años se escucha por separado y caduca al camb
     await editor
       .getByRole("combobox", { name: "Original", exact: true })
       .selectOption(clip.sourceHash);
+    const marked = editor.locator(".voiceMark");
+    await marked.locator("summary").click();
+    await marked.getByLabel("Desde (s)").fill("2");
+    await marked.getByLabel("Hasta (s)").fill("3");
+    await marked.getByLabel("Palabras que escuché").fill("Te quiero mucho");
+    const save = marked.getByRole("button", { name: "Guardar frase" });
+    await expect(save).toBeDisabled();
+    await marked.getByRole("button", { name: "Oír desde antes" }).click();
+    await expect(marked.getByLabel("Desde (s)")).toHaveValue("1.5");
+    await expect(save).toBeEnabled();
+    await save.click();
+    await expect(marked.getByText(/Frase marcada por ti/)).toBeVisible();
+    await expect(list).toHaveCount(0);
+    await expect(page.locator("video")).toHaveCount(0);
+    await expect(page.getByText(/Han cambiado las notas/)).toBeVisible();
+    await page.bringToFront();
+    const markedReply = page.waitForResponse(
+      (r) => !!r.request().postData()?.includes("compareYears"),
+    );
+    await query.press("Enter");
+    expect(await (await markedReply).text()).not.toMatch(/quiero|mucho/i);
+    await expect(list.getByText("Frase marcada por ti")).toBeVisible();
+    await listen(2007, 45);
+    // Simulate another browser profile. The year changes without a studio
+    // broadcast. Model a restore at the same revision. Even the unchanged
+    // partner must stop offering the old pair.
+    const savedPair = readNote();
+    const elsewhere = JSON.parse(String(savedPair.data));
+    elsewhere.entries[0].exclude = true;
+    writeStore(root, (notes) =>
+      notes
+        .prepare("UPDATE memories SET data=? WHERE project=?")
+        .run(JSON.stringify(elsewhere), id),
+    );
+    const stale = page.waitForResponse((r) =>
+      new URL(r.url()).searchParams.has("moment"),
+    );
+    await list.getByRole("button", { name: "Escuchar 1998" }).click();
+    expect((await stale).status()).toBe(404);
+    await expect(list).toHaveCount(0);
+    await expect(page.getByText(/Vuelve a buscar la frase/)).toBeVisible();
+    writeStore(root, (notes) =>
+      notes
+        .prepare("UPDATE memories SET data=?,revision=? WHERE project=?")
+        .run(savedPair.data, savedPair.revision, id),
+    );
+    await query.press("Enter");
+    await expect(list.getByText("Frase marcada por ti")).toBeVisible();
+    await editor.bringToFront();
     await editor.getByLabel(/Excluir esta nota de las ideas/).check();
+    editor.once("dialog", (d) => d.accept());
     await editor.getByRole("button", { name: "Guardar cambios" }).click();
     await expect(
       editor.getByText("Nota guardada.", { exact: true }),
@@ -1503,7 +1553,8 @@ test("la misma frase en distintos años se escucha por separado y caduca al camb
     await expect(list).toHaveCount(0);
     await expect(page.locator("video")).toHaveCount(0);
     await expect(page.getByText(/Han cambiado las notas/)).toBeVisible();
-    expect(submissions).toHaveLength(1);
+    expect(submissions).toHaveLength(3);
+    expect(String(readNote().data)).not.toMatch(/mucho/i);
     await query.press("Enter");
     await expect(page.getByText(/al menos dos años confirmados/)).toBeVisible();
     await expect(list).toHaveCount(0);

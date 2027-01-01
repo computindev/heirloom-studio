@@ -1245,6 +1245,14 @@ test("private notes require separate consent, matching project and bytes, and re
     ...emptyNotes,
     entries: [...entries, foreign],
     albumEvents: [entries[0].sourceHash],
+    voiceMarks: [
+      {
+        sourceHash: entries[0].sourceHash,
+        inFrame: 5,
+        outFrame: 17,
+        words: "PRIVATE-PHRASE",
+      },
+    ],
     home: true,
     dismissed: [hash("dismissed")],
     opened: [hash("opened")],
@@ -1294,7 +1302,7 @@ test("private notes require separate consent, matching project and bytes, and re
   expect(m.notes).toEqual(entries);
   const json = readFileSync(join(withNotes, "project.json"), "utf8");
   expect(json).not.toMatch(
-    /OTHER-|albumEvents|dismissed|opened|"home"|PRIVATE-PROVIDER|Una línea de prueba/,
+    /OTHER-|albumEvents|voiceMarks|PRIVATE-PHRASE|dismissed|opened|"home"|PRIVATE-PROVIDER|Una línea de prueba/,
   );
   expect(readFileSync(join(withNotes, "RECUPERAR.txt"), "utf8")).toContain(
     "notas privadas sin cifrar (2)",

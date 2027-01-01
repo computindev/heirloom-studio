@@ -664,3 +664,65 @@ test("hear the years applies scan and result budgets before exposing dates", () 
   expect(result.matches).toHaveLength(finderLimits.results);
   expect(notes).toHaveBeenCalledTimes(finderLimits.projects);
 });
+
+test("only the owner comparison can find a privately marked phrase and it respects the reviewed interval", () => {
+  const a = datedRecording("a", { transcript: null });
+  const b = datedRecording("b");
+  const notes = (id: string) => [
+    {
+      ...datedNote(id, id === "a" ? 1970 : 1990),
+      voiceMark: {
+        sourceHash: "original-" + id,
+        words: "Te quiero mucho, abuelo",
+        inFrame: 41,
+        outFrame: 122,
+      },
+    },
+  ];
+  const got = findMemories([a, b], compare, notes);
+  expect(got.matches).toMatchObject(
+    [1970, 1990].map((documentedYear) => ({
+      documentedYear,
+      reasons: ["ownerVoice"],
+      inFrame: 41,
+      outFrame: 122,
+    })),
+  );
+  expect(JSON.stringify(got)).not.toMatch(
+    /abuelo|quiero|original-|Carta|privada/i,
+  );
+  for (const include of [true, false])
+    expect(
+      findMemories([a, b], input("abuelo", include), notes).matches,
+    ).toEqual([]);
+  expect(
+    findMemories([a, b], { ...compare, query: "te quier" }, notes).matches,
+  ).toEqual([]);
+  expect(
+    findMemories([a, b], { ...compare, query: "mucho abuelo" }, notes).matches,
+  ).toHaveLength(2);
+  for (const change of [
+    { hasAudio: false },
+    { photo: true },
+    { frames: 110 },
+    { reservedVoice: [{ inFrame: 0, outFrame: 10 }] },
+    {
+      transcript: [
+        { text: "Mira", inFrame: 90, outFrame: 125 },
+        { text: "No me grabes", inFrame: 127, outFrame: 157 },
+      ],
+    },
+  ])
+    expect(
+      findMemories(
+        [datedRecording("a", { transcript: null, ...change }), b],
+        compare,
+        notes,
+      ).matches,
+    ).toEqual([]);
+  expect(
+    findMemories([a, b], compare, (id) =>
+      id === "a" ? notes(id) : [datedNote(id, 1990)],
+    ).matches,
+  ).toMatchObject([{ reasons: ["ownerVoice"] }, { reasons: ["transcript"] }]);
+});

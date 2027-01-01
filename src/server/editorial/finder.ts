@@ -19,7 +19,10 @@ import { exchangePauseFrames, exchanges, sensitiveAudio } from "../../dialogue";
 import type { Project } from "../../schemas/commands";
 import type { Catalog } from "../../schemas/contracts";
 import { isConfirmedNote, type ConfirmedNote } from "../../year-date";
-import type { YearNote } from "./years";
+import type { YearNote, VoiceMark } from "./years";
+import { canMarkRange, safeMarkWords } from "../../voice-mark";
+
+type WithMark = { voiceMark?: VoiceMark };
 
 type Clip = Catalog["clips"][number];
 type SavedProject = Pick<
@@ -188,7 +191,7 @@ function comparablePhrase(clip: Clip, phrase: string) {
 export function findMemories<A extends SavedProject>(
   projects: readonly A[],
   raw: FinderClue,
-  loadNotes?: (projectId: string) => readonly YearNote[],
+  loadNotes?: (projectId: string) => readonly (YearNote & WithMark)[],
   canOpen?: (project: A, clip: Clip) => boolean,
 ): FinderResult {
   const response: FinderResult = {
@@ -239,7 +242,7 @@ export function findMemories<A extends SavedProject>(
     const remaining = finderLimits.clips - scanned;
     if (catalog.clips.length > remaining) response.scanLimit = true;
     if (!remaining) break;
-    const notes = new Map<string, ConfirmedNote>();
+    const notes = new Map<string, ConfirmedNote & WithMark>();
     if (
       (input.compareYears || (!speechOnly && input.includeYearNotes)) &&
       loadNotes
@@ -271,7 +274,17 @@ export function findMemories<A extends SavedProject>(
       if (input.compareYears) {
         const note = notes.get(saved.sourceHash);
         if (!note) continue;
-        const hit = comparablePhrase(saved, folded);
+        const mark = note.voiceMark;
+        const marked =
+          mark &&
+          mark.sourceHash === saved.sourceHash &&
+          safeMarkWords(mark.words) &&
+          folded &&
+          (" " + foldClipText(mark.words) + " ").includes(" " + folded + " ") &&
+          canMarkRange(saved, mark.inFrame, mark.outFrame)
+            ? mark
+            : undefined;
+        const hit = marked ?? comparablePhrase(saved, folded);
         if (!hit) continue;
         if (canOpen && !canOpen(project, saved)) {
           response.mediaUnavailable = true;
@@ -288,7 +301,7 @@ export function findMemories<A extends SavedProject>(
             hasAudio: true,
             inFrame: hit.inFrame,
             outFrame: hit.outFrame,
-            reasons: ["transcript"],
+            reasons: [marked ? "ownerVoice" : "transcript"],
           },
         });
         continue;

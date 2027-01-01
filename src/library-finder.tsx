@@ -31,6 +31,7 @@ import "./library-finder.css";
 
 const reasons: Record<MemoryReason, string> = {
   transcript: "Frase transcrita",
+  ownerVoice: "Frase marcada por ti",
   description: "Descripción del clip",
   voice: "Posible voz",
   laughter: "Risa detectada",
@@ -308,8 +309,8 @@ function FinderForm({ projects, active, onListen }: ListenProps) {
           Escuchar la misma frase en distintos años
         </label>
         <p id="memory-finder-years">
-          Esta opción consulta tus notas privadas y muestra el año confirmado de
-          cada grabación.
+          Esta opción consulta las transcripciones y las frases que marcaste en
+          tus notas privadas. Solo muestra el año confirmado de cada grabación.
         </p>
       </form>
       <div role="status" aria-live="polite" aria-atomic="true">
@@ -333,6 +334,13 @@ function FinderForm({ projects, active, onListen }: ListenProps) {
                     ? `${result.matches.length} ${result.matches.length === 1 ? "coincidencia" : "coincidencias"}${result.resultLimit ? " mostradas" : ""}`
                     : "No encontramos coincidencias en los clips consultados. Prueba con otra palabra."}
             </p>
+            {compareYears && !result.matches.length && (
+              <p>
+                Si falta una palabra en la transcripción, abre Clips y entra en
+                «Recuerdos entre años». Puedes marcar una frase junto a una nota
+                con fecha confirmada.
+              </p>
+            )}
             {result.scanLimit && (
               <p>
                 {projectId
@@ -438,6 +446,16 @@ function FinderForm({ projects, active, onListen }: ListenProps) {
                     <InlinePreview
                       project={projects.find((p) => p.id === hit.projectId)}
                       hit={hit}
+                      onUnavailable={
+                        year
+                          ? () => {
+                              resetResult();
+                              setError(
+                                "La comparación ya no está disponible. Vuelve a buscar la frase.",
+                              );
+                            }
+                          : undefined
+                      }
                     />
                     <button type="button" onClick={() => setPreview(undefined)}>
                       Cerrar vista previa
@@ -457,17 +475,19 @@ function InlinePreview({
   project,
   hit,
   homeVoice,
+  onUnavailable,
 }: {
   project?: Project;
   hit: MemoryCue | YearPhraseMatch;
   homeVoice?: string;
+  onUnavailable?: () => void;
 }) {
   const clipId =
     "documentedYear" in hit
       ? project?.catalog?.clips[hit.clipNumber - 1]?.clipId
       : hit.clipId;
   const clip = clipId && clipForCue(project, { ...hit, clipId });
-  if (!clip)
+  if (!clip || ("documentedYear" in hit && !hit.yearReview))
     return (
       <p role="alert">Este momento ya no está disponible. Vuelve a buscarlo.</p>
     );
@@ -486,6 +506,8 @@ function InlinePreview({
       outFrame={hit.outFrame}
       clipSnapshot={hit.clipSnapshot}
       homeVoice={homeVoice}
+      yearReview={"documentedYear" in hit ? hit.yearReview : undefined}
+      onUnavailable={onUnavailable}
       excerptOnly
     />
   );
