@@ -1,3 +1,5 @@
+import { familyLocalNotice, type FamilyEntry } from "../../family-contribution";
+import { familyMarker, familyReceipt } from "../family/source";
 import { choosingFirstFilm } from "../../year-film";
 import { keepShot, momentConflict } from "../../kept-moment";
 import { withRecoveryNotes } from "../editorial/year-store";
@@ -110,6 +112,10 @@ export function sources() {
       .map((x) => ({
         ...item(x),
         fromGoogle: fromGoogle(join(imports, x.name)),
+        ...(/^Aportes familiares [a-f0-9]{16}$/.test(x.name) ||
+        existsSync(join(imports, x.name, familyMarker))
+          ? { familyLocal: true }
+          : {}),
       })),
     music: [
       ...music.filter((x) => !recovered(x.name)).map(item),
@@ -450,13 +456,20 @@ export function registerRecovery(
   versions: Project[],
   notes?: readonly YearNote[],
   beforeCommit?: (db: DatabaseSync) => void,
+  contributions?: readonly FamilyEntry[],
 ) {
-  withRecoveryNotes(root, db, versions.at(-1)!.id, notes, (insertNotes) =>
-    tx(() => {
-      insertNotes();
-      insertRecovery(db, versions);
-      beforeCommit?.(db);
-    }),
+  withRecoveryNotes(
+    root,
+    db,
+    versions.at(-1)!.id,
+    notes,
+    (insertNotes) =>
+      tx(() => {
+        insertNotes();
+        insertRecovery(db, versions);
+        beforeCommit?.(db);
+      }),
+    contributions,
   );
 }
 export function flushNewWorkspace() {
@@ -514,24 +527,52 @@ export function saveReviewedEdit(
     { p, recheck },
   );
 }
+function commandReceipt(a: Command) {
+  const seen = db.prepare("SELECT * FROM commands WHERE id=?").get(a.commandId);
+  if (seen) {
+    if (seen.signature !== hash(a))
+      throw Error("Esta orden ya se usó para otra operación.");
+    return JSON.parse(String(seen.receipt)) as {
+      projectId: string;
+      revision: number;
+      runId: string;
+    };
+  }
+}
 function executeCommand(
   raw: unknown,
   reviewed?: { p: Project; recheck: () => void },
 ) {
   const a = S.decodeUnknownSync(Command, { onExcessProperty: "error" })(raw);
-  return tx(() => {
-    const seen = db
-      .prepare("SELECT * FROM commands WHERE id=?")
-      .get(a.commandId);
-    if (seen) {
-      if (seen.signature !== hash(a))
-        throw Error("Esta orden ya se usó para otra operación.");
-      return JSON.parse(String(seen.receipt)) as {
-        projectId: string;
-        revision: number;
-        runId: string;
-      };
+  if (a.action === "create") {
+    // A lost response can be retried even after the owner disconnects or moves the sources.
+    const existing = commandReceipt(a);
+    if (existing) return existing;
+    const source = sources().folders.find((f) => f.id === a.folderId);
+    if (source?.familyLocal) {
+      if (a.mode && a.mode !== "manual") throw Error(familyLocalNotice);
+      const seed = familyReceipt(inside(imports, join(imports, source.label)));
+      const id = randomUUID();
+      return withRecoveryNotes(
+        root,
+        db,
+        id,
+        undefined,
+        (insertNotes) => runCommand(a, reviewed, { id, insertNotes }),
+        seed.entries ?? undefined,
+      );
     }
+  }
+  return runCommand(a, reviewed);
+}
+function runCommand(
+  a: Command,
+  reviewed?: { p: Project; recheck: () => void },
+  family?: { id: string; insertNotes: () => void },
+) {
+  return tx(() => {
+    const existing = commandReceipt(a);
+    if (existing) return existing;
     let p: Project;
     if (a.action === "create") {
       if (a.mode === "automatic" && !a.consent)
@@ -567,7 +608,8 @@ function executeCommand(
         consent: a.consent ?? false,
         limitedUse: a.mode === "automatic" && a.limitedUse === true,
         tempo: a.tempo,
-        id: randomUUID(),
+        id: family?.id ?? randomUUID(),
+        ...(family ? { familyLocal: true } : {}),
         name: a.name.trim(),
         musicId: a.musicId,
         folderId: a.folderId,
@@ -579,6 +621,7 @@ function executeCommand(
       };
       if (!p.name) throw Error("Escribe un nombre.");
       const { dir } = sourcePaths(p);
+      family?.insertNotes();
       p.fromGooglePhotos = fromGoogle(dir);
       if (p.mode === "automatic" && p.fromGooglePhotos && !p.limitedUse)
         throw Error(limitedUseNotice);
@@ -948,6 +991,7 @@ export function update(
 
 // Worker claims have an attempt ID. Standalone provider calls have no lease.
 export function canSendAi(p: Project) {
+  if (p.familyLocal) return false;
   return p.run.attempt === undefined
     ? p.run.status === "running"
     : currentAttempt(p, get(p.id));

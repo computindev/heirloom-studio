@@ -1,5 +1,6 @@
 import { isDeepStrictEqual } from "node:util";
 import { Schema as S } from "effect";
+import { FamilyEntries, familyContext } from "../../family-contribution";
 import { mixedAlbumLimit } from "../../album";
 import type { Catalog } from "../../schemas/contracts";
 import { hash } from "./bounds";
@@ -76,6 +77,7 @@ export function readSidecar(json: string) {
 const State = S.Struct({
   version: S.Literal(1),
   entries: YearEntries,
+  contributions: S.optionalKey(FamilyEntries),
   home: S.Boolean,
   dismissed: S.Array(digest),
   opened: S.Array(digest),
@@ -109,6 +111,11 @@ const Update = S.Struct({
   expectedRevision: S.Natural,
   action: S.Union([
     S.Struct({ kind: S.Literal("save"), entry: Entry }),
+    S.Struct({
+      kind: S.Literal("clarify"),
+      sourceHash: digest,
+      text: familyContext,
+    }),
     S.Struct({ kind: S.Literal("import"), json: S.String }),
     S.Struct({ kind: S.Literal("remove"), sourceHash: digest }),
     S.Struct({ kind: S.Literal("home"), show: S.Boolean }),
@@ -197,7 +204,25 @@ export function applyYearChange(
   }
   switch (action.kind) {
     case "clear":
-      return emptyNotes;
+      return state.contributions
+        ? { ...emptyNotes, contributions: state.contributions }
+        : emptyNotes;
+    case "clarify": {
+      if (
+        !state.contributions?.some((c) => c.sourceHash === action.sourceHash) ||
+        !catalog.clips.some((c) => c.sourceHash === action.sourceHash)
+      )
+        throw new NoteError("Este aporte ya no pertenece al catálogo.");
+      return {
+        ...state,
+        contributions: state.contributions.map((entry) => {
+          if (entry.sourceHash !== action.sourceHash) return entry;
+          const { clarification: previous, ...supplied } = entry;
+          const text = action.text.trim();
+          return text ? { ...supplied, clarification: text } : supplied;
+        }),
+      };
+    }
     case "home":
       return { ...state, home: action.show };
     case "restore":

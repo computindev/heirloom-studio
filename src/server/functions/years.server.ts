@@ -43,6 +43,10 @@ export function getYearNotes(input: unknown) {
   return {
     revision,
     entries: state.entries,
+    contributions:
+      state.contributions?.filter((entry) =>
+        catalog.clips.some((clip) => clip.sourceHash === entry.sourceHash),
+      ) ?? [],
     home: state.home,
     discarded: state.dismissed.length,
     ideas: matchingIdeas(state.entries, catalog).filter(

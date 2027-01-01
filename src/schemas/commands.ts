@@ -126,7 +126,12 @@ export const Command = S.Union([
   }),
 ]);
 export type Command = typeof Command.Type;
-export type Source = { id: string; label: string; fromGoogle?: boolean };
+export type Source = {
+  id: string;
+  label: string;
+  fromGoogle?: boolean;
+  familyLocal?: boolean;
+};
 export type Status =
   "queued" | "running" | "failed" | "cancelled" | "succeeded";
 export type Run = {
@@ -162,6 +167,7 @@ export type StoryOption = {
   edl: Edl;
 };
 export type Project = {
+  familyLocal?: boolean;
   discover?: boolean;
   speechLanguage?: "es" | "en";
   stories?: StoryOption[];

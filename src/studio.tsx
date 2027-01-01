@@ -8,7 +8,7 @@ import { momentAt, sameMoment } from "./kept-moment";
 import { configured, type GoogleAction } from "./schemas/google";
 import { moods, type measureAlbum } from "./album";
 import { scoreFor } from "./scores";
-import { ProjectYears, ReturnIdea } from "./years";
+import { FamilyCredits, ProjectYears, ReturnIdea } from "./years";
 import { StoryPicker } from "./story-picker";
 import { StoryChapters } from "./story-chapters";
 import { Portable, RecoverCopy } from "./portable";
@@ -259,6 +259,14 @@ function Create({
     },
   });
   const { folderId, musicId, seconds } = useStore(form.store, (s) => s.values);
+  const familyLocal = !!data.folders.find((f) => f.id === folderId)
+    ?.familyLocal;
+  useEffect(() => {
+    if (familyLocal) {
+      setMode("manual");
+      resetConsent();
+    }
+  }, [familyLocal]);
   const unavailable =
     !data.folders.some((x) => x.id === folderId) ||
     !data.music.some((x) => x.id === musicId);
@@ -532,6 +540,7 @@ function Create({
           Modo
           <select
             value={mode}
+            aria-describedby={familyLocal ? "family-mode-note" : undefined}
             onChange={(e) => {
               setMode(e.target.value as typeof mode);
               listen(false);
@@ -539,10 +548,21 @@ function Create({
             }}
           >
             <option value="manual">Manual · sin conexión</option>
-            <option value="automatic">Automático · Gemini</option>
-            <option value="fixture">Demostración · IA simulada</option>
+            <option value="automatic" disabled={familyLocal}>
+              Automático · Gemini
+            </option>
+            <option value="fixture" disabled={familyLocal}>
+              Demostración · IA simulada
+            </option>
           </select>
         </label>
+        {familyLocal && (
+          <small id="family-mode-note">
+            La familia autorizó el montaje local. Encontrarás sus créditos y
+            relatos en Clips.
+          </small>
+        )}
+
         <label className="consent">
           <input
             type="checkbox"
@@ -1739,6 +1759,9 @@ function ClipTable({ p, listen }: { p: Project; listen: boolean }) {
   }, [p]);
   return (
     <>
+      {p.familyLocal && p.catalog && (
+        <FamilyCredits key={p.id + "-aportes"} p={p} />
+      )}
       <ProjectYears key={p.id} p={p} />
       {unavailableCue && (
         <p className="notice" role="status">

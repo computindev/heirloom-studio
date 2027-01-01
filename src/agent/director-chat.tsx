@@ -517,8 +517,12 @@ export function DirectorChat({
                   }}
                 >
                   <option value="local">Local · sin clave</option>
-                  <option value="gemini">Gemini</option>
-                  <option value="openai">OpenAI</option>
+                  <option value="gemini" disabled={p.familyLocal}>
+                    Gemini
+                  </option>
+                  <option value="openai" disabled={p.familyLocal}>
+                    OpenAI
+                  </option>
                 </select>
               </label>
               {clip?.keyframeIds[1] && !outdated && (

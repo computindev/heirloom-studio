@@ -158,7 +158,8 @@ function notebook(work: string, id: string) {
 export async function backupNoteCount(work: string, id: string) {
   projectId(id);
   const { revision, state } = notebook(work, id);
-  if (!state.entries.length) return { revision, count: 0 };
+  if (!state.entries.length && !state.contributions?.length)
+    return { revision, count: 0 };
   const { data } = snapshots(await regular(work, "jobs.sqlite"), id);
   const sources = new Set(
     data.flatMap((p) => p.catalog?.clips.map((c) => c.sourceHash) ?? []),
@@ -166,6 +167,13 @@ export async function backupNoteCount(work: string, id: string) {
   return {
     revision,
     count: state.entries.filter((n) => sources.has(n.sourceHash)).length,
+    ...(state.contributions?.length
+      ? {
+          contributions: state.contributions.filter((n) =>
+            sources.has(n.sourceHash),
+          ).length,
+        }
+      : {}),
   };
 }
 
@@ -178,8 +186,14 @@ export async function exportProject(
     transcripts: boolean;
     originals: boolean;
     notes?: boolean;
+    contributions?: boolean;
     chapterRevision?: number;
-    expected?: { revision: number; outputId: string; notesRevision?: number };
+    expected?: {
+      revision: number;
+      outputId: string;
+      notesRevision?: number;
+      familyRevision?: number;
+    };
     progress?: (stage: string, completed: number, total: number) => void;
   },
 ) {
@@ -218,6 +232,7 @@ export async function exportProject(
         ? false
         : null,
     includeTranscripts: options.transcripts,
+    ...(data.some((p) => p.familyLocal) ? { familyLocal: true } : {}),
     captionRevisions: [...captionRevisions],
     originals: null,
     revisions: data.map((p) =>
@@ -227,13 +242,22 @@ export async function exportProject(
   });
   const sources = sourceHashes(base);
   let notes: typeof base.notes;
-  if (options.notes === true) {
+  let contributions: typeof base.contributions;
+  if (options.notes === true || options.contributions === true) {
     const { revision, state } = notebook(work, id);
     requireArchive(
-      !options.expected || options.expected.notesRevision === revision,
+      !options.expected ||
+        ((!options.notes || options.expected.notesRevision === revision) &&
+          (!options.contributions ||
+            options.expected.familyRevision === revision)),
       "Las notas cambiaron. Vuelve a abrir la copia y revisa tu selección.",
     );
-    notes = state.entries.filter((n) => sources.has(n.sourceHash));
+    if (options.contributions)
+      contributions = state.contributions?.filter((n) =>
+        sources.has(n.sourceHash),
+      );
+    if (options.notes)
+      notes = state.entries.filter((n) => sources.has(n.sourceHash));
   }
   const originals = options.originals
     ? await findOriginals(await realpath(options.inputs), data, sources)
@@ -241,6 +265,7 @@ export async function exportProject(
   const m = readManifest({
     ...base,
     ...(notes?.length ? { notes } : {}),
+    ...(contributions?.length ? { contributions } : {}),
     originals: options.originals ? [...originals.keys()].sort() : null,
   });
   const directory = join(work, id, "artifacts");
@@ -348,6 +373,7 @@ export async function exportProject(
       revisions: m.revisions.length,
       files: sums.size,
       notes: m.notes?.length ?? 0,
+      contributions: m.contributions?.length ?? 0,
     };
   });
 }

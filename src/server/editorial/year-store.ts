@@ -6,6 +6,7 @@ import {
   openSync,
   realpathSync,
 } from "node:fs";
+import type { FamilyEntry } from "../../family-contribution";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { Schema as S } from "effect";
@@ -99,21 +100,29 @@ export function readRow(projectId: string, db?: DatabaseSync) {
 // Use the library's connection for both inserts. The registration callback
 // runs synchronously in its ordinary transaction, including project views.
 // A collision or failed insert must never replace an owner's notebook.
-export function withRecoveryNotes(
+export function withRecoveryNotes<A>(
   root: string,
   db: DatabaseSync,
   id: string,
   entries: readonly YearNote[] | undefined,
-  register: (insertNotes: () => void) => void,
+  register: (insertNotes: () => void) => A,
+  contributions?: readonly FamilyEntry[],
 ) {
-  if (!entries?.length) return register(() => {});
+  if (!entries?.length && !contributions?.length) return register(() => {});
   db.prepare("ATTACH DATABASE ? AS notebook").run(privateFile(root, true)!);
   try {
-    register(() => {
+    return register(() => {
       db.exec(`CREATE TABLE IF NOT EXISTS notebook.memories${columns}`);
       db.prepare(
         "INSERT INTO notebook.memories(project,revision,data) VALUES (?,1,?)",
-      ).run(id, JSON.stringify({ ...emptyNotes, entries }));
+      ).run(
+        id,
+        JSON.stringify({
+          ...emptyNotes,
+          entries: entries ?? [],
+          ...(contributions?.length ? { contributions } : {}),
+        }),
+      );
     });
   } finally {
     db.exec("DETACH DATABASE notebook");

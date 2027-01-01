@@ -1313,6 +1313,152 @@ function DraftCount({ drafts }: { drafts: Drafts }) {
   );
 }
 
+export function FamilyCredits({ p }: { p: Project }) {
+  const [open, toggle] = useState(false);
+  const [draft, setDraft] = useState<{
+    hash: string;
+    revision: number;
+    text: string;
+  }>();
+  const query = useQuery({
+    ...privateQuery,
+    queryKey: ["privateNotes", p.id, p.catalog!.clips.map((c) => c.sourceHash)],
+    enabled: open,
+    queryFn: () => projectYears({ data: p.id }),
+  });
+  const data = query.data?.ok ? query.data.value : undefined;
+  const editing = useNotes(p.id, draft?.revision ?? 0, query.refetch);
+  return (
+    <details
+      className="familyPanel"
+      onToggle={(e) => {
+        toggle(e.currentTarget.open);
+        if (!e.currentTarget.open) setDraft(undefined);
+      }}
+    >
+      <summary>Aportes familiares</summary>
+      {open && (
+        <section aria-label="Créditos y relatos familiares">
+          {query.isError || query.data?.ok === false ? (
+            <p role="alert">
+              No se pudieron leer los aportes.{" "}
+              <button type="button" onClick={() => void query.refetch()}>
+                Reintentar
+              </button>
+            </p>
+          ) : !data ? (
+            <small role="status">Consultando los aportes…</small>
+          ) : data.contributions.length === 0 ? (
+            <p>
+              Este proyecto no tiene créditos familiares guardados para los
+              clips disponibles.
+            </p>
+          ) : (
+            <>
+              <p>
+                Si alguien corrige un detalle, añade una aclaración. El relato
+                recibido y el crédito se conservan. Puedes incluirlos en
+                «Guardar una copia privada».
+              </p>
+              {data.contributions.map((entry) => {
+                const index = p.catalog!.clips.findIndex(
+                  (c) => c.sourceHash === entry.sourceHash,
+                );
+                const clip = p.catalog!.clips[index];
+                if (!clip) return null;
+                return (
+                  <div key={entry.sourceHash} className="familyRow">
+                    {clip.keyframeIds[0] && (
+                      <img
+                        width="96"
+                        height="54"
+                        alt={`Clip ${index + 1}`}
+                        src={`/api/media/${p.id}/${clip.keyframeIds[0]}`}
+                      />
+                    )}
+                    <strong>
+                      Clip {index + 1} · {entry.credit}
+                    </strong>
+                    <p>{entry.context || "Sin relato adjunto."}</p>
+                    {entry.clarification && (
+                      <p>Aclaración familiar · {entry.clarification}</p>
+                    )}
+                    {draft?.hash === entry.sourceHash ? (
+                      <>
+                        <label>
+                          Aclaración familiar
+                          <input
+                            type="text"
+                            maxLength={400}
+                            disabled={editing.busy}
+                            value={draft.text}
+                            onChange={(e) =>
+                              setDraft({ ...draft, text: e.target.value })
+                            }
+                          />
+                        </label>
+                        {draft.revision !== data.revision && (
+                          <p role="status">
+                            Las notas cambiaron. Cancela y vuelve a editar con
+                            la versión actual.
+                          </p>
+                        )}
+                        <button
+                          type="button"
+                          disabled={
+                            editing.busy || draft.revision !== data.revision
+                          }
+                          onClick={async () => {
+                            if (
+                              await editing.edit(
+                                {
+                                  kind: "clarify",
+                                  sourceHash: entry.sourceHash,
+                                  text: draft.text,
+                                },
+                                "Aclaración guardada.",
+                              )
+                            )
+                              setDraft(undefined);
+                          }}
+                        >
+                          Guardar aclaración
+                        </button>
+                        <button
+                          type="button"
+                          disabled={editing.busy}
+                          onClick={() => setDraft(undefined)}
+                        >
+                          Cancelar aclaración
+                        </button>
+                      </>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={!!draft}
+                        onClick={() =>
+                          setDraft({
+                            hash: entry.sourceHash,
+                            revision: data.revision,
+                            text: entry.clarification ?? "",
+                          })
+                        }
+                      >
+                        Aclarar el relato del clip {index + 1}
+                      </button>
+                    )}
+                  </div>
+                );
+              })}
+              {editing.status}
+            </>
+          )}
+        </section>
+      )}
+    </details>
+  );
+}
+
 export function ProjectYears({ p }: { p: Project }) {
   const [ideaId, choose] = useState("");
   const [open, toggle] = useState(false);

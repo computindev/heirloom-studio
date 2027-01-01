@@ -4,6 +4,7 @@ import { captionsFor, captionFile } from "../../captions";
 import { Finish, type Project } from "../../schemas/commands";
 import { BeatGrid, Catalog, Edl, QaReport } from "../../schemas/contracts";
 import { scoreFor } from "../../scores";
+import { FamilyEntries } from "../../family-contribution";
 import { YearEntries } from "../editorial/years";
 import { hash, validate } from "../editorial/bounds";
 
@@ -59,6 +60,8 @@ const Manifest = S.Struct({
   fromGooglePhotos: S.NullOr(S.Boolean),
   includeTranscripts: S.Boolean,
   notes: S.optionalKey(YearEntries.check(S.isMinLength(1))),
+  familyLocal: S.optionalKey(S.Literal(true)),
+  contributions: S.optionalKey(FamilyEntries),
   captionRevisions: S.Array(length),
   originals: S.NullOr(S.Array(token)),
   revisions: S.NonEmptyArray(Revision),
@@ -179,6 +182,13 @@ export function readManifest(value: unknown) {
       ),
     "La referencia de los subtítulos no es válida.",
   );
+  if (m.contributions) {
+    const sources = sourceHashes(m);
+    requireArchive(
+      m.familyLocal && m.contributions.every((c) => sources.has(c.sourceHash)),
+      "Un aporte no pertenece a este proyecto familiar.",
+    );
+  }
   if (m.notes) {
     const sources = sourceHashes(m);
     requireArchive(
@@ -311,6 +321,7 @@ export function recovered(m: Manifest, r: Revision): Project {
     musicFrames: r.musicFrames,
     targetFrames: r.catalog.targetFrames,
     fromGooglePhotos: m.fromGooglePhotos ?? undefined,
+    ...(m.familyLocal ? { familyLocal: true } : {}),
     consent: false,
     limitedUse: false,
     mode: "manual",
@@ -352,6 +363,11 @@ export function texts(m: Manifest) {
       m.includeTranscripts
         ? "Esta copia puede contener conversaciones privadas completas de los clips con voz seleccionada."
         : "Esta copia omite las transcripciones y los subtítulos. La película y el sonido pueden contener voces.",
+      ...(m.contributions
+        ? [
+            `project.json contiene ${m.contributions.length} aportes familiares sin cifrar. Cada sourceHash vincula el crédito, el relato y las aclaraciones a su original. Al recuperar, abre Clips → Aportes familiares.`,
+          ]
+        : []),
       ...(m.notes
         ? [
             `project.json contiene notas privadas sin cifrar (${m.notes.length}) en el campo notes. Cada sourceHash identifica un original. Se conservan las exclusiones de las sugerencias.`,
