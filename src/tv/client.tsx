@@ -18,6 +18,11 @@ export function clock(seconds: number) {
   const n = Math.max(0, Math.floor(seconds));
   return Math.floor(n / 60) + ":" + String(n % 60).padStart(2, "0");
 }
+export class RequestError extends Error {
+  constructor(readonly status: number) {
+    super();
+  }
+}
 export async function post<T>(
   url: string,
   body: unknown,
@@ -30,6 +35,6 @@ export async function post<T>(
     body: JSON.stringify(body),
     cache: "no-store",
   });
-  if (!res.ok) throw Error();
+  if (!res.ok) throw new RequestError(res.status);
   return res.json();
 }
