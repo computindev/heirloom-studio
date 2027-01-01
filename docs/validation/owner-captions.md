@@ -46,3 +46,11 @@ BLOODSHOT_ENABLED=false WHISPER_PATH=/dev/null WHISPER_MODEL=/dev/null MEDIA_CON
   pnpm exec playwright test --config=.owner-acceptance.config.ts tests/owner-captions.spec.ts tests/captions.spec.ts --workers=1
 rm .owner-acceptance.config.ts
 ```
+
+## Recovered films with the same revision
+
+Two independently recovered projects both opened on version 5. Each had deliberately omitted text in the compact story. At 390 × 844, an owner entered 22 timed Spanish phrases and sound cues for the 180-second opening, then 14 for the 42-second sequel. The trial used agent translations of intelligible speech, with uncertain speech left out. It did not establish human translation accuracy. A two-speaker cue was written on one line to fit the plain-text contract.
+
+Both originally downloaded as `heirloom-v5.local.es.vtt`. A filename regression for a retained edition reproduced that ambiguity. Local track and draft downloads now include the first 12 digits of the approved movie SHA-256. The dialogue panel displays the same code. A full digest and edition identity are still required for reads and writes. The short code only helps match files. It cannot distinguish different translations saved against identical movie bytes.
+
+After closing and reopening the panels, the native tracks matched all 36 start frames, end frames and texts. Seeking to 6.65 s showed “¿Eso era todo?” on the opening and 12.66 s showed “Las cinco y siete.” on the sequel. SRT and WebVTT downloads included `1349f12a9cc2` and `93697871ecfa` respectively, in both formats. The MP4 and subtitle file contents were unchanged by the naming fix. Neither trial requested an external resource. All seven Chromium contracts for Studio captions, owner editing, conflicts and retained editions passed.

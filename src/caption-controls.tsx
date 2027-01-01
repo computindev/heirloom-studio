@@ -29,11 +29,12 @@ export function downloadCaptions(
   revision: number,
   language: "en" | "es" | undefined,
   source: CaptionSource,
+  film?: string,
 ) {
   const link = document.createElement("a");
   link.href = fileUrl(cues, format);
   link.download = [
-    "heirloom-v" + revision,
+    "heirloom-v" + revision + (film ? "-" + film.slice(0, 12) : ""),
     source !== "studio" && "local",
     source === "draft" && "borrador",
     language,
@@ -51,12 +52,14 @@ export function CaptionControls({
   revision,
   language,
   source = "studio",
+  film,
 }: {
   video: RefObject<HTMLVideoElement | null>;
   cues: readonly FilmCue[];
   revision: number;
   language?: "en" | "es";
   source?: CaptionSource;
+  film?: string;
 }) {
   const panel = useId();
   const [enabled, enable] = useState(false);
@@ -212,11 +215,25 @@ export function CaptionControls({
             <small>
               Los subtítulos se muestran en este reproductor. Se descargan
               completos y por separado del MP4.
+              {film && (
+                <>
+                  {" "}
+                  El nombre incluye el código de esta película,{" "}
+                  <code>{film.slice(0, 12)}</code>.
+                </>
+              )}
             </small>
             <div className="captionActions">
               <button
                 onClick={() =>
-                  downloadCaptions(cues, "vtt", revision, language, source)
+                  downloadCaptions(
+                    cues,
+                    "vtt",
+                    revision,
+                    language,
+                    source,
+                    film,
+                  )
                 }
               >
                 <Download aria-hidden />
@@ -226,7 +243,14 @@ export function CaptionControls({
               </button>
               <button
                 onClick={() =>
-                  downloadCaptions(cues, "srt", revision, language, source)
+                  downloadCaptions(
+                    cues,
+                    "srt",
+                    revision,
+                    language,
+                    source,
+                    film,
+                  )
                 }
               >
                 <Download aria-hidden />
