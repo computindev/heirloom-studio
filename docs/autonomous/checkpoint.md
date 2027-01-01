@@ -27,7 +27,7 @@ Read the [job ledger](execution-ledger.md) for states, the [product inventory](.
 - [Choose a different passage](../validation/start-here.md) moves a whole section on the film clock. The 1912 California scan starts on the tree after the change. Its earlier cut on grey leader is still available.
 - [Private backup checks](../validation/original-checks.md) now exercise same-length substitutions and changes during verification. Older editing files without a prior identity remain a separate case.
 - [Recovery after a failed edit](../validation/last-good-copy.md) kept all four editions. In a second rehearsal with an earlier film missing, the owner rescued the last complete edit. An [earlier approved chapter](../validation/keep-edition.md) continued to play in order after both recoveries.
-- The first museum film stopped at 70% on the built-in Nostalgia track. [The AAC rehearsal](../validation/piano-headroom.md) reproduced the failure on two FFmpeg versions. The same project now exports in eight seconds of film with its requested soundtrack.
+- The first museum film stopped at 70% on the built-in Nostalgia track. [The AAC rehearsal](../validation/piano-headroom.md) reproduced the failure on two FFmpeg versions. The same project now produces the full eight-second film with its requested soundtrack.
 
 ## Resume in order of dependency
 
