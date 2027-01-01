@@ -281,7 +281,7 @@ function actionFor(
   )
     return a("hold");
   const trim = text.match(
-    /^(acorta|recorta|shorten|trim|desplaza|slip|roll|alarga|extend) (?:by |en )?([+-]?(?:\d+(?:[.,]\d+)?|[.,]\d+))\s*(s(?:egundos?|econds?|ecs?)?|f(?:rames?|otogramas?)?)$/,
+    /^(acorta|recorta|shorten|trim|desplaza|slip|roll|alarga|extiende|extend) (?:by |en )?([+-]?(?:\d+(?:[.,]\d+)?|[.,]\d+))\s*(s(?:egundos?|econds?|ecs?)?|f(?:rames?|otogramas?)?)$/,
   );
   if (trim) {
     const value = Number(trim[2].replace(",", "."));
@@ -298,7 +298,7 @@ function actionFor(
     return a(
       /desplaza|slip/.test(trim[1])
         ? "slip"
-        : /alarga|extend/.test(trim[1])
+        : /alarga|extiende|extend/.test(trim[1])
           ? "hold"
           : /roll/.test(trim[1])
             ? "roll"

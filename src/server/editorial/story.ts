@@ -1,3 +1,4 @@
+import { EditRequestError } from "../../edit-request-error";
 import {
   exchanges,
   candidate,
@@ -254,7 +255,7 @@ export function suggestScene(
   eligible?: (clipId: string) => boolean,
 ) {
   const cut = edl.acts.flat().find((c) => c.cutId === id);
-  if (!cut) throw Error("Corte desconocido.");
+  if (!cut) throw new EditRequestError("Corte desconocido.", "read_project");
   const { subject: text, mute, sound, muteMusic } = audioRequest(instruction);
   const source = cat.clips.find((c) => c.clipId === cut.clipId)!;
   const music = muteMusic === undefined ? {} : { muteMusic };
@@ -278,8 +279,10 @@ export function suggestScene(
       source.hasAudio &&
       !canUseOriginalAudio(source, cut!)
     )
-      throw Error(
+      throw new EditRequestError(
         "Revisa la conversación en el ajuste fino antes de activar su sonido.",
+        "revise_request",
+        "Revisa el ajuste fino antes de activar el sonido.",
       );
     const next = { ...cut!, ...patch, locked: true };
     if (next.clipId !== cut!.clipId) delete next.originalReduction;
@@ -290,20 +293,25 @@ export function suggestScene(
   }
   if (keepLaughterRequest(instruction)) {
     if (!hasCompleteLaughter(source, cut))
-      throw Error(
+      throw new EditRequestError(
         "No puedo confirmar una risa completa y segura en esta toma. Escucha la grabación en Montaje.",
+        "revise_request",
+        "Escucha la grabación en Montaje antes de cambiar el sonido.",
       );
     return replace({ keepOriginalAudio: true });
   }
   if (!kind && !lively && !quiet && !/otr[oa]|cambia|distint/.test(text)) {
     if (mute || sound) return replace({ ...music, keepOriginalAudio: !mute });
     if (muteMusic !== undefined) return replace(music);
-    throw Error(
+    throw new EditRequestError(
       "Prueba «otra toma», «más movimiento», «busca una risa» o «sin audio».",
+      "clarify_request",
     );
   }
   if (cut.cutawayPhotoId)
-    throw Error("Quita la foto de la toma antes de sustituir la grabación.");
+    throw new EditRequestError(
+      "Quita la foto de la toma antes de sustituir la grabación.",
+    );
   const others = edl.acts.flat().filter((x) => x !== cut);
   const requestedAudio = !mute && (sound || kind === "voz" || kind === "risa");
   const score = (c: Clip) =>
@@ -354,7 +362,7 @@ export function suggestScene(
       });
     }
   }
-  throw Error(
+  throw new EditRequestError(
     "No hay un tramo disponible con esas características y duración.",
   );
 }

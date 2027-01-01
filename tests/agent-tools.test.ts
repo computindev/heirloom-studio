@@ -1039,6 +1039,51 @@ test("Director distinguishes clarification, impossible changes and drafts with u
   expect(db.get(projectId)).toEqual(before);
 }, 30000);
 
+test("an invalid request gets an actionable next step on both agent transports", async () => {
+  const { db, p, env, projectId, publish } = await workspace();
+  publish();
+  const before = db.get(projectId);
+  const { call, send } = await connect(env, "--write");
+  const base = { projectId, expectedRevision: p.revision };
+  const scene = {
+    ...base,
+    action: "scene",
+    commandId: "vague",
+    instruction: "Hazlo como aquella vez",
+    cutId: "0-0",
+  };
+  const result = await send(scene);
+  expect(result).toEqual(cli(env, ["command", "--write"], scene));
+  expect(result).toMatchObject({
+    ...rejected("rejected"),
+    recovery: {
+      effect: "unchanged",
+      next: { kind: "clarify_request", askHuman: true },
+    },
+  });
+  for (const [message, expected] of [
+    ["Baja el sonido original de la toma 1 en 4 dB", "0, 6 o 9 dB"],
+    ["Pon la foto c99 en la toma 1", "esa foto"],
+    ["Acorta la toma 1201 en 3 fotogramas", "1200"],
+    ["Acorta la toma 1 en 18001 fotogramas", "18000"],
+  ]) {
+    const query = { ...base, expectedCatalogHash: p.edl!.catalogHash, message };
+    const reply = await call("director", query);
+    if (message.includes("4 dB"))
+      expect(reply).toEqual(cli(env, ["director"], query));
+    expect(reply).toMatchObject({
+      ...rejected("rejected"),
+      error: { message: expect.stringContaining(expected) },
+      recovery: {
+        effect: "unchanged",
+        next: { kind: "revise_request", askHuman: false },
+      },
+    });
+    expect(JSON.stringify(reply)).not.toMatch(privateData);
+  }
+  expect(db.get(projectId)).toEqual(before);
+}, 30000);
+
 test("a concurrent proposal remains available and stale orders require a fresh read", async () => {
   const { db, p, env, projectId, publish } = await workspace();
   publish();
@@ -1089,6 +1134,29 @@ test("a concurrent proposal remains available and stale orders require a fresh r
   expect(await proposer.call("director", request)).toMatchObject({
     recovery: (conflict as { recovery: unknown }).recovery,
   });
+  const base = { projectId, expectedRevision: p.revision };
+  const scene = {
+    ...base,
+    commandId: "replace",
+    action: "scene",
+    instruction: "sin música",
+    cutId: "0-0",
+  };
+  expect(await reviewer.send(scene)).toEqual(conflict);
+  expect(cli(env, ["command", "--write"], scene)).toEqual(conflict);
+  for (const change of [
+    { action: "edit", cutId: "0-0", change: { op: "shorten", frames: 2 } },
+    { action: "music", musicId: "walzer-tender" },
+    { action: "direct" },
+    { action: "ingest" },
+  ]) {
+    expect(
+      await reviewer.send({ ...base, commandId: change.action, ...change }),
+    ).toMatchObject(rejected("pending_proposal"));
+  }
+  // The original ID is still valid for a lost response.
+  expect(await reviewer.send(draft)).toMatchObject({ ok: true });
+  expect(db.get(projectId)).toEqual(before);
   const review = {
     action: "accept",
     projectId,

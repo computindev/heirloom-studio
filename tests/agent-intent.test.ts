@@ -860,6 +860,9 @@ test("añadir fotos a la película no selecciona el micrófono de la toma enfoca
 test("letting this scene breathe extends the focused shot in both languages", () => {
   const p = project();
   const result = propose(p, "Let this scene breathe.", 3);
+  expect(propose(p, "Extiende la toma 3 en 1 segundo", 1).candidate).toEqual(
+    result.candidate,
+  );
   expect(result).toEqual(propose(p, "Deja respirar esta escena.", 3));
   expect(result.candidate?.acts).toEqual([
     [shot("talk")],

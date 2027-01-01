@@ -1,3 +1,4 @@
+import { EditRequestError } from "../../edit-request-error";
 import { editableFrames } from "../../photo-time";
 import { momentAt, momentConflict } from "../../kept-moment";
 import { EdlValidationError } from "../effect/services";
@@ -16,7 +17,7 @@ import type { Catalog, Edl } from "../../schemas/contracts";
 import { scoreFor } from "../../scores";
 import { hash } from "../editorial/bounds";
 import {
-  command,
+  agentCommand,
   editVersions,
   get,
   limitedUseNotice,
@@ -643,7 +644,8 @@ function director(
       "Revisa la toma y la instrucción local.",
       shot > count ? "clarify_request" : undefined,
     );
-  const plan = readPlan(localPlan(message, shot, count));
+  const local = localPlan(message, shot, count);
+  const plan = readPlan(local);
   for (const action of plan.actions) {
     if (action.op === "scene") checkScene(action.text, permissions);
     if (action.op === "cutaway" && action.text === "voz")
@@ -767,7 +769,7 @@ function submit(order: Command, permissions: Permissions) {
     if (google && source.limitedUse !== true)
       throw new Problem("limited_use_required", limitedUseNotice);
   }
-  return { receipt: command(order) };
+  return { receipt: agentCommand(order) };
 }
 
 const commandErrors = new Map<string, FailureCode>([
@@ -863,7 +865,7 @@ async function execute(
             "Solo se admiten propuestas válidas con propose o restoreVersion.",
           );
         setProject(order.value.command.projectId);
-        return { receipt: command(order.value.command) };
+        return { receipt: agentCommand(order.value.command) };
       }
       if (!permissions.write)
         throw new Problem(
@@ -926,6 +928,8 @@ export async function invoke(
         "invalid_input",
         "Datos no válidos. Comprueba el esquema y los campos obligatorios.",
       );
+    if (error instanceof EditRequestError)
+      return editFailure("rejected", error.hint, error.next, "unchanged");
     if (error instanceof DirectorEditError)
       return editFailure("rejected", rejectedMessage, error.next);
     if (error instanceof Error) {
