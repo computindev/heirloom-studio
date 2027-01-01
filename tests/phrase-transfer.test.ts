@@ -1,5 +1,5 @@
 import { afterAll, beforeEach, expect, test, vi } from "vitest";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { readRow, readStore } from "../src/server/editorial/year-store";
@@ -37,6 +37,7 @@ async function file() {
   const data = exporting();
   const preview = await transferPhrases(data);
   expect(preview.file).toBeNull();
+  expect(preview.needsTranscripts).toBe(true);
   return (
     await transferPhrases({
       ...data,
@@ -209,4 +210,59 @@ test("concurrent approvals retain a single mark per source and preserve local-on
       voiceMarks: [library.marks[2], ...library.marks.slice(0, 2)],
     },
   });
+});
+
+test("identical clips do not identify a Studio copy without its immediate archive source", async () => {
+  const { hash } = await import("../src/server/editorial/bounds");
+  const { writeStore } = await import("../src/server/editorial/year-store");
+  const json = await file();
+  const { p, entries, clips } = library;
+  const destination = "12500000-0000-4000-8000-000000000081";
+  const copy = {
+    ...p,
+    id: destination,
+    name: "Reunión · Recuperada",
+    catalog: { ...p.catalog!, projectId: destination },
+  };
+  const dir = join(process.env.WORKSPACE_ROOT!, destination, "artifacts");
+  mkdirSync(dir, { recursive: true });
+  for (const clip of clips)
+    writeFileSync(join(dir, clip.proxyId), "synthetic audition");
+  writeStore(process.env.WORKSPACE_ROOT!, (db) =>
+    db
+      .prepare("INSERT INTO memories VALUES (?,?,?)")
+      .run(destination, 1, JSON.stringify({ ...emptyNotes, entries })),
+  );
+  const incoming = { projectId: destination, json };
+  library.saveProject(copy);
+  await expect(transferPhrases(incoming)).rejects.toThrow(/proyecto/i);
+  const archive = {
+    originals: false,
+    films: [],
+    captionFilms: [],
+    sourceProjectHash: hash("unrelated"),
+  };
+  library.saveProject({ ...copy, archive });
+  await expect(transferPhrases(incoming)).rejects.toThrow(/proyecto/i);
+  const recovered = {
+    ...copy,
+    archive: { ...archive, sourceProjectHash: hash(projectId) },
+  };
+  library.saveProject(recovered);
+  const review = await transferPhrases(incoming);
+  expect(review.projectName).toBe(copy.name);
+  library.saveProject({ ...recovered, name: "Otro destino" });
+  await expect(
+    transferPhrases({
+      ...incoming,
+      approval: { review: review.review, consent: true },
+    }),
+  ).rejects.toThrow(/cambi/i);
+  library.saveProject({ ...copy, archive });
+  await expect(
+    transferPhrases({
+      ...incoming,
+      approval: { review: review.review, consent: true },
+    }),
+  ).rejects.toThrow(/proyecto/i);
 });

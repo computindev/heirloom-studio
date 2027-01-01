@@ -1425,6 +1425,39 @@ test("private notes require separate consent, matching project and bytes, and re
   expect(db.get(id)).toEqual(old);
   expect(JSON.stringify(db.get(copy.projectId))).not.toContain("PRIVATE-NOTE");
   expect(db.get(copy.projectId).consent).toBe(false);
+
+  const { transferPhrases } =
+    await import("../src/server/functions/phrase-transfer.server");
+  const selection = { projectId: id, selection: [entries[0].sourceHash] };
+  const outbound = await transferPhrases(selection);
+  const { file } = await transferPhrases({
+    ...selection,
+    approval: { review: outbound.review, consent: true },
+  });
+  const request = { projectId: copy.projectId, json: file };
+  const review = await transferPhrases(request);
+  expect(review.projectName).toBe(db.get(copy.projectId).name);
+  expect(review.rows[0].exists).toBe(false);
+  expect(years.getYearNotes(copy.projectId).voiceMarks).toEqual([]);
+  const applied = await transferPhrases({
+    ...request,
+    approval: { review: review.review, consent: true },
+  });
+  expect(applied.added).toBe(1);
+  expect(years.getYearNotes(copy.projectId).voiceMarks).toEqual(
+    localState.voiceMarks,
+  );
+  expect(readStore(work, (sql) => readRow(id, sql)).state).toEqual(localState);
+  const savedAgain = join(tmp, "new-copy-notes");
+  await exportProject(copy.projectId, savedAgain, {
+    ...opts,
+    originals: false,
+    transcripts: false,
+    notes: true,
+  });
+  const exported = readFileSync(join(savedAgain, "project.json"), "utf8");
+  expect(exported).not.toContain(hash(id));
+  expect(exported).not.toContain("PRIVATE-PHRASE");
 });
 
 test("invalid notebook fields, foreign sources and duplicate notes invalidate even a rechecksummed v1 index", async () => {

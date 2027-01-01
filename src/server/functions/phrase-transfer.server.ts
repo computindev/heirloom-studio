@@ -53,7 +53,7 @@ const Request = S.Union([
 ]);
 export type PhraseRequest = typeof Request.Type;
 
-function readPacket(json: string, projectId: string) {
+function readPacket(json: string) {
   let packet: typeof Packet.Type;
   try {
     if (Buffer.byteLength(json) > 1024 * 1024) throw Error();
@@ -65,11 +65,7 @@ function readPacket(json: string, projectId: string) {
       "Elige una copia de frases de Heirloom sin modificar, de hasta 1 MB.",
     );
   }
-  if (packet.projectId !== projectId)
-    throw new NoteError(
-      "La copia pertenece a otro proyecto. Abre el proyecto original recuperado.",
-    );
-  return packet.marks;
+  return packet;
 }
 
 function changed(): never {
@@ -92,8 +88,8 @@ export async function transferPhrases(input: unknown, signal?: AbortSignal) {
     );
   }
   const { projectId, approval } = request;
-  const imported =
-    "json" in request ? readPacket(request.json, projectId) : undefined;
+  const packet = "json" in request ? readPacket(request.json) : undefined;
+  const imported = packet?.marks;
   const sources =
     "selection" in request
       ? request.selection
@@ -102,6 +98,14 @@ export async function transferPhrases(input: unknown, signal?: AbortSignal) {
   function snapshot(db?: DatabaseSync) {
     const { revision, state } = readRow(projectId, db);
     const project = get(projectId);
+    if (
+      packet &&
+      packet.projectId !== projectId &&
+      project.archive?.sourceProjectHash !== hash(packet.projectId)
+    )
+      throw new NoteError(
+        "La copia pertenece a otro proyecto. Abre el proyecto que recuperaste de su archivo original.",
+      );
     const rows = sources.map((sourceHash, index) => {
       const note = state.entries.find((n) => n.sourceHash === sourceHash);
       const saved = state.voiceMarks?.find((m) => m.sourceHash === sourceHash);
@@ -151,18 +155,20 @@ export async function transferPhrases(input: unknown, signal?: AbortSignal) {
           frames: clip.frames,
         },
         number,
+        transcribed: !!clip.transcript?.length,
         exists: !!incoming && !!saved,
         path,
       };
     });
     const identity = hash([
       projectId,
+      project.name,
       project.run.id,
       project.revision,
       revision,
       rows,
     ]);
-    return { identity, state, revision, rows };
+    return { identity, state, revision, rows, projectName: project.name };
   }
 
   const before = readStore(root, snapshot);
@@ -181,11 +187,7 @@ export async function transferPhrases(input: unknown, signal?: AbortSignal) {
     signal?.throwIfAborted();
     throw unavailable();
   }
-  const review = hash([
-    imported ? "restore" : "export",
-    before.identity,
-    marks,
-  ]);
+  const review = hash([packet?.checksum ?? "export", before.identity, marks]);
   if (approval && approval.review !== review) changed();
   function recheck(db?: DatabaseSync) {
     signal?.throwIfAborted();
@@ -255,5 +257,12 @@ export async function transferPhrases(input: unknown, signal?: AbortSignal) {
         2,
       );
   }
-  return { rows, review, file, added };
+  return {
+    rows,
+    review,
+    file,
+    added,
+    projectName: before.projectName,
+    needsTranscripts: !packet && before.rows.some((row) => row.transcribed),
+  };
 }

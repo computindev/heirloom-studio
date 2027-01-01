@@ -18,7 +18,10 @@ export function phraseLibrary(root: string, proxyBytes: Buffer) {
       proxyId: clipId + ".mp4",
       keyframeIds: [1, 2, 3].map((n) => clipId + "-" + n + ".jpg"),
       description: "Clip de prueba",
-      transcript: null,
+      transcript:
+        label === "primero"
+          ? [{ inFrame: 52, outFrame: 68, text: "Una prueba" }]
+          : null,
       voice: null,
       laughter: null,
       emotionScore: null,

@@ -65,6 +65,7 @@ test("the owner reviews a selected phrase, takes a readable copy and restores it
   await expect(
     transfer.getByText("Pasa el pan", { exact: true }),
   ).toBeVisible();
+  await expect(transfer.getByText(/transcripción completa/)).toBeVisible();
   const download = transfer.getByRole("button", { name: "Descargar frases" });
   await expect(download).toBeDisabled();
   await transfer.getByRole("checkbox", { name: /archivo sin cifrar/ }).check();
@@ -109,6 +110,9 @@ test("the owner reviews a selected phrase, takes a readable copy and restores it
   await transfer.getByLabel("Abrir archivo de frases").setInputFiles(path);
   await expect(
     transfer.getByText("Pasa el pan", { exact: true }),
+  ).toBeVisible();
+  await expect(
+    transfer.getByText("Prueba de frases", { exact: true }),
   ).toBeVisible();
   const restore = transfer.getByRole("button", { name: "Recuperar frases" });
   await expect(restore).toBeDisabled();

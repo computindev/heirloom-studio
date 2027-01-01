@@ -115,7 +115,16 @@ function PhraseFiles({ project, marks, entries, refresh }: Props) {
           <h4>{restoring ? "Frases del archivo" : "Frases de la copia"}</h4>
           {restoring && (
             <p>
-              El estudio ha comprobado las grabaciones en esta biblioteca local.
+              Recuperar en <strong>{pending.result.projectName}</strong> ·{" "}
+              {project.id.slice(0, 8)}
+            </p>
+          )}
+          {pending.result.needsTranscripts && (
+            <p>
+              Para recuperar una frase de un clip transcrito, su sonido debe
+              escucharse en alguna versión de la copia del proyecto. Al crear
+              esa copia, incluye los subtítulos y transcripciones. Se guardará
+              la transcripción completa de cada clip que se escuche.
             </p>
           )}
           <ul>
