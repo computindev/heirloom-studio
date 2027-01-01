@@ -7,7 +7,9 @@ import {
 } from "../../dialogue";
 import { phrase } from "../../phrasing";
 import { similar, type Sequence } from "../../arrange";
-import type { StoryOption } from "../../schemas/commands";
+import { previewClock } from "../../clip-search";
+import { ambientPassage } from "./ambience";
+import type { Project, StoryOption } from "../../schemas/commands";
 import type { BeatGrid, Catalog, Edl } from "../../schemas/contracts";
 import { hash, validate } from "./bounds";
 import { fit, snapToBeat } from "./direct";
@@ -230,6 +232,7 @@ export function discoverStories(
   grid: typeof BeatGrid.Type,
   revision: number,
   listen: boolean,
+  evidence?: Project["evidence"],
 ) {
   const choices: StoryOption[] = [];
   const byId = new Map(cat.clips.map((c) => [c.clipId, c]));
@@ -238,7 +241,7 @@ export function discoverStories(
     title: string,
     detail: string,
     prepared: Edl,
-    voiceExcerpt?: StoryOption["voiceExcerpt"],
+    excerpt?: StoryOption["voiceExcerpt"],
   ) {
     const edl = snapToBeat(prepared, grid, cat).edl;
     const id = hash([edl.catalogHash, edl.beatsHash, edl.acts]);
@@ -249,7 +252,10 @@ export function discoverStories(
         title,
         detail,
         edl,
-        ...(voiceExcerpt && { voiceExcerpt }),
+        ...(excerpt &&
+          (kind === "ambience"
+            ? { soundExcerpt: excerpt }
+            : { voiceExcerpt: excerpt })),
       });
   }
   function add(
@@ -303,9 +309,10 @@ export function discoverStories(
       : [];
   const voices = cues.length ? singleRecordingVoices(cat, cues) : [];
   const compareVoices = cues.length > 1;
+  const sound = listen && ambientPassage(cat, evidence);
   // null vetoes automatic audio. An empty list can simply mean that
   // a safe line fits the first cut but has too little room for a preview.
-  if (compareVoices || voices === null) {
+  if (compareVoices || voices === null || sound) {
     // Leave the microphone choice to the listener. Generic phrasing could
     // otherwise promote a different exchange on the arrival-order card.
     offer(
@@ -320,6 +327,16 @@ export function discoverStories(
       "Tal como llegó",
       "Sigue el orden de los archivos del álbum. Una forma de recorrer la selección sin suponer cuándo ocurrió cada momento.",
       storyDraft(cat, "classic", listen),
+    );
+  }
+  if (sound) {
+    const { inFrame, outFrame, draft } = sound;
+    offer(
+      "ambience",
+      "Escuchar el ambiente",
+      `${previewClock(inFrame, outFrame)} de la grabación original. Se mantiene el sonido de este tramo, sin música.`,
+      fit(draft, cat, revision),
+      { clipId: clip.clipId, inFrame, outFrame, clipSnapshot: hash(clip) },
     );
   }
   if (voices?.length) {

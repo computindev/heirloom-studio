@@ -183,18 +183,20 @@ export type Run = {
   attempt?: string;
   lease?: number;
 };
+type StoryExcerpt = {
+  clipId: string;
+  inFrame: number;
+  outFrame: number;
+  clipSnapshot: string;
+};
 export type StoryOption = {
   id: string;
-  kind: "sequence" | "voice" | "photos" | "pulse" | "years";
+  kind: "sequence" | "voice" | "ambience" | "photos" | "pulse" | "years";
   title: string;
   detail: string;
   edl: Edl;
-  voiceExcerpt?: {
-    clipId: string;
-    inFrame: number;
-    outFrame: number;
-    clipSnapshot: string;
-  };
+  voiceExcerpt?: StoryExcerpt;
+  soundExcerpt?: StoryExcerpt;
 };
 export type Project = {
   voiceNote?: {

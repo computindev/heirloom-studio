@@ -583,7 +583,13 @@ export async function processJob(p: Project, stop = new AbortController()) {
       checkDuration(cat.clips, cat.targetFrames);
       if (p.discover && !p.edl && !automatic) {
         stage("Buscando historias", 43, true);
-        p.stories = discoverStories(cat, p.grid, p.revision, !!p.protectVoices);
+        p.stories = discoverStories(
+          cat,
+          p.grid,
+          p.revision,
+          !!p.protectVoices,
+          p.mode === "manual" && !p.voiceNote ? p.evidence : undefined,
+        );
         return;
       }
       const proposal = operation === "direct" && !!p.edl;
