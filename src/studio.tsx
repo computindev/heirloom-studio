@@ -26,6 +26,7 @@ import {
   type measureAlbum,
 } from "./album";
 import { scoreFor } from "./scores";
+import { OneDayReview } from "./one-day-review";
 import { FamilyCredits, ProjectYears, ReturnIdea } from "./years";
 import { StoryPicker } from "./story-picker";
 import { StoryChapters } from "./story-chapters";
@@ -2342,6 +2343,9 @@ function ClipTable({ p, listen }: { p: Project; listen: boolean }) {
     <>
       {p.familyLocal && p.catalog && (
         <FamilyCredits key={p.id + "-aportes"} p={p} />
+      )}
+      {p.catalog!.clips.filter((c) => c.photo && !c.hasAudio).length >= 2 && (
+        <OneDayReview p={p} key={p.id + "-day"} />
       )}
       <ProjectYears key={p.id} p={p} />
       {unavailableCue && (

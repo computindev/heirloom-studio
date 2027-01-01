@@ -5,9 +5,10 @@ import {
   familyContext,
   familyCredit,
 } from "../../family-contribution";
-import { mixedAlbumLimit } from "../../album";
+import { localMixedAlbumLimit, mixedAlbumLimit } from "../../album";
 import type { Catalog } from "../../schemas/contracts";
 import { hash } from "./bounds";
+import { isConfirmedNote, type ConfirmedNote } from "../../year-date";
 
 export class NoteError extends Error {}
 const strict = { onExcessProperty: "error" } as const;
@@ -16,9 +17,13 @@ const text = (max: number) =>
   S.NonEmptyString.check(S.isMaxLength(max), S.isPattern(/\S/u));
 const number = (minimum: number, maximum: number) =>
   S.Int.check(S.isBetween({ minimum, maximum }));
+const Year = number(1000, 9999);
+const Interval = S.Struct({ from: Year, to: Year }).check(
+  S.makeFilter(({ from, to }) => from < to),
+);
 const Entry = S.Struct({
   sourceHash: digest,
-  year: number(1000, 9999),
+  year: S.Union([Year, Interval]),
   month: S.optionalKey(number(1, 12)),
   day: S.optionalKey(number(1, 31)),
   approximate: S.optionalKey(S.Boolean),
@@ -28,13 +33,17 @@ const Entry = S.Struct({
   event: S.optionalKey(text(100)),
   evidence: text(500),
 }).check(
-  S.makeFilter(
-    ({ event, subject, place, year, month, day }) =>
-      !!(event || subject || place) &&
-      (!day ||
-        (!!month &&
-          new Date(Date.UTC(year, month - 1, day)).getUTCDate() === day)),
-  ),
+  S.makeFilter(({ event, subject, place, year, month, day, approximate }) => {
+    if (!(event || subject || place)) return false;
+    if (typeof year !== "number")
+      return (
+        month === undefined && day === undefined && approximate === undefined
+      );
+    return (
+      !day ||
+      (!!month && new Date(Date.UTC(year, month - 1, day)).getUTCDate() === day)
+    );
+  }),
 );
 export type YearNote = typeof Entry.Type;
 export const YearEntries = S.Array(Entry).check(
@@ -100,9 +109,8 @@ export const emptyNotes: YearState = {
 };
 export const decodeNotes = S.decodeUnknownSync(State, strict);
 export const ProjectId = text(100);
-export const FilmApproval = S.Struct({
+const reviewedFilm = {
   projectId: ProjectId,
-  ideaId: digest,
   revision: S.Natural,
   notesRevision: S.Natural,
   runId: text(100),
@@ -111,8 +119,22 @@ export const FilmApproval = S.Struct({
   musicHash: text(100),
   frames: S.Natural,
   slow: S.optionalKey(S.Boolean),
-  clips: S.Array(text(100)).check(S.isBetweenLength(2, mixedAlbumLimit)),
-});
+};
+export const FilmApproval = S.Union([
+  S.Struct({
+    ...reviewedFilm,
+    ideaId: digest,
+    clips: S.Array(text(100)).check(S.isBetweenLength(2, mixedAlbumLimit)),
+  }),
+  S.Struct({
+    ...reviewedFilm,
+    clips: S.Array(text(100)).check(S.isBetweenLength(2, localMixedAlbumLimit)),
+    day: S.String.check(S.isPattern(/^\d{4}-\d{2}-\d{2}$/)),
+    positions: S.Array(number(0, 4095)).check(
+      S.isBetweenLength(2, localMixedAlbumLimit),
+    ),
+  }),
+]);
 export type FilmApproval = typeof FilmApproval.Type;
 const Update = S.Struct({
   projectId: ProjectId,
@@ -161,8 +183,8 @@ export const yearLabel = (value: string) =>
   value.trim().normalize().replace(/\s+/gu, " ");
 export function matchingIdeas(notes: readonly YearNote[], catalog: Catalog) {
   const originals = new Set(catalog.clips.map((clip) => clip.sourceHash));
-  const groups = new Map<string, { kind: IdeaKind; notes: YearNote[] }>();
-  function add(kind: IdeaKind, note: YearNote) {
+  const groups = new Map<string, { kind: IdeaKind; notes: ConfirmedNote[] }>();
+  function add(kind: IdeaKind, note: ConfirmedNote) {
     const id = hash([
       catalog.projectId,
       kind,
@@ -173,8 +195,7 @@ export function matchingIdeas(notes: readonly YearNote[], catalog: Catalog) {
     groups.set(id, group);
   }
   for (const note of notes) {
-    if (!originals.has(note.sourceHash) || note.approximate || note.exclude)
-      continue;
+    if (!originals.has(note.sourceHash) || !isConfirmedNote(note)) continue;
     if (note.event) add("event", note);
     else if (note.subject) add("subject", note);
     if (note.place) add("place", note);
@@ -277,8 +298,7 @@ export function applyYearChange(
         );
         if (
           !note?.event ||
-          note.exclude ||
-          note.approximate ||
+          !isConfirmedNote(note) ||
           !catalog.clips.some((clip) => clip.sourceHash === note.sourceHash)
         )
           throw new NoteError(

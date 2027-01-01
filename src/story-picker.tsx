@@ -326,9 +326,14 @@ export function StoryPicker({
           </p>
         )}
         {p.catalog!.clips.filter((c) => c.photo).length >= 2 && (
-          <a href={"/projects/" + p.id + "/catalog#recuerdos"}>
-            Buscar recuerdos entre años
-          </a>
+          <div className="actions">
+            <a href={"/projects/" + p.id + "/catalog#un-dia"}>
+              Buscar fotos de un mismo día
+            </a>
+            <a href={"/projects/" + p.id + "/catalog#recuerdos"}>
+              Buscar recuerdos entre años
+            </a>
+          </div>
         )}
       </div>
       <div
