@@ -47,6 +47,7 @@ export type YearPhraseMatch = Omit<MemoryMatch, "clipId"> & {
   clipId?: never;
   documentedYear: number;
   yearReview?: string;
+  canJoinMovie?: true;
   outFrame: number;
 };
 export type FinderResult = {

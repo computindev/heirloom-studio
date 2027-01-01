@@ -1658,6 +1658,21 @@ test("dos grabaciones marcadas salen con una pausa y dejan de ofrecerse tras ret
     });
     await expect(start).toBeVisible();
     await expect(player).toHaveCount(0);
+    const marked = String(read.get(ids[0])!.data);
+    const older = JSON.parse(marked);
+    delete older.editingDigests;
+    save.run(JSON.stringify(older), ids[0]);
+    await box.press("Enter");
+    await expect(
+      page.getByText(/Falta la verificación de origen/),
+    ).toBeVisible();
+    await expect(start).toHaveCount(0);
+    await expect(
+      page.getByText("Frase marcada por ti", { exact: true }),
+    ).toHaveCount(2);
+    save.run(marked, ids[0]);
+    await box.press("Enter");
+    await expect(start).toBeVisible();
     const waiting = page.waitForResponse(
       (r) => r.request().postData()?.includes('"first"') ?? false,
     );
@@ -1666,6 +1681,12 @@ test("dos grabaciones marcadas salen con una pausa y dejan de ofrecerse tras ret
     const reviewed = await waiting;
     expect(reviewed.status()).toBe(200);
     expect(reviewed.headers()["cache-control"]).toContain("no-store");
+    await expect(player).toHaveAttribute(
+      "controlslist",
+      "nodownload noremoteplayback",
+    );
+    await expect(player).toHaveJSProperty("disablePictureInPicture", true);
+    await expect(player).toHaveJSProperty("disableRemotePlayback", true);
     expect(reviewed.url()).not.toMatch(/tren|1998|2007/);
     await expect
       .poll(() => player.evaluate((v: HTMLVideoElement) => v.readyState))
@@ -1676,11 +1697,14 @@ test("dos grabaciones marcadas salen con una pausa y dejan de ofrecerse tras ret
     });
     await expect(screen.getByText(/Quedó una parte sin ver/)).toBeVisible();
     await expect(saveMovie).toHaveCount(0);
-    await player.evaluate((v: HTMLVideoElement) => {
-      v.currentTime = 0;
-      return v.play();
-    });
+    await screen
+      .getByRole("button", { name: "Volver a ver desde el principio" })
+      .click();
     await expect(screen.getByText("Pausa · Otra grabación")).toBeVisible();
+    await page.evaluate(() => window.dispatchEvent(new Event("pagehide")));
+    await expect(player).toHaveJSProperty("paused", true);
+    await expect(saveMovie).toHaveCount(0);
+    await player.evaluate((v: HTMLVideoElement) => v.play());
     await expect(saveMovie).toHaveCount(0);
     await expect(saveMovie).toBeVisible();
     expect(

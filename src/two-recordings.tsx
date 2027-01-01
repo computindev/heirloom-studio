@@ -22,12 +22,23 @@ export function TwoRecordings({
   onReview,
   onUnavailable,
 }: Props) {
-  const choices = result.matches.filter(
+  const marked = result.matches.filter(
     (m): m is Marked =>
       "documentedYear" in m &&
       !!m.yearReview &&
       m.reasons.includes("ownerVoice"),
   );
+  const choices = marked.filter((m) => m.canJoinMovie);
+  const missing = marked.filter((m) => !m.canJoinMovie);
+  const unverified = missing.length ? (
+    <p>
+      Falta la verificación de origen para{" "}
+      {missing.map((m) => m.documentedYear).join(", ")}. Puedes escuchar cada
+      fragmento por separado. Para reunirlos, recupera una copia verificada del
+      proyecto o importa los originales en un proyecto nuevo y vuelve a marcar
+      las frases.
+    </p>
+  ) : null;
   const [left, first] = useState(0);
   const [right, second] = useState(choices.length - 1);
   const [open, show] = useState(false);
@@ -36,11 +47,13 @@ export function TwoRecordings({
   }, [active]);
   if (choices.length < 2)
     return (
-      <p>
-        Para reunir dos años en un vídeo, marca los dos fragmentos en{" "}
-        <strong>Clips → Recuerdos entre años</strong>. Así eliges dónde empieza
-        y termina cada voz.
-      </p>
+      unverified ?? (
+        <p>
+          Para reunir dos años en un vídeo, marca los dos fragmentos en{" "}
+          <strong>Clips → Recuerdos entre años</strong>. Así eliges dónde
+          empieza y termina cada voz.
+        </p>
+      )
     );
   const a = choices[left],
     b = choices[right];
@@ -53,6 +66,7 @@ export function TwoRecordings({
         Escucha los fragmentos que marcaste, con una pausa y un rótulo entre
         ellos. Son grabaciones distintas. Podrían ser voces diferentes.
       </p>
+      {unverified}
       {choices.length > 2 && (
         <div className="actions">
           <label>
@@ -180,6 +194,21 @@ function Screening({ first, second, clue, onUnavailable }: ScreeningProps) {
     };
   }, [selection, trial]);
 
+  useEffect(() => {
+    const pause = () => holder.current?.pause();
+    const hide = () => {
+      if (document.hidden) pause();
+    };
+    document.addEventListener("visibilitychange", hide);
+    document.addEventListener("heirloom:pause", pause);
+    window.addEventListener("pagehide", pause);
+    return () => {
+      document.removeEventListener("visibilitychange", hide);
+      document.removeEventListener("heirloom:pause", pause);
+      window.removeEventListener("pagehide", pause);
+    };
+  }, []);
+
   async function download() {
     if (!movie || pending.current || !played) return;
     holder.current?.pause();
@@ -237,6 +266,9 @@ function Screening({ first, second, clue, onUnavailable }: ScreeningProps) {
       <video
         ref={holder}
         controls
+        controlsList="nodownload noremoteplayback"
+        disableRemotePlayback
+        disablePictureInPicture
         playsInline
         preload="metadata"
         src={movie.url}
@@ -246,6 +278,9 @@ function Screening({ first, second, clue, onUnavailable }: ScreeningProps) {
           " y " +
           second.documentedYear
         }
+        onPlay={(e) => {
+          if (document.hidden) e.currentTarget.pause();
+        }}
         onTimeUpdate={(e) => {
           const frame = e.currentTarget.currentTime * 30;
           const split = first.outFrame - first.inFrame;
@@ -278,8 +313,9 @@ function Screening({ first, second, clue, onUnavailable }: ScreeningProps) {
       />
       <strong aria-live="polite">{title}</strong>
       <p>
-        El MP4 conserva lo que se ve y se oye. No añade las fechas del cuaderno.
-        Si lo compartes, no podrás retirar la copia.
+        La vista previa ya contiene el vídeo en este navegador. El MP4 conserva
+        lo que se ve y se oye. Las fechas del cuaderno quedan fuera. No podrás
+        retirar una copia que ya hayas compartido.
       </p>
       {played ? (
         <button
@@ -297,6 +333,25 @@ function Screening({ first, second, clue, onUnavailable }: ScreeningProps) {
             ? "Quedó una parte sin ver. Vuelve a reproducir la película completa para descargarla."
             : "Reproduce la película completa antes de descargarla."}
         </small>
+      )}
+      {skipped && !played && (
+        <button
+          type="button"
+          onClick={() => {
+            const player = holder.current;
+            if (!player) return;
+            player.currentTime = 0;
+            fail("");
+            void player
+              .play()
+              .then(() => warnSkipped(false))
+              .catch(() =>
+                fail("Pulsa reproducir en el vídeo para volver al principio."),
+              );
+          }}
+        >
+          Volver a ver desde el principio
+        </button>
       )}
       {error && <p role="alert">{error}</p>}
     </>
