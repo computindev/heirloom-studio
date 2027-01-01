@@ -1,6 +1,8 @@
 import {
   attenuation,
   endingRamp,
+  firstReturnShot,
+  quietReturn,
   musicPauses,
   downFrames,
   upFrames,
@@ -45,6 +47,28 @@ export function ambientEdge(
     ...(clip.laughter ?? []),
   ].some((e) => e.inFrame < cut.outFrame && e.outFrame > cut.inFrame);
 }
+function cutInput(path: string, from: number, to: number) {
+  return ["-ss", String(from / 30), "-t", String((to - from) / 30), "-i", path];
+}
+
+function audiblePeak(log: string) {
+  return Number(log.match(/max_volume: ([-.\d]+)/)?.[1]) > -50;
+}
+
+export async function measureAudibleCut(
+  path: string,
+  from: number,
+  to: number,
+  signal: AbortSignal,
+) {
+  const { err } = await ff(
+    [...cutInput(path, from, to), "-af", "volumedetect", "-f", "null", "-"],
+    signal,
+  );
+  if (!err.includes("max_volume:")) throw Error("Medición incompleta.");
+  return audiblePeak(err);
+}
+
 // Measure the exact cut in the existing audibility pass. Suppress the EBU
 // frame log so long recordings don't crowd out the summary.
 export const ambienceMeter =
@@ -195,8 +219,8 @@ function maximum(values: string[]): string {
     ")"
   );
 }
-export function bedFilter(e: Edl) {
-  const ramps = musicPauses(e.acts.flat()).map(
+export function bedFilter(e: Edl, pauses = musicPauses(e.acts.flat())) {
+  const ramps = pauses.map(
     ({ start, end }) =>
       // One 240-sample block of extra lead guarantees zero music at a
       // cut that falls between two blocks. Only the bed is affected.
@@ -246,6 +270,8 @@ async function meter(file: string, filter: string, signal: AbortSignal) {
 }
 
 const aac = ["-ar", "48000", "-ac", "2", "-c:a", "aac", "-b:a", "192k"];
+
+class MixLevelError extends Error {}
 
 type Reading = { level: number; peak: number };
 
@@ -356,7 +382,7 @@ export async function encodeMix(
     first ??= { level, peak };
     trim = next;
   }
-  throw Error(
+  throw new MixLevelError(
     "No puedo bajar esa toma sin cambiar demasiado el resto de la película. En Montaje prueba una reducción menor o vuelve a 0 dB. Se conserva la exportación anterior.",
   );
 }
@@ -390,7 +416,7 @@ async function master(
         ":LRA=11:print_format=json";
       const m = await meter(mix, profile, signal);
       if (!Number.isFinite(Number(m.input_i)))
-        throw Error("La mezcla está en silencio.");
+        throw new MixLevelError("La mezcla está en silencio.");
       inputLevel = Number(m.input_i);
       envelope =
         profile +
@@ -429,7 +455,7 @@ async function master(
     if (peak > -1) ceiling = Math.max(-6, ceiling - (peak + 1.65));
     target = Math.max(-16, Math.min(-12, target - 14 - integrated));
   }
-  throw Error(
+  throw new MixLevelError(
     "La mezcla AAC no alcanza el nivel de entrega. Revisa la pista y el sonido original.",
   );
 }
@@ -483,11 +509,13 @@ export function FfmpegEngineLive(p: Project, tmp: string, picture?: string) {
       ag: string[] = [],
       audible: boolean[] = [],
       softened: boolean[] = [];
-    const reference = cuts.some(
+    const reducedMic = cuts.some(
       (c) => c.keepOriginalAudio && c.originalReduction,
-    )
-      ? join(tmp, "reference.wav")
-      : undefined;
+    );
+    const anchorReturn =
+      !reducedMic && p.finish?.quietReturn && firstReturnShot(cuts) >= 0;
+    const reference =
+      reducedMic || anchorReturn ? join(tmp, "reference.wav") : undefined;
     const pictures = pictureCuts(cuts, plan.sources);
     for (const [i, c] of pictures.entries()) {
       const length = c.outFrame - c.inFrame;
@@ -528,20 +556,13 @@ export function FfmpegEngineLive(p: Project, tmp: string, picture?: string) {
       let treatment = "";
       if (c.keepOriginalAudio) {
         const wav = file(c.clipId + ".wav");
-        const args = [
-          "-ss",
-          String(c.inFrame / 30),
-          "-t",
-          String(length / 30),
-          "-i",
-          wav,
-        ];
+        const args = cutInput(wav, c.inFrame, c.outFrame);
         const meter = ambient ? ambienceMeter : "volumedetect";
         const { err } = await ff(
           [...args, "-af", meter, "-f", "null", "-"],
           signal,
         );
-        audible[i] = Number(err.match(/max_volume: ([-.\d]+)/)?.[1]) > -50;
+        audible[i] = audiblePeak(err);
         if (c.originalReduction && !audible[i])
           throw Error(
             "No detecté sonido suficiente en la toma " +
@@ -573,7 +594,7 @@ export function FfmpegEngineLive(p: Project, tmp: string, picture?: string) {
               i,
               ambient || (p.finish?.duckDb === 7 && !c.muteMusic),
             )) +
-          (reference
+          (reducedMic
             ? ",asplit=2[r" +
               i +
               "][level" +
@@ -588,6 +609,7 @@ export function FfmpegEngineLive(p: Project, tmp: string, picture?: string) {
           "]",
       );
     }
+    const pauses = musicPauses(cuts);
     const windows = ducking(plan.edl, audible, softened);
     const ramps = windows.map(
       ({ start, end, down = 0.05, up = 0.15 }) =>
@@ -597,7 +619,7 @@ export function FfmpegEngineLive(p: Project, tmp: string, picture?: string) {
     let score =
       "(1-" + (1 - attenuation(p.finish?.duckDb)) + "*(" + alpha + "))";
     if (p.finish?.quietEnding) {
-      const { start, end, level } = endingRamp(total, musicPauses(cuts));
+      const { start, end, level } = endingRamp(total, pauses);
       const phase =
         "clip((t-" + start / 30 + ")/" + (end - start) / 30 + ",0,1)";
       score =
@@ -611,6 +633,21 @@ export function FfmpegEngineLive(p: Project, tmp: string, picture?: string) {
         phase +
         ")))";
     }
+    const usualScore = score;
+    if (p.finish?.quietReturn) {
+      const ends = pauses
+        .filter(({ end }) => end < total)
+        .map(({ end }) => end / 30);
+      if (ends.length) {
+        // Each completed pause contributes its end in seconds. Future pauses
+        // contribute zero. The latest end starts a fresh ceiling on the bed.
+        const last = maximum(ends.map((end) => `gte(t,${end})*${end}`));
+        const { level, hold, rise } = quietReturn;
+        const phase = `clip((t-(${last})-${hold / 30})/${rise / 30},0,1)`;
+        const cap = `if(lt(t,${ends[0]}),1,${level}+${(1 - level) / 2}*(1-cos(PI*${phase})))`;
+        score = `min(${score},${cap})`;
+      }
+    }
     const concat = (k: "v" | "a" | "r") => {
       const segments = k === "v" ? pictures : cuts;
       return (
@@ -621,31 +658,47 @@ export function FfmpegEngineLive(p: Project, tmp: string, picture?: string) {
     };
     const original =
       ":v=0:a=1,volume=" + attenuation(p.finish?.sourceReduction ?? 0);
-    ag.push(concat("a") + original + "[orig]");
-    if (reference) ag.push(concat("r") + original + "[baseline]");
-    audio.push("-i", file(plan.musicId));
     ag.push(
-      "[" +
-        cuts.length +
-        ":a]aresample=48000,apad,atrim=end_sample=" +
-        total * 1600 +
-        ",asetpts=PTS-STARTPTS,asetnsamples=n=240:p=0,volume='" +
-        score +
-        bedFilter(plan.edl) +
-        "':eval=frame[bed]",
+      concat("a") +
+        original +
+        (anchorReturn ? ",asplit=2[orig][baseline]" : "[orig]"),
     );
+    if (reducedMic) ag.push(concat("r") + original + "[baseline]");
+    audio.push("-i", file(plan.musicId));
+    const source =
+      "[" +
+      cuts.length +
+      ":a]aresample=48000,apad,atrim=end_sample=" +
+      total * 1600 +
+      ",asetpts=PTS-STARTPTS,asetnsamples=n=240:p=0";
     // Fade the bed, not the last words of a family member.
     const tailSamples =
       p.finish?.dissolve || p.finish?.crossfade ? 21600 : 9600;
-    const tail =
-      ",afade=t=out:ss=" + (total * 1600 - tailSamples) + ":ns=" + tailSamples;
+    const pauseEdges = bedFilter(plan.edl, pauses);
+    const music = (level: string) =>
+      "volume='" +
+      level +
+      pauseEdges +
+      "':eval=frame,afade=t=in:ss=0:ns=960,afade=t=out:ss=" +
+      (total * 1600 - tailSamples) +
+      ":ns=" +
+      tailSamples;
+    if (anchorReturn) {
+      ag.push(
+        source + ",asplit=2[returnBed][usualBed]",
+        "[returnBed]" + music(score) + "[music]",
+        "[usualBed]" + music(usualScore) + "[score]",
+      );
+    } else {
+      ag.push(
+        source +
+          "," +
+          music(score) +
+          (reducedMic ? ",asplit=2[music][score]" : "[music]"),
+      );
+    }
     const combine = "amix=inputs=2:normalize=0:duration=first";
-    ag.push(
-      "[bed]afade=t=in:ss=0:ns=960" +
-        tail +
-        (reference ? ",asplit=2[music][score]" : "[music]"),
-      "[music][orig]" + combine + "[mix]",
-    );
+    ag.push("[music][orig]" + combine + "[mix]");
     if (reference) ag.push("[score][baseline]" + combine + "[reference]");
     const mix = join(tmp, "mix.wav");
     const pcm = (label: string, path: string) => [
@@ -668,7 +721,15 @@ export function FfmpegEngineLive(p: Project, tmp: string, picture?: string) {
       signal,
     );
     const track = join(tmp, "encoded.m4a");
-    await encodeMix(mix, track, total, signal, reference);
+    try {
+      await encodeMix(mix, track, total, signal, reference);
+    } catch (error) {
+      if (!anchorReturn || !(error instanceof MixLevelError)) throw error;
+      // A short film can consist almost entirely of capped entrances. Keep
+      // its audible mix and normal delivery checks when the usual envelope
+      // cannot deliver it. The stricter per-recording contract never falls back.
+      await encodeMix(mix, track, total, signal);
+    }
     const prior = picture ? undefined : await previousPicture(p, plan, signal);
     const master = picture ?? prior;
     p.run.pictureReuse = !!prior;

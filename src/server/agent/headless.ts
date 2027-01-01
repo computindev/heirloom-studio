@@ -32,7 +32,7 @@ import {
 } from "../jobs/db";
 import { applyPlan, DirectorEditError } from "./apply";
 import { readPlan } from "./contract";
-import { localPlan } from "./local";
+import { localPlan, returnScope } from "./local";
 
 export type Permissions = Readonly<{
   write: boolean;
@@ -359,6 +359,7 @@ function mix(f: Project["finish"], { labels }: Permissions) {
     sourceReduction: f?.sourceReduction ?? 0,
     ...(f?.largeCards ? { largeCards: true } : {}),
     ...(f?.quietEnding ? { quietEnding: true } : {}),
+    ...(f?.quietReturn ? { quietReturn: true } : {}),
     ...(f?.softenAmbience ? { softenAmbience: true } : {}),
     duckDb: f?.duckDb ?? 14,
     ...(labels
@@ -673,7 +674,9 @@ function director(
   if (!candidate)
     throw new Problem(
       "no_change",
-      "No se prepararon cambios. Prueba «Acorta la toma 1 en 3 fotogramas».",
+      local.reply === returnScope
+        ? returnScope
+        : "No se prepararon cambios. Prueba «Acorta la toma 1 en 3 fotogramas».",
       !plan.actions.length
         ? "clarify_request"
         : hasUnconfirmedRequests
