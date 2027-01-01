@@ -31,8 +31,11 @@ import {
 } from "../jobs/db";
 import { photoInput } from "../media/photo";
 import { verifiedFile } from "../media/verified";
-import { reviewJpegDates } from "./year-capture.server";
+import { DateReviewChanged, reviewJpegDates } from "./year-capture.server";
 import { local } from "./local.server";
+
+import { checkAlbumDismissal } from "./album-traditions.server";
+export { firstAlbumTradition } from "./album-traditions.server";
 
 function currentCatalog(id: string) {
   const catalog = get(id).catalog;
@@ -89,6 +92,7 @@ export function getYearNotes(input: unknown) {
         catalog.clips.some((clip) => clip.sourceHash === entry.sourceHash),
       ) ?? [],
     home: state.home,
+    albumEvents: state.albumEvents ?? [],
     discarded: state.dismissed.length,
     ideas: matchingIdeas(state.entries, catalog).filter(
       (i) => !state.dismissed.includes(i.id),
@@ -104,7 +108,12 @@ export function editYears(input: unknown) {
       throw new NoteError(
         "Las notas cambiaron en otra pestaña. Revisa la versión guardada antes de continuar.",
       );
-    const next = applyYearChange(state, currentCatalog(projectId), action);
+    if (action.kind === "dismissAlbumEvent")
+      checkAlbumDismissal(db, projectId, action);
+    const next =
+      action.kind === "dismissAlbumEvent"
+        ? { ...state, dismissed: [...state.dismissed, action.id] }
+        : applyYearChange(state, currentCatalog(projectId), action);
     if (action.kind === "clarify" && action.reuseCredit === true) {
       const project = get(projectId);
       const current = next.contributions!.find(
@@ -191,28 +200,45 @@ export async function captureDatesForProject(
   input: unknown,
   signal?: AbortSignal,
 ) {
-  const id = S.decodeUnknownSync(ProjectId)(input);
+  const { projectId: id, after } = S.decodeUnknownSync(
+    S.Struct({
+      projectId: ProjectId,
+      after: S.optionalKey(
+        S.String.check(S.isPattern(/^[1-9][0-9]{0,3}\.[a-f0-9]{64}$/)),
+      ),
+    }),
+    { onExcessProperty: "error" },
+  )(typeof input === "string" ? { projectId: input } : input);
   const project = get(id);
   const notes = getYearNotes(id);
   const saved = new Set(notes.entries.map((n) => n.sourceHash));
-  const wanted = new Set(
-    project
-      .catalog!.clips.filter((c) => c.photo && !saved.has(c.sourceHash))
-      .map((c) => c.sourceHash),
-  );
+  const photos = project
+    .catalog!.clips.filter((clip) => clip.photo)
+    .map((clip) => clip.sourceHash);
+  const wanted = new Set(photos.filter((source) => !saved.has(source)));
   if (project.archive?.originals === false)
     return { status: "not-included" as const };
   if (!wanted.size)
-    return { status: "scanned" as const, candidates: [], limited: false };
+    return {
+      status: "scanned" as const,
+      candidates: [],
+      limited: false,
+      checked: 0,
+      next: undefined,
+    };
   try {
     const review = await reviewJpegDates(
       sourceDirectory(project),
       wanted,
+      hash([id, project.run.id, photos]),
+      after,
       signal,
     );
     return { status: "scanned" as const, ...review };
-  } catch {
+  } catch (error) {
     signal?.throwIfAborted();
+    if (error instanceof DateReviewChanged)
+      return { status: "changed" as const };
     return { status: "unavailable" as const };
   }
 }

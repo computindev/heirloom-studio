@@ -26,7 +26,9 @@ The reader accepts the original capture timestamp in the JPEG’s EXIF subdirect
 
 If the import folder is inaccessible, reconnect its drive or return the folder to its original location, then select **Reintentar búsqueda**. Manual notes remain available while the originals are disconnected. A recovered project can review camera dates when its backup included the originals and their folder is accessible. A recovery without originals offers manual entry.
 
-A review checks at most 230 JPEGs and 4,096 directory entries. It streams at most 64 MiB per file and 512 MiB total, with a 256 KiB header window. Only files whose complete byte stream matches a current project photo are parsed. The review reports a directory limit, oversized file or exhausted read budget. Proposals stay in memory in the owner’s uncached local session. Opening a project, enabling Home ideas, indexing, agent calls and provider analysis do not trigger the reader.
+Each click checks up to 230 JPEGs, reads at most 64 MiB per file and 512 MiB in total, and retains a 256 KiB header window. **Buscar en más fotos** continues at the next JPEG, even after a batch with no dates. The count includes JPEGs with no usable date. Dates and selections from earlier batches stay available so you can compare years across batches. If the list of JPEGs changes between batches, restart the search.
+
+The reader lists at most 4,096 directory entries per batch and sorts their JPEG names locally. Photos outside this directory limit or above the single-file size limit can be documented by hand. Only files whose complete byte stream matches a current project photo are parsed. A project still holds up to 230 confirmed notes. Proposals stay in memory in the owner’s uncached local session. Opening a project, enabling Home ideas, indexing, agent calls and provider analysis do not trigger the reader.
 
 ## Edit private notes
 

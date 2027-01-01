@@ -83,6 +83,9 @@ const State = S.Struct({
   version: S.Literal(1),
   entries: YearEntries,
   contributions: S.optionalKey(FamilyEntries),
+  albumEvents: S.optionalKey(
+    S.Array(digest).check(S.isMaxLength(mixedAlbumLimit)),
+  ),
   home: S.Boolean,
   dismissed: S.Array(digest),
   opened: S.Array(digest),
@@ -127,6 +130,17 @@ const Update = S.Struct({
     S.Struct({ kind: S.Literal("import"), json: S.String }),
     S.Struct({ kind: S.Literal("remove"), sourceHash: digest }),
     S.Struct({ kind: S.Literal("home"), show: S.Boolean }),
+    S.Struct({
+      kind: S.Literal("albumEvent"),
+      sourceHash: digest,
+      enabled: S.Boolean,
+    }),
+    S.Struct({
+      kind: S.Literal("dismissAlbumEvent"),
+      id: digest,
+      peer: ProjectId,
+      review: digest,
+    }),
     S.Struct({ kind: S.Literals(["dismiss", "open"]), id: digest }),
     S.Struct({ kind: S.Literals(["restore", "clear"]) }),
   ]),
@@ -143,7 +157,8 @@ export function readUpdate(input: unknown): YearUpdate {
 }
 
 type IdeaKind = "event" | "subject" | "place";
-const label = (value: string) => value.trim().normalize().replace(/\s+/gu, " ");
+export const yearLabel = (value: string) =>
+  value.trim().normalize().replace(/\s+/gu, " ");
 export function matchingIdeas(notes: readonly YearNote[], catalog: Catalog) {
   const originals = new Set(catalog.clips.map((clip) => clip.sourceHash));
   const groups = new Map<string, { kind: IdeaKind; notes: YearNote[] }>();
@@ -151,7 +166,7 @@ export function matchingIdeas(notes: readonly YearNote[], catalog: Catalog) {
     const id = hash([
       catalog.projectId,
       kind,
-      label(note[kind]!).toLowerCase(),
+      yearLabel(note[kind]!).toLowerCase(),
     ]);
     const group = groups.get(id) ?? { kind, notes: [] };
     group.notes.push(note);
@@ -179,7 +194,7 @@ export function matchingIdeas(notes: readonly YearNote[], catalog: Catalog) {
         {
           id,
           kind,
-          label: label(group[0][kind]!),
+          label: yearLabel(group[0][kind]!),
           years,
           sources: group.map((n) => n.sourceHash),
         },
@@ -205,13 +220,24 @@ const withDefaults = (note: YearNote) => ({
 export function applyYearChange(
   state: YearState,
   catalog: Catalog,
-  action: YearUpdate["action"],
+  action: Exclude<YearUpdate["action"], { kind: "dismissAlbumEvent" }>,
 ): YearState {
   function revised(entries: readonly YearNote[]) {
     const editions = new Set(matchingIdeas(entries, catalog).map(edition));
     return {
       ...state,
       entries,
+      ...(state.albumEvents && {
+        albumEvents: state.albumEvents.filter((source) => {
+          const before = state.entries.find((n) => n.sourceHash === source);
+          const after = entries.find((n) => n.sourceHash === source);
+          return (
+            before &&
+            after &&
+            isDeepStrictEqual(withDefaults(before), withDefaults(after))
+          );
+        }),
+      }),
       opened: state.opened.filter((id) => editions.has(id)),
     };
   }
@@ -242,6 +268,25 @@ export function applyYearChange(
           };
         }),
       };
+    }
+    case "albumEvent": {
+      const selected = new Set(state.albumEvents);
+      if (action.enabled) {
+        const note = state.entries.find(
+          (entry) => entry.sourceHash === action.sourceHash,
+        );
+        if (
+          !note?.event ||
+          note.exclude ||
+          note.approximate ||
+          !catalog.clips.some((clip) => clip.sourceHash === note.sourceHash)
+        )
+          throw new NoteError(
+            "Esta nota ya no tiene un evento con fecha confirmada en el catálogo.",
+          );
+        selected.add(note.sourceHash);
+      } else selected.delete(action.sourceHash);
+      return { ...state, albumEvents: [...selected] };
     }
     case "home":
       return { ...state, home: action.show };

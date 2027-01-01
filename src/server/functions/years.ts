@@ -22,8 +22,15 @@ export const homeYears = createServerFn({ method: "POST" }).handler(
   },
 );
 
-export const reviewYearDates = createServerFn({ method: "POST" })
+export const albumTradition = createServerFn({ method: "POST" })
   .validator((input: string) => input)
+  .handler(async ({ data }) => {
+    const api = await import("./years.server");
+    return api.privateResponse(() => api.firstAlbumTradition(data));
+  });
+
+export const reviewYearDates = createServerFn({ method: "POST" })
+  .validator((input: { projectId: string; after?: string }) => input)
   .handler(async ({ data }) => {
     const api = await import("./years.server");
     return api.privateYearDates(data);
