@@ -161,7 +161,8 @@ export function Portable({ p }: { p: Project }) {
               ? "Incluye esta película, su montaje y todo su material de edición."
               : "Incluye las películas, los montajes y todo su material de edición."}{" "}
             Se guardan también las voces y las tomas sin usar. La carpeta se
-            guarda sin cifrar en este equipo.
+            guarda sin cifrar en este equipo. Los archivos antiguos pueden
+            conservar la ubicación de la cámara.
           </small>
           {lastVerified ? (
             <small>
@@ -403,7 +404,8 @@ export function CopyApprovedStory({
         <small>
           La carpeta se guarda sin cifrar en este equipo. Incluye todas las
           exportaciones guardadas de cada proyecto, la música y el material de
-          edición, incluso voces y tomas sin usar.
+          edición, incluso voces y tomas sin usar. Los archivos antiguos pueden
+          conservar la ubicación de la cámara.
         </small>
         <small>
           Se excluyen las propuestas pendientes, las notas privadas, los

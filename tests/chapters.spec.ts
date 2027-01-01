@@ -151,7 +151,7 @@ test("revisa, descarta y aprueba capítulos privados sin perder la película de 
     });
     await expect(master).toHaveAttribute(
       "href",
-      "/api/media/" + projectId + "/" + current.id,
+      "/api/media/" + projectId + "/" + current.id + "?view=1",
     );
     const box = page.getByRole("region", { name: "Capítulos de la historia" });
     await box.getByRole("button", { name: "Abrir capítulos" }).click();
@@ -175,7 +175,7 @@ test("revisa, descarta y aprueba capítulos privados sin perder la película de 
     const rerender = publish(projectId, "Primer verano", "slateblue", 3);
     await expect(master).toHaveAttribute(
       "href",
-      "/api/media/" + projectId + "/" + rerender.id,
+      "/api/media/" + projectId + "/" + rerender.id + "?view=1",
       { timeout: 15000 },
     );
     await expect(firstChoice.locator("option:checked")).toHaveText(
@@ -681,7 +681,7 @@ test("revisa, descarta y aprueba capítulos privados sin perder la película de 
       }),
     ).toHaveAttribute(
       "href",
-      "/api/media/" + projectId + "/" + newestOpening.id,
+      "/api/media/" + projectId + "/" + newestOpening.id + "?view=1",
     );
     expect(
       await page.evaluate(() => document.documentElement.scrollWidth),

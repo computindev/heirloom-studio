@@ -124,7 +124,9 @@ test("crear, revisar, acortar, cerrar y recuperar la revisión exportada", async
       await expect(manager.getByText(/Desde Studio/)).toContainText(
         "Recuerdos · Versión 2",
       );
-      const [project, film] = href!.split("/").slice(-2);
+      const download = new URL(href!, next.url());
+      expect(download.searchParams.get("view")).toBe("1");
+      const [project, film] = download.pathname.split("/").slice(-2);
       expect(new URL(manager.url()).origin).toBe("http://127.0.0.1:" + port);
       expect(new URL(manager.url()).hash).toBe("#" + project + "/2/" + film);
       await expect(manager.getByLabel("Código de la TV")).toBeVisible();
@@ -288,7 +290,9 @@ test("crear, revisar, acortar, cerrar y recuperar la revisión exportada", async
     const previous = await other
       .getByRole("link", { name: "Descargar B · Versión 1" })
       .getAttribute("href");
-    const [project, film] = previous!.split("/").slice(-2);
+    const download = new URL(previous!, other.url());
+    expect(download.searchParams.get("view")).toBe("1");
+    const [project, film] = download.pathname.split("/").slice(-2);
     await expect(
       other.getByRole("link", { name: "Gestionar pantallas" }),
     ).toHaveAttribute("href", managerAddress + "#" + project + "/1/" + film);
