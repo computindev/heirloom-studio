@@ -28,6 +28,7 @@ function finishDescription(look: Look, onlyPhotos = false) {
         ? "Fundido a negro"
         : "Corte directo",
     look.title && "Título «" + look.title + "»",
+    look.largeCards && (look.title || look.credit) && "Rótulos grandes",
     look.credit && "Crédito «" + look.credit + "»",
     !onlyPhotos && "Música con voces " + reduction(look.duckDb ?? 14),
     !onlyPhotos && "Sonido original " + reduction(look.sourceReduction ?? 0),
@@ -80,8 +81,10 @@ export function CompareEdits({
   );
   const [removalIndex, chooseRemoval] = useState(0);
   const removal = removed[Math.min(removalIndex, removed.length - 1)];
+  const cardSizeChanged = !!finish?.largeCards !== !!p.finish?.largeCards;
   const creditOnly =
-    (finish?.credit ?? "") !== (p.finish?.credit ?? "") &&
+    ((finish?.credit ?? "") !== (p.finish?.credit ?? "") ||
+      (cardSizeChanged && !!finish?.credit.trim() && !finish?.title.trim())) &&
     (finish?.title ?? "") === (p.finish?.title ?? "");
   const endingChanged = !!finish?.quietEnding !== !!p.finish?.quietEnding;
   const first =

@@ -13,6 +13,7 @@ export const operations = [
   "shotGain",
   "scene",
   "intimate",
+  "grandparents",
   "ending",
   "photos",
   "cutaway",

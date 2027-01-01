@@ -1,4 +1,6 @@
 import { setOriginalReduction } from "../../mix";
+import { creditLayout, creditTiming, finalImageFrames } from "../../credit";
+import { formats } from "../../schemas/formats";
 import { editableFrames } from "../../photo-time";
 import type { Project } from "../../schemas/commands";
 import { Finish } from "../../schemas/commands";
@@ -109,6 +111,7 @@ function snapshot(acts: Sequence, finish: Look) {
     finish.sourceReduction ?? 0,
     !!finish.softenAmbience,
     !!finish.quietEnding,
+    !!finish.largeCards,
   ]);
 }
 const sameWindow = (a: Piece, b: Piece) =>
@@ -680,6 +683,100 @@ export function applyPlan(
           amount === 1
             ? "Bajo el volumen del último tramo con música si supera el nivel de acompañamiento. Conservo las grabaciones y las pausas."
             : "Recupero la música del final sin cambiar las pausas.",
+        );
+        break;
+      }
+      case "grandparents": {
+        if (amount || text)
+          fail("Pide la versión para los abuelos sin parámetros adicionales.");
+        const mark = edl.keptMoment;
+        let room =
+          (scoreFor(p.musicId) ? 18000 : (p.musicFrames ?? 0)) -
+          edl.durationFrames;
+        for (const [index, piece] of cuts.entries()) {
+          const clip = catalog.clips.find((c) => c.clipId === piece.clipId)!;
+          // A divided still can already span several shots. Keep deliberate
+          // reprises, pauses, protected sources and pending manual trims intact.
+          if (
+            !clip.photo ||
+            clip.hasAudio ||
+            piece.muteMusic ||
+            piece.cutawayPhotoId ||
+            mark?.clipId === piece.clipId ||
+            cuts.some(
+              (other, j) => j !== index && other.clipId === piece.clipId,
+            ) ||
+            !saved.some((c) => sameWindow(c, piece))
+          )
+            continue;
+          const extra = Math.min(
+            105 - lengthOf(piece),
+            room,
+            handles(cuts, index, editableFrames(clip)).after,
+          );
+          if (extra <= 0) continue;
+          acts = replaceAt(acts, index, {
+            ...piece,
+            outFrame: piece.outFrame + extra,
+          });
+          room -= extra;
+          const seconds = ((lengthOf(piece) + extra) / 30)
+            .toFixed(1)
+            .replace(".", ",");
+          changes.push(
+            `Toma ${index + 1} · La foto permanece ${seconds} s en pantalla para verla con calma (+${extra} f).`,
+          );
+        }
+        const protectedMix = mark?.keepOriginalAudio && !mark.muteMusic;
+        const duck = finish.duckDb ?? 14;
+        if (
+          !protectedMix &&
+          !plan.actions.some(({ op }) => op === "duck") &&
+          duck < 20 &&
+          cuts.some((c) => c.keepOriginalAudio && !c.muteMusic) &&
+          duck === (p.finish?.duckDb ?? 14)
+        ) {
+          finish = { ...finish, duckDb: 20 };
+          changes.push(
+            `Para oír mejor la grabación, la música baja 20 dB donde se mezclan ambas pistas (antes, ${duck} dB).`,
+          );
+        }
+        if (!finish.largeCards && !p.finish?.largeCards) {
+          const { width, height } = formats[p.format ?? "wide"];
+          const current = creditLayout(finish.credit, width, height);
+          const large = creditLayout(finish.credit, width, height, true);
+          const bigger = large && current && large.size > current.size;
+          if (finish.title.trim() || bigger) {
+            finish = { ...finish, largeCards: true };
+            changes.push(
+              "Ajusté los rótulos sobre fondo oscuro para leerlos a distancia. Conservé las palabras.",
+            );
+          }
+          if (current && !bigger)
+            notices.push(
+              "El crédito ya ocupa el ancho disponible. Para aumentar su tamaño, abrevia el texto en Montaje.",
+            );
+        }
+        if (finish.credit.trim()) {
+          const finalCuts = acts.flat();
+          const total = finalCuts.reduce((n, c) => n + lengthOf(c), 0);
+          const last = finalImageFrames(
+            finalCuts,
+            (id) => catalog.clips.find((c) => c.clipId === id)?.frames,
+          );
+          const { start, fade } = creditTiming(total, last);
+          if (
+            total - start - 2 * fade <
+            Math.max(45, Array.from(finish.credit.trim()).length * 2)
+          )
+            notices.push(
+              "La imagen final deja poco tiempo para leer el crédito. Prueba con una toma más larga o menos palabras.",
+            );
+        }
+        notices.push(
+          changes.length > changeIndex
+            ? "Compara la prueba con la versión guardada antes de elegir."
+            : "Las fotos, los rótulos y la mezcla ya tienen esos ajustes o han alcanzado sus límites. Conservé el montaje.",
         );
         break;
       }

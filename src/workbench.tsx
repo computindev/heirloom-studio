@@ -151,9 +151,16 @@ export function Preview({
       ? finish.title
       : "";
   const { width, height } = formats[p.format ?? "wide"];
+  const titleCard = useMemo(
+    () =>
+      finish.largeCards
+        ? creditLayout(activeTitle, width, height, "title")
+        : undefined,
+    [activeTitle, finish.largeCards, width, height],
+  );
   const credit = useMemo(
-    () => creditLayout(finish.credit, width, height),
-    [finish.credit, width, height],
+    () => creditLayout(finish.credit, width, height, finish.largeCards),
+    [finish.credit, finish.largeCards, width, height],
   );
   const last = useMemo(
     () =>
@@ -293,7 +300,21 @@ export function Preview({
             hidden={frame < windowOnScreen.start || frame >= windowOnScreen.end}
           />
         )}
-        {activeTitle && <strong>{activeTitle}</strong>}
+        {titleCard ? (
+          <div
+            className="filmCredit"
+            style={{
+              top: "76%",
+              transform: "translate(-50%, -50%)",
+              fontSize: `${(100 * titleCard.size) / width}cqw`,
+              padding: `${(100 * titleCard.padding) / width}cqw`,
+            }}
+          >
+            {titleCard.text}
+          </div>
+        ) : (
+          activeTitle && <strong>{activeTitle}</strong>
+        )}
         {credit && pos > onset && (
           <div
             className="filmCredit"
@@ -1060,6 +1081,18 @@ export function Workbench({
               onChange={(e) => finishWith({ credit: e.target.value })}
             />
           </label>
+          {(finish.title.trim() || finish.credit.trim()) && (
+            <label>
+              <input
+                type="checkbox"
+                checked={!!finish.largeCards}
+                onChange={(e) =>
+                  finishWith({ largeCards: e.currentTarget.checked })
+                }
+              />
+              Rótulos grandes con fondo oscuro
+            </label>
+          )}
           <label>
             Transición entre actos
             <select

@@ -367,6 +367,7 @@ export function DirectorChat({
                     )
                       ? ["Incluye más fotos"]
                       : []),
+                    "Haz una versión para los abuelos",
                     "Título: Una tarde juntos",
                     "Color cálido; encadenado suave",
                   ].map((text) => (

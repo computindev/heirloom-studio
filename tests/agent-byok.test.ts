@@ -207,6 +207,33 @@ afterAll(() => {
 
 for (const provider of ["gemini", "openai"] as const) {
   const tokens = provider === "gemini" ? 20 : 24;
+  test(
+    provider +
+      " leaves grandparents edit decisions and card text on this device",
+    async () => {
+      const message = "Make a version for the grandparents.";
+      transport.mockResolvedValueOnce(
+        stream(
+          provider,
+          JSON.stringify({
+            reply: "",
+            actions: [{ op: "grandparents", shot: 2, amount: 0, text: "" }],
+          }),
+        ),
+      );
+      const reply = await ask({ provider, message });
+      const local = await ask({ provider: "local", remote: false, message });
+      expect(reply).toEqual({ ...local, tokens });
+      expect(reply.candidate?.finish).toMatchObject({
+        largeCards: true,
+        title: "PRIVADO-borrador",
+      });
+      expect(await new Request(...transport.mock.calls[0]).text()).not.toMatch(
+        /PRIVADO|sourceHash|inFrame/,
+      );
+      expect(db.get(p.id)).toEqual(p);
+    },
+  );
   test.each([
     ["Remove the repetitive shots.", "deduplicate"],
     [
@@ -278,6 +305,8 @@ for (const provider of ["gemini", "openai"] as const) {
       15,
     ],
     ["Color cálido", "deduplicate", 1, 0],
+    ["Make a version for the grandparents.", "shorterFilm", 2, 0],
+    ["Color cálido", "grandparents", 2, 0],
     ["No bajes la voz de la toma 2", "shotGain", 2, 6],
     ["Apaga el sonido original de la toma 2", "gain", 1, 12],
     ["Move shot 1 to the end; lower the crowd by 9 dB", "shotGain", 2, 9],
