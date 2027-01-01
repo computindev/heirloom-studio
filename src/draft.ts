@@ -1,3 +1,4 @@
+import { canReduceWind, fieldMix } from "./wind";
 import { editableFrames } from "./photo-time";
 import { cutawayWindow } from "./cutaway";
 import { editFrameLimit } from "./scores";
@@ -109,6 +110,11 @@ export function checkedDraft(
       ? (value.keptMoment ?? undefined)
       : p.edl.keptMoment;
   if (keptMoment && !validMoment(keptMoment, p.catalog)) return;
+  if (
+    value.finish.reduceWind &&
+    (!fieldMix(p) || !canReduceWind(p, acts, value.finish, !!keptMoment))
+  )
+    return;
   return {
     acts,
     keptMoment,

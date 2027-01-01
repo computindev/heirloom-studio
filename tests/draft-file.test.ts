@@ -150,3 +150,15 @@ test("only offer a download when both the current edit and the chosen undo step 
     writeDraftFile({ ...p, revision: p.revision + 1 }, current),
   ).toThrow(staleDraftFile);
 });
+
+test("no imported draft step may introduce a microphone filter on other recordings", () => {
+  const { p, current, previous } = fixture();
+  const valid = writeDraftFile(p, current, previous);
+  for (const name of ["current", "previous"]) {
+    const parsed = JSON.parse(valid);
+    parsed[name].finish.reduceWind = true;
+    expect(() => readDraftFile(p, JSON.stringify(parsed))).toThrow(
+      invalidDraftFile,
+    );
+  }
+});
