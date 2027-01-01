@@ -8,21 +8,41 @@ const overlap = (a: Span, b: Span) =>
 export const exchangePauseFrames = 48;
 // A pause is part of the exchange. Join overlapping transcript / VAD evidence
 // and nearby replies before deciding whether the conversation fits.
-export function exchanges(clip: Clip) {
-  if (!clip.hasAudio) return [];
+function groupSpans(events: Span[], frames: number, pause?: number) {
   const groups: Span[] = [];
-  for (const e of [
-    ...(clip.voice ?? []),
-    ...(clip.transcript ?? []),
-    ...(clip.reservedVoice ?? []),
-  ].sort((a, b) => a.inFrame - b.inFrame)) {
-    if (e.inFrame >= e.outFrame || e.outFrame > clip.frames) continue;
+  for (const e of events.sort((a, b) => a.inFrame - b.inFrame)) {
+    if (e.inFrame >= e.outFrame || e.outFrame > frames) continue;
     const prev = groups.at(-1);
-    if (prev && e.inFrame - prev.outFrame <= exchangePauseFrames)
+    if (
+      prev &&
+      (pause === undefined
+        ? e.inFrame < prev.outFrame
+        : e.inFrame - prev.outFrame <= pause)
+    )
       prev.outFrame = Math.max(prev.outFrame, e.outFrame);
     else groups.push({ inFrame: e.inFrame, outFrame: e.outFrame });
   }
   return groups;
+}
+
+export function exchanges(clip: Clip) {
+  if (!clip.hasAudio) return [];
+  const base = groupSpans(
+    [
+      ...(clip.voice ?? []),
+      ...(clip.transcript ?? []),
+      ...(clip.reservedVoice ?? []).filter((v) => !v.bounded),
+    ],
+    clip.frames,
+    exchangePauseFrames,
+  );
+  // Fresh reservations already include their detector exchanges and the
+  // ASR edges. Applying a second pause allowance to these edges could
+  // silence an independent reply. Older reservations keep the same rule.
+  const bounded = clip.reservedVoice?.filter((v) => v.bounded);
+  return bounded?.length
+    ? groupSpans([...base, ...bounded], clip.frames)
+    : base;
 }
 
 // Editorial choices describe the exchange, never a speaker's inner state.
@@ -80,6 +100,8 @@ const directions = {
 } as const;
 
 export function interpretSpanish(raw: string, hints: Tone[] = []): Tone {
+  // A provider's privacy flag applies even outside our local alphabet.
+  if (hints.includes("delicate")) return "delicate";
   const t = raw
     .toLowerCase()
     .normalize("NFD")
@@ -89,7 +111,6 @@ export function interpretSpanish(raw: string, hints: Tone[] = []): Tone {
   if (!t) return "unknown";
   const has = (key: Tone) => hints.includes(key);
   if (
-    has("delicate") ||
     /\b(?:(?:do not|don t|dont|stop) (?:record|recording|film|filming|post|share)(?: me| us| this| that| it)?|please (?:stop filming|turn (?:it|the camera) off)|keep (?:it|this|that) private)\b/.test(
       t,
     ) ||
@@ -149,6 +170,41 @@ export function interpretSpanish(raw: string, hints: Tone[] = []): Tone {
     return "routine";
   return "unknown";
 }
+// Interpret contiguous text only. An omitted line may have changed the
+// sense of the entire exchange. An explicit privacy request still wins.
+export function interpretLines(lines: NonNullable<Clip["transcript"]>): Tone {
+  const groups: Array<Array<(typeof lines)[number]>> = [];
+  for (const line of lines) {
+    if (
+      !groups.length ||
+      line.omissionBefore ||
+      groups.at(-1)?.at(-1)?.omissionAfter
+    )
+      groups.push([]);
+    groups.at(-1)!.push(line);
+  }
+  const tones = groups.map((group) =>
+    interpretSpanish(
+      group.map((t) => t.text.trim()).join(" "),
+      group.map((t) => t.intent ?? "unknown"),
+    ),
+  );
+  if (tones.includes("delicate")) return "delicate";
+  return tones.length === 1 &&
+    !lines[0].omissionBefore &&
+    !lines.at(-1)?.omissionAfter
+    ? tones[0]
+    : "unknown";
+}
+
+export function quoteText(line: NonNullable<Clip["transcript"]>[number]) {
+  const words = line.text.trim();
+  if (!words) return "";
+  return (
+    (line.omissionBefore ? "… " : "") + words + (line.omissionAfter ? " …" : "")
+  );
+}
+
 export function reading(clip: Clip, window: Span) {
   if (clip.hasAudio && clip.reservedVoice?.some((v) => overlap(v, window)))
     return {
@@ -156,18 +212,15 @@ export function reading(clip: Clip, window: Span) {
       label: "Voz reservada",
       tone: "delicate" as const,
       reason:
-        "La copia omite el texto de esta voz. Escúchala antes de activarla.",
+        "Se ha omitido el texto de esta voz. Escúchala antes de activarla.",
       quote: "",
       inFrame: window.inFrame,
       outFrame: window.outFrame,
     };
   const lines = clip.transcript?.filter((t) => overlap(t, window)) ?? [];
   if (!clip.hasAudio || !lines.some((t) => t.intent !== undefined)) return;
-  const quote = lines.map((t) => t.text.trim()).join(" ");
-  const tone = interpretSpanish(
-    quote,
-    lines.map((t) => t.intent ?? "unknown"),
-  );
+  const quote = lines.map(quoteText).join(" ");
+  const tone = interpretLines(lines);
   return {
     ...directions[tone],
     tone,
@@ -180,12 +233,7 @@ export function reading(clip: Clip, window: Span) {
 export function sensitiveAudio(clip: Clip, window: Span) {
   if (clip.reservedVoice?.some((range) => overlap(range, window))) return true;
   const lines = (clip.transcript ?? []).filter((line) => overlap(line, window));
-  return (
-    interpretSpanish(
-      lines.map((line) => line.text).join(" "),
-      lines.map((line) => line.intent ?? "unknown"),
-    ) === "delicate"
-  );
+  return interpretLines(lines) === "delicate";
 }
 
 // A matching stage direction supports the whole transcript interval. Its

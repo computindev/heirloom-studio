@@ -316,6 +316,10 @@ export function ClipPreview(props: Preview) {
     />
   );
 }
+
+// The media clock can round a frame timestamp by less than a millisecond.
+const mediaTimeTolerance = 0.001;
+
 function Player({
   clip,
   src,
@@ -342,7 +346,7 @@ function Player({
       if (!limited || video.paused || video.seeking || !video.playbackRate)
         return;
       const left = end - video.currentTime;
-      if (left <= 0.001) {
+      if (left <= mediaTimeTolerance) {
         video.pause();
         if (video.currentTime > end) video.currentTime = end;
         setEnded(true);
@@ -369,9 +373,15 @@ function Player({
     return () => video.pause();
   }, []);
 
+  function seekToStart(video: HTMLVideoElement) {
+    // Seeking an already cued frame can make the browser buffer it again.
+    if (Math.abs(video.currentTime - start) > mediaTimeTolerance)
+      video.currentTime = start;
+  }
+
   function play(repeat: boolean) {
     const video = player.current!;
-    if (repeat) video.currentTime = start;
+    if (repeat) seekToStart(video);
     setEnded(false);
     setLimited(repeat);
     void video.play().catch(() => {
@@ -388,7 +398,7 @@ function Player({
         onError={() => setUnavailable(true)}
         onLoadedMetadata={(e) => {
           const video = e.currentTarget;
-          video.currentTime = start;
+          seekToStart(video);
           // A metadata seek can suppress native autoplay in a newly opened
           // dialog. The click chose this excerpt. Keep controls if playback
           // still needs a second gesture on this device.
@@ -400,9 +410,9 @@ function Player({
           const v = e.currentTarget;
           if (
             limited &&
-            (v.currentTime < start || v.currentTime >= end - 0.001)
+            (v.currentTime < start || v.currentTime >= end - mediaTimeTolerance)
           )
-            v.currentTime = start;
+            seekToStart(v);
           setEnded(false);
         }}
       />

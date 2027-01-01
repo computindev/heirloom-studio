@@ -1,6 +1,6 @@
 import type { Project } from "./schemas/commands";
 import type { Catalog } from "./schemas/contracts";
-import { laughterEvents, sensitiveAudio } from "./dialogue";
+import { laughterEvents, sensitiveAudio, quoteText } from "./dialogue";
 
 type Clip = Catalog["clips"][number];
 type Source = Pick<Project, "catalog" | "edl" | "indexErrors" | "evidence">;
@@ -70,12 +70,12 @@ function occurrences(
       : [];
   const quotes = lines
     .filter((t) => matches?.(t.text))
-    .map(({ inFrame, outFrame, text }) => ({
+    .map((line) => ({
       clipId,
       kind: "transcript" as const,
-      inFrame,
-      outFrame,
-      text,
+      inFrame: line.inFrame,
+      outFrame: line.outFrame,
+      text: quoteText(line),
     }));
   if (matches && !quotes.length && !matches(description)) return [];
 
@@ -106,7 +106,7 @@ function occurrences(
             (v) => v.inFrame < line.outFrame && v.outFrame > line.inFrame,
           )
         )
-          add("transcript", line, line.text);
+          add("transcript", line, quoteText(line));
     } else if (moment === "laughter") {
       for (const e of laughterEvents(c)) add("laughter", e);
     } else {

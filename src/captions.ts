@@ -1,4 +1,9 @@
-import { completeAudioAt, exchanges, interpretSpanish } from "./dialogue";
+import {
+  completeAudioAt,
+  exchanges,
+  interpretLines,
+  quoteText,
+} from "./dialogue";
 import type { Project } from "./schemas/commands";
 
 export type Caption = {
@@ -77,9 +82,10 @@ export function captionsFor(p: Project): Caption[] {
       if (
         at < 0 ||
         exchange.outFrame + offsets[at] > final.frames ||
-        group.some((line) => line.intent === "delicate") ||
-        interpretSpanish(group.map((line) => line.text).join(" ")) ===
-          "delicate"
+        clip.reservedVoice?.some(
+          (v) => v.inFrame < exchange.outFrame && exchange.inFrame < v.outFrame,
+        ) ||
+        interpretLines(group) === "delicate"
       )
         continue;
       // Whisper can round consecutive boundaries to the same video frame.
@@ -87,8 +93,9 @@ export function captionsFor(p: Project): Caption[] {
       const start = cues.length;
       let index = at;
       const seen = new Set<string>();
+      let omittedAfterPrevious = false;
       for (const line of group) {
-        const text = clean(line.text);
+        const text = clean(quoteText(line));
         if (
           !text ||
           line.inFrame >= line.outFrame ||
@@ -102,12 +109,15 @@ export function captionsFor(p: Project): Caption[] {
         const inFrame = line.inFrame + offsets[at];
         const outFrame = line.outFrame + offsets[at];
         const prev = cues.length > start ? cues.at(-1) : undefined;
+        const omitted = omittedAfterPrevious || line.omissionBefore;
+        omittedAfterPrevious = !!line.omissionAfter;
         if (prev && prev.cutId === cuts[index].cutId) {
           const gap = inFrame - prev.outFrame;
           // A one-syllable caption followed immediately by a reaction
           // is unreadable as a separate flash. Keep both words, the first
           // onset and final release. Never join two clips or long lines.
           if (
+            !omitted &&
             gap >= -1 &&
             gap <= 2 &&
             (prev.outFrame - prev.inFrame < 12 || outFrame - inFrame < 12) &&

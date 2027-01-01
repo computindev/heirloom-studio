@@ -2,7 +2,7 @@
 
 En **Nuevo proyecto**, deja **Cuidar las voces** activo. Selecciona **Interpretar conversaciones** para usar también las palabras. El texto queda guardado en el proyecto. Revisa el audio, las imágenes y las transcripciones antes de compartir. Los títulos del panel describen posibles funciones del diálogo y pueden ser incorrectos.
 
-## Opción local en español
+## Opción local en español o inglés
 
 En un Mac con Homebrew, desde el directorio del repositorio, ejecuta el instalador una vez.
 
@@ -14,7 +14,9 @@ El instalador usa `brew install whisper.cpp` si falta el ejecutable y descarga e
 
 Cierra la app y vuelve a abrirla. Desde la terminal reinicia tanto la web como el trabajador. Para usar una instalación existente puedes indicar las rutas absolutas al ejecutable y al modelo multilingüe en `WHISPER_PATH` y `WHISPER_MODEL`. Sin esas variables el programa busca `whisper-cli` en el PATH y el modelo en la ubicación anterior.
 
-El modo manual funciona sin conexión tras la instalación. Silero encuentra intervalos de voz. Whisper transcribe en español. Studio cruza los tiempos de ambas fuentes, agrupa las respuestas cercanas y aplica reglas de lenguaje en español. Una frase negada, un acento, el ruido o la ironía pueden cambiar la interpretación. Si falla la transcripción, se muestra un aviso y se conservan las reglas de voz y pausas. Ningún fallo local activa Gemini.
+El modo manual funciona sin conexión tras la instalación. Silero localiza posibles voces. En las grabaciones cortas con poca voz detectada hace una segunda escucha que reduce el ruido grave y agudo. Esa señal se usa solo para buscar momentos. El montaje y Whisper usan la grabación sin ese filtro. Elige el idioma hablado antes de crear el proyecto. Studio cruza los tiempos de ambas fuentes, agrupa las respuestas cercanas y aplica reglas de lenguaje en español. Una frase negada, un acento, el ruido o la ironía pueden cambiar la interpretación. Si falla la transcripción, se muestra un aviso y se conservan las reglas de voz y pausas. Ningún fallo local activa Gemini.
+
+Si Whisper devuelve palabras con poco respaldo, Studio conserva el audio para escuchar y omite la frase en las citas y subtítulos. En **Clips** sigue **Por escuchar** para revisar las grabaciones sin texto. Un fragmento puede contener ruido, voces lejanas o un error de detección. Los puntos suspensivos al comienzo, en medio o al final de una cita señalan texto omitido. Si falta una parte del intercambio, Studio evita atribuirle una emoción o sugerir música por esas palabras. Las peticiones de privacidad siguen teniendo prioridad. Las frases separadas por una omisión no forman una cita exacta. Revisa las palabras antes de compartir una película. Si tu versión de `whisper-cli` no entrega la información de confianza con `-ojf`, actualiza `whisper.cpp` para obtener texto.
 
 ## Opción con Gemini
 

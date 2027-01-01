@@ -1317,3 +1317,37 @@ test("MCP proposes the music bridge without changing the approved revision", asy
   expect(state).not.toHaveProperty("finish.musicBridge");
   expect(db.get(projectId).revision).toBe(p.revision);
 });
+
+test("el catálogo autorizado conserva ambas omisiones, incluso al buscar una frase", async () => {
+  const { p, env, projectId, publish } = await workspace();
+  Object.assign(p.catalog!.clips[0].transcript![0], {
+    omissionBefore: true,
+    omissionAfter: true,
+  });
+  const draft = assemble(p.catalog!);
+  draft.acts[0][0].keepOriginalAudio = true;
+  p.edl = compile(draft, p.catalog!, 1);
+  publish();
+  const { call } = await connect(env, "--transcripts");
+  expect(await call("catalog", { projectId, alias: "c1" })).toMatchObject({
+    clips: [
+      {
+        transcript: [
+          {
+            text: "Diálogo privado",
+            omissionBefore: true,
+            omissionAfter: true,
+          },
+        ],
+      },
+    ],
+  });
+  expect(
+    await call("search", { projectId, text: "diálogo", limit: 1 }),
+  ).toMatchObject({
+    hits: [{ text: "… Diálogo privado …" }],
+  });
+  expect(await call("captions", { projectId })).toMatchObject({
+    cues: [{ text: "… Diálogo privado …" }],
+  });
+});

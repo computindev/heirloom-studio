@@ -311,48 +311,85 @@ for (const clue of ["abrazo", "barrio", "topacio"]) {
   test(
     "la vista previa protegida espera una decisión en Clips · " + clue,
     async ({ page }) => {
-      const unmutedStarts: string[] = [];
-      await page.exposeFunction("recordAudibleStart", (src: string) =>
-        unmutedStarts.push(src),
-      );
+      type MediaEvent = { type: string; src: string };
+      const events: MediaEvent[] = [];
+      await page.exposeFunction("recordPreviewEvent", (event: MediaEvent) => {
+        events.push(event);
+      });
       await page.addInitScript(() => {
-        document.addEventListener(
-          "playing",
-          (event) => {
-            const target = event.target;
-            if (target instanceof HTMLVideoElement && !target.muted)
-              (
-                window as unknown as { recordAudibleStart(src: string): void }
-              ).recordAudibleStart(target.currentSrc);
-          },
-          true,
-        );
+        const previewWindow = window as typeof window & {
+          recordPreviewEvent(event: MediaEvent): void;
+        };
+        const play = HTMLMediaElement.prototype.play;
+        HTMLMediaElement.prototype.play = function () {
+          previewWindow.recordPreviewEvent({
+            type: "request",
+            src: this.currentSrc || this.src,
+          });
+          return play.call(this);
+        };
+        for (const type of ["play", "playing", "seeking"]) {
+          document.addEventListener(
+            type,
+            ({ target }) => {
+              if (!(target instanceof HTMLVideoElement)) return;
+              if (type === "seeking" && target.paused) return;
+              if (type === "playing" && (target.muted || !target.volume))
+                return;
+              previewWindow.recordPreviewEvent({
+                type,
+                src: target.currentSrc,
+              });
+            },
+            true,
+          );
+        }
       });
       const found = await searchFor(page, clue, clue === "topacio");
       await found.getByRole("button", { name: /en Clips/ }).click();
       const dialog = page.getByRole("dialog");
+      await expect(
+        dialog.getByRole("heading", { name: "Café anturio del barrio" }),
+      ).toBeVisible();
       const video = dialog.locator("video");
       await expect
         .poll(() =>
           video.evaluate(
-            (v: HTMLVideoElement) => (v as HTMLVideoElement).readyState,
+            (v: HTMLVideoElement) => !v.seeking && v.readyState >= 2,
           ),
         )
-        .toBeGreaterThanOrEqual(2);
+        .toBe(true);
       await expect(dialog.getByText(/audio reservado/i)).toBeVisible({
         timeout: 2000,
       });
+      const start = clue === "abrazo" ? 43 / 30 : 0;
+      const end = clue === "abrazo" ? 89 / 30 : 4;
       const snapshot = await video.evaluate((v: HTMLVideoElement) => ({
+        src: v.currentSrc,
         paused: v.paused,
         time: v.currentTime,
       }));
+      expect(snapshot.src).toMatch(/0002\/[^/]+\.mp4$/);
       expect(snapshot.paused).toBe(true);
-      expect(snapshot.time).toBeCloseTo(clue === "abrazo" ? 43 / 30 : 0, 2);
-      expect(unmutedStarts).toEqual([]);
+      expect(snapshot.time).toBeCloseTo(start, 2);
+      expect(events).toEqual([]);
       await dialog
         .getByRole("button", { name: /Reproducir con audio/ })
         .click();
-      await expect.poll(() => unmutedStarts.length).toBe(1);
+      await expect
+        .poll(() => events)
+        .toContainEqual({ type: "playing", src: snapshot.src });
+      await expect(video).toHaveJSProperty("paused", true);
+      expect(
+        await video.evaluate((v: HTMLVideoElement) => v.currentTime),
+      ).toBeCloseTo(end, 2);
+      expect([...new Set(events.map((event) => event.src))]).toEqual([
+        snapshot.src,
+      ]);
+      // Buffering may emit another playing event without a new play request.
+      expect(
+        events.map((e) => e.type).filter((type) => type !== "playing"),
+      ).toEqual(["request", "play"]);
     },
   );
 }
