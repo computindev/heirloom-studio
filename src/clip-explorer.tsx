@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ChevronLeft,
   ChevronRight,
@@ -112,19 +112,25 @@ export function useClipExplorer(p: Project, open: Open, listen: boolean) {
     set((current) => ({ ...current, ...patch }));
     move(0);
   }
-  function jump(hit: ClipHit) {
-    const clip = rows.find((c) => c.clipId === hit.clipId);
-    if (clip) open(clip, hit.inFrame, hit.outFrame);
-  }
-  function openClip(clip: Clip) {
-    if (!match) return open(clip, 0);
-    const first =
-      match.clipId === clip.clipId
-        ? match
-        : hits.find((h) => h.clipId === clip.clipId);
-    if (first) jump(first);
-    else open(clip, 0);
-  }
+  const jump = useCallback(
+    (hit: ClipHit) => {
+      const clip = rows.find((c) => c.clipId === hit.clipId);
+      if (clip) open(clip, hit.inFrame, hit.outFrame);
+    },
+    [rows, open],
+  );
+  const openClip = useCallback(
+    (clip: Clip) => {
+      if (!match) return open(clip, 0);
+      const first =
+        match.clipId === clip.clipId
+          ? match
+          : hits.find((h) => h.clipId === clip.clipId);
+      if (first) jump(first);
+      else open(clip, 0);
+    },
+    [match, hits, open, jump],
+  );
   const controls = (
     <section
       role="search"

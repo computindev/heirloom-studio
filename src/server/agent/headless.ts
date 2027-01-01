@@ -16,7 +16,12 @@ import {
 } from "../../agent/place-history";
 import { audioRequest, laughterRequest } from "../../arrange";
 import { recordingCheck } from "../../recording-check";
-import { readyForAssembly } from "../../assembly";
+import {
+  localOtherCut,
+  otherCutNotices,
+  readyForAssembly,
+  shorterTarget,
+} from "../../assembly";
 import { captionFile, captionsFor, searchCaptions } from "../../captions";
 import { searchClips } from "../../clip-search";
 import { Command, ProposalCommand, type Project } from "../../schemas/commands";
@@ -303,6 +308,13 @@ function summary(p: Project, permissions: Permissions) {
     canAssembleLocally:
       ["failed", "cancelled"].includes(run.status) && readyForAssembly(p),
     targetFrames: p.targetFrames,
+    shorterTargetFrames: shorterTarget(p),
+    selectionSummary: p.selectionSummary && {
+      files: p.selectionSummary.files,
+      distinct: p.selectionSummary.distinct,
+      duplicates: p.selectionSummary.duplicates,
+      excluded: p.selectionSummary.excluded,
+    },
     durationFrames: p.edl?.durationFrames,
     clipCount: p.catalog?.clips.length ?? 0,
     pendingAnalysis: Object.keys(p.indexErrors ?? {}).length,
@@ -318,6 +330,7 @@ function summary(p: Project, permissions: Permissions) {
     chosenStory: p.chosenStory,
     proposalId: p.proposalId,
     proposalSource: p.proposalSource,
+    otherCutNotice: run.otherCutNotice && otherCutNotices[run.otherCutNotice],
     proposalFromRevision: p.proposalFromRevision,
     output: p.output && {
       artifactId: p.output.id,
@@ -695,7 +708,12 @@ function director(
     if (["arrange", "fix", "deduplicate", "shorterFilm"].includes(action.op))
       requireGestures(permissions);
   }
-  const { candidate, hasUnconfirmedRequests } = applyPlan(p, plan);
+  const { candidate, hasUnconfirmedRequests } = applyPlan(
+    p,
+    plan,
+    undefined,
+    permissions.labels && permissions.transcripts,
+  );
   if (!candidate)
     throw new Problem(
       "no_change",
@@ -772,6 +790,7 @@ function needsProvider(p: Project, action: string) {
     if (p.run.operation === "localAssembly") return false;
     action = p.run.operation ?? "create";
   }
+  if (action === "direct" && localOtherCut(p)) return false;
   return !(
     p.catalog &&
     p.edl &&

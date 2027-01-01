@@ -85,6 +85,47 @@ export function selectionChange(saved: Version, proposal: Version) {
     after = picture(proposal);
   const equal = (a: string[], b: string[]) =>
     a.length === b.length && a.every((v, i) => v === b[i]);
+  if (before.length === after.length && before[0] !== after[0]) {
+    const changed = saved.timeline.shots.flatMap(({ cut }, i) =>
+      cut.clipId === proposal.timeline.shots[i].cut.clipId ? [] : [i],
+    );
+    const other = changed[1];
+    const shots = saved.timeline.shots;
+    const sameTiming = shots.every(({ cut }, i) => {
+      const b = proposal.timeline.shots[i].cut;
+      return (
+        cut.inFrame === b.inFrame &&
+        cut.outFrame === b.outFrame &&
+        cut.keepOriginalAudio === b.keepOriginalAudio &&
+        cut.originalReduction === b.originalReduction &&
+        !!cut.muteMusic === !!b.muteMusic &&
+        cut.cutawayPhotoId === b.cutawayPhotoId
+      );
+    });
+    if (
+      sameTiming &&
+      changed.length === 2 &&
+      changed[0] === 0 &&
+      other < before.length - 1 &&
+      changed.every(
+        (i, j) =>
+          saved.clips.get(shots[i].cut.clipId)?.photo &&
+          shots[i].cut.clipId ===
+            proposal.timeline.shots[changed[1 - j]].cut.clipId,
+      )
+    ) {
+      const sound = saved.audio.length
+        ? "Las grabaciones empiezan en el mismo instante. "
+        : "";
+      return (
+        "La primera foto cambia de lugar con la de la toma " +
+        (other + 1) +
+        ". " +
+        sound +
+        "Se conserva la imagen final."
+      );
+    }
+  }
   if (!equal(before, after))
     return equal(before.sort(), after.sort())
       ? "Cambia el orden de las tomas."

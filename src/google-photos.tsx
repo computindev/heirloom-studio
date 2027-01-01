@@ -5,6 +5,7 @@ import { Images } from "lucide-react";
 type Album = Awaited<ReturnType<typeof measureAlbum>>;
 type Reply = {
   album?: Album;
+  albumVersion?: string;
   id?: string;
   url?: string;
   message?: string;
@@ -43,6 +44,7 @@ export function GooglePhotos({
     photos: boolean,
     count: number,
     album?: Album,
+    albumVersion?: string,
   ) => Promise<void>;
 }) {
   const [status, setStatus] = useState(""),
@@ -88,6 +90,7 @@ export function GooglePhotos({
             !!state.photos,
             state.count!,
             state.album,
+            state.albumVersion,
           );
           return;
         }
@@ -110,6 +113,7 @@ export function GooglePhotos({
             !!end.photos,
             end.count!,
             end.album,
+            end.albumVersion,
           ).catch(() =>
             setError(
               "La copia ya estaba lista. Revisa la carpeta de Google Fotos.",

@@ -3,13 +3,17 @@ import { indexPhoto } from "./photo";
 import { formats } from "../../schemas/formats";
 import { colorFilter, cpu, normalize, framing } from "./normalize";
 import {
+  constants,
   createReadStream,
+  createWriteStream,
   existsSync,
   renameSync,
   readFileSync,
 } from "node:fs";
+import { copyFile, rm } from "node:fs/promises";
 import { createHash } from "node:crypto";
-import { join } from "node:path";
+import { extname, join } from "node:path";
+import { pipeline } from "node:stream/promises";
 import { Effect, Layer, Schema as S } from "effect";
 import { artifact, atomic, inside, root } from "../jobs/db";
 import type { Project } from "../../schemas/commands";
@@ -22,12 +26,62 @@ import {
 } from "../effect/services";
 import { hash } from "../editorial/bounds";
 import { representativeFrames, shotFeatures } from "./visual";
-import { chooseAudio, ff, probe } from "./process";
+import { chooseAudio, ff, isStorageFailure, probe } from "./process";
 
 export async function fingerprint(file: string, signal?: AbortSignal) {
   const h = createHash("sha256");
   for await (const chunk of createReadStream(file, { signal })) h.update(chunk);
   return h.digest("hex");
+}
+
+class OriginalReadError extends Error {}
+
+async function snapshotOriginal(
+  path: string,
+  destination: string,
+  sourceHash: string,
+  signal: AbortSignal,
+) {
+  try {
+    let copiedHash: string | undefined;
+    // Clone where supported. A private streamed copy works on other volumes
+    // and filesystems, and can be interrupted during a large transfer.
+    try {
+      await copyFile(
+        path,
+        destination,
+        constants.COPYFILE_EXCL | constants.COPYFILE_FICLONE_FORCE,
+      );
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException | undefined)?.code;
+      if (
+        !code ||
+        !["ENOTSUP", "EOPNOTSUPP", "EXDEV", "ENOSYS", "EINVAL"].includes(code)
+      )
+        throw error;
+      const digest = createHash("sha256");
+      await pipeline(
+        createReadStream(path),
+        async function* (chunks: AsyncIterable<Buffer>) {
+          for await (const chunk of chunks) {
+            digest.update(chunk);
+            yield chunk;
+          }
+        },
+        createWriteStream(destination, { flags: "wx", mode: 0o600 }),
+        { signal },
+      );
+      copiedHash = digest.digest("hex");
+    }
+    if ((copiedHash ?? (await fingerprint(destination, signal))) !== sourceHash)
+      throw new OriginalReadError("El original cambió durante la preparación.");
+  } catch (error) {
+    if (error instanceof OriginalReadError || isStorageFailure(error))
+      throw error;
+    throw new OriginalReadError("No se pudo preparar una copia del original.", {
+      cause: error,
+    });
+  }
 }
 export function WorkspaceStorageLive(p: Project) {
   const attempt = <A>(op: () => A) =>
@@ -51,15 +105,71 @@ export function WorkspaceStorageLive(p: Project) {
 }
 
 export function MediaProbeLive(p: Project, dir: string, tmp: string) {
+  // Within one run, identical originals share their decoder and artifacts.
+  // Validate the path and fingerprint each copy before sharing a result.
+  type Attempt = Promise<typeof Asset.Type>;
+  const prepared = new Map<
+    string,
+    { latest?: Attempt; byExtension: Map<string, Attempt> }
+  >();
   async function ingest(name: string, signal: AbortSignal) {
     const path = inside(dir, join(dir, name));
-    const { width, height } = formats[p.format ?? "wide"];
     const sourceHash = await fingerprint(path, signal);
+    const photo = /\.(jpe?g|png|webp)$/i.test(name);
+    const key = (photo ? "photo:" : "video:") + sourceHash;
+    const copies = prepared.get(key) ?? {
+      byExtension: new Map<string, Attempt>(),
+      latest: undefined,
+    };
+    prepared.set(key, copies);
+    const extension = extname(name).toLowerCase();
+    let existing = copies.byExtension.get(extension);
+    while (existing) {
+      try {
+        return await existing;
+      } catch (error) {
+        if (!(error instanceof OriginalReadError)) throw error;
+        // A mutable path failed before decoding. A verified copy with the same
+        // extension can still succeed. Keep actual decoder outcomes shared.
+        if (copies.byExtension.get(extension) === existing)
+          copies.byExtension.delete(extension);
+        existing = copies.byExtension.get(extension);
+      }
+    }
+    // FFmpeg's image2 decoder can reject the same bytes under a different
+    // suffix. Serialize decoding and reuse the first successful asset.
+    const decode = async () => {
+      signal.throwIfAborted();
+      const staged = join(tmp, hash(name) + "-source" + extension);
+      try {
+        await snapshotOriginal(path, staged, sourceHash, signal);
+        return await prepare(staged, name, sourceHash, photo, signal);
+      } finally {
+        await rm(staged, { force: true });
+      }
+    };
+    const result = copies.latest
+      ? copies.latest.catch((error) => {
+          if (isStorageFailure(error)) throw error;
+          return decode();
+        })
+      : decode();
+    copies.byExtension.set(extension, result);
+    copies.latest = result;
+    return result;
+  }
+  async function prepare(
+    path: string,
+    name: string,
+    sourceHash: string,
+    photo: boolean,
+    signal: AbortSignal,
+  ) {
+    const { width, height } = formats[p.format ?? "wide"];
     const identity = [
       sourceHash,
       p.format && p.format !== "wide" ? p.format + "-v1" : "norm-v1",
     ];
-    const photo = /\.(jpe?g|png|webp)$/i.test(name);
     const {
       video,
       audio: preferred,
@@ -69,10 +179,11 @@ export function MediaProbeLive(p: Project, dir: string, tmp: string) {
     } = await probe(path, signal, photo);
     const legacy = chooseAudio(streams, "legacy");
     const legacyId = hash(identity);
-    const saved = p.catalog?.clips.find(
-      (clip) => clip.sourceHash === sourceHash,
-    );
-    const savedStream = saved && p.evidence?.[saved.clipId]?.audioStream;
+    const pin = p.refreshAudio?.[sourceHash];
+    const saved =
+      p.catalog?.clips.find((clip) => clip.sourceHash === sourceHash) ?? pin;
+    const savedStream =
+      (saved && p.evidence?.[saved.clipId]?.audioStream) ?? pin?.audioStream;
     // Reindex keeps the recording already used by the catalog. A reimport
     // builds a fresh catalog and gives newly selected audio its own artifacts.
     const audio =
@@ -97,6 +208,9 @@ export function MediaProbeLive(p: Project, dir: string, tmp: string) {
         if (
           cached.clipId === clipId &&
           cached.sourceHash === sourceHash &&
+          (cached.audioStream === undefined
+            ? savedStream === undefined
+            : cached.audioStream === audio?.index) &&
           cached.frames >= 45 &&
           cached.keyframeIds.length >= 3 &&
           cached.keyframeIds.length <= 5 &&
@@ -300,9 +414,14 @@ export function MediaProbeLive(p: Project, dir: string, tmp: string) {
       Effect.tryPromise({
         try: (signal) => ingest(name, signal),
         catch: (e) =>
-          new IngestError({
-            reason: e instanceof Error ? e.message : "Error de lectura",
-          }),
+          isStorageFailure(e)
+            ? new StorageError({
+                reason:
+                  "No se pudo guardar el álbum. Revisa el espacio y los permisos de almacenamiento y vuelve a intentarlo.",
+              })
+            : new IngestError({
+                reason: e instanceof Error ? e.message : "Error de lectura",
+              }),
       }),
     analyzeMusic: (musicId) =>
       Effect.succeed({

@@ -34,6 +34,9 @@ CREATE TABLE IF NOT EXISTS published_films(
   project TEXT,rev INTEGER,movie TEXT,data TEXT,
   PRIMARY KEY(project,rev,movie)
 );
+CREATE TABLE IF NOT EXISTS job_scratch(
+  id TEXT PRIMARY KEY,project TEXT,directory TEXT,container TEXT,work TEXT,guard TEXT
+);
 CREATE TABLE IF NOT EXISTS owner_captions(
   project TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
   revision INTEGER NOT NULL, artifact TEXT NOT NULL, sha256 TEXT NOT NULL,
