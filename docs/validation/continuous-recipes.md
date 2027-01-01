@@ -25,3 +25,5 @@ pnpm exec playwright test tests/other-cut.spec.ts -g 'continuous recording' --wo
 ```
 
 Integration found an older expectation that a disconnected automatic project would shuffle three adjacent ranges around an illustrated, protected recording. That would send the beginning to the end solely because the microphone changed. The integration case now checks both outcomes on the same offline project. A single take remains intact with the continuity notice. Giving the film a separate final photograph makes another order valid. The new proposal leads with the photograph, retains the adjoining ranges and protection together, and leaves the original export and provider usage unchanged.
+
+The owner recovery browser check also used two adjacent ranges from one recording and a protected shot from a second one. The old assertion waited for a third recipe with a duplicate order. It now checks both distinct arrangements, listens to the protection in each, publishes the second order and compares the clip IDs and every in and out frame of the run. The previous version remains playable. A later proposal must retain the protected microphone and its music choice.
