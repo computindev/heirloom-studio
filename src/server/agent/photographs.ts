@@ -1,3 +1,4 @@
+import { EditRequestError } from "../../edit-request-error";
 import { lengthOf, similar, type Piece, type Sequence } from "../../arrange";
 import type { Catalog, KeptMoment } from "../../schemas/contracts";
 import { canIllustrate, cutawayWindow } from "../../cutaway";
@@ -20,16 +21,18 @@ export function selectedImage(
     image.hasAudio ||
     image.frames < 30
   )
-    throw Error(
+    throw new EditRequestError(
       "No encuentro esa foto. Usa el número que aparece en el álbum.",
     );
   if (!c.keepOriginalAudio || source.photo || lengthOf(c) < 60)
-    throw Error(
+    throw new EditRequestError(
       "Elige una grabación de al menos dos segundos con el sonido original activo.",
     );
   if (!canIllustrate(c, source))
-    throw Error(
+    throw new EditRequestError(
       "Hay un gesto o una risa en esta toma. Prefiero mantener la grabación a la vista.",
+      "revise_request",
+      "No puedo cubrir este tramo. Elige otra toma para la foto.",
     );
   return replaceAt(acts, index, { ...c, cutawayPhotoId: image.clipId });
 }
