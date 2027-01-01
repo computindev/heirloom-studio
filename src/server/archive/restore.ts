@@ -6,6 +6,7 @@ import type { Project } from "../../schemas/commands";
 import { mkdir, realpath, rename, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
+  archivedFamilyFiles,
   payload,
   parseManifest,
   recovered,
@@ -243,7 +244,11 @@ async function copyPayload(
   if (m.familyLocal)
     await writeFile(
       join(sources, familyMarker),
-      JSON.stringify({ version: 1, entries: m.contributions ?? null }),
+      JSON.stringify({
+        version: 1,
+        entries: m.contributions ?? null,
+        files: archivedFamilyFiles(m, m.revisions.at(-1)!) ?? [],
+      }),
       { flag: "wx", mode: 0o600 },
     );
   if (m.originals === null)

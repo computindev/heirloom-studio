@@ -1,5 +1,14 @@
-import { familyLocalNotice, type FamilyEntry } from "../../family-contribution";
-import { familyMarker, familyReceipt } from "../family/source";
+import {
+  familyLocalNotice,
+  familyPhoto,
+  type FamilyEntry,
+} from "../../family-contribution";
+import {
+  familyInventory,
+  verifiedFamilyBytes,
+  recoveredFamilyFiles,
+  isFamilyDirectory,
+} from "../family/source";
 import { choosingFirstFilm } from "../../year-film";
 import { keepShot, momentConflict } from "../../kept-moment";
 import { withRecoveryNotes } from "../editorial/year-store";
@@ -80,6 +89,14 @@ export function fromGoogle(dir: string) {
 }
 export function sources() {
   const registered = db.prepare("SELECT 1 FROM projects WHERE id=?");
+  const familyFolders = new Set(
+    db
+      .prepare(
+        `SELECT DISTINCT json_extract(data,'$.folderId') AS id FROM projects WHERE CASE WHEN json_valid(data) THEN json_extract(data,'$.familyLocal')=1 END`,
+      )
+      .all()
+      .map((row) => String(row.id)),
+  );
   const files = readdirSync(imports, { withFileTypes: true }).filter(
     ({ name }) => {
       // Recovery stages files before inserting the project. Never select a
@@ -112,8 +129,8 @@ export function sources() {
       .map((x) => ({
         ...item(x),
         fromGoogle: fromGoogle(join(imports, x.name)),
-        ...(/^Aportes familiares [a-f0-9]{16}$/.test(x.name) ||
-        existsSync(join(imports, x.name, familyMarker))
+        ...(familyFolders.has(hash(x.name)) ||
+        isFamilyDirectory(join(imports, x.name))
           ? { familyLocal: true }
           : {}),
       })),
@@ -123,6 +140,36 @@ export function sources() {
       ...music.filter((x) => recovered(x.name)).map(item),
     ],
   };
+}
+function familyFolder(source: { id: string; label: string }) {
+  const dir = inside(imports, join(imports, source.label));
+  let recoveryOrder: readonly string[] | undefined;
+  if (/^Fuentes recuperadas(?: [a-f0-9-]{36})?$/.test(source.label)) {
+    const row = db
+      .prepare(
+        `SELECT data FROM projects WHERE CASE WHEN json_valid(data) THEN json_extract(data,'$.familyLocal') = 1 AND json_extract(data,'$.folderId') = ? AND json_type(data,'$.archive.originalHashes')='array' END ORDER BY rowid LIMIT 1`,
+      )
+      .get(source.id);
+    if (row) recoveryOrder = recoveredFamilyFiles(dir, readProject(row.data));
+  }
+  return { dir, ...familyInventory(dir, recoveryOrder) };
+}
+export function familyChoices(id: string) {
+  if (typeof id !== "string" || !/^[0-9a-f]{64}$/.test(id))
+    throw Error("Vuelve a elegir la carpeta familiar.");
+  const source = sources().folders.find((f) => f.id === id && f.familyLocal);
+  if (!source) throw Error("Vuelve a elegir la carpeta familiar.");
+  const { files, entries } = familyFolder(source);
+  return files.map((file) => {
+    const sourceHash = file.split(".")[0],
+      entry = entries?.find((e) => e.sourceHash === sourceHash);
+    return {
+      sourceHash,
+      photo: familyPhoto.test(file),
+      credit: entry?.credit ?? "",
+      context: entry?.clarification || entry?.context || "",
+    };
+  });
 }
 export function sourceDirectory(p: Project) {
   const dir = sources().folders.find((x) => x.id === p.folderId)?.label;
@@ -551,24 +598,40 @@ function executeCommand(
     const source = sources().folders.find((f) => f.id === a.folderId);
     if (source?.familyLocal) {
       if (a.mode && a.mode !== "manual") throw Error(familyLocalNotice);
-      const seed = familyReceipt(inside(imports, join(imports, source.label)));
+      const seed = familyFolder(source);
+      const requested = a.familySelection && new Set(a.familySelection);
+      const files = seed.files.filter(
+        (file) => !requested || requested.has(file.split(".")[0]),
+      );
+      if (
+        !files.length ||
+        (requested &&
+          (requested.size !== a.familySelection!.length ||
+            files.length !== requested.size))
+      )
+        throw Error("La selección de aportes cambió. Vuelve a elegirla.");
+      for (const file of files) verifiedFamilyBytes(seed.dir, file);
+      const entries = seed.entries?.filter(
+        (entry) => !requested || requested.has(entry.sourceHash),
+      );
       const id = randomUUID();
       return withRecoveryNotes(
         root,
         db,
         id,
         undefined,
-        (insertNotes) => runCommand(a, reviewed, { id, insertNotes }),
-        seed.entries ?? undefined,
+        (insertNotes) => runCommand(a, reviewed, { id, files, insertNotes }),
+        entries,
       );
     }
+    if (a.familySelection) throw Error("Vuelve a elegir la carpeta familiar.");
   }
   return runCommand(a, reviewed);
 }
 function runCommand(
   a: Command,
   reviewed?: { p: Project; recheck: () => void },
-  family?: { id: string; insertNotes: () => void },
+  family?: { id: string; files: readonly string[]; insertNotes: () => void },
 ) {
   return tx(() => {
     const existing = commandReceipt(a);
@@ -601,7 +664,9 @@ function runCommand(
         protectVoices: a.protectVoices === true && a.mode !== "fixture",
         finish: a.finish,
         style: a.style ?? "classic",
-        photos: a.photos ?? false,
+        photos: family
+          ? family.files.some((name) => familyPhoto.test(name))
+          : (a.photos ?? false),
         engine:
           process.env.RENDER_ENGINE === "bloodshot" ? "bloodshot" : "ffmpeg",
         mode: a.mode ?? "manual",
@@ -609,7 +674,7 @@ function runCommand(
         limitedUse: a.mode === "automatic" && a.limitedUse === true,
         tempo: a.tempo,
         id: family?.id ?? randomUUID(),
-        ...(family ? { familyLocal: true } : {}),
+        ...(family ? { familyLocal: true, familyFiles: family.files } : {}),
         name: a.name.trim(),
         musicId: a.musicId,
         folderId: a.folderId,
@@ -621,6 +686,8 @@ function runCommand(
       };
       if (!p.name) throw Error("Escribe un nombre.");
       const { dir } = sourcePaths(p);
+      if (!family && isFamilyDirectory(dir))
+        throw Error("La carpeta familiar cambió. Vuelve a elegirla.");
       family?.insertNotes();
       p.fromGooglePhotos = fromGoogle(dir);
       if (p.mode === "automatic" && p.fromGooglePhotos && !p.limitedUse)
@@ -802,7 +869,10 @@ function runCommand(
             throw Error(
               "Esta copia solo tiene material de edición. Puedes seguir editando y exportando el montaje.",
             );
-          const names = selectionFiles(sourceDirectory(p), p.photos, p);
+          const dir = sourceDirectory(p);
+          const names = selectionFiles(dir, p.photos, p);
+          if (p.familyLocal)
+            for (const name of names) verifiedFamilyBytes(dir, name);
           if (p.archive && p.catalog) {
             const found = new Set(names.map((n) => n.split(".")[0]));
             if (

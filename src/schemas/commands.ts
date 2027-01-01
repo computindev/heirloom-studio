@@ -1,3 +1,4 @@
+import { familyLimit } from "../family-contribution";
 import { Schema as S } from "effect";
 import {
   Draft,
@@ -56,6 +57,11 @@ export const Command = S.Union([
     format: S.optional(S.Literals(["wide", "portrait", "uhd"])),
     name: Id,
     folderId: Id,
+    familySelection: S.optionalKey(
+      S.Array(S.String.check(S.isPattern(/^[a-f0-9]{64}$/))).check(
+        S.isBetweenLength(1, familyLimit),
+      ),
+    ),
     musicId: Id,
     targetFrames: S.Int.check(S.isBetween({ minimum: 45, maximum: 18000 })),
   }),
@@ -168,6 +174,7 @@ export type StoryOption = {
 };
 export type Project = {
   familyLocal?: boolean;
+  familyFiles?: readonly string[];
   discover?: boolean;
   speechLanguage?: "es" | "en";
   stories?: StoryOption[];

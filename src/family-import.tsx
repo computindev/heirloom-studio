@@ -203,8 +203,9 @@ export function FamilyImport({
           <p>
             Comprueba el crédito con quien te entregó los archivos y marca solo
             los que quieras añadir. El permiso cubre el uso familiar local y las
-            copias privadas. «Añadir seleccionados» guarda la carpeta en este
-            equipo, aunque después cierres Nuevo proyecto.
+            copias privadas. Se conserva el orden de la primera selección
+            guardada. «Añadir seleccionados» guarda la carpeta en este equipo,
+            aunque después cierres Nuevo proyecto.
           </p>
           {review.ignored > 0 && (
             <small>

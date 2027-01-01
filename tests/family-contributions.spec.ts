@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { readFileSync, readdirSync } from "node:fs";
+import { readFileSync, readdirSync, renameSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -127,6 +127,19 @@ test("una invitación sin conexión devuelve solo lo que el familiar y el organi
       .getByRole("combobox", { name: "Modo", exact: true })
       .locator('option[value="automatic"]'),
   ).toBeDisabled();
+  await page.getByRole("button", { name: "Cerrar", exact: true }).click();
+  await page.getByText("Nuevo proyecto", { exact: true }).click();
+  await page.getByLabel("Carpeta de vídeos").selectOption({ label: folder! });
+  await page.getByText("Elegir originales de la carpeta familiar (2)").click();
+  const savedPhoto = page.getByRole("checkbox", { name: /Foto 1 · Tía Julia/ });
+  const savedVideo = page.getByRole("checkbox", {
+    name: /Vídeo 2 · Tía Julia/,
+  });
+  await expect(savedPhoto).toBeChecked();
+  await expect(savedVideo).toBeChecked();
+  await savedVideo.uncheck();
+  await expect(page.getByLabel("Duración en segundos")).toHaveValue("3");
+  await savedVideo.check();
   await page.getByLabel("Nombre del proyecto").fill("Historias de la feria");
   await page.getByLabel("Pista musical").selectOption({ label: "Test.wav" });
   await page.getByLabel("Duración en segundos").fill("3");
@@ -142,11 +155,12 @@ test("una invitación sin conexión devuelve solo lo que el familiar y el organi
   const source = credits
     .locator(".familyRow")
     .filter({ hasText: "La feria de mayo." });
-  await source.getByRole("button", { name: /Aclarar el relato/ }).click();
+  await source.getByRole("button", { name: /Corregir el aporte/ }).click();
+  await source.getByLabel("Crédito del aporte").fill("Tía Julieta");
   await source
     .getByLabel("Aclaración familiar", { exact: true })
     .fill("Fue en junio.");
-  await source.getByRole("button", { name: "Guardar aclaración" }).click();
+  await source.getByRole("button", { name: "Guardar corrección" }).click();
   await expect(source).toContainText("Aclaración familiar · Fue en junio.");
   await expect(credits.locator("strong")).toHaveCount(2);
   await page.getByRole("link", { name: "Vista previa", exact: true }).click();
@@ -171,6 +185,7 @@ test("una invitación sin conexión devuelve solo lo que el familiar y el organi
   expect(JSON.parse(ordinary).familyLocal).toBe(true);
   expect(JSON.parse(ordinary).contributions).toBeUndefined();
   expect(ordinary).not.toMatch(/Tía Julia|La feria de mayo|Fue en junio/);
+  await backup.getByLabel("Incluir los archivos importados").check();
   await consent.check();
   await backup
     .getByRole("button", { name: "Crear copia en este equipo" })
@@ -178,9 +193,17 @@ test("una invitación sin conexión devuelve solo lo que el familiar y el organi
   await expect(backup.getByText("Copia verificada")).toBeVisible();
   const familyCopy = JSON.parse(await bundleIndex());
   expect(familyCopy.contributions).toHaveLength(2);
+  expect(
+    familyCopy.revisions[0].catalog.clips.map(
+      (c: { sourceHash: string }) => c.sourceHash,
+    ),
+  ).toEqual(
+    entries.slice(0, 2).map((c: { sourceHash: string }) => c.sourceHash),
+  );
   expect(familyCopy.contributions).toContainEqual({
     sourceHash: entries[0].sourceHash,
-    credit: "Tía Julia",
+    credit: "Tía Julieta",
+    submittedCredit: "Tía Julia",
     context: "La feria de mayo.",
     clarification: "Fue en junio.",
   });
@@ -196,6 +219,56 @@ test("una invitación sin conexión devuelve solo lo que el familiar y el organi
   await recovery.getByRole("link", { name: "Ver película recuperada" }).click();
   await page.getByRole("link", { name: "Clips", exact: true }).click();
   await page.getByText("Aportes familiares", { exact: true }).click();
-  await expect(source).toContainText("Tía Julia");
+  await expect(source.locator("strong")).toContainText("Tía Julieta");
+  await expect(source).toContainText(
+    "Crédito recibido originalmente · Tía Julia",
+  );
   await expect(source).toContainText("Fue en junio.");
+  const recovered = page.url().match(/projects\/([a-f0-9-]+)/)![1];
+  await page.goto("/");
+  await page.getByText("Nuevo proyecto", { exact: true }).click();
+  await page
+    .getByLabel("Carpeta de vídeos")
+    .selectOption({ label: "Fuentes recuperadas " + recovered });
+  await page.getByText("Elegir originales de la carpeta familiar (2)").click();
+  await expect(
+    page.getByRole("checkbox", { name: /Foto 1 · Tía Julieta/ }),
+  ).toBeChecked();
+  await page.getByRole("checkbox", { name: /Vídeo 2 · Tía Julia/ }).uncheck();
+  await expect(page.getByLabel("Duración en segundos")).toHaveValue("3");
+  await page.getByLabel("Nombre del proyecto").fill("Solo la foto recuperada");
+  await page.getByLabel("Pista musical").selectOption({ label: "Test.wav" });
+  await page.getByRole("button", { name: "Crear montaje" }).click();
+  await expect(page.getByText("Editar montaje", { exact: true })).toBeVisible({
+    timeout: 90000,
+  });
+  await page.getByRole("link", { name: "Clips", exact: true }).click();
+  await page.getByText("Aportes familiares", { exact: true }).click();
+  await expect(credits.locator("strong")).toHaveCount(1);
+  await expect(credits.locator("strong")).toContainText("Tía Julieta");
+  const marker = join(
+    IMPORT_ROOT,
+    "Fuentes recuperadas " + recovered,
+    ".heirloom-family-local",
+  );
+  renameSync(marker, marker + ".apartado");
+  try {
+    await page.goto("/");
+    await page.getByText("Nuevo proyecto", { exact: true }).click();
+    await page
+      .getByLabel("Carpeta de vídeos")
+      .selectOption({ label: "Fuentes recuperadas " + recovered });
+    await expect(
+      page
+        .getByRole("combobox", { name: "Modo", exact: true })
+        .locator('option[value="automatic"]'),
+    ).toBeDisabled();
+    await page.getByText(/Elegir originales de la carpeta familiar/).click();
+    await expect(page.getByRole("alert")).toContainText("selección aprobada");
+    await expect(
+      page.getByRole("button", { name: "Crear montaje" }),
+    ).toBeDisabled();
+  } finally {
+    renameSync(marker + ".apartado", marker);
+  }
 });

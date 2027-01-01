@@ -13,11 +13,11 @@ const plain = (max: number) =>
     S.isMaxLength(max),
     S.isPattern(/^[^\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]*$/u),
   );
-const credit = plain(80).check(S.isPattern(/\S/u));
+export const familyCredit = plain(80).check(S.isPattern(/\S/u));
 export const familyContext = plain(400);
 const fields = {
   sourceHash: S.String.check(S.isPattern(/^[0-9a-f]{64}$/)),
-  credit,
+  credit: familyCredit,
   context: familyContext,
 };
 const Claim = S.Struct({
@@ -31,6 +31,7 @@ export const FamilyEntries = S.Array(
   S.Struct({
     ...fields,
     clarification: S.optionalKey(familyContext),
+    submittedCredit: S.optionalKey(familyCredit),
   }),
 ).check(S.isBetweenLength(1, familyLimit), S.makeFilter(unique));
 export type FamilyEntry = (typeof FamilyEntries.Type)[number];

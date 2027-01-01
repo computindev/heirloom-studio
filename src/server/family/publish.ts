@@ -9,7 +9,7 @@ import { unchangedFile } from "../archive/files";
 import { hash } from "../editorial/bounds";
 import { fingerprint } from "../media/ingest";
 import { probe } from "../media/process";
-import { familyMarker, familyReceipt } from "./source";
+import { familyMarker, familyInventory, familyBatchLabel } from "./source";
 
 export class FamilyMediaError extends Error {
   constructor(readonly index: number) {
@@ -72,16 +72,17 @@ export async function publishFamily(
     stored.push(dest);
     matched.delete(sum);
   }
-  const records = [...entries]
-    .sort((a, b) => a.sourceHash.localeCompare(b.sourceHash))
-    .map(({ sourceHash, credit, context }) => ({
-      sourceHash,
-      credit,
-      context,
-    }));
-  const receipt = { version: 1 as const, entries: records };
-  const label =
-    "Aportes familiares " + hash([stored.sort(), records]).slice(0, 16);
+  const records = entries.map(({ sourceHash, credit, context }) => ({
+    sourceHash,
+    credit,
+    context,
+  }));
+  const receipt = {
+    version: 1 as const,
+    entries: records,
+    files: entries.map((e) => e.sourceHash + "." + familyExtension(e.name)),
+  };
+  const label = familyBatchLabel(stored, records);
   await writeFile(join(tmp, familyMarker), JSON.stringify(receipt), {
     flag: "wx",
     mode: 0o600,
@@ -108,7 +109,7 @@ export async function publishFamily(
   // A racing request or a lost response can repeat the same review. Reuse only the complete, unchanged batch.
   if (
     !(await lstat(dest)).isDirectory() ||
-    hash(familyReceipt(dest)) !== hash(receipt) ||
+    familyBatchLabel(familyInventory(dest).files, records) !== label ||
     hash((await readdir(dest)).sort()) !==
       hash([...stored, familyMarker].sort())
   )

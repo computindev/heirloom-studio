@@ -18,7 +18,10 @@ import {
 } from "../src/family-contribution";
 import { reviewFamilyFiles } from "../src/family-review";
 import { applyYearChange, emptyNotes } from "../src/server/editorial/years";
-import { familyMarker } from "../src/server/family/source";
+import {
+  familyMarker,
+  stageFamilyOriginals,
+} from "../src/server/family/source";
 import type { Catalog } from "../src/schemas/contracts";
 
 const base = mkdtempSync(join(tmpdir(), "heirloom-family-"));
@@ -158,6 +161,13 @@ test("local approval verifies the actual media and every selected digest before 
   expect(readdirSync(inputs)).toEqual([]);
 });
 test("racing identical approvals make one immutable batch; project identity, permission and notebook use the ordinary create path", async () => {
+  const ordered = [first, second].sort((a, b) =>
+    b.sourceHash.localeCompare(a.sourceHash),
+  );
+  const canonical = ordered.map(
+    (row) => row.sourceHash + "." + (row === first ? "jpg" : "mp4"),
+  );
+  expect((await copy([photo, video], json(ordered))).status).toBe(200);
   const responses = await Promise.all([
     copy([photo, video], json([first, second])),
     copy([video, photo], json([second, first])),
@@ -191,16 +201,57 @@ test("racing identical approvals make one immutable batch; project identity, per
     name: "Recuerdos",
     folderId: ids[0].folderId,
     musicId: "walzer-tender",
-    photos: true,
+    photos: false,
     targetFrames: 90,
   };
   expect(() =>
     db.command({ ...order, mode: "automatic", consent: true }),
   ).toThrow(/uso local/);
   const result = db.command(order);
+  const p = db.get(result.projectId);
+  expect(p.photos).toBe(true);
+  expect(p.familyFiles).toEqual(canonical);
+  const { selectionFiles } = await import("../src/server/jobs/selection");
+  expect(selectionFiles(dir, false, p)).toEqual(canonical);
+  expect(
+    db.familyChoices(order.folderId).map((item) => item.sourceHash),
+  ).toEqual(ordered.map((e) => e.sourceHash));
+  const onlyPhoto = db.command({
+    ...order,
+    commandId: "just-photo",
+    familySelection: [first.sourceHash],
+  });
+  expect(db.get(onlyPhoto.projectId)).toMatchObject({
+    photos: true,
+    familyFiles: [first.sourceHash + ".jpg"],
+  });
+  const onlyVideo = db.command({
+    ...order,
+    commandId: "just-video",
+    photos: true,
+    familySelection: [second.sourceHash],
+  });
+  expect(db.get(onlyVideo.projectId)).toMatchObject({
+    photos: false,
+    familyFiles: [second.sourceHash + ".mp4"],
+  });
+  expect(() =>
+    db.command({
+      ...order,
+      commandId: "foreign",
+      familySelection: ["1".repeat(64)],
+    }),
+  ).toThrow(/selección/);
   const savedReceipt = readFileSync(join(dir, familyMarker));
   writeFileSync(join(dir, familyMarker), "temporarily unavailable");
   expect(db.command(order)).toEqual(result);
+  const legacy = JSON.parse(savedReceipt.toString());
+  writeFileSync(
+    join(dir, familyMarker),
+    JSON.stringify({ version: 1, entries: legacy.entries }),
+  );
+  const fromLegacy = db.command({ ...order, commandId: "older-receipt" });
+  expect(db.get(fromLegacy.projectId).familyFiles).toEqual(canonical);
   writeFileSync(join(dir, familyMarker), savedReceipt);
   expect(db.get(result.projectId).familyLocal).toBe(true);
   expect(
@@ -291,10 +342,73 @@ test("racing identical approvals make one immutable batch; project identity, per
       text: "otra",
     }),
   ).toThrow(/catálogo/);
+  writeFileSync(join(dir, "extra.mp4"), Buffer.from(await video.arrayBuffer()));
+  expect(selectionFiles(dir, true, p)).toEqual(canonical);
+  expect(selectionFiles(dir, false)).toEqual(canonical);
+  const current = JSON.parse(readFileSync(join(dir, familyMarker), "utf8"));
+  writeFileSync(
+    join(dir, familyMarker),
+    JSON.stringify({
+      ...current,
+      files: [first.sourceHash + ".mp4", second.sourceHash + ".mp4"],
+    }),
+  );
+  expect(() => db.command({ ...order, commandId: "changed-receipt" })).toThrow(
+    /cambió/,
+  );
+  writeFileSync(join(dir, familyMarker), JSON.stringify(current));
+  const staged = stageFamilyOriginals(
+    dir,
+    base,
+    canonical,
+    new AbortController().signal,
+  );
   writeFileSync(join(dir, second.sourceHash + ".mp4"), "copia modificada");
+  expect(() => db.command({ ...order, commandId: "changed-bytes" })).toThrow(
+    /contenido cambió/,
+  );
+  expect(() =>
+    stageFamilyOriginals(
+      dir,
+      mkdtempSync(join(base, "job-")),
+      canonical,
+      new AbortController().signal,
+    ),
+  ).toThrow(/contenido cambió/);
+  expect(readFileSync(join(staged, second.sourceHash + ".mp4"))).toEqual(
+    Buffer.from(await video.arrayBuffer()),
+  );
   expect((await copy([video, photo], json([first, second]))).status).toBe(400);
   expect(readFileSync(join(dir, second.sourceHash + ".mp4"), "utf8")).toBe(
     "copia modificada",
   );
+  const { processJob } = await import("../src/server/effect/pipeline/run");
+  await processJob(db.claim(onlyVideo.projectId)!);
+  expect(db.get(onlyVideo.projectId).run).toMatchObject({
+    status: "failed",
+    error: expect.stringContaining("contenido cambió"),
+  });
+  expect(db.get(onlyVideo.projectId).catalog).toBeUndefined();
   expect(readdirSync(inputs)).toEqual([folder]);
+});
+
+test("concurrent first arrivals keep one review order on later retries", async () => {
+  const a = { ...first, credit: "Otro lote" },
+    b = { ...second, credit: "Segunda persona" };
+  const responses = await Promise.all([
+    copy([video, photo], json([a, b])),
+    copy([photo, video], json([b, a])),
+  ]);
+  expect(responses.map((r) => r.status)).toEqual([200, 200]);
+  const ids = await Promise.all(responses.map((r) => r.json()));
+  expect(ids[0]).toEqual(ids[1]);
+  const stored = db
+    .familyChoices(ids[0].folderId)
+    .map((item) => item.sourceHash);
+  expect(stored).toHaveLength(2);
+  const reversed = stored[0] === a.sourceHash ? [b, a] : [a, b];
+  expect((await copy([video, photo], json(reversed))).status).toBe(200);
+  expect(
+    db.familyChoices(ids[0].folderId).map((item) => item.sourceHash),
+  ).toEqual(stored);
 });

@@ -6,7 +6,8 @@ import { readyForAssembly } from "./assembly";
 import { recoveryKey } from "./draft";
 import { momentAt, sameMoment } from "./kept-moment";
 import { configured, type GoogleAction } from "./schemas/google";
-import { moods, type measureAlbum } from "./album";
+import { familyFolderChoices } from "./server/functions/years";
+import { moods, albumLength, type measureAlbum } from "./album";
 import { scoreFor } from "./scores";
 import { FamilyCredits, ProjectYears, ReturnIdea } from "./years";
 import { StoryPicker } from "./story-picker";
@@ -222,7 +223,10 @@ function Create({
         mode,
         style,
         format,
-        photos,
+        photos: familyLocal ? familyPhotos > 0 : photos,
+        ...(familyLocal
+          ? { familySelection: familyItems.map((item) => item.sourceHash) }
+          : {}),
         finish:
           showTitle || transition !== "cut"
             ? {
@@ -261,6 +265,29 @@ function Create({
   const { folderId, musicId, seconds } = useStore(form.store, (s) => s.values);
   const familyLocal = !!data.folders.find((f) => f.id === folderId)
     ?.familyLocal;
+  const [omitted, omit] = useState<{ id: string; hashes: string[] }>({
+    id: "",
+    hashes: [],
+  });
+  const familyQuery = useQuery({
+    queryKey: ["familyFolder", folderId],
+    enabled: familyLocal,
+    queryFn: () => familyFolderChoices({ data: folderId }),
+    gcTime: 0,
+    retry: false,
+  });
+  const familyOptions = familyQuery.data?.ok ? familyQuery.data.value : [];
+  const familyItems = familyOptions.filter(
+    (item) =>
+      omitted.id !== folderId || !omitted.hashes.includes(item.sourceHash),
+  );
+  const familyPhotos = familyItems.filter((item) => item.photo).length;
+  const familySeconds = familyItems.length
+    ? albumLength(
+        familyPhotos,
+        familyItems.filter((item) => !item.photo).map(() => null),
+      )
+    : undefined;
   useEffect(() => {
     if (familyLocal) {
       setMode("manual");
@@ -268,6 +295,7 @@ function Create({
     }
   }, [familyLocal]);
   const unavailable =
+    (familyLocal && !familyItems.length) ||
     !data.folders.some((x) => x.id === folderId) ||
     !data.music.some((x) => x.id === musicId);
   const ownTrack = !!musicId && !scoreFor(musicId);
@@ -278,7 +306,9 @@ function Create({
     retry: false,
   });
   const suggested = Math.min(
-    album?.seconds ?? defaults.seconds,
+    album?.seconds ??
+      (familyLocal ? familySeconds : undefined) ??
+      defaults.seconds,
     track ?? Infinity,
   );
   const tooLong = track != null && seconds > track;
@@ -315,6 +345,7 @@ function Create({
           onBusy={setImporting}
           onImported={(folder, music, withPhotos, measured) => {
             if (folder) {
+              omit({ id: "", hashes: [] });
               form.setFieldValue("folderId", folder);
               setPhotos(withPhotos);
               setAlbum(measured);
@@ -408,7 +439,10 @@ function Create({
                   disabled={importing}
                   onChange={(e) => {
                     f.handleChange(e.target.value);
-                    if (k === "folderId") setAlbum(undefined);
+                    if (k === "folderId") {
+                      setAlbum(undefined);
+                      omit({ id: "", hashes: [] });
+                    }
                     resetConsent();
                   }}
                 >
@@ -457,18 +491,69 @@ function Create({
             );
           }}
         </form.Subscribe>
-        <label className="consent">
-          <input
-            type="checkbox"
-            checked={photos}
-            onChange={(e) => {
-              setPhotos(e.target.checked);
-              setAlbum(undefined);
-              resetConsent();
-            }}
-          />
-          Incluir fotos JPG, PNG y WebP · 4 s por foto
-        </label>
+        {familyLocal ? (
+          <details className="familyPanel">
+            <summary>
+              Elegir originales de la carpeta familiar ({familyItems.length})
+            </summary>
+            {familyQuery.isError || familyQuery.data?.ok === false ? (
+              <p role="alert">
+                No se pudo leer la selección aprobada.{" "}
+                <button
+                  type="button"
+                  onClick={() => void familyQuery.refetch()}
+                >
+                  Reintentar
+                </button>
+              </p>
+            ) : familyQuery.isPending ? (
+              <small role="status">Leyendo los aportes…</small>
+            ) : (
+              <>
+                <p>
+                  Desmarca cualquier original que prefieras dejar fuera de este
+                  nuevo proyecto.
+                </p>
+                {familyOptions.map((item, i) => (
+                  <label className="familyChoice" key={item.sourceHash}>
+                    <input
+                      type="checkbox"
+                      checked={familyItems.includes(item)}
+                      onChange={(e) => {
+                        const hashes =
+                          omitted.id === folderId ? omitted.hashes : [];
+                        omit({
+                          id: folderId,
+                          hashes: e.target.checked
+                            ? hashes.filter((h) => h !== item.sourceHash)
+                            : [...hashes, item.sourceHash],
+                        });
+                        setAlbum(undefined);
+                      }}
+                    />
+                    {item.photo ? "Foto" : "Vídeo"} {i + 1}
+                    {item.credit && " · " + item.credit}
+                    {item.context && " · " + item.context}
+                  </label>
+                ))}
+              </>
+            )}
+          </details>
+        ) : (
+          <label className="consent">
+            <input
+              type="checkbox"
+              checked={photos}
+              onChange={(e) => {
+                setPhotos(e.target.checked);
+                setAlbum(undefined);
+                resetConsent();
+              }}
+            />
+            Incluir fotos JPG, PNG y WebP · 4 s por foto
+          </label>
+        )}
+
         <label>
           Estilo de montaje
           <select

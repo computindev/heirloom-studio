@@ -1,3 +1,8 @@
+import {
+  familyInventory,
+  recoveredFamilyFiles,
+  isFamilyDirectory,
+} from "../family/source";
 import { readdirSync } from "node:fs";
 import type { Project } from "../../schemas/commands";
 import { albumLimit } from "../../album";
@@ -10,8 +15,13 @@ const video = /\.(mp4|m4v|mov|webm|mkv)$/i;
 export function selectionFiles(
   dir: string,
   photos = false,
-  p?: Pick<Project, "archive" | "catalog">,
+  p?: Pick<Project, "archive" | "catalog" | "familyLocal" | "familyFiles">,
 ) {
+  if (p?.familyLocal || isFamilyDirectory(dir))
+    return [
+      ...(p?.familyFiles ??
+        familyInventory(dir, p && recoveredFamilyFiles(dir, p)).files),
+    ];
   // A recovered folder also contains originals unique to earlier edits.
   // Neither the intake limit nor the next edit should include those files.
   const past = new Set(p?.catalog ? p?.archive?.originalHashes : undefined);

@@ -1,6 +1,10 @@
 import { isDeepStrictEqual } from "node:util";
 import { Schema as S } from "effect";
-import { FamilyEntries, familyContext } from "../../family-contribution";
+import {
+  FamilyEntries,
+  familyContext,
+  familyCredit,
+} from "../../family-contribution";
 import { mixedAlbumLimit } from "../../album";
 import type { Catalog } from "../../schemas/contracts";
 import { hash } from "./bounds";
@@ -115,6 +119,7 @@ const Update = S.Struct({
       kind: S.Literal("clarify"),
       sourceHash: digest,
       text: familyContext,
+      credit: S.optionalKey(familyCredit),
     }),
     S.Struct({ kind: S.Literal("import"), json: S.String }),
     S.Struct({ kind: S.Literal("remove"), sourceHash: digest }),
@@ -217,9 +222,16 @@ export function applyYearChange(
         ...state,
         contributions: state.contributions.map((entry) => {
           if (entry.sourceHash !== action.sourceHash) return entry;
-          const { clarification: previous, ...supplied } = entry;
+          const original = entry.submittedCredit ?? entry.credit;
+          const credit = action.credit?.trim() ?? entry.credit;
           const text = action.text.trim();
-          return text ? { ...supplied, clarification: text } : supplied;
+          return {
+            sourceHash: entry.sourceHash,
+            context: entry.context,
+            credit,
+            ...(credit !== original ? { submittedCredit: original } : {}),
+            ...(text ? { clarification: text } : {}),
+          };
         }),
       };
     }

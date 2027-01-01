@@ -309,6 +309,11 @@ export function captureRevision(
 export const filmPath = (o: Pick<Output, "revision" | "id">) =>
   "films/r" + o.revision + "-" + o.id;
 export const sourceFolder = "Fuentes recuperadas";
+export function archivedFamilyFiles(m: Manifest, r: Revision) {
+  if (!m.familyLocal || !m.originals) return;
+  const byHash = new Map(m.originals.map((name) => [name.split(".")[0], name]));
+  return r.catalog.clips.map((c) => byHash.get(c.sourceHash)!);
+}
 export function recovered(m: Manifest, r: Revision): Project {
   return {
     id: m.id,
@@ -321,7 +326,9 @@ export function recovered(m: Manifest, r: Revision): Project {
     musicFrames: r.musicFrames,
     targetFrames: r.catalog.targetFrames,
     fromGooglePhotos: m.fromGooglePhotos ?? undefined,
-    ...(m.familyLocal ? { familyLocal: true } : {}),
+    ...(m.familyLocal
+      ? { familyLocal: true, familyFiles: archivedFamilyFiles(m, r) }
+      : {}),
     consent: false,
     limitedUse: false,
     mode: "manual",

@@ -1318,6 +1318,7 @@ export function FamilyCredits({ p }: { p: Project }) {
   const [draft, setDraft] = useState<{
     hash: string;
     revision: number;
+    credit: string;
     text: string;
   }>();
   const query = useQuery({
@@ -1356,9 +1357,10 @@ export function FamilyCredits({ p }: { p: Project }) {
           ) : (
             <>
               <p>
-                Si alguien corrige un detalle, añade una aclaración. El relato
-                recibido y el crédito se conservan. Puedes incluirlos en
-                «Guardar una copia privada».
+                Si la familia corrige un nombre o un detalle, actualiza el
+                crédito o añade una aclaración. Podrás consultar lo que se
+                recibió originalmente. Puedes incluirlos en «Guardar una copia
+                privada».
               </p>
               {data.contributions.map((entry) => {
                 const index = p.catalog!.clips.findIndex(
@@ -1379,12 +1381,29 @@ export function FamilyCredits({ p }: { p: Project }) {
                     <strong>
                       Clip {index + 1} · {entry.credit}
                     </strong>
+                    {entry.submittedCredit && (
+                      <small>
+                        Crédito recibido originalmente · {entry.submittedCredit}
+                      </small>
+                    )}
                     <p>{entry.context || "Sin relato adjunto."}</p>
                     {entry.clarification && (
                       <p>Aclaración familiar · {entry.clarification}</p>
                     )}
                     {draft?.hash === entry.sourceHash ? (
                       <>
+                        <label>
+                          Crédito del aporte
+                          <input
+                            type="text"
+                            maxLength={80}
+                            disabled={editing.busy}
+                            value={draft.credit}
+                            onChange={(e) =>
+                              setDraft({ ...draft, credit: e.target.value })
+                            }
+                          />
+                        </label>
                         <label>
                           Aclaración familiar
                           <input
@@ -1406,7 +1425,9 @@ export function FamilyCredits({ p }: { p: Project }) {
                         <button
                           type="button"
                           disabled={
-                            editing.busy || draft.revision !== data.revision
+                            editing.busy ||
+                            !draft.credit.trim() ||
+                            draft.revision !== data.revision
                           }
                           onClick={async () => {
                             if (
@@ -1415,21 +1436,22 @@ export function FamilyCredits({ p }: { p: Project }) {
                                   kind: "clarify",
                                   sourceHash: entry.sourceHash,
                                   text: draft.text,
+                                  credit: draft.credit,
                                 },
-                                "Aclaración guardada.",
+                                "Corrección guardada.",
                               )
                             )
                               setDraft(undefined);
                           }}
                         >
-                          Guardar aclaración
+                          Guardar corrección
                         </button>
                         <button
                           type="button"
                           disabled={editing.busy}
                           onClick={() => setDraft(undefined)}
                         >
-                          Cancelar aclaración
+                          Cancelar corrección
                         </button>
                       </>
                     ) : (
@@ -1441,10 +1463,11 @@ export function FamilyCredits({ p }: { p: Project }) {
                             hash: entry.sourceHash,
                             revision: data.revision,
                             text: entry.clarification ?? "",
+                            credit: entry.credit,
                           })
                         }
                       >
-                        Aclarar el relato del clip {index + 1}
+                        Corregir el aporte del clip {index + 1}
                       </button>
                     )}
                   </div>
