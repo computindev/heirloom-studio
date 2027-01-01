@@ -136,15 +136,29 @@ export function compose(mood: Mood, frames: number) {
 // Preview and export share sample boundaries, room response and final fade.
 // Stream small blocks to disk on the server. The browser worker keeps one
 // transferable WAV buffer for the life of the current preview.
-export function performanceOf(mood: Mood, frames: number) {
+export function performanceOf(
+  mood: Mood,
+  frames: number,
+  from = 0,
+  to = frames,
+) {
+  if (
+    !Number.isInteger(from) ||
+    !Number.isInteger(to) ||
+    from < 0 ||
+    from >= to ||
+    to > frames
+  )
+    throw Error("Fragmento de música fuera de rango.");
   const { score, bpm } = compose(mood, frames);
   const render = piano(score, mood.id === "walzer-play");
   const samples = frames * 1600;
+  const bytes = (to - from) * 6400;
   const header = new Uint8Array(44);
   const view = new DataView(header.buffer);
   const text = new TextEncoder();
   header.set(text.encode("RIFF"));
-  view.setUint32(4, 36 + samples * 4, true);
+  view.setUint32(4, 36 + bytes, true);
   header.set(text.encode("WAVEfmt "), 8);
   view.setUint32(16, 16, true);
   view.setUint16(20, 1, true);
@@ -154,25 +168,33 @@ export function performanceOf(mood: Mood, frames: number) {
   view.setUint16(32, 4, true);
   view.setUint16(34, 16, true);
   header.set(text.encode("data"), 36);
-  view.setUint32(40, samples * 4, true);
+  view.setUint32(40, bytes, true);
   const fade = Math.min(48000 * 1.35, samples * 0.22);
   function* blocks() {
-    for (let pos = 0; pos < samples; pos += 4096) {
-      const count = Math.min(4096, samples - pos);
+    // The room response carries across blocks. Advance it from the start of
+    // the film, then emit only the samples in the listening interval.
+    for (let pos = 0; pos < to * 1600; pos += 4096) {
+      const count = Math.min(4096, to * 1600 - pos);
       const pcm = render(pos, count);
-      const out = new Uint8Array(count * 4);
+      const first = Math.max(0, from * 1600 - pos);
+      if (first >= count) continue;
+      const out = new Uint8Array((count - first) * 4);
       const values = new DataView(out.buffer);
-      for (let i = 0; i < count; i++) {
+      for (let i = first; i < count; i++) {
         const x = Math.min(1, (samples - 1 - pos - i) / fade);
         const gain = 32767 * x * x * (3 - 2 * x);
         for (let c = 0; c < 2; c++) {
           const v = pcm[i * 2 + c];
           if (!Number.isFinite(v)) throw Error("Señal de audio no válida.");
-          values.setInt16(4 * i + c * 2, Math.round(Math.tanh(v) * gain), true);
+          values.setInt16(
+            4 * (i - first) + c * 2,
+            Math.round(Math.tanh(v) * gain),
+            true,
+          );
         }
       }
       yield out;
     }
   }
-  return { bpm, header, blocks, bytes: header.byteLength + samples * 4 };
+  return { bpm, header, blocks, bytes: header.byteLength + bytes };
 }
