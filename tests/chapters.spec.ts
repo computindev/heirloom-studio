@@ -488,7 +488,7 @@ test("revisa, descarta y aprueba capítulos privados sin perder la película de 
           60,
           JSON.stringify({
             language: "es",
-            cues: [{ inFrame: 0, outFrame: 48, text }],
+            cues: [{ inFrame: 2, outFrame: 48, text }],
           }),
         );
     insert(1, "Versión sin corregir");
@@ -585,8 +585,52 @@ test("revisa, descarta y aprueba capítulos privados sin perder la película de 
           film.evaluate((v: HTMLVideoElement) => v.textTracks[0]?.cues?.length),
         )
         .toBe(1);
+      const above = viewer.getByRole("button", { name: "Subtítulos arriba" });
+      const cueLine = () =>
+        film.evaluate(
+          (v: HTMLVideoElement) => (v.textTracks[0]?.cues?.[0] as VTTCue)?.line,
+        );
+      await expect(above).toHaveAttribute("aria-pressed", "false");
+      const before = await film.evaluate(
+        (v: HTMLVideoElement) => v.currentTime,
+      );
+      await viewer.locator("#cc").focus();
+      await viewer.keyboard.press("ArrowRight");
+      await expect(above).toBeFocused();
+      await viewer.keyboard.press("Enter");
+      await expect.poll(cueLine).toBe(1);
+      await expect(above).toHaveAttribute("aria-pressed", "true");
+      await viewer.locator("#cc").click();
+      await expect(above).toBeHidden();
+      await viewer.locator("#cc").click();
+      await expect.poll(cueLine).toBe(1);
+      await above.click();
+      await expect.poll(cueLine).toBe("auto");
+      expect(await film.evaluate((v: HTMLVideoElement) => v.currentTime)).toBe(
+        before,
+      );
+      await above.click();
       await viewer.getByText("Leer en español").click();
       await expect(viewer.getByText(/Ven al lago <\/script>/)).toBeVisible();
+      // A listener can pause as soon as they select a line. Chrome cancels
+      // the pending play() in that case, even though playback is permitted.
+      const jump = viewer.locator("#words button");
+      await jump.evaluate((button: HTMLButtonElement) => {
+        button.click();
+        document.querySelector("video")!.pause();
+      });
+      await expect
+        .poll(() => film.evaluate((v: HTMLVideoElement) => v.seeking))
+        .toBe(false);
+      await expect(viewer.locator("#state")).toHaveText("", { timeout: 1500 });
+      await expect
+        .poll(() =>
+          film.evaluate(
+            (v: HTMLVideoElement) => v.textTracks[0]?.activeCues?.length,
+          ),
+        )
+        .toBe(1);
+      await expect(jump).toHaveAttribute("aria-current", "true");
       await viewer.getByRole("button", { name: "Continuar" }).focus();
       await viewer.keyboard.press("ArrowDown");
       await expect(
@@ -598,6 +642,7 @@ test("revisa, descarta y aprueba capítulos privados sin perder la película de 
       await expect
         .poll(() => film.evaluate((v: HTMLVideoElement) => v.textTracks.length))
         .toBe(0);
+      await expect(above).toBeHidden();
       expect(http).toEqual([]);
       expect(
         await viewer.evaluate(() => document.documentElement.scrollWidth),

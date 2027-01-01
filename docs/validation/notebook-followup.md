@@ -50,3 +50,24 @@ The isolated Chromium rehearsal took 56.6 seconds. It checked the empty notebook
 Dismissing a current preview keeps the same editions out of both Clips and Home, including after the owner toggles a photo’s permission. Older dismissal records have no recorded reason and retain this behavior. The distinction adds one local status flag. It contains no note text, source identity or permission.
 
 The scope is one documented opening and one later year at a time. Projects without independently marked event notes need an owner to supply that context. Historical significance and emotional value await family review.
+## A real family in the museum collection
+
+I used five public-domain photographs by Ilmari Hellström from Helsinki City Museum. The individual Finna records support the descriptions and years. The notebook phrase **Paseos de Irma con su madre** is my editorial choice. It describes a theme. The photographs do not establish that the family repeated a specific outing.
+
+| Film | Originals at the museum | Owner's decision |
+| --- | --- | --- |
+| El trineo de Irma | [Anni with the rope, 1930](https://www.finna.fi/Record/hkm.212ee640-3466-4900-bac8-81445a47c9ad), [Irma behind the sled, 1931](https://www.finna.fi/Record/hkm.5e116a0e-80df-4fe2-b9fb-0eb724e52ae7) | Mark only the first picture for comparison. The film contains both. |
+| Junto al agua | [Kiosk](https://www.finna.fi/Record/hkm.83dec507-abf5-425d-a505-914f42148dc4) and [pool](https://www.finna.fi/Record/hkm.c9ffaafe-c7cb-4de2-be20-27b2864dedc8), both from 1932 | Mark both. The [1934 photo](https://www.finna.fi/Record/hkm.f62528c1-818a-489e-8b7c-1ef204b2524e) remained outside the proposal. |
+
+At 390 px Home showed one earlier year and the count of later pictures. The event text appeared only on review. I went back through Clips at 375 px, checked all three sources, tried 7.2 s, 12 s and 7.2 s again and chose the short one. The longer hold gave me time to read the kiosk sign but made the return to the water feel late. The link I would keep is the change in what the mother is holding. First the rope, then the child.
+
+With the proposal playing, withdrawing the pool picture from a second tab stopped the review. Its old URL returned 404. After discarding and marking it again, Home stayed quiet. The notebook reopened the review. A fresh preview had a different identifier and the earlier one stayed expired. I played both films before approval.
+
+| Bloodshot master | Pictures change at frame | Duration | Integrated level | True peak | SHA-256 |
+| --- | ---: | ---: | ---: | ---: | --- |
+| El trineo de Irma | 120 | 240 frames · 8 s | −14.79 LUFS | −2.13 dBTP | `966095ed46d12a87140c6563c0eee72236e95a5bc67c4c860df26655bf40cb67` |
+| Junto al agua | 108 | 216 frames · 7.2 s | −14.65 LUFS | −1.48 dBTP | `c2fb55726aed07e7c9e7db060ff8daa45afc03064b830ff4182fa85d4929c6de` |
+
+Both films use the included piano. There is no historic audio. The first export exposed the [short score defect](piano-headroom.md). After the fix I checked the two real picture changes, matched the four pictures to their source frames at 320 × 180 with correlation above 0.996, listened through both endings and decoded all 456 frames. The chapter archive verified and restored to a new library, with identical masters, no grants and no private notebook. The owner kit keeps the five source images, two private note files, source records and separate Spanish descriptions alongside the archive. The viewing ZIP contains neither the notes nor the original scans.
+
+**Verified** · Real media, visual review, audio review, Chromium mobile layout and an independent restore on the same host. No living-room device or family interview.
