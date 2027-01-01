@@ -199,14 +199,17 @@ function selection(
   try {
     if (db && project && catalog) {
       const pick = available(project, catalog, db, p);
-      if (pick) restorable = hidden;
-      if (pick && passages.length < dismissalLimit) {
-        if (hidden && !passages.length) {
-          // A legacy digest cannot tell us which frames to avoid unless it
-          // still identifies the same passage. Otherwise wait for undo.
-          const old = pick([]);
-          if (old?.hit.key === hidden) passages = [old.passage];
+      if (pick && hidden) {
+        // Reversing a dismissal may only reveal that very passage. A new
+        // edit, proxy or exclusion can change the winner under the old key.
+        const old = pick(passages.slice(0, -1));
+        if (old?.hit.key === hidden) {
+          restorable = hidden;
+          // A legacy digest can only advance after identifying its frames.
+          if (!passages.length) passages = [old.passage];
         }
+      }
+      if (pick && passages.length < dismissalLimit) {
         if (!hidden || passages.length) candidate = pick(passages);
       }
     }
@@ -217,11 +220,13 @@ function selection(
   return {
     passages,
     passage: candidate?.passage,
+    candidateToken: hit?.playback,
     view: {
       version,
       project,
       catalog,
       hidden: restorable,
+      paused: !!hidden,
       suggestion:
         hit && !hidden
           ? { ...hit, playback: hash([version, hit.playback]) }
@@ -286,6 +291,16 @@ export function changeVoiceIdea(input: unknown) {
         next.passages = [...current.passages, current.passage];
       }
     }
+    const { view: result, candidateToken } = selection(db, next);
+    if (action.kind === "restore" && result.suggestion?.key !== action.key)
+      return null;
+    if (
+      action.kind === "another" &&
+      (!candidateToken ||
+        hash(["another", before.version, before.hidden, candidateToken]) !==
+          action.key)
+    )
+      return null;
     db.exec(`CREATE TABLE IF NOT EXISTS voice_suggestion (
       id INTEGER PRIMARY KEY CHECK (id=1), version INTEGER NOT NULL, project TEXT, catalog TEXT, dismissed TEXT)`);
     db.prepare("INSERT OR REPLACE INTO voice_suggestion VALUES(1,?,?,?,?)").run(
@@ -296,7 +311,7 @@ export function changeVoiceIdea(input: unknown) {
         ? JSON.stringify({ hidden: next.hidden, passages: next.passages })
         : next.hidden,
     );
-    return selection(db, next).view;
+    return result;
   });
 }
 // A Home preview must still be the authorized selection after encoding.
