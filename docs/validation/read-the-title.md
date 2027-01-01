@@ -24,6 +24,10 @@ Both decoded at 1920 × 1080. Checked 190 and 45 source samples including all 37
 
 Independent local Chrome playback reached 180 and 42 seconds at normal speed. Under load W dropped 109 of 5,396 reported frames and waited 38 ms at 63.68 seconds. X dropped two of 1,256. Reopened 22 and 14 Spanish cues respectively. With a 384 px viewport the first expression and title were legible during playback. Native controls or the paused TV transport can still cover the bottom. The TV layout reserves up to four seconds at the start and 4.6 at the end, constrained on short films. It follows the whole cue even for an older gift with no edit list.
 
+### Continuous offline viewing
+
+The separately packaged offline comparison has one playing video per film with a switchable picture. On a second run on a lightly loaded host in an offline Chrome context at normal speed, W dropped two of 5,400 frames and X one of 1,260. Both ended at their full duration. The 26 changes during these 222 seconds produced no extra pause, seek, volume or rate change. The busier first run of this comparison dropped 105 and 34 frames respectively. These measurements describe one browser on this machine. They cannot predict decoding on a phone or TV.
+
 ## Reproduction
 
 ```sh
