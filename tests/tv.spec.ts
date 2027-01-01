@@ -989,11 +989,12 @@ test("return to the last unfinished film and its captions until withdrawal", asy
   expect(captions).toEqual([]);
 });
 
-async function captionedPair(tv: Page, name: string) {
+async function captionedPair(tv: Page, name: string, title?: string) {
   const owner = await screening(tv, name);
   await owner.getByLabel("Exportación de Studio").selectOption({
     label: "Paseo al río · v3 · 0:15",
   });
+  if (title) await owner.getByLabel("Título en la TV").fill(title);
   await owner.getByLabel(/Incluir los subtítulos/).check();
   await button(owner, "Compartir con " + name).click();
   await expect(button(tv, "Películas (2)")).toBeVisible();
@@ -1418,4 +1419,516 @@ test("review a recovered film's saved local translation and authorize it for one
   await expect(owner.locator(".grant")).toHaveCount(0);
   expect((await tv.request.get(address)).status()).toBe(404);
   await owner.close();
+});
+
+async function openFamilyNight(tv: Page, proof = false) {
+  const shelf = tv.getByRole("button", { name: /^Películas \(/ });
+  await expect(tv.locator(".home [data-start]")).toBeFocused();
+  for (
+    let i = 0;
+    i < 3 && !(await shelf.evaluate((b) => b === document.activeElement));
+    i++
+  )
+    await tv.keyboard.press("ArrowRight");
+  await expect(shelf).toBeFocused();
+  await select(tv);
+  await expect(
+    tv.getByRole("heading", { name: "Películas en casa" }),
+  ).toBeVisible();
+  if (proof) await capture(tv, "family-night-shelf");
+  const entry = button(tv, "Noche en familia");
+  await expect(entry).toBeVisible({ timeout: 3000 });
+  for (
+    let i = 0;
+    i < 5 && !(await entry.evaluate((b) => b === document.activeElement));
+    i++
+  )
+    await tv.keyboard.press("ArrowUp");
+  await expect(entry).toBeFocused();
+  await select(tv);
+  await expect(tv.getByRole("status")).toHaveText("0 cortos · 0:00 en total");
+}
+
+async function shareShort(
+  owner: Page,
+  room: string,
+  label: string,
+  title: string,
+) {
+  await owner.getByLabel("Exportación de Studio").selectOption({ label });
+  await owner.getByLabel("Título en la TV").fill(title);
+  await button(owner, "Compartir con " + room).click();
+  await expect(
+    owner.locator(".grant").filter({ hasText: title }),
+  ).toBeVisible();
+}
+
+async function reviewShorts(tv: Page, count = 2) {
+  await openFamilyNight(tv);
+  for (let i = 0; i < count; i++) {
+    await select(tv);
+    await tv.keyboard.press("ArrowDown");
+  }
+  await expect(button(tv, "Revisar programa")).toBeFocused();
+  await select(tv);
+  await expect(button(tv, "Empezar la noche")).toBeFocused();
+}
+
+async function lastMoment(tv: Page) {
+  await tv.locator("video").evaluate((video: HTMLVideoElement) => {
+    video.currentTime = video.duration - 0.3;
+  });
+}
+
+const mediaLog = (tv: Page) => {
+  const urls: string[] = [];
+  tv.on("request", (request) => {
+    if (request.url().endsWith("/film.mp4")) urls.push(request.url());
+  });
+  return urls;
+};
+const movieUrl = (id: string) => receiver + "/watch/" + id + "/film.mp4";
+
+test("family night screens only the chosen films in order, from the beginning, and stops", async ({
+  page: tv,
+}) => {
+  await tv.setViewportSize({ width: 1280, height: 720 });
+  const room = "Sala del patio";
+  const longTitle =
+    "Un amanecer de noviembre en nuestro viejo embarcadero del pueblo";
+  const { owner, first, second } = await captionedPair(tv, room, longTitle);
+  expect(second.title).toBe(longTitle);
+  await shareShort(
+    owner,
+    room,
+    "Solo en Studio · v3 · 0:15",
+    "Las farolas del paseo",
+  );
+  for (const film of [first, second]) {
+    expect(
+      (
+        await tv.request.post(receiver + "/watch/remote", {
+          headers: { Origin: receiver },
+          data: {
+            action: "progress",
+            film: film.id,
+            position: 240,
+            order: Date.now(),
+          },
+        })
+      ).ok(),
+    ).toBe(true);
+  }
+  await tv.reload();
+  await expect(button(tv, "Continuar")).toBeFocused();
+  const media = mediaLog(tv);
+  const captions = captionRequests(tv);
+  await openFamilyNight(tv, true);
+  await expect(button(tv, "Revisar programa")).toBeDisabled();
+  const picking = tv.getByRole("list", { name: "Cortos para elegir" });
+  await expect(
+    picking.getByRole("button", { name: /Las farolas/ }),
+  ).toBeFocused();
+  await tv.keyboard.press("ArrowDown");
+  await select(tv);
+  await tv.keyboard.press("ArrowDown");
+  await select(tv);
+  await tv.keyboard.press("ArrowUp");
+  await select(tv);
+  await expect(tv.getByRole("status")).toHaveText("1 corto · 0:15 en total");
+  await select(tv);
+  await expect(tv.getByRole("status")).toHaveText("2 cortos · 0:30 en total");
+  await capture(tv, "family-night-choices-720");
+  await tv.keyboard.press("ArrowDown");
+  await tv.keyboard.press("ArrowDown");
+  await expect(button(tv, "Revisar programa")).toBeFocused();
+  await select(tv);
+  const order = tv.getByRole("list", { name: "Orden de reproducción" });
+  await expect(order.locator("li strong")).toHaveText([
+    first.title,
+    second.title,
+  ]);
+  await expect(order.locator(".program-place")).toHaveText([
+    "Puesto 1",
+    "Puesto 2",
+  ]);
+  await expect(tv.getByRole("status")).toHaveText("2 cortos · 0:30 en total");
+  await expect(button(tv, "Empezar la noche")).toBeFocused();
+  expect(media).toEqual([]);
+  await expect(tv.locator("video,track")).toHaveCount(0);
+  await expect(tv.locator("body")).not.toContainText("Borrador privado");
+  for (const [width, height] of [
+    [1280, 720],
+    [1920, 1080],
+  ]) {
+    await tv.setViewportSize({ width, height });
+    await capture(tv, "family-night-review-" + height);
+    const rectangles = await tv
+      .locator("h1,.program-title p,li strong,.program-total,footer button")
+      .evaluateAll((items) =>
+        items.map((item) => {
+          const { x, y, right, bottom } = item.getBoundingClientRect();
+          return [x, y, right, bottom];
+        }),
+      );
+    for (const [x, y, right, bottom] of rectangles) {
+      expect(x).toBeGreaterThanOrEqual(width * 0.05);
+      expect(y).toBeGreaterThanOrEqual(height * 0.05);
+      expect(right).toBeLessThanOrEqual(width * 0.95);
+      expect(bottom).toBeLessThanOrEqual(height * 0.95);
+    }
+  }
+  await select(tv);
+  await expect(tv.locator("video")).toHaveAttribute(
+    "src",
+    "/watch/" + first.id + "/film.mp4",
+  );
+  await expect.poll(async () => (await state(tv)).frames).toBeGreaterThan(0);
+  expect((await state(tv)).time).toBeLessThan(2);
+  await select(tv);
+  await expect(tv.getByText("Noche en familia · 1 de 2")).toBeVisible();
+  await tv.keyboard.press("ArrowUp");
+  await expect(tv.locator("video track")).toHaveJSProperty("readyState", 2);
+  await expect(tv.locator("video track")).toHaveAttribute("srclang", "es");
+  await shareShort(
+    owner,
+    room,
+    "Río de verano · Recuperada · v1 · 0:15",
+    "El último farol",
+  );
+  await tv.keyboard.press("ArrowRight");
+  const paused = (await state(tv)).time;
+  await tv.keyboard.press("Escape");
+  await expect(button(tv, "Seguir con el programa")).toBeFocused();
+  await expect(tv.locator("video")).toHaveCount(0);
+  await capture(tv, "family-night-leave");
+  await select(tv);
+  await expect.poll(async () => (await state(tv)).frames).toBeGreaterThan(0);
+  expect((await state(tv)).paused).toBe(true);
+  expect(Math.abs((await state(tv)).time - paused)).toBeLessThan(0.5);
+  await lastMoment(tv);
+  await select(tv);
+  await expect(tv.locator("video")).toHaveAttribute(
+    "src",
+    "/watch/" + second.id + "/film.mp4",
+  );
+  await expect(tv.locator("video track")).toHaveAttribute("srclang", "en");
+  await expect.poll(async () => (await state(tv)).frames).toBeGreaterThan(0);
+  expect((await state(tv)).time).toBeLessThan(2);
+  await lastMoment(tv);
+  await expect(
+    tv.getByRole("heading", { name: "Fin de la noche en familia" }),
+  ).toBeVisible();
+  await expect(button(tv, "Terminar")).toBeFocused();
+  await expect(tv.locator("video,track,img")).toHaveCount(0);
+  await capture(tv, "family-night-end");
+  await expect
+    .poll(async () => {
+      const screen = (await dashboard(owner)).screens.find(
+        (s) => s.name === room,
+      )!;
+      return screen.grants
+        .filter((g) => [first.id, second.id].includes(g.film.id))
+        .map((g) => g.film.position);
+    })
+    .toEqual([0, 0]);
+  // Observe another complete session poll after the final frame.
+  await tv.waitForResponse(
+    (r) =>
+      r.url().endsWith("/watch/remote") &&
+      r.request().postDataJSON().action === "session",
+  );
+  expect([...new Set(media)]).toEqual([
+    movieUrl(first.id),
+    movieUrl(second.id),
+  ]);
+  expect([...new Set(captions)]).toEqual(
+    [first, second].map(
+      (film) => receiver + "/watch/" + film.id + "/captions.vtt",
+    ),
+  );
+  await expect(tv.locator("video")).toHaveCount(0);
+  await select(tv);
+  await expect(button(tv, "Volver a Heirloom")).toBeFocused();
+});
+
+test("family night rechecks all grants before advancing and stops when the next film is withdrawn", async ({
+  page: tv,
+}) => {
+  const {
+    owner,
+    first: nextFilm,
+    second: openingFilm,
+  } = await captionedPair(tv, "La sobremesa");
+  const media = mediaLog(tv);
+  await reviewShorts(tv);
+  await select(tv);
+  await expect.poll(async () => (await state(tv)).frames).toBeGreaterThan(0);
+  await select(tv);
+  expect((await state(tv)).paused).toBe(true);
+  await lastMoment(tv);
+  const permission = gate();
+  await tv.route("**/watch/remote", async (route) => {
+    if (route.request().postDataJSON().action === "session")
+      await permission.wait;
+    await route.continue();
+  });
+  try {
+    await select(tv);
+    await expect(tv.getByRole("status")).toHaveText("Comprobando el programa…");
+    await expect(tv.locator("video,img,track")).toHaveCount(0);
+    expect([...new Set(media)]).toEqual([movieUrl(openingFilm.id)]);
+    await owner
+      .locator(".grant")
+      .filter({ hasText: nextFilm.title })
+      .getByRole("button")
+      .click();
+    await expect(owner.locator(".grant")).toHaveCount(1);
+  } finally {
+    permission.release();
+  }
+  await expect(
+    tv.getByRole("heading", { name: "El programa se ha detenido" }),
+  ).toBeVisible();
+  await expect(tv.locator("body")).not.toContainText(nextFilm.title);
+  await expect(tv.locator("video,img,track")).toHaveCount(0);
+  expect([...new Set(media)]).toEqual([movieUrl(openingFilm.id)]);
+  expect((await tv.request.head(movieUrl(nextFilm.id))).status()).toBe(404);
+  await capture(tv, "family-night-withdrawn");
+  await select(tv);
+  await expect(
+    tv.getByRole("heading", { name: "Películas en casa" }),
+  ).toBeVisible();
+  await expect(button(tv, "Noche en familia")).toHaveCount(0);
+  await expect(tv.locator("video")).toHaveCount(0);
+});
+
+test("family night retries the same film and stops if a previously played grant is withdrawn", async ({
+  page: tv,
+}) => {
+  const room = "Los primos";
+  const { owner, second: middleFilm } = await captionedPair(tv, room);
+  await shareShort(
+    owner,
+    room,
+    "Solo en Studio · v3 · 0:15",
+    "El patio al sol",
+  );
+  await expect(button(tv, "Películas (3)")).toBeVisible();
+  const [opening] = (await dashboard(owner)).screens.find(
+    (s) => s.name === room,
+  )!.grants;
+  const openingFilm = opening.film;
+  const media = mediaLog(tv);
+  await reviewShorts(tv, 3);
+  await expect(tv.getByRole("status")).toHaveText("3 cortos · 0:45 en total");
+  await tv.route(movieUrl(openingFilm.id), (route) => route.abort(), {
+    times: 1,
+  });
+  await select(tv);
+  await expect(button(tv, "Reintentar")).toBeFocused();
+  expect(media).toEqual([movieUrl(openingFilm.id)]);
+  await select(tv);
+  await expect.poll(async () => (await state(tv)).frames).toBeGreaterThan(0);
+  await lastMoment(tv);
+  await expect(tv.locator("video")).toHaveAttribute(
+    "src",
+    "/watch/" + middleFilm.id + "/film.mp4",
+  );
+  await expect.poll(async () => (await state(tv)).frames).toBeGreaterThan(0);
+  await select(tv);
+  await owner
+    .locator(".grant")
+    .filter({ hasText: openingFilm.title })
+    .getByRole("button")
+    .click();
+  await expect(
+    tv.getByRole("heading", { name: "El programa se ha detenido" }),
+  ).toBeVisible();
+  await expect(tv.locator("video,img,track")).toHaveCount(0);
+  await expect(tv.locator("body")).not.toContainText(openingFilm.title);
+  expect([...new Set(media)]).toEqual([
+    movieUrl(openingFilm.id),
+    movieUrl(middleFilm.id),
+  ]);
+});
+
+test("family night forgets the selection on leaving, tab changes, disconnect and unlink", async ({
+  page: tv,
+}) => {
+  const { owner, first, second } = await captionedPair(tv, "El porche");
+  const media = mediaLog(tv);
+  await reviewShorts(tv);
+  await select(tv);
+  await expect.poll(async () => (await state(tv)).frames).toBeGreaterThan(0);
+  await tv.keyboard.press("ArrowDown");
+  await expect(button(tv, "Seguir con el programa")).toBeFocused();
+  await tv.keyboard.press("ArrowRight");
+  await expect(button(tv, "Salir del programa")).toBeFocused();
+  await select(tv);
+  await expect(
+    tv.getByRole("heading", { name: "Películas en casa" }),
+  ).toBeVisible();
+  await expect(tv.locator("video")).toHaveCount(0);
+  await tv.keyboard.press("Escape");
+  await reviewShorts(tv);
+  await select(tv);
+  await expect.poll(async () => (await state(tv)).frames).toBeGreaterThan(0);
+  // The receiver must unmount the active player while the tab is hidden.
+  await tv.evaluate(() => {
+    Object.defineProperty(document, "hidden", {
+      value: true,
+      configurable: true,
+    });
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  await expect(tv.locator("video,img,track")).toHaveCount(0);
+  await expect(tv.locator("body")).not.toContainText(first.title);
+  await expect(tv.locator("body")).not.toContainText(second.title);
+  await tv.evaluate(() => {
+    Reflect.deleteProperty(document, "hidden");
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  await expect(tv.locator(".home")).toBeVisible();
+  await expect(tv.locator("video")).toHaveCount(0);
+  await reviewShorts(tv);
+  await select(tv);
+  await expect.poll(async () => (await state(tv)).frames).toBeGreaterThan(0);
+  await tv.context().setOffline(true);
+  await expect(tv.getByRole("heading", { name: "Sin conexión" })).toBeVisible();
+  await expect(tv.locator("video,img,track")).toHaveCount(0);
+  await tv.context().setOffline(false);
+  await expect(tv.locator(".home")).toBeVisible();
+  await tv.reload();
+  await expect(tv.locator(".home")).toBeVisible();
+  await expect(tv.locator("video")).toHaveCount(0);
+  await reviewShorts(tv);
+  await button(owner, "Desvincular pantalla").click();
+  await button(owner, "Confirmar desvinculación").click();
+  await expect(tv.locator(".code")).toBeVisible();
+  await expect(tv.locator("video,img,track")).toHaveCount(0);
+  await expect(tv.locator("body")).not.toContainText(first.title);
+  await expect(tv.locator("body")).not.toContainText(second.title);
+  expect([...new Set(media)]).toEqual([movieUrl(second.id)]);
+  expect(
+    await tv.evaluate(() => [localStorage.length, sessionStorage.length]),
+  ).toEqual([0, 0]);
+});
+
+test("family night keeps fractional shelf durations and enforces ten minutes at the frame boundary", async ({
+  page: tv,
+}) => {
+  const room = "El reloj";
+  const { owner, first, second } = await captionedPair(tv, room);
+  await shareShort(
+    owner,
+    room,
+    "Solo en Studio · v3 · 0:15",
+    "Una mañana en el patio",
+  );
+  await tv.route("**/watch/remote", async (route) => {
+    const response = await route.fetch();
+    if (route.request().postDataJSON().action !== "session")
+      return route.fulfill({ response });
+    const session = await response.json();
+    for (const film of session.films)
+      film.frames =
+        film.id === first.id ? 17784 : film.id === second.id ? 17785 : 216;
+    await route.fulfill({ response, json: session });
+  });
+  await tv.reload();
+  await expect(button(tv, "Ver juntos")).toBeFocused();
+  await tv.keyboard.press("ArrowRight");
+  await expect(button(tv, "Películas (3)")).toBeFocused();
+  await select(tv);
+  const stamp = "Versión 3 · 0:07";
+  const short = tv.getByRole("button", { name: /Una mañana en el patio/ });
+  await expect(short.getByText(stamp, { exact: true })).toBeVisible();
+  await tv.keyboard.press("Escape");
+  await openFamilyNight(tv);
+  await expect(short.getByText(stamp, { exact: true })).toBeVisible({
+    timeout: 3000,
+  });
+  await select(tv);
+  await tv.keyboard.press("ArrowDown");
+  const over = tv.getByRole("button", { name: /Paseo al río/ });
+  await expect(over).toBeFocused();
+  await expect(over).toBeDisabled();
+  await expect(over).toContainText("El programa superaría los 10 min");
+  await select(tv);
+  await expect(tv.getByRole("status")).toHaveText("1 corto · 0:08 en total");
+  await expect(button(tv, "Revisar programa")).toBeDisabled();
+  await tv.keyboard.press("ArrowDown");
+  await select(tv);
+  await expect(tv.getByRole("status")).toHaveText("2 cortos · 10:00 en total");
+  await tv.keyboard.press("ArrowDown");
+  await select(tv);
+  await expect(
+    tv.getByRole("list", { name: "Orden de reproducción" }).locator("strong"),
+  ).toHaveText(["Una mañana en el patio", first.title]);
+  await expect(short.getByText(stamp, { exact: true })).toBeVisible();
+  await expect(button(tv, "Empezar la noche")).toBeFocused();
+  await tv.keyboard.press("Escape");
+  await expect(
+    tv.getByRole("list", { name: "Cortos para elegir" }),
+  ).toBeVisible();
+  await expect(tv.getByRole("status")).toHaveText("2 cortos · 10:00 en total");
+  await expect(tv.locator("video,track")).toHaveCount(0);
+});
+
+test("family night discards a late start after Back and clears the player when its grant is withdrawn", async ({
+  page: tv,
+}) => {
+  const { owner, second: openingFilm } = await captionedPair(tv, "Una visita");
+  const media = mediaLog(tv);
+  await reviewShorts(tv);
+  const held = gate();
+  const release = gate();
+  await tv.route("**/watch/remote", async (route) => {
+    if (route.request().postDataJSON().action !== "session")
+      return route.continue();
+    const response = await route.fetch();
+    held.release();
+    await release.wait;
+    return route.fulfill({ response });
+  });
+  try {
+    await select(tv);
+    await expect(tv.getByRole("status")).toHaveText("Comprobando el programa…");
+    await held.wait;
+    await tv.keyboard.press("Escape");
+    await tv.keyboard.press("ArrowRight");
+    await expect(button(tv, "Salir del programa")).toBeFocused();
+    await select(tv);
+    await expect(
+      tv.getByRole("heading", { name: "Películas en casa" }),
+    ).toBeVisible();
+    const delivered = tv.waitForResponse(
+      (r) =>
+        r.url().endsWith("/watch/remote") &&
+        r.request().postDataJSON().action === "session",
+    );
+    release.release();
+    await delivered;
+    await expect(tv.locator("video")).toHaveCount(0);
+    expect(media).toEqual([]);
+  } finally {
+    release.release();
+    await tv.unroute("**/watch/remote");
+  }
+  await tv.keyboard.press("Escape");
+  await reviewShorts(tv);
+  await select(tv);
+  await expect.poll(async () => (await state(tv)).frames).toBeGreaterThan(0);
+  await owner
+    .locator(".grant")
+    .filter({ hasText: openingFilm.title })
+    .getByRole("button")
+    .click();
+  await expect(
+    tv.getByRole("heading", { name: "El programa se ha detenido" }),
+  ).toBeVisible();
+  await expect(tv.locator("video,img,track")).toHaveCount(0);
+  await expect(tv.locator("body")).not.toContainText(openingFilm.title);
+  expect([...new Set(media)]).toEqual([movieUrl(openingFilm.id)]);
 });
