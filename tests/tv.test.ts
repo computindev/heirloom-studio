@@ -242,40 +242,46 @@ test.each([
   25_000,
 );
 
-test("withdrawing stops an existing open range, not just the next request", async () => {
-  const s = studio(),
-    screen = s.pair(),
-    film = s.share(screen.id);
-  const path = join(s.root, film, "film.mp4");
-  writeFileSync(path, "synthetic");
-  truncateSync(path, 16 * 1024 * 1024);
-  const streams = new Streams(s.house);
-  let outgoing: ServerResponse | undefined;
-  const server = createServer((req, res) => {
-    outgoing = res;
-    streams.send(req, res, screen.token);
-  });
-  server.listen(0, "127.0.0.1");
-  await once(server, "listening");
-  onTestFinished(() => {
-    server.close();
-    server.closeAllConnections();
-  });
-  const address = server.address();
-  if (!address || typeof address === "string") throw Error();
-  const request = get(
-    "http://127.0.0.1:" + address.port + "/watch/" + film + "/film.mp4",
-    { headers: { Range: "bytes=0-" } },
-  );
-  const [response] = await once(request, "response");
-  response.pause();
-  expect(outgoing?.destroyed).toBe(false);
-  s.house.withdraw(screen.id, film);
-  streams.interrupt();
-  expect(outgoing?.destroyed).toBe(true);
-  expect(existsSync(path)).toBe(false);
-  request.destroy();
-});
+test.each(["withdraw", "expire"])(
+  "%s stops an existing open range as well as later requests",
+  async (end) => {
+    const s = studio(),
+      screen = s.pair(),
+      film = s.share(screen.id);
+    const path = join(s.root, film, "film.mp4");
+    writeFileSync(path, "synthetic");
+    truncateSync(path, 16 * 1024 * 1024);
+    const streams = new Streams(s.house);
+    let outgoing: ServerResponse | undefined;
+    const server = createServer((req, res) => {
+      outgoing = res;
+      streams.send(req, res, screen.token);
+    });
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    onTestFinished(() => {
+      server.close();
+      server.closeAllConnections();
+    });
+    const address = server.address();
+    if (!address || typeof address === "string") throw Error();
+    const request = get(
+      "http://127.0.0.1:" + address.port + "/watch/" + film + "/film.mp4",
+      { headers: { Range: "bytes=0-" } },
+    );
+    const [response] = await once(request, "response");
+    response.pause();
+    expect(outgoing?.destroyed).toBe(false);
+    if (end === "withdraw") s.house.withdraw(screen.id, film);
+    else s.advance(day);
+    streams.interrupt();
+    expect(outgoing?.destroyed).toBe(true);
+    expect(s.house.authenticate(screen.token)?.grants).toHaveLength(0);
+    s.house.cleanup();
+    expect(existsSync(path)).toBe(false);
+    request.destroy();
+  },
+);
 
 test("loopback links accept the configured manager port only", () => {
   expect(ownerAddress("42000")).toBe("http://127.0.0.1:42000");
