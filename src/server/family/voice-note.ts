@@ -16,6 +16,7 @@ import {
 import { createVoiceNote, imports, inside } from "../jobs/db";
 import { hash } from "../editorial/bounds";
 import { fingerprint } from "../media/ingest";
+import { visiblePhoto } from "../media/visible-photo";
 import { ff, probe } from "../media/process";
 import { publishFamily } from "./publish";
 
@@ -172,10 +173,11 @@ async function prepare(
           (i + 1) +
           ". Prueba otra copia en JPG, PNG o WebP.",
       );
+    const picture = await visiblePhoto(path, still.video, signal);
     const count = ranges[i].outFrame - ranges[i].inFrame;
-    args.push(...input(format, path));
+    args.push(...picture.input, ...input(format, path));
     filters.push(
-      `[${i}:v]trim=end_frame=1,scale=1920:1080:force_original_aspect_ratio=decrease:force_divisible_by=2,pad=1920:1080:(ow-iw)/2:(oh-ih)/2,setsar=1,format=yuv420p,settb=1/30,setpts=0,tpad=stop_mode=clone:stop=${count - 1},settb=1/30,setpts=N[v${i}]`,
+      `[${i}:v]trim=end_frame=1,${picture.prefix}scale=1920:1080:force_original_aspect_ratio=decrease:force_divisible_by=2,pad=1920:1080:(ow-iw)/2:(oh-ih)/2,setsar=1,format=yuv420p,settb=1/30,setpts=0,tpad=stop_mode=clone:stop=${count - 1},settb=1/30,setpts=N[v${i}]`,
     );
   }
   const digest = await fingerprint(memoPath, signal);
