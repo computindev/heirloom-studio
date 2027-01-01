@@ -36,3 +36,22 @@ The receiving family controls the transfer medium, and the original media may it
 In the controlled Chromium run, the offline invitation returned a JPEG and two MP4 records. The organizer previewed the video with sound controls, accepted the JPEG and one MP4, and left the other MP4 out. The accepted MP4 matched its original bytes. Both the invitation and the owner review fit a 375-pixel viewport. The default backup retained the local-use restriction and omitted the private accounts. A second, opted-in backup restored both credits, the original recollection and its later clarification. The media were generated fixtures with a test audio signal. The transfer and recovery paths passed. Native mobile attachment viewers and a listening session with a family remain untested.
 
 A follow-up browser pass reopened the mixed folder after closing the dialog, saved a corrected active credit and its original spelling, recovered the originals, and created a three-second photo-only project by deselecting the video. A missing recovered receipt kept external analysis unavailable. Controlled byte-replacement tests also exercised the worker after project creation.
+
+## Antes del agua · two contributions, two edits
+
+REAL_MEDIA_VERIFIED · VISUALLY_INSPECTED · AUDIO_VERIFIED · HUMAN_VALIDATION_PENDING
+
+Two independent offline browser sessions acted as fictional relatives. Their portraits and recollections were never inferred from images. The originals were public-domain Yellowstone material from the [showcase](rehearsal.md). The two slips referenced photographs 33, 39 and 44 and the videos at positions 32, 38 and 36 in that album. The organizer renamed one JPEG, previewed a laugh with the sound on, accepted three photographs and two recordings, and left the sixth item out before upload. The five accepted inputs retained their hashes. These were separate browser contexts and local folders on one host.
+
+The organizer corrected three deliberately misspelled credits to NPS / Jim Peaco. Two more were credited to NPS / Neal Herbert. One project kept a private clarification. Open the folder again, inspect a photo and play the recording before choosing it. Only an explicitly reused credit carries a correction into a new project. The original account remains intact and that clarification stays with the first project. If another project changed the shared credit after the form opened, review the latest value before saving a replacement. An ordinary archive omitted all five private entries. With explicit inclusion, offline recovery preserved all five and the clarification.
+
+Both exports use H.264 at 1920 × 1080, 30 fps, 720 frames with stereo 48 kHz AAC. To repeat the revision in order, ask the local Director for “Solo sonido original en la toma 4”, “Con sonido original en la toma 5”, “Mueve la toma 4 al inicio”, “Mueve la toma 5 a la 3” and “Un final más tranquilo”. Each request refers to the current order.
+
+| Cut | Integrated loudness | True peak | SHA-256 |
+| --- | --- | --- | --- |
+| Three photos, laugh, eruption | −14.65 LUFS | −2.04 dBTP | `2bea55f77fb098207f9eecf7f933a232f9a259e31be1c6cbba7e62cffb158687` |
+| Laugh, still, eruption, two stills | −14.69 LUFS | −2.06 dBTP | `bed7800b036192197e72c2832895129515cd964c17cabc3fd1ec087a80f49561` |
+
+We inspected 25 picture samples and all four joins in each film. The lowest sampled image correlation with its intended frame was 0.999954. Every retained recording had a best measured lag of zero samples. The opening laugh in isolation sounded nearer and the eruption had a real place in the sequence again. The quieter last pair of stills felt long. These are editorial judgments, pending a family viewing.
+
+The two standalone exports and an extracted offline comparison both played to 24 seconds in Chromium without an external request. Chromium reported two and one dropped display frames respectively in direct playback and ten and eighteen through the bundled player under load. Both files decoded completely. This run establishes the transfer and edit path. It cannot establish the reliability of a particular phone, a relative's digital literacy or emotional impact.
