@@ -4,17 +4,29 @@ export const library = createServerFn({ method: "GET" }).handler(async () => {
   const api = await import("./local.server");
   return api.list();
 });
+export const folderAlbum = createServerFn({ method: "POST" })
+  .validator((id: string) => id)
+  .handler(async ({ data }) => {
+    const api = await import("./local.server");
+    return api.readAlbum(data);
+  });
+
 export const trackDuration = createServerFn({ method: "GET" })
   .validator((id: string) => id)
   .handler(async ({ data }) => {
     const api = await import("./local.server");
     return api.musicSeconds(data);
   });
+export type StudioOrder =
+  | Command
+  | { command: Extract<Command, { action: "create" }>; albumVersion: string };
 export const send = createServerFn({ method: "POST" })
-  .validator((data: Command) => data)
+  .validator((data: StudioOrder) => data)
   .handler(async ({ data }) => {
     const api = await import("./local.server");
-    return api.submit(data);
+    return data && typeof data === "object" && "command" in data
+      ? api.submit(data.command, data.albumVersion)
+      : api.submit(data);
   });
 
 export const tvManager = createServerFn({ method: "GET" }).handler(async () => {

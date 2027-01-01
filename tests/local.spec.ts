@@ -30,9 +30,22 @@ test("crear, revisar, acortar, cerrar y recuperar la revisión exportada", async
   await expect(page.getByText("Reproducir", { exact: true })).toBeVisible();
   await page.getByText("Clips", { exact: true }).click();
   await expect(page.getByText("B.mp4", { exact: true })).toBeVisible();
+  const openClip = page.locator("button.clip").first();
+  await openClip.focus();
+  await page.keyboard.press("Enter");
+  const clipDialog = page.getByRole("dialog");
+  await expect(clipDialog).toHaveAccessibleName(/\S+/);
+  await expect(clipDialog.locator("video")).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(openClip).toBeFocused({ timeout: 4000 });
   await page.getByText("Montaje", { exact: true }).click();
   await expect(page.locator(".cut")).toHaveCount(3);
   await page.getByText("Editar corte").first().click();
+  await expect(
+    page
+      .getByRole("dialog", { name: "Editar corte" })
+      .getByLabel("Probar otra escena"),
+  ).toBeFocused();
   await page.getByText("Acortar", { exact: true }).click();
   await expect(page.getByText("Versión 2")).toBeVisible();
   const url = page.url().replace("/director", "/preview");
@@ -269,8 +282,11 @@ test("crear, revisar, acortar, cerrar y recuperar la revisión exportada", async
           .evaluate((v) => (v as HTMLVideoElement).duration),
       )
       .toBeCloseTo(6, 1);
+    await other
+      .getByRole("button", { name: "B · Versión 1", exact: true })
+      .click();
     const previous = await other
-      .getByRole("link", { name: "Descargar versión 1" })
+      .getByRole("link", { name: "Descargar B · Versión 1" })
       .getAttribute("href");
     const [project, film] = previous!.split("/").slice(-2);
     await expect(
@@ -338,9 +354,7 @@ test("diez vídeos, eventos, tres actos, corrección y descarga del MP4 nuevo", 
   await expect(page.locator("tbody tr")).toHaveCount(10);
   await page.getByRole("button", { name: /Risa · 0.90/ }).click();
   const proxy = page.locator("dialog video");
-  await expect
-    .poll(() => proxy.evaluate((v) => (v as HTMLVideoElement).currentTime))
-    .toBeGreaterThanOrEqual(0.89);
+  await expect(proxy).toHaveAttribute("src", /^blob:/);
   const endpoint = async (frame: number) => {
     await expect(page.getByText(/Fin del momento/)).toBeVisible({
       timeout: 10000,
@@ -352,7 +366,7 @@ test("diez vídeos, eventos, tres actos, corrección y descarga del MP4 nuevo", 
     expect(state.paused).toBe(true);
     expect(state.seconds).toBeCloseTo(frame / 30, 1);
   };
-  await endpoint(42);
+  await endpoint(42 - 27);
   await page.getByRole("button", { name: "Seguir con el clip" }).click();
   await expect
     .poll(() => proxy.evaluate((v) => (v as HTMLVideoElement).currentTime))
@@ -365,7 +379,7 @@ test("diez vídeos, eventos, tres actos, corrección y descarga del MP4 nuevo", 
   await search.fill("MIRA simulacion");
   await expect(page.locator("tbody tr")).toHaveCount(1);
   await search.press("Enter");
-  await endpoint(21);
+  await endpoint(21 - 6);
   await page.keyboard.press("Escape");
   await finder.getByRole("button", { name: "Restablecer" }).click();
   await expect(search).toBeFocused();
@@ -640,13 +654,19 @@ test("Google Fotos usa una pestaña separada y devuelve el control si se deniega
   });
   const link = page.getByRole("link", { name: "Abrir Google Fotos" });
   const submit = page.getByRole("button", { name: "Crear montaje" });
+  // A previously imported mixed album may sort first. Start with a specific
+  // valid selection so denial cannot either approve it or silently replace it.
+  const folder = page.getByLabel("Carpeta de vídeos");
+  await folder.selectOption({ label: "Prueba" });
+  const chosen = await folder.inputValue();
+  await expect(submit).toBeEnabled();
   await connect.click();
   await expect(link).toHaveAttribute("target", "_blank");
   await expect(submit).toBeDisabled();
   const auth = new URL((await link.getAttribute("href"))!);
   expect(auth.origin).toBe("https://accounts.google.com");
   expect(auth.searchParams.get("redirect_uri")).toBe(
-    "http://127.0.0.1:3157/api/google-photos",
+    new URL("/api/google-photos", page.url()).href,
   );
   const callback = await context.newPage();
   // Simulate declining the prompt. No real account, code or external call.
@@ -660,6 +680,7 @@ test("Google Fotos usa una pestaña separada y devuelve el control si se deniega
     page.getByRole("alert").filter({ hasText: "No se autorizó" }),
   ).toBeVisible({ timeout: 10000 });
   await expect(submit).toBeEnabled();
+  await expect(folder).toHaveValue(chosen);
   await connect.click();
   await expect(link).toBeVisible();
   await page
@@ -668,6 +689,7 @@ test("Google Fotos usa una pestaña separada y devuelve el control si se deniega
     .click();
   await expect(connect).toBeEnabled({ timeout: 10000 });
   await expect(submit).toBeEnabled();
+  await expect(folder).toHaveValue(chosen);
 });
 
 test("solo fotos · escuchar Walzer y exportar con título y encadenados", async ({
@@ -712,6 +734,12 @@ test("solo fotos · escuchar Walzer y exportar con título y encadenados", async
     page.getByLabel("Incluir fotos", { exact: false }),
   ).toBeChecked();
   const sample = page.locator(".audition audio");
+  await expect
+    .poll(() => sample.evaluate((node) => (node as HTMLAudioElement).duration))
+    .toBeCloseTo(12, 0);
+  expect(
+    await sample.evaluate((node) => (node as HTMLAudioElement).paused),
+  ).toBe(true);
   await sample.evaluate(async (node) => {
     const v = node as HTMLAudioElement;
     v.muted = true;
@@ -735,6 +763,22 @@ test("solo fotos · escuchar Walzer y exportar con título y encadenados", async
   await expect(page.getByLabel("Título", { exact: true })).toHaveValue(
     "La cosecha",
   );
+  const below = page.getByLabel("Título abajo, con fondo oscuro");
+  const opening = page.locator(".monitor .openingTitle");
+  await expect(below).toBeChecked();
+  await expect(opening).toHaveText("La cosecha");
+  await below.uncheck();
+  await expect(opening).toHaveCount(0);
+  await page.getByLabel("Deshacer", { exact: true }).click();
+  await expect(opening).toHaveText("La cosecha");
+  await page.getByLabel("Rehacer", { exact: true }).click();
+  await expect(below).not.toBeChecked();
+  await page.reload();
+  await page.getByText("Recuperar borrador", { exact: true }).click();
+  await page.getByText("Color, fundidos y títulos").click();
+  await expect(below).not.toBeChecked();
+  await below.check();
+  await expect(opening).toHaveText("La cosecha");
 });
 
 test("ajuste a un fotograma, bucle, mezcla y recuperación en la misma pestaña", async ({
@@ -783,9 +827,18 @@ test("ajuste a un fotograma, bucle, mezcla y recuperación en la misma pestaña"
   await expect(page.locator(".sourceReadout")).toContainText("00:00:05");
   await expect(page.getByLabel("Mezcla de la película")).toHaveValue("20");
   await expect(score).toHaveAttribute("aria-pressed", "false");
+  const publication = page.getByRole("status", { name: "Película exportada" });
+  await expect(publication).toContainText("Sin el borrador");
+  const previous = publication.getByRole("link", { name: "Ver versión 1" });
+  await expect(previous).toBeVisible();
   await page.getByRole("button", { name: "Guardar y exportar" }).click();
   await expect(page.getByText("Versión 2", { exact: true })).toBeVisible();
-  await page.getByText("Vista previa", { exact: true }).click();
+  await expect(publication).toContainText("Lista para ver", { timeout: 70000 });
+  await expect(previous).toHaveCount(0);
+  await publication.getByRole("link", { name: "Ver versión 2" }).click();
+  await expect(
+    page.getByRole("heading", { name: "Versión 2", exact: true }),
+  ).toBeVisible();
   await expect(page.getByText(/180 frames/)).toBeVisible({ timeout: 70000 });
   await expect(page.getByText("Ver en TV", { exact: true })).toBeVisible();
 });

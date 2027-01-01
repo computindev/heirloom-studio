@@ -11,6 +11,7 @@ import { mkdtemp, rename, rm, link, unlink } from "node:fs/promises";
 import { extname, join } from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
+import { albumInventory } from "../jobs/album-preview";
 import { imports } from "../jobs/db";
 import { hash } from "../editorial/bounds";
 import { local } from "./local.server";
@@ -129,10 +130,15 @@ export async function receive(request: Request) {
       await unlink(join(tmp, "track"));
     }
     signal.throwIfAborted();
+    let albumVersion: string | undefined;
     if (family)
       label = await publishFamily(tmp, imports, familyFiles, manifest, signal);
-    else if (media) await rename(tmp, join(imports, label));
+    else if (media) {
+      albumVersion = albumInventory(tmp, hash(label), false).version;
+      await rename(tmp, join(imports, label));
+    }
     return Response.json({
+      albumVersion,
       folderId: media ? hash(label) : null,
       musicId: music ? hash(music) : null,
       photos,

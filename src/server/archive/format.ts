@@ -1,6 +1,16 @@
-import { memoOriginalName, voiceRanges, voiceSilence } from "../../voice-note";
+import { archivalSilence } from "../../archival-silence";
+import {
+  detailLabel,
+  memoOriginalName,
+  voiceRanges,
+  voiceSilence,
+} from "../../voice-note";
 import { Schema as S } from "effect";
-import { matchesMovie } from "../render/identity";
+import {
+  matchesAudioDelivery,
+  matchesMovie,
+  mixIdentity,
+} from "../render/identity";
 import { captionsFor, captionFile } from "../../captions";
 import { Finish, type Project } from "../../schemas/commands";
 import { BeatGrid, Catalog, Edl, QaReport } from "../../schemas/contracts";
@@ -62,11 +72,19 @@ const Manifest = S.Struct({
   includeTranscripts: S.Boolean,
   notes: S.optionalKey(YearEntries.check(S.isMinLength(1))),
   familyLocal: S.optionalKey(S.Literal(true)),
+  localOnly: S.optionalKey(S.Literal(true)),
   contributions: S.optionalKey(FamilyEntries),
   voiceNote: S.optionalKey(
     S.Struct({
       photos: S.Int.check(S.isBetween({ minimum: 3, maximum: 5 })),
       cuts: S.optionalKey(S.Array(S.Int).check(S.isMaxLength(4))),
+      detail: S.optionalKey(
+        S.Struct({
+          photo: S.Int.check(S.isBetween({ minimum: 1, maximum: 5 })),
+          cell: S.Int.check(S.isBetween({ minimum: 0, maximum: 8 })),
+          sourceHash: S.String.check(S.isPattern(/^[a-f0-9]{64}$/)),
+        }),
+      ),
       original: S.optionalKey(S.String.check(S.isPattern(memoOriginalName))),
     }),
   ),
@@ -101,6 +119,8 @@ function checkOutput(o: Output) {
       r.final.passed &&
       r.final.decoded &&
       r.final.hasAudio &&
+      (!r.final.archivalSilence ||
+        matchesAudioDelivery(archivalSilence, r.final)) &&
       r.final.fps === 30 &&
       r.final.codec === "h264" &&
       /^[A-Za-z0-9._+~:-]+$/.test(r.version) &&
@@ -129,6 +149,7 @@ export function readManifest(value: unknown) {
     throw Error("El índice de la copia contiene datos no válidos.");
   }
   projectId(m.id);
+  const archival = m.revisions[0].scoreId === archivalSilence;
   let last = 0;
   for (const r of m.revisions) {
     const { catalog, edl, grid, output } = r;
@@ -141,10 +162,31 @@ export function readManifest(value: unknown) {
         musicPattern.test(grid.musicHash) &&
         (!r.scoreId ||
           scoreFor(r.scoreId) ||
+          r.scoreId === archivalSilence ||
           (r.scoreId === voiceSilence && m.voiceNote)) &&
-        output.receipt.mixId === hash([grid.musicHash, edl.acts]),
+        (r.scoreId === archivalSilence) === archival &&
+        matchesAudioDelivery(r.scoreId, output.receipt.final) &&
+        output.receipt.mixId ===
+          mixIdentity(r.scoreId, grid.musicHash, edl.acts),
       "La edición no corresponde a la película aprobada.",
     );
+    if (archival)
+      requireArchive(
+        m.localOnly &&
+          !m.voiceNote &&
+          !r.protectVoices &&
+          !r.speechLanguage &&
+          edl.durationFrames === output.frames &&
+          edl.beatsHash === hash(grid) &&
+          grid.musicHash.endsWith(".wav") &&
+          grid.method === "none" &&
+          grid.confidence === null &&
+          !grid.beats.length &&
+          !grid.onsets.length &&
+          catalog.clips.every((c) => !c.hasAudio) &&
+          Object.values(r.evidence).every((e) => e.provider === "local"),
+        "La copia no corresponde a un proyecto local con originales sin audio.",
+      );
     validate(edl, catalog);
     for (const c of catalog.clips) {
       requireArchive(
@@ -174,7 +216,8 @@ export function readManifest(value: unknown) {
     checkOutput(output);
     const previous = movies.get(output.id);
     requireArchive(
-      output.revision <= last &&
+      matchesAudioDelivery(m.revisions[0].scoreId, output.receipt.final) &&
+        output.revision <= last &&
         (!previous || previous === output.receipt.final.sha256),
       "La revisión o la huella de la película no es coherente.",
     );
@@ -197,7 +240,19 @@ export function readManifest(value: unknown) {
       m.familyLocal && (!m.voiceNote.original || m.originals),
       "La grabación original requiere una copia familiar con originales.",
     );
-    if (m.voiceNote.cuts) {
+    const detail = m.voiceNote.detail;
+    if (detail)
+      requireArchive(
+        detail.photo <= m.voiceNote.photos &&
+          m.revisions.every((r) =>
+            r.catalog.clips.some(
+              (c) =>
+                c.photo && !c.hasAudio && c.sourceHash === detail.sourceHash,
+            ),
+          ),
+        "Falta el detalle de la fotografía del relato.",
+      );
+    if (m.voiceNote.cuts || detail) {
       const prepared = m.revisions[0].catalog.clips.find(
         (clip) => !clip.photo && clip.hasAudio,
       );
@@ -277,11 +332,13 @@ export function captureRevision(
         ...clip,
         // Local labels may be import filenames. Use stable, path-free identifiers.
         description:
-          !include ||
-          sourceExtension.test(clip.description) ||
-          /[/\\]/.test(clip.description)
-            ? "Fuente " + (i + 1)
-            : clip.description,
+          p.voiceNote?.detail?.sourceHash === clip.sourceHash
+            ? detailLabel(p.voiceNote.detail)
+            : !include ||
+                sourceExtension.test(clip.description) ||
+                /[/\\]/.test(clip.description)
+              ? "Fuente " + (i + 1)
+              : clip.description,
         transcript: include ? clip.transcript : null,
         ...(!include && clip.transcript?.length
           ? {
@@ -318,7 +375,9 @@ export function captureRevision(
     grid: p.grid,
     output: portableOutput(p.output),
     musicFrames: p.musicFrames,
-    ...(scoreFor(p.musicId) || p.musicId === voiceSilence
+    ...(scoreFor(p.musicId) ||
+    p.musicId === voiceSilence ||
+    p.musicId === archivalSilence
       ? { scoreId: p.musicId }
       : {}),
     ...(p.finish ? { finish: p.finish } : {}),
@@ -351,6 +410,7 @@ export function recovered(m: Manifest, r: Revision): Project {
     musicFrames: r.musicFrames,
     targetFrames: r.catalog.targetFrames,
     fromGooglePhotos: m.fromGooglePhotos ?? undefined,
+    ...(m.localOnly ? { localOnly: true } : {}),
     ...(m.familyLocal
       ? { familyLocal: true, familyFiles: archivedFamilyFiles(m, r) }
       : {}),

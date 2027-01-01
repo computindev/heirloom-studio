@@ -1,23 +1,37 @@
+import { archivalSilence } from "./archival-silence";
 import { voiceSilence } from "./voice-note";
 import { VoiceNoteForm } from "./voice-note-form";
 import { GoogleConnections } from "./google-connections";
 import { DirectorChat } from "./agent/director-chat";
 import { projectSignal } from "./agent/project-signal";
 import { editSignal } from "./server/functions/assistant";
-import { readyForAssembly, shorterTarget } from "./assembly";
+import { frameClock as time, exportStatus } from "./export-state";
+import {
+  canFinishHere,
+  canReopenStories,
+  localOtherCut,
+  otherCutNotices,
+  readyForAssembly,
+  shorterTarget,
+} from "./assembly";
 import { recoveryKey } from "./draft";
 import { momentAt, sameMoment } from "./kept-moment";
 import { configured, type GoogleAction } from "./schemas/google";
 import { FolderPreview } from "./family-import";
 import { familyFolderChoices } from "./server/functions/years";
-import { moods, albumLength, type measureAlbum } from "./album";
+import {
+  moods,
+  albumLength,
+  projectAlbum,
+  importedAlbumVersion,
+  type measureAlbum,
+} from "./album";
 import { scoreFor } from "./scores";
 import { FamilyCredits, ProjectYears, ReturnIdea } from "./years";
 import { StoryPicker } from "./story-picker";
 import { StoryChapters } from "./story-chapters";
 import { Portable, RecoverCopy } from "./portable";
-import { HistoricalCaptionPlayer } from "./owner-captions";
-import { Screening, TVManager } from "./screening";
+import { ExportComparison } from "./export-comparison";
 import { recordingCheck } from "./recording-check";
 import type { ListeningSuggestion } from "./recording-suggestion";
 import { Workbench } from "./workbench";
@@ -30,7 +44,16 @@ import { clipForCue } from "./library-finder-contract";
 import { LibraryFinder } from "./library-finder";
 import { takeMemoryCue } from "./library-finder-handoff";
 import { formats, type Format } from "./schemas/formats";
-import { useState, useRef, useEffect, useMemo, type ReactNode } from "react";
+import {
+  useState,
+  useId,
+  useRef,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useCallback,
+  type ReactNode,
+} from "react";
 import { ListeningNotice, useClipExplorer, ClipPreview } from "./clip-explorer";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useForm, useStore } from "@tanstack/react-form";
@@ -56,24 +79,25 @@ import {
   X,
   Volume2,
   VolumeX,
-  Download,
   Scissors,
   RefreshCw,
   ArrowUp,
   ArrowDown,
   Search,
 } from "lucide-react";
-import { library, send, trackDuration } from "./server/functions/api";
+import {
+  folderAlbum,
+  library,
+  send,
+  trackDuration,
+  type StudioOrder,
+} from "./server/functions/api";
 import type { Command, Library, Project } from "./schemas/commands";
 import type { Catalog, Edl } from "./schemas/contracts";
 const media = (p: Project, id: string) => "/api/media/" + p.id + "/" + id;
 const url = (p: Project, path = "") =>
   "/projects/" + p.id + (path ? "/" + path : "");
 const pending = (p: Project) => ["queued", "running"].includes(p.run.status);
-const time = (frames: number) =>
-  [Math.floor(frames / 1800), Math.floor(frames / 30) % 60]
-    .map((x) => String(x).padStart(2, "0"))
-    .join(":");
 const poster = (p: Project) =>
   p.catalog && media(p, p.catalog.clips[0].keyframeIds[1]);
 const status = (p: Project) =>
@@ -91,6 +115,26 @@ function useLibrary() {
     refetchInterval: (q) =>
       q.state.data?.projects.some(pending) ? 2000 : false,
   });
+}
+
+function ImportNotice({
+  disabled,
+  check,
+}: {
+  disabled: boolean;
+  check: () => void;
+}) {
+  return (
+    <div className="notice row importsOffline">
+      <span role="status">
+        No se puede leer la carpeta de originales. Tus proyectos guardados
+        siguen disponibles.
+      </span>
+      <button disabled={disabled} onClick={check}>
+        Comprobar carpeta
+      </button>
+    </div>
+  );
 }
 
 function useProjectUpdates(p?: Project) {
@@ -113,43 +157,82 @@ function useCommand() {
   const q = useQueryClient();
   const [error, setError] = useState(""),
     [busy, setBusy] = useState(false);
-  async function submit(data: Command, onAccepted?: () => void) {
-    setBusy(true);
-    setError("");
-    try {
-      const r = await send({ data });
-      if (!r.ok) {
-        setError(r.error);
+  const submit = useCallback(
+    async (data: StudioOrder, onAccepted?: () => void) => {
+      setBusy(true);
+      setError("");
+      try {
+        const r = await send({ data });
+        if (!r.ok) {
+          setError(r.error);
+          await q.invalidateQueries({ queryKey: ["library"] });
+          return;
+        }
+        onAccepted?.();
         await q.invalidateQueries({ queryKey: ["library"] });
-        return;
+        return r;
+      } catch {
+        setError("No se pudo conectar al estudio.");
+      } finally {
+        setBusy(false);
       }
-      onAccepted?.();
-      await q.invalidateQueries({ queryKey: ["library"] });
-      return r;
-    } catch {
-      setError("No se pudo conectar al estudio.");
-    } finally {
-      setBusy(false);
-    }
-  }
+    },
+    [q],
+  );
   return { submit, error, busy };
 }
 function Modal({
+  returnTo,
+  label,
+  stickyTitle,
   children,
   close,
   blocked,
 }: {
+  returnTo?: React.RefObject<HTMLInputElement | null>;
+  label: string;
+  stickyTitle?: boolean;
   blocked?: boolean;
   children: ReactNode;
   close: () => void;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
-  useEffect(() => {
-    ref.current?.showModal();
+  useLayoutEffect(() => {
+    const dialog = ref.current!;
+    const opener = returnTo?.current ?? document.activeElement;
+    dialog.showModal();
+    return () => {
+      dialog.close();
+      if (
+        opener instanceof HTMLElement &&
+        opener.isConnected &&
+        !dialog.contains(opener)
+      )
+        opener.focus({ preventScroll: !returnTo });
+    };
   }, []);
+  useLayoutEffect(() => {
+    const dialog = ref.current!;
+    dialog.scrollTop = 0;
+    dialog
+      .querySelector<HTMLElement>("[data-first-focus],video[controls]")
+      ?.focus({ preventScroll: true });
+  }, [label]);
+  const dismiss = (
+    <button
+      type="button"
+      className="icon close"
+      aria-label="Cerrar"
+      disabled={blocked}
+      onClick={close}
+    >
+      <X />
+    </button>
+  );
   return (
     <dialog
       ref={ref}
+      aria-label={label}
       onCancel={(e) => {
         e.preventDefault();
         if (!blocked) close();
@@ -159,18 +242,21 @@ function Modal({
       }}
     >
       <div className="modal stack">
-        <button
-          className="icon close"
-          aria-label="Cerrar"
-          disabled={blocked}
-          onClick={close}
-        >
-          <X />
-        </button>
+        {stickyTitle ? (
+          <div className="projectHeading">
+            <h2>{label}</h2>
+            {dismiss}
+          </div>
+        ) : (
+          dismiss
+        )}
         {children}
       </div>
     </dialog>
   );
+}
+function mediaCount(photos: number, videos: number) {
+  return `${photos} ${photos === 1 ? "foto" : "fotos"} · ${videos} ${videos === 1 ? "vídeo" : "vídeos"}`;
 }
 function Create({
   data,
@@ -196,19 +282,25 @@ function Create({
     mode === "automatic" ? gemini : mode === "manual" && data.whisper;
   const interpretDialogue = !!(available && protectVoices && interpret);
   const [transition, setTransition] = useState("cut");
-  const [album, setAlbum] =
-    useState<Awaited<ReturnType<typeof measureAlbum>>>();
+  const [measurement, setAlbum] = useState<
+    Awaited<ReturnType<typeof measureAlbum>> & { version?: string }
+  >();
+  const photoDecision = useRef<HTMLInputElement>(null);
+  const photoReminder = useId();
   const durationEdited = useRef(false);
   const durationFocused = useRef(false);
   const [showTitle, toggleTitle] = useState(false);
   const [importing, setImporting] = useState(false);
   const [format, setFormat] = useState<Format>("wide");
-  const [photos, setPhotos] = useState(false);
-  const [consent, allow] = useState(false);
-  const [limitedUse, confirmLimits] = useState(false);
+  const [photoChoice, setPhotoChoice] = useState<{
+    version: string;
+    include: boolean;
+  }>();
+  const [consentVersion, allow] = useState<string>();
+  const [limitedVersion, confirmLimits] = useState<string>();
   function resetConsent() {
-    allow(false);
-    confirmLimits(false);
+    allow(undefined);
+    confirmLimits(undefined);
   }
   const [bpm, setBpm] = useState(""),
     [first, setFirst] = useState("0");
@@ -228,8 +320,9 @@ function Create({
   const form = useForm({
     defaultValues: defaults,
     onSubmit: async ({ value: v }) => {
-      if (unavailable || importing || busy || tooLong || measuring) return;
-      const r = await submit({
+      if (unavailable || reviewing || importing || busy || tooLong || measuring)
+        return;
+      const order = {
         action: "create",
         commandId: crypto.randomUUID(),
         mode,
@@ -247,16 +340,19 @@ function Create({
             ? {
                 color: "natural",
                 title: showTitle ? v.name.trim().slice(0, 44) : "",
+                ...(showTitle ? { lowerTitle: true } : {}),
                 credit: "",
                 dissolve: transition === "dip",
                 crossfade: transition === "cross",
               }
             : undefined,
-        protectVoices: protectVoices && mode !== "fixture",
+        protectVoices: !archival && protectVoices && mode !== "fixture",
         discover,
         speechLanguage:
-          interpretDialogue && mode === "manual" ? language : undefined,
-        interpretDialogue,
+          !archival && interpretDialogue && mode === "manual"
+            ? language
+            : undefined,
+        interpretDialogue: !archival && interpretDialogue,
         adaptScore:
           !discover &&
           (mode === "automatic" || language === "es") &&
@@ -266,21 +362,77 @@ function Create({
         consent: mode === "automatic" && consent,
         limitedUse: mode === "automatic" && limitedUse,
         tempo:
-          !scoreFor(v.musicId) && bpm
+          !archival && !scoreFor(v.musicId) && bpm
             ? { bpm: Number(bpm), first: Number(first) }
             : undefined,
         name: v.name,
         folderId: v.folderId,
         musicId: v.musicId,
         targetFrames: Math.round(v.seconds * 30),
-      });
+      } satisfies Command;
+      const r = await submit(
+        inventory ? { command: order, albumVersion: inventory.version } : order,
+      );
       if (r) location.assign("/projects/" + r.projectId);
       else if (familyLocal) await familyQuery.refetch();
+      else await albumQuery.refetch();
     },
   });
   const { folderId, musicId, seconds } = useStore(form.store, (s) => s.values);
-  const familyLocal = !!data.folders.find((f) => f.id === folderId)
-    ?.familyLocal;
+  const archival = musicId === archivalSilence;
+  const selectedFolder = data.folders.find((f) => f.id === folderId);
+  const familyLocal = !!selectedFolder?.familyLocal;
+  const albumQuery = useQuery({
+    queryKey: ["folderAlbum", folderId, selectedFolder?.fromGoogle],
+    queryFn: () => folderAlbum({ data: folderId }),
+    enabled: !!selectedFolder && !familyLocal && !voiceNote,
+    retry: false,
+    gcTime: 0,
+  });
+  const inventory =
+    familyLocal || !selectedFolder || albumQuery.isError
+      ? null
+      : albumQuery.data;
+  const reviewing = !familyLocal && albumQuery.isFetching;
+  const version = inventory?.version;
+  const consent = !!version && consentVersion === version;
+  const limitedUse = !!version && limitedVersion === version;
+  const storedVersion = useMemo(
+    () => importedAlbumVersion(folderId),
+    [folderId, version],
+  );
+  const importedLocally =
+    mode === "manual" &&
+    inventory &&
+    !inventory.fromGoogle &&
+    storedVersion === version;
+  const defaultChoice = inventory?.photos
+    ? importedLocally
+      ? true
+      : undefined
+    : false;
+  const choice =
+    photoChoice && photoChoice.version === version
+      ? photoChoice.include
+      : defaultChoice;
+  const photos = choice === true;
+  const selection = inventory && projectAlbum(inventory, choice);
+  const needsPhotos =
+    inventory &&
+    inventory.photos > 0 &&
+    (choice === undefined || (!inventory.videos && !photos));
+  useEffect(resetConsent, [version]);
+  function choosePhotos(include: boolean) {
+    if (version) setPhotoChoice({ version, include });
+    resetConsent();
+  }
+  const album =
+    familyLocal ||
+    (measurement?.version === version &&
+      choice !== undefined &&
+      photos === !!measurement?.photos)
+      ? measurement
+      : undefined;
   const [omitted, omit] = useState<{ id: string; hashes: string[] }>({
     id: "",
     hashes: [],
@@ -313,19 +465,23 @@ function Create({
     }
   }, [familyLocal]);
   const unavailable =
-    (familyLocal && !familyItems.length) ||
+    (familyLocal ? !familyItems.length : !selection || !!selection.issue) ||
     !data.folders.some((x) => x.id === folderId) ||
-    !data.music.some((x) => x.id === musicId);
-  const ownTrack = !!musicId && !scoreFor(musicId);
+    (!archival && !data.music.some((x) => x.id === musicId));
+  const ownTrack = !archival && !!musicId && !scoreFor(musicId);
   const { data: track, isFetching: measuring } = useQuery({
     queryKey: ["trackDuration", musicId],
     enabled: ownTrack,
     queryFn: () => trackDuration({ data: musicId }),
     retry: false,
   });
+  const folderSeconds =
+    inventory?.photos && selection && !selection.issue
+      ? albumLength(selection.photos, Array(inventory.videos).fill(null))
+      : undefined;
   const suggested = Math.min(
     album?.seconds ??
-      (familyLocal ? familySeconds : undefined) ??
+      (familyLocal ? familySeconds : folderSeconds) ??
       defaults.seconds,
     track ?? Infinity,
   );
@@ -346,6 +502,7 @@ function Create({
   if (voiceNote)
     return (
       <Modal
+        label="Una historia en voz propia"
         blocked={importing}
         close={() => {
           if (!importing) close();
@@ -355,18 +512,7 @@ function Create({
       </Modal>
     );
   return (
-    <Modal
-      close={() => {
-        if (!importing) close();
-      }}
-    >
-      <h2>Nuevo proyecto</h2>
-      <button
-        disabled={busy || importing}
-        onClick={() => selectVoiceNote(true)}
-      >
-        Crear con una nota de voz y fotos
-      </button>
+    <Modal label="Nuevo proyecto" stickyTitle blocked={importing} close={close}>
       <form
         className="stack"
         onSubmit={(e) => {
@@ -375,157 +521,57 @@ function Create({
         }}
       >
         <ImportPanel
+          archival={archival}
+          onVoice={() => selectVoiceNote(true)}
+          voiceDisabled={busy || importing}
           ready={configured(data.google.photos)}
           settings={settings}
           onBusy={setImporting}
-          onImported={(folder, music, withPhotos, measured) => {
+          onImported={(folder, music, withPhotos, measured, version) => {
             if (folder) {
               omit({ id: "", hashes: [] });
               form.setFieldValue("folderId", folder);
-              setPhotos(withPhotos);
-              setAlbum(measured);
-              if (!music && !form.getFieldMeta("musicId")?.isDirty)
+              setPhotoChoice(
+                version ? { version, include: withPhotos } : undefined,
+              );
+              setAlbum(measured && { ...measured, version });
+              if (!archival && !music && !form.getFieldMeta("musicId")?.isDirty)
                 form.setFieldValue("musicId", "walzer-tender");
             }
-            if (music) form.setFieldValue("musicId", music);
+            if (!archival && music) form.setFieldValue("musicId", music);
             resetConsent();
           }}
         />
-        {album && (
-          <div className="albumHint">
-            <span>
-              {album.photos} {album.photos === 1 ? "foto" : "fotos"} ·{" "}
-              {album.videos} {album.videos === 1 ? "vídeo" : "vídeos"}
-            </span>
-            <button
-              type="button"
-              disabled={measuring || suggested < 1.5}
-              onClick={() => {
-                form.setFieldValue("seconds", suggested);
-                durationEdited.current = false;
-              }}
-            >
-              Usar duración sugerida · {suggested} s
-            </button>
-          </div>
-        )}
-        <form.Field name="name">
+        <form.Field name="folderId">
           {(f) => (
-            <label>
-              Nombre del proyecto
-              <input
+            <label className="albumFolder">
+              Carpeta de vídeos y fotos
+              <select
                 required
-                maxLength={90}
-                placeholder="Mi película"
                 value={f.state.value}
-                onChange={(e) => f.handleChange(e.target.value)}
-              />
+                disabled={importing}
+                onChange={(e) => {
+                  f.handleChange(e.target.value);
+                  setPhotoChoice(undefined);
+                  setAlbum(undefined);
+                  omit({ id: "", hashes: [] });
+                  resetConsent();
+                }}
+              >
+                {!data.folders.some((x) => x.id === f.state.value) && (
+                  <option value={f.state.value} disabled>
+                    Elige una carpeta
+                  </option>
+                )}
+                {data.folders.map((x) => (
+                  <option key={x.id} value={x.id}>
+                    {x.label}
+                  </option>
+                ))}
+              </select>
             </label>
           )}
         </form.Field>
-        <form.Subscribe selector={(s) => s.values.musicId}>
-          {(id) => (
-            <div className="directions">
-              <b>¿Qué quieres transmitir?</b>
-              <div role="group" aria-label="Estilo y transición">
-                {moods.map((m) => (
-                  <button
-                    type="button"
-                    key={m.style}
-                    aria-pressed={
-                      style === m.style &&
-                      transition === m.transition &&
-                      (!scoreFor(id) || id === m.music)
-                    }
-                    onClick={() => {
-                      setStyle(m.style);
-                      setTransition(m.transition);
-                      if (scoreFor(id) || !id)
-                        form.setFieldValue("musicId", m.music);
-                    }}
-                  >
-                    {m.label}
-                  </button>
-                ))}
-              </div>
-              <small>
-                {moods.find(
-                  (m) =>
-                    style === m.style &&
-                    transition === m.transition &&
-                    (!scoreFor(id) || id === m.music),
-                )?.description ??
-                  "Elige un punto de partida y ajusta cada detalle."}{" "}
-                {scoreFor(id)
-                  ? "La música de Walzer cambia con el estilo."
-                  : "Se conserva tu pista."}
-              </small>
-            </div>
-          )}
-        </form.Subscribe>
-        {(["folderId", "musicId"] as const).map((k) => (
-          <form.Field key={k} name={k}>
-            {(f) => (
-              <label>
-                {k === "folderId" ? "Carpeta de vídeos" : "Pista musical"}
-                <select
-                  required
-                  value={f.state.value}
-                  disabled={importing}
-                  onChange={(e) => {
-                    f.handleChange(e.target.value);
-                    if (k === "folderId") {
-                      setAlbum(undefined);
-                      omit({ id: "", hashes: [] });
-                    }
-                    resetConsent();
-                  }}
-                >
-                  {!(k === "folderId" ? data.folders : data.music).some(
-                    (x) => x.id === f.state.value,
-                  ) && (
-                    <option value={f.state.value} disabled>
-                      {k === "folderId"
-                        ? "Elige una carpeta"
-                        : "Elige una pista"}
-                    </option>
-                  )}
-                  {(k === "folderId" ? data.folders : data.music).map((x) => (
-                    <option key={x.id} value={x.id}>
-                      {x.label}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            )}
-          </form.Field>
-        ))}
-        <form.Subscribe selector={(s) => s.values.musicId}>
-          {(id) => {
-            const mood = scoreFor(id);
-            return mood ? (
-              <div className="audition">
-                <strong>Escucha una muestra · 12 s</strong>
-                <audio
-                  controls
-                  key={id}
-                  preload="none"
-                  aria-label={"Escuchar " + mood.label}
-                  src={"/music/" + id + ".m4a"}
-                />
-                <small>
-                  {mood.detail} Studio compone la pista completa en tu equipo
-                  para la duración elegida.
-                </small>
-              </div>
-            ) : (
-              <small>
-                Puedes usar tu propia pista WAV o MP3, o elegir una emoción de
-                Walzer en la lista de música.
-              </small>
-            );
-          }}
-        </form.Subscribe>
         {familyLocal ? (
           <details
             key={folderId}
@@ -605,19 +651,233 @@ function Create({
             )}
           </details>
         ) : (
-          <label className="consent">
-            <input
-              type="checkbox"
-              checked={photos}
-              onChange={(e) => {
-                setPhotos(e.target.checked);
-                setAlbum(undefined);
-                resetConsent();
-              }}
-            />
-            Incluir fotos JPG, PNG y WebP · 4 s por foto
-          </label>
+          <section className="albumSelection" aria-label="Álbum seleccionado">
+            {inventory && selection ? (
+              <>
+                <div role="status" aria-label="Selección del proyecto">
+                  En la carpeta ·{" "}
+                  {mediaCount(inventory.photos, inventory.videos)}
+                  {choice !== undefined && (
+                    <div>
+                      <strong>
+                        Para este montaje ·{" "}
+                        {mediaCount(selection.photos, inventory.videos)}
+                      </strong>
+                      {!selection.issue &&
+                        selection.photos + inventory.videos > 1 && (
+                          <small>
+                            Studio elige momentos de esta selección según la
+                            duración de la película.
+                          </small>
+                        )}
+                    </div>
+                  )}
+                  {selection.issue &&
+                    (choice !== undefined ||
+                      !inventory.videos ||
+                      !inventory.photos) && <div>{selection.issue}</div>}
+                  {!selection.issue && selection.empty > 0 && (
+                    <div>
+                      Archivos vacíos en la selección · {selection.empty}
+                    </div>
+                  )}
+                </div>
+                {inventory.photos > 0 && inventory.videos > 0 ? (
+                  <fieldset className="albumContents">
+                    <legend>Qué incluir</legend>
+                    <label className="consent">
+                      <input
+                        ref={photoDecision}
+                        name="albumContents"
+                        type="radio"
+                        value="mixed"
+                        checked={choice === true}
+                        onChange={() => choosePhotos(true)}
+                      />
+                      Incluir fotos y vídeos
+                    </label>
+                    <label className="consent">
+                      <input
+                        name="albumContents"
+                        type="radio"
+                        value="videos"
+                        checked={choice === false}
+                        onChange={() => choosePhotos(false)}
+                      />
+                      Usar solo los vídeos
+                    </label>
+                  </fieldset>
+                ) : inventory.photos > 0 ? (
+                  <label className="consent">
+                    <input
+                      ref={photoDecision}
+                      type="checkbox"
+                      checked={photos}
+                      onChange={(e) => choosePhotos(e.target.checked)}
+                    />
+                    Incluir fotos en la selección
+                  </label>
+                ) : null}
+              </>
+            ) : !selectedFolder ? (
+              <small>Elige una carpeta para ver sus fotos y vídeos.</small>
+            ) : reviewing ? (
+              <small role="status">Contando fotos y vídeos…</small>
+            ) : (
+              <p role="alert">
+                No se pudo leer la carpeta.{" "}
+                <button type="button" onClick={() => void albumQuery.refetch()}>
+                  Reintentar
+                </button>
+              </p>
+            )}
+          </section>
         )}
+        {album && (
+          <div className="albumHint">
+            {familyLocal && (
+              <span>
+                {album.photos} {album.photos === 1 ? "foto" : "fotos"} ·{" "}
+                {album.videos} {album.videos === 1 ? "vídeo" : "vídeos"}
+              </span>
+            )}
+            <button
+              type="button"
+              disabled={measuring || suggested < 1.5}
+              onClick={() => {
+                form.setFieldValue("seconds", suggested);
+                durationEdited.current = false;
+              }}
+            >
+              Usar duración sugerida · {suggested} s
+            </button>
+          </div>
+        )}
+        <form.Field name="name">
+          {(f) => (
+            <label>
+              Nombre del proyecto
+              <input
+                required
+                maxLength={90}
+                placeholder="Mi película"
+                value={f.state.value}
+                onChange={(e) => f.handleChange(e.target.value)}
+              />
+            </label>
+          )}
+        </form.Field>
+        <form.Subscribe selector={(s) => s.values.musicId}>
+          {(id) => (
+            <div className="directions">
+              <b>¿Qué quieres transmitir?</b>
+              <div role="group" aria-label="Estilo y transición">
+                {moods.map((m) => (
+                  <button
+                    type="button"
+                    key={m.style}
+                    aria-pressed={
+                      style === m.style &&
+                      transition === m.transition &&
+                      (archival || !scoreFor(id) || id === m.music)
+                    }
+                    onClick={() => {
+                      setStyle(m.style);
+                      setTransition(m.transition);
+                      if (!archival && (scoreFor(id) || !id))
+                        form.setFieldValue("musicId", m.music);
+                    }}
+                  >
+                    {m.label}
+                  </button>
+                ))}
+              </div>
+              <small>
+                {moods.find(
+                  (m) =>
+                    style === m.style &&
+                    transition === m.transition &&
+                    (archival || !scoreFor(id) || id === m.music),
+                )?.description ??
+                  "Elige un punto de partida y ajusta cada detalle."}{" "}
+                {archival
+                  ? "Todos los estilos conservan el silencio."
+                  : scoreFor(id)
+                    ? "La música de Walzer cambia con el estilo."
+                    : "Se conserva tu pista."}
+              </small>
+            </div>
+          )}
+        </form.Subscribe>
+
+        <form.Field name="musicId">
+          {(f) => (
+            <label>
+              Pista musical
+              <select
+                required
+                value={f.state.value}
+                disabled={importing}
+                onChange={(e) => {
+                  f.handleChange(e.target.value);
+                  resetConsent();
+                }}
+              >
+                {!archival &&
+                  !data.music.some((x) => x.id === f.state.value) && (
+                    <option value={f.state.value} disabled>
+                      Elige una pista
+                    </option>
+                  )}
+                {mode === "manual" && (
+                  <option value={archivalSilence}>
+                    Conservar el silencio original
+                  </option>
+                )}
+                {data.music.map((x) => (
+                  <option key={x.id} value={x.id}>
+                    {x.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+        </form.Field>
+
+        <form.Subscribe selector={(s) => s.values.musicId}>
+          {(id) => {
+            if (archival)
+              return (
+                <small>
+                  Para fotos y vídeos sin pista de audio. Studio comprueba toda
+                  la selección en este equipo. La película y sus versiones se
+                  reproducirán en silencio.
+                </small>
+              );
+            const mood = scoreFor(id);
+            return mood ? (
+              <div className="audition">
+                <strong>Escucha una muestra · 12 s</strong>
+                <audio
+                  controls
+                  key={id}
+                  preload="metadata"
+                  aria-label={"Escuchar " + mood.label}
+                  src={"/music/" + id + ".m4a"}
+                />
+                <small>
+                  {mood.detail} Studio compone la pista completa en tu equipo
+                  para la duración elegida.
+                </small>
+              </div>
+            ) : (
+              <small>
+                Puedes usar tu propia pista WAV o MP3, o elegir una emoción de
+                Walzer en la lista de música.
+              </small>
+            );
+          }}
+        </form.Subscribe>
 
         <label>
           Estilo de montaje
@@ -698,10 +958,10 @@ function Create({
             }}
           >
             <option value="manual">Manual · sin conexión</option>
-            <option value="automatic" disabled={familyLocal}>
+            <option value="automatic" disabled={familyLocal || archival}>
               Automático · Gemini
             </option>
-            <option value="fixture" disabled={familyLocal}>
+            <option value="fixture" disabled={familyLocal || archival}>
               Demostración · IA simulada
             </option>
           </select>
@@ -721,7 +981,7 @@ function Create({
           />
           Abrir con un título basado en el nombre · hasta 44 caracteres
         </label>
-        {mode !== "fixture" && (
+        {!archival && mode !== "fixture" && (
           <label className="consent care">
             <input
               type="checkbox"
@@ -741,7 +1001,7 @@ function Create({
             </span>
           </label>
         )}
-        {mode !== "fixture" && protectVoices && available && (
+        {!archival && mode !== "fixture" && protectVoices && available && (
           <div className="listenOptions">
             <label className="consent">
               <input
@@ -811,7 +1071,7 @@ function Create({
               )}
           </div>
         )}
-        {mode === "manual" && protectVoices && !data.whisper && (
+        {!archival && mode === "manual" && protectVoices && !data.whisper && (
           <details className="installWhisper">
             <summary>Interpretar conversaciones en español</summary>
             <small>
@@ -845,7 +1105,8 @@ function Create({
               required
               type="checkbox"
               checked={consent}
-              onChange={(e) => allow(e.target.checked)}
+              disabled={!version}
+              onChange={(e) => allow(e.target.checked ? version : undefined)}
             />
             <span>
               Autorizo enviar muestras, audio de clips, transcripciones y
@@ -861,33 +1122,30 @@ function Create({
             </span>
           </label>
         )}
-        {mode === "automatic" && gemini && (
-          <form.Subscribe selector={(s) => s.values.folderId}>
-            {(id) =>
-              data.folders.find((x) => x.id === id)?.fromGoogle ? (
-                <label className="consent">
-                  <input
-                    required
-                    type="checkbox"
-                    checked={limitedUse}
-                    onChange={(e) => confirmLimits(e.target.checked)}
-                  />
-                  <span>
-                    Confirmo que mi proyecto de Gemini excluye el entrenamiento
-                    con el material de Google Fotos.
-                    <small>
-                      Si tienes dudas, elige Manual para conservar los archivos
-                      en tu equipo.
-                    </small>
-                  </span>
-                </label>
-              ) : null
-            }
-          </form.Subscribe>
+        {mode === "automatic" && gemini && inventory?.fromGoogle && (
+          <label className="consent">
+            <input
+              required
+              type="checkbox"
+              checked={limitedUse}
+              disabled={!version}
+              onChange={(e) =>
+                confirmLimits(e.target.checked ? version : undefined)
+              }
+            />
+            <span>
+              Confirmo que mi proyecto de Gemini excluye el entrenamiento con el
+              material de Google Fotos.
+              <small>
+                Si tienes dudas, elige Manual para conservar los archivos en tu
+                equipo.
+              </small>
+            </span>
+          </label>
         )}
         <form.Subscribe selector={(s) => s.values.musicId}>
           {(id) =>
-            scoreFor(id) ? null : (
+            archival || scoreFor(id) ? null : (
               <details>
                 <summary>
                   Ritmo · {bpm ? bpm + " BPM" : "Detectar automáticamente"}
@@ -929,16 +1187,37 @@ function Create({
             <span>
               Quiero elegir la historia antes de exportar
               <small>
-                Verás ideas basadas en las fotos y los vídeos del álbum. Podrás
-                probarlas con la pista elegida antes de crear la película.
+                Verás ideas basadas en las fotos y los vídeos del álbum.{" "}
+                {archival
+                  ? "Podrás probarlas en silencio antes de crear la película."
+                  : "Podrás probarlas con la pista elegida antes de crear la película."}
               </small>
             </span>
           </label>
         )}
         {error && <p role="alert">{error}</p>}
+        {needsPhotos && (
+          <button
+            id={photoReminder}
+            type="button"
+            onClick={() => {
+              const input = photoDecision.current;
+              if (!input) return;
+              input.focus({ preventScroll: true });
+              input.scrollIntoView({ block: "center" });
+            }}
+          >
+            <ArrowUp aria-hidden="true" />
+            {inventory.videos
+              ? "Decidir si incluir las fotos"
+              : "Revisar la selección de fotos"}
+          </button>
+        )}
         <button
+          aria-describedby={needsPhotos ? photoReminder : undefined}
           disabled={
             unavailable ||
+            reviewing ||
             importing ||
             measuring ||
             tooLong ||
@@ -953,18 +1232,27 @@ function Create({
     </Modal>
   );
 }
+function hasStoryChoice(p: Project) {
+  return (
+    !!p.stories?.length && !p.edl && !!p.catalog && p.run.status === "succeeded"
+  );
+}
+function sourceCount(p: Project) {
+  const clips = p.catalog?.clips;
+  if (!clips) return;
+  const photos = clips.reduce((count, clip) => count + Number(!!clip.photo), 0);
+  return mediaCount(photos, clips.length - photos);
+}
 function Thumb({ p }: { p: Project }) {
   return (
     <div className="thumb">
       {poster(p) ? <img src={poster(p)} alt="" /> : <Film />}
-      <span className="stamp">
-        {time(p.edl?.durationFrames ?? p.targetFrames)}
-      </span>
+      {p.edl && <span className="stamp">{time(p.edl.durationFrames)}</span>}
     </div>
   );
 }
 export function Home() {
-  const { data, isError } = useLibrary();
+  const { data, isError, refetch, isFetching } = useLibrary();
   const [connections, setConnections] = useState(false);
   const [pendingGoogle, signing] = useState<GoogleAction>();
   const settings = () => setConnections(true);
@@ -990,11 +1278,18 @@ export function Home() {
             <Cable />
             <span>Conexiones</span>
           </button>
-          <button className="primary" onClick={() => setCreate(true)}>
+          <button
+            className="primary"
+            disabled={data.importsUnavailable}
+            onClick={() => setCreate(true)}
+          >
             <Plus size={19} /> Nuevo proyecto
           </button>
         </div>
       </div>
+      {data.importsUnavailable && (
+        <ImportNotice disabled={isFetching} check={() => void refetch()} />
+      )}
       {p && <LibraryFinder projects={data.projects} />}
       {p ? (
         <section className="hero">
@@ -1005,16 +1300,36 @@ export function Home() {
             </div>
             <h2>{p.name}</h2>
             <div className="meta">
-              <Film />
-              {p.catalog?.clips.length ?? 0} clips <b /> <Clock3 />
-              {time(p.edl?.durationFrames ?? p.targetFrames)} <b />{" "}
-              {pending(p) || p.run.status !== "succeeded"
-                ? status(p)
-                : formats[p.format ?? "wide"].label}
+              {p.catalog && (
+                <span>
+                  <Film aria-hidden />
+                  {sourceCount(p)}
+                </span>
+              )}
+              {p.edl && (
+                <span>
+                  <Clock3 aria-hidden />
+                  {time(p.edl.durationFrames)}
+                </span>
+              )}
+              <span>
+                {hasStoryChoice(p)
+                  ? p.stories!.length === 1
+                    ? "1 historia disponible"
+                    : p.stories!.length + " historias disponibles"
+                  : !p.edl || p.run.status !== "succeeded"
+                    ? status(p)
+                    : formats[p.format ?? "wide"].label}
+              </span>
             </div>
             <div className="actions">
               <a className="btn light" href={url(p, p.edl ? "director" : "")}>
-                <Clapperboard /> {p.edl ? "Editar montaje" : "Abrir proyecto"}
+                <Clapperboard />{" "}
+                {p.edl
+                  ? "Editar montaje"
+                  : hasStoryChoice(p)
+                    ? "Elegir historia"
+                    : "Abrir proyecto"}
               </a>
               {p.output && (
                 <a href={url(p, "preview")} className="btn glass">
@@ -1037,8 +1352,14 @@ export function Home() {
         <section className="empty">
           <Folder />
           <h2>Tu primera película</h2>
-          <p>Elige una carpeta de vídeos y una pista local para empezar.</p>
-          <button onClick={() => setCreate(true)}>
+          <p>
+            Empieza con tus fotos, vídeos o una nota de voz y fotos. Puedes
+            hacer el montaje sin conexión.
+          </p>
+          <button
+            disabled={data.importsUnavailable}
+            onClick={() => setCreate(true)}
+          >
             Elegir archivos locales
           </button>
         </section>
@@ -1086,7 +1407,8 @@ export function Home() {
                   <div>
                     <h3>{x.name}</h3>
                     <small>
-                      {x.catalog?.clips.length ?? 0} clips · {status(x)} ·{" "}
+                      {x.catalog && sourceCount(x) + " · "}
+                      {status(x)} ·{" "}
                       {new Date(x.updated).toLocaleDateString("es-ES", {
                         day: "numeric",
                         month: "short",
@@ -1111,7 +1433,11 @@ export function Home() {
         />
       )}
       {connections && (
-        <Modal close={() => setConnections(false)} blocked={!!pendingGoogle}>
+        <Modal
+          label="Conexiones"
+          close={() => setConnections(false)}
+          blocked={!!pendingGoogle}
+        >
           <GoogleConnections
             status={data.google}
             pending={pendingGoogle}
@@ -1172,7 +1498,7 @@ export function ProjectView({
   view: string;
   listen?: boolean;
 }) {
-  const { data, isError } = useLibrary();
+  const { data, isError, refetch, isFetching } = useLibrary();
   const p = data?.projects.find((x) => x.id === id);
   useProjectUpdates(p);
   const { submit, error, busy } = useCommand();
@@ -1189,7 +1515,7 @@ export function ProjectView({
     cue && cueKey && dismissed !== cueKey && !drafting && !busy
       ? { cue, dismiss: () => dismiss(cueKey) }
       : undefined;
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!p) return;
     try {
       setDrafting(!!sessionStorage.getItem(recoveryKey(p)));
@@ -1199,15 +1525,12 @@ export function ProjectView({
   }, [id, p?.revision]);
   if (!data || !p)
     return <p>{data || isError ? "Proyecto no disponible." : "Cargando…"}</p>;
-  const choosing =
-    !!p.stories?.length &&
-    !p.edl &&
-    !!p.catalog &&
-    p.run.status === "succeeded";
+  const choosing = hasStoryChoice(p);
   const receipt = p.output?.receipt;
   const sameRevision = p.output && p.output.revision === p.revision;
   const legacyQa = sameRevision && p.qa?.final?.passed ? p.qa : undefined;
   const canRecover = readyForAssembly(p);
+  const offerLocal = canFinishHere(p);
   const final = receipt?.final ?? legacyQa?.final;
   const available = shorterTarget(p);
   const counts = p.selectionSummary;
@@ -1219,6 +1542,7 @@ export function ProjectView({
       | "retry"
       | "index"
       | "localAssembly"
+      | "finishHere"
       | "direct"
       | "qa"
       | "accept"
@@ -1230,7 +1554,7 @@ export function ProjectView({
       commandId: crypto.randomUUID(),
       expectedRevision: p.revision,
     };
-    if (action === "cancel" || action === "retry")
+    if (action === "cancel" || action === "retry" || action === "finishHere")
       return submit({ ...base, action, runId: p.run.id });
     if (action === "accept" || action === "discard") {
       if (!p.proposalId) return;
@@ -1240,6 +1564,9 @@ export function ProjectView({
   };
   return (
     <>
+      {data.importsUnavailable && (
+        <ImportNotice disabled={isFetching} check={() => void refetch()} />
+      )}
       <div className="row projectTools">
         <a className="back" href="/">
           <ArrowLeft size={16} /> Mis proyectos
@@ -1270,13 +1597,15 @@ export function ProjectView({
       <div className="row projectTitle">
         <h1>{p.name}</h1>
         <span className="badge">
-          {p.mode === "fixture"
-            ? "IA simulada · "
-            : p.localAssembly
-              ? "Análisis Gemini · Montaje local · "
-              : p.mode === "automatic"
-                ? "Gemini · "
-                : ""}
+          {p.localOnly
+            ? "Solo en este equipo · "
+            : p.mode === "fixture"
+              ? "IA simulada · "
+              : p.localAssembly
+                ? "Análisis Gemini · Montaje local · "
+                : p.mode === "automatic"
+                  ? "Gemini · "
+                  : ""}
           Versión {p.revision}
         </span>
       </div>
@@ -1324,7 +1653,13 @@ export function ProjectView({
         </div>
       )}
       {["failed", "cancelled"].includes(p.run.status) && (
-        <div className={canRecover ? "notice stack" : "notice row"}>
+        <div
+          className={
+            canRecover || offerLocal || canReopenStories(p)
+              ? "notice stack"
+              : "notice row"
+          }
+        >
           <span role="alert">
             {canRecover &&
             p.run.error?.startsWith(
@@ -1339,7 +1674,37 @@ export function ProjectView({
               equipo sin gastar más cuota de Gemini.
             </span>
           )}
+          {offerLocal && (
+            <span>
+              Si eliges «Terminar en este equipo», el montaje y el chat de este
+              proyecto serán siempre locales. Usaremos los clips preparados sin
+              las descripciones ni las transcripciones de Gemini. Los envíos y
+              posibles cargos anteriores se mantienen.
+            </span>
+          )}
           <div className="actions">
+            {canReopenStories(p) && (
+              <button
+                disabled={busy || drafting}
+                title={
+                  drafting
+                    ? "Guarda o descarta el borrador en Montaje."
+                    : undefined
+                }
+                onClick={async () => {
+                  const result = await submit({
+                    action: "reopenStories",
+                    projectId: id,
+                    commandId: crypto.randomUUID(),
+                    expectedRevision: p.revision,
+                    runId: p.run.id,
+                  });
+                  if (result && view !== "index") location.assign(url(p));
+                }}
+              >
+                Elegir otra historia
+              </button>
+            )}
             {canRecover && (
               <button
                 className="primary"
@@ -1349,7 +1714,23 @@ export function ProjectView({
                 <Clapperboard /> Montar en local
               </button>
             )}
-            {canRecover && !configured(data.google.gemini) ? (
+            {offerLocal && (
+              <button
+                className={canRecover ? undefined : "primary"}
+                disabled={busy}
+                onClick={() => {
+                  if (
+                    confirm(
+                      "¿Terminar en este equipo y desactivar los proveedores externos para siempre en este proyecto?",
+                    )
+                  )
+                    run("finishHere");
+                }}
+              >
+                <Clapperboard /> Terminar en este equipo
+              </button>
+            )}
+            {(canRecover || offerLocal) && !configured(data.google.gemini) ? (
               <small>
                 Para reintentar con Gemini, configura la clave en Conexiones.
               </small>
@@ -1367,7 +1748,7 @@ export function ProjectView({
                 {canRecover
                   ? "Reintentar con Gemini"
                   : Object.keys(p.indexErrors ?? {}).length
-                    ? "Reintentar pendientes"
+                    ? "Reintentar pendientes con Gemini"
                     : "Reintentar"}
               </button>
             )}
@@ -1385,7 +1766,7 @@ export function ProjectView({
           </details>
         )}
       {view === "catalog" &&
-        p.localAssembly &&
+        (p.localAssembly || p.localOnly) &&
         sameRevision &&
         p.run.status === "succeeded" && (
           <div className="notice actions" role="status">
@@ -1463,9 +1844,11 @@ export function ProjectView({
                 "ffmpeg"}
             </p>
             <small>
-              {p.musicId === voiceSilence
-                ? "Sin música"
-                : data?.music.find((x) => x.id === p.musicId)?.label}
+              {p.musicId === archivalSilence
+                ? "Silencio original · Sin banda sonora"
+                : p.musicId === voiceSilence
+                  ? "Sin música"
+                  : data?.music.find((x) => x.id === p.musicId)?.label}
             </small>
             {p.evidence && (
               <small>
@@ -1479,7 +1862,7 @@ export function ProjectView({
                 clips con VideoToolbox
               </small>
             )}
-            {p.grid && (
+            {p.grid && p.musicId !== archivalSilence && (
               <small>
                 Ritmo ·{" "}
                 {p.grid.method === "none"
@@ -1509,7 +1892,13 @@ export function ProjectView({
                   onClick={() => {
                     if (
                       confirm(
-                        "¿Volver a importar y sustituir la selección actual?",
+                        p.voiceNote && !p.archive
+                          ? "¿Volver al relato inicial? Se recuperarán la voz, las fotos y las marcas de la creación" +
+                              (p.voiceNote.detail
+                                ? ", incluida la ampliación"
+                                : "") +
+                              ". Se sustituirá el montaje actual."
+                          : "¿Volver a importar y sustituir la selección actual?",
                       )
                     )
                       run("ingest");
@@ -1549,6 +1938,7 @@ export function ProjectView({
               disabled={
                 busy ||
                 drafting ||
+                !!p.proposal ||
                 !p.catalog ||
                 !!Object.keys(p.indexErrors ?? {}).length
               }
@@ -1560,43 +1950,50 @@ export function ProjectView({
               Revisar fotogramas
             </button>
           </div>
-          <label>
-            Cambiar pista y volver a exportar
-            <select
-              disabled={busy || drafting}
-              value={p.musicId}
-              onChange={(e) =>
-                submit({
-                  action: "music",
-                  musicId: e.target.value,
-                  projectId: id,
-                  commandId: crypto.randomUUID(),
-                  expectedRevision: p.revision,
-                })
-              }
-            >
-              {p.voiceNote && p.musicId !== voiceSilence && (
-                <option value={voiceSilence}>Sin música</option>
-              )}
-              {!data.music.some((m) => m.id === p.musicId) && (
-                <option value={p.musicId}>
-                  {p.musicId === voiceSilence
-                    ? "Sin música"
-                    : "Pista del proyecto"}
-                </option>
-              )}
-              {data?.music.map((m) => (
-                <option key={m.id} value={m.id}>
-                  {m.label}
-                </option>
-              ))}
-            </select>
-          </label>
-          {p.edl?.keptMoment ? (
+          {p.musicId !== archivalSilence && (
+            <label>
+              Cambiar pista y volver a exportar
+              <select
+                disabled={busy || drafting}
+                value={p.musicId}
+                onChange={(e) =>
+                  submit({
+                    action: "music",
+                    musicId: e.target.value,
+                    projectId: id,
+                    commandId: crypto.randomUUID(),
+                    expectedRevision: p.revision,
+                  })
+                }
+              >
+                {p.voiceNote && p.musicId !== voiceSilence && (
+                  <option value={voiceSilence}>Sin música</option>
+                )}
+                {!data.music.some((m) => m.id === p.musicId) && (
+                  <option value={p.musicId}>
+                    {p.musicId === voiceSilence
+                      ? "Sin música"
+                      : "Pista del proyecto"}
+                  </option>
+                )}
+                {data?.music.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+          {!p.proposal && p.run.otherCutNotice && (
+            <p role="status">{otherCutNotices[p.run.otherCutNotice]}</p>
+          )}
+          {localOtherCut(p) ? (
             <small>
-              Proponer otro montaje reorganiza las tomas en este equipo y
-              conserva la toma protegida y su sonido. No se envía material al
-              Director.
+              {p.musicId === archivalSilence
+                ? "Proponer otro montaje reorganiza las tomas en este equipo y conserva el silencio y la duración."
+                : "Proponer otro montaje reorganiza las tomas en este equipo y conserva sus imágenes, su sonido y la duración."}
+              {p.proposal &&
+                " Acepta o descarta la propuesta antes de pedir otra."}
             </small>
           ) : (
             p.mode === "automatic" && (
@@ -1625,8 +2022,10 @@ export function ProjectView({
             )}
             {p.proposalFromRevision && (
               <small>
-                Recuperación de la versión {p.proposalFromRevision} con la pista
-                actual
+                Recuperación de la versión {p.proposalFromRevision}{" "}
+                {p.musicId === archivalSilence
+                  ? "con el silencio original"
+                  : "con la pista actual"}
               </small>
             )}
           </div>
@@ -1667,27 +2066,32 @@ export function ProjectView({
         <ClipTable key={id + String(listen)} p={p} listen={listen} />
       )}
       {view === "director" && p.edl && p.catalog && (
-        <Director
-          key={JSON.stringify([p.id, p.revision, p.edl])}
-          p={p}
-          drafting={drafting}
-          setDrafting={setDrafting}
-          listening={listening}
-        />
+        <div
+          inert={busy && canReopenStories(p)}
+          style={{ display: "contents" }}
+        >
+          <Director
+            key={JSON.stringify([p.id, p.revision, p.edl])}
+            p={p}
+            drafting={drafting}
+            setDrafting={setDrafting}
+            listening={listening}
+          />
+        </div>
       )}
       {view === "preview" && p.output && (
         <section className="summary" data-format={p.format}>
+          <ExportComparison
+            key={p.id}
+            p={p}
+            native={!!data?.macScreen}
+            media={media}
+          />
           <div className="stack">
-            <Screening
-              key={"screen-" + p.id}
-              p={p}
-              src={media(p, p.output.id)}
-              native={!!data?.macScreen}
-            />
-            <History key={p.output.id + "-" + p.revision} p={p} />
-          </div>
-          <div className="stack">
-            <h2>Versión {p.output.revision}</h2>
+            <div>
+              <small>Exportación del proyecto</small>
+              <h2>Versión {p.output.revision}</h2>
+            </div>
             {(!sameRevision ||
               (pending(p) && p.run.operation === "render")) && (
               <strong>
@@ -1728,7 +2132,11 @@ export function ProjectView({
             </p>
             {final && (
               <small>
-                {final.lufs} LUFS · {final.peakDbtp} dBTP
+                {final.archivalSilence?.digitalZero
+                  ? "Silencio original verificado · AAC estéreo a 48 kHz"
+                  : final.lufs != null && final.peakDbtp != null
+                    ? `${final.lufs} LUFS · ${final.peakDbtp} dBTP`
+                    : "Nivel de audio sin registrar"}
                 {receipt &&
                   " · " + (receipt.elapsed / 1000).toFixed(1) + " s de proceso"}
               </small>
@@ -1754,14 +2162,6 @@ export function ProjectView({
               ))}
               <Usage p={p} />
             </details>
-            <a
-              className="btn primary"
-              download={p.name + ".mp4"}
-              href={media(p, p.output.id)}
-            >
-              <Download /> Descargar MP4 del proyecto · Versión{" "}
-              {p.output.revision}
-            </a>
             <Portable key={p.id + "-" + p.output.id + "-" + p.revision} p={p} />
           </div>
         </section>
@@ -1804,109 +2204,123 @@ function ClipTable({ p, listen }: { p: Project; listen: boolean }) {
     frame: number;
     outFrame?: number;
     reviewAudio?: boolean;
+    clipSnapshot?: string;
   }>();
   const { submit, busy, error } = useCommand();
-  const open = (clip: Clip, frame = 0, outFrame?: number) =>
-    set({ clip, frame, outFrame });
-  const { rows, controls, openClip } = useClipExplorer(p, open, listen);
-  function events(
-    clip: Clip,
-    kind: "voice" | "laughter" | "transcript",
-    label: string,
-  ) {
-    const list = kind === "laughter" ? laughterEvents(clip) : clip[kind];
-    if (!clip.hasAudio) return "Sin pista";
-    if (kind === "transcript") {
-      const issue = p.evidence?.[clip.clipId]?.localTranscriptionIssue;
-      if (issue === "unavailable") return "Transcripción no disponible";
-      if (issue === "failed") return "No se pudo transcribir";
-      if (!list?.length)
-        return list ? "Sin texto utilizable" : "Sin texto guardado";
-    }
-    if (
-      list === null ||
-      (kind === "laughter" && !list.length && clip.laughter === null)
-    )
-      return "Sin analizar";
+  const open = useCallback(
+    (clip: Clip, frame = 0, outFrame?: number) =>
+      set({ clip, frame, outFrame }),
+    [],
+  );
+  const { rows, controls, openClip, input } = useClipExplorer(p, open, listen);
+  // flexRender mounts each cell callback as a component. Keep its identity
+  // while opening a clip so the same trigger can take focus on return.
+  const columns = useMemo<ColumnDef<Clip>[]>(() => {
+    function events(
+      clip: Clip,
+      kind: "voice" | "laughter" | "transcript",
+      label: string,
+    ) {
+      const list = kind === "laughter" ? laughterEvents(clip) : clip[kind];
+      if (!clip.hasAudio) return "Sin pista";
+      if (kind === "transcript") {
+        const issue = p.evidence?.[clip.clipId]?.localTranscriptionIssue;
+        if (issue === "unavailable") return "Transcripción no disponible";
+        if (issue === "failed") return "No se pudo transcribir";
+        if (!list?.length)
+          return list ? "Sin texto utilizable" : "Sin texto guardado";
+      }
+      if (
+        list === null ||
+        (kind === "laughter" && !list.length && clip.laughter === null)
+      )
+        return "Sin analizar";
 
-    if (!list.length) return "No detectada";
-    return list.map((event, i) => (
-      <button
-        className="event"
-        key={i}
-        onClick={() => open(clip, event.inFrame, event.outFrame)}
-      >
-        <Play aria-hidden />{" "}
-        <span>
-          {"text" in event ? String(event.text) : label} ·{" "}
-          {(event.inFrame / 30).toFixed(2)} s
-        </span>
-      </button>
-    ));
-  }
-  const columns: ColumnDef<Clip>[] = [
-    {
-      header: "Clip",
-      cell: ({ row: { original: c } }) => (
-        <>
-          <button className="clip" onClick={() => openClip(c)}>
-            <img
-              loading="lazy"
-              decoding="async"
-              src={media(p, c.keyframeIds[1])}
-              width={110}
-              height={62}
-              style={{ objectFit: "contain" }}
-              alt=""
-            />
-            {c.description}
-            <Play />
-          </button>
-          {p.indexErrors?.[c.clipId] && (
-            <div className="retryClip">
-              <small>{p.indexErrors[c.clipId]}</small>
-              <button
-                disabled={busy || pending(p)}
-                onClick={() =>
-                  submit({
-                    action: "retryClip",
-                    clipId: c.clipId,
-                    projectId: p.id,
-                    expectedRevision: p.revision,
-                    commandId: crypto.randomUUID(),
-                  })
-                }
-              >
-                Reintentar este clip
-              </button>
-            </div>
-          )}
-        </>
-      ),
-    },
-    {
-      header: "Duración",
-      cell: ({ row }) => (row.original.frames / 30).toFixed(2) + " s",
-    },
-    {
-      header: "Audio",
-      cell: ({ row }) => (row.original.hasAudio ? "Sí" : "No"),
-    },
-    { header: "Emoción", cell: ({ row }) => row.original.emotionScore ?? "—" },
-    { header: "Calidad", cell: ({ row }) => row.original.visualQuality ?? "—" },
-    {
-      header: "Voz",
-      cell: ({ row }) => events(row.original, "voice", "Posible voz"),
-    },
-    {
-      header: "Risas",
-      cell: ({ row }) => events(row.original, "laughter", "Risa"),
-    },
-    {
-      header: "Transcripción",
-      cell: ({ row }) => events(row.original, "transcript", "Frase"),
-    },
-  ];
+      if (!list.length) return "No detectada";
+      return list.map((event, i) => (
+        <button
+          className="event"
+          key={i}
+          onClick={() => open(clip, event.inFrame, event.outFrame)}
+        >
+          <Play aria-hidden />{" "}
+          <span>
+            {"text" in event ? String(event.text) : label} ·{" "}
+            {(event.inFrame / 30).toFixed(2)} s
+          </span>
+        </button>
+      ));
+    }
+    return [
+      {
+        header: "Clip",
+        cell: ({ row: { original: c } }) => (
+          <>
+            <button className="clip" onClick={() => openClip(c)}>
+              <img
+                loading="lazy"
+                decoding="async"
+                src={media(p, c.keyframeIds[1])}
+                width={110}
+                height={62}
+                style={{ objectFit: "contain" }}
+                alt=""
+              />
+              {c.description}
+              <Play />
+            </button>
+            {p.indexErrors?.[c.clipId] && (
+              <div className="retryClip">
+                <small>{p.indexErrors[c.clipId]}</small>
+                <button
+                  disabled={busy || pending(p)}
+                  onClick={() =>
+                    submit({
+                      action: "retryClip",
+                      clipId: c.clipId,
+                      projectId: p.id,
+                      expectedRevision: p.revision,
+                      commandId: crypto.randomUUID(),
+                    })
+                  }
+                >
+                  Reintentar este clip
+                </button>
+              </div>
+            )}
+          </>
+        ),
+      },
+      {
+        header: "Duración",
+        cell: ({ row }) => (row.original.frames / 30).toFixed(2) + " s",
+      },
+      {
+        header: "Audio",
+        cell: ({ row }) => (row.original.hasAudio ? "Sí" : "No"),
+      },
+      {
+        header: "Emoción",
+        cell: ({ row }) => row.original.emotionScore ?? "—",
+      },
+      {
+        header: "Calidad",
+        cell: ({ row }) => row.original.visualQuality ?? "—",
+      },
+      {
+        header: "Voz",
+        cell: ({ row }) => events(row.original, "voice", "Posible voz"),
+      },
+      {
+        header: "Risas",
+        cell: ({ row }) => events(row.original, "laughter", "Risa"),
+      },
+      {
+        header: "Transcripción",
+        cell: ({ row }) => events(row.original, "transcript", "Frase"),
+      },
+    ];
+  }, [p, open, openClip, submit, busy]);
   const t = useReactTable({
     data: rows,
     columns,
@@ -1926,6 +2340,7 @@ function ClipTable({ p, listen }: { p: Project; listen: boolean }) {
       frame: cue.inFrame,
       outFrame: cue.outFrame,
       reviewAudio: cue.reviewAudio,
+      clipSnapshot: cue.clipSnapshot,
     });
   }, [p]);
   return (
@@ -1974,9 +2389,21 @@ function ClipTable({ p, listen }: { p: Project; listen: boolean }) {
           </tbody>
         </table>
         {selected && (
-          <Modal close={() => set(undefined)}>
+          <Modal
+            returnTo={selected.clipSnapshot ? input : undefined}
+            label={selected.clip.description || "Vista previa del clip"}
+            close={() => set(undefined)}
+          >
             <h2>{selected.clip.description}</h2>
-            <ClipPreview src={media(p, selected.clip.proxyId)} {...selected} />
+            <ClipPreview
+              src={media(p, selected.clip.proxyId)}
+              {...selected}
+              captions={
+                p.mode !== "fixture" &&
+                p.evidence?.[selected.clip.clipId]?.provider !== "fixture" &&
+                !p.indexErrors?.[selected.clip.clipId]
+              }
+            />
             {p.mode === "fixture" && (
               <small>
                 Los eventos son simulados. Estás escuchando el clip original.
@@ -1989,74 +2416,6 @@ function ClipTable({ p, listen }: { p: Project; listen: boolean }) {
   );
 }
 type Cut = Edl["acts"][number][number];
-function History({ p }: { p: Project }) {
-  const [id, select] = useState("");
-  const label = (o: NonNullable<Project["output"]>) =>
-    "r" + o.revision + "-" + o.id;
-  const key = p.output && label(p.output);
-  const films = new Map(
-    [...(p.history ?? []), ...(p.archive?.films ?? [])]
-      .filter((o) => label(o) !== key)
-      .map((o) => [label(o), o] as const),
-  );
-  const old = films.get(id);
-  const captions = old && p.archive?.captionFilms?.includes(id);
-  const caption = (ext: string) => media(p, id.replace(/\.mp4$/, "." + ext));
-  if (!films.size) return null;
-  return (
-    <div className="stack">
-      <label>
-        Comparar con otra exportación
-        <select value={id} onChange={(e) => select(e.target.value)}>
-          <option value="">Solo versión actual</option>
-          {[...films.values()]
-            .sort((a, b) => b.revision - a.revision)
-            .map((x) => (
-              <option key={label(x)} value={label(x)}>
-                Versión {x.revision} · {x.receipt?.effective ?? "anterior"} ·{" "}
-                {(x.frames / 30).toFixed(2)} s · {x.id.slice(0, 8)}
-              </option>
-            ))}
-        </select>
-      </label>
-      {old && (
-        <>
-          <HistoricalCaptionPlayer
-            key={[p.id, id, old.receipt?.final.sha256].join("/")}
-            projectId={p.id}
-            output={old}
-            src={media(p, old.id)}
-            archivedTrack={captions ? caption("vtt") : undefined}
-          />
-          {captions && (
-            <div className="actions">
-              {["srt", "vtt"].map((ext) => (
-                <a
-                  key={ext}
-                  className="btn"
-                  download={p.name + "-v" + old.revision + "." + ext}
-                  href={caption(ext)}
-                >
-                  Subtítulos {ext.toUpperCase()}
-                </a>
-              ))}
-            </div>
-          )}
-          <a
-            className="btn"
-            download={p.name + "-v" + old.revision + ".mp4"}
-            href={media(p, old.id)}
-          >
-            Descargar versión {old.revision}
-          </a>
-          {old.receipt?.final.passed && (
-            <TVManager projectId={p.id} output={old} />
-          )}
-        </>
-      )}
-    </div>
-  );
-}
 function Director({
   p,
   drafting,
@@ -2097,13 +2456,23 @@ function Director({
   };
   return (
     <>
-      <div className="row">
+      <div className="row actions">
         <h2>Tres actos · {(p.edl!.durationFrames / 30).toFixed(1)} s</h2>
-        {p.output && (
-          <a className="btn primary" href={url(p, "preview")}>
-            <Play /> Ver vídeo
-          </a>
-        )}
+        <div
+          className="actions"
+          role="status"
+          aria-label="Película exportada"
+          aria-atomic="true"
+        >
+          {p.output && (
+            <>
+              <small>{exportStatus(p, drafting)}</small>
+              <a className="btn primary" href={url(p, "preview")}>
+                <Play aria-hidden="true" /> Ver versión {p.output.revision}
+              </a>
+            </>
+          )}
+        </div>
       </div>
       <Workbench
         p={p}
@@ -2211,7 +2580,9 @@ function Director({
                       </small>
                     )}
                     {warning && <small>Revisar · {warning.reason}</small>}
-                    {adjustment?.reason && <small>{adjustment.reason}</small>}
+                    {p.musicId !== archivalSilence && adjustment?.reason && (
+                      <small>{adjustment.reason}</small>
+                    )}
                     <small>
                       {(x.inFrame / 30).toFixed(2)} –{" "}
                       {(x.outFrame / 30).toFixed(2)} s
@@ -2257,12 +2628,12 @@ function Director({
           </section>
         ))}
       {image && (
-        <Modal close={() => show("")}>
+        <Modal label="Fotograma" close={() => show("")}>
           <img src={image} alt="Fotograma" />
         </Modal>
       )}
       {chosen && (
-        <Modal close={() => choose(undefined)}>
+        <Modal label="Editar corte" close={() => choose(undefined)}>
           <h2>Editar corte</h2>
           <form
             className="stack"
@@ -2286,6 +2657,7 @@ function Director({
             <label>
               Probar otra escena
               <input
+                data-first-focus
                 name="instruction"
                 maxLength={240}
                 required
@@ -2293,8 +2665,9 @@ function Director({
               />
             </label>
             <small>
-              Local · Prueba «más calma», «otra toma» o «sin audio». Si hay
-              eventos analizados, prueba «busca una risa» o «un abrazo».
+              {p.musicId === archivalSilence
+                ? "Local · Prueba «más calma», «otra toma» o «más movimiento»."
+                : "Local · Prueba «más calma», «otra toma» o «sin audio». Si hay eventos analizados, prueba «busca una risa» o «un abrazo»."}
             </small>
             <button disabled={busy || pending(p)}>Proponer cambio</button>
           </form>

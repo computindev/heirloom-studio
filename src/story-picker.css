@@ -61,6 +61,17 @@
   align-items: center;
   gap: clamp(24px, 4vw, 64px);
 }
+.storyExcerpt {
+  margin: 0;
+  display: grid;
+  gap: 8px;
+}
+.storyExcerpt video {
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  background: #161713;
+  border-radius: 12px;
+}
 .storyNote {
   display: grid;
   gap: 14px;

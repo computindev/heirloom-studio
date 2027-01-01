@@ -1,19 +1,54 @@
-# Álbum local de 1150 archivos
+# Choosing 1,000 photographs and 150 videos
 
-Una selección de 1000 fotos y 150 vídeos cabe en un proyecto. El máximo local es de 1150 archivos cuando hay al menos una foto y de 150 cuando solo hay vídeos. Una pista WAV o MP3 puede acompañar a la selección. La copia desde el navegador exige archivos de más de cero bytes y menos de 8 GiB cada uno.
+## Owner contract
 
-En **Nuevo proyecto**, arrastra el lote o usa **Seleccionar archivos**. La importación conserva una entrada por archivo y el orden recibido del navegador, aunque coincidan los nombres o los bytes. **Cancelar copia** interrumpe la transferencia en curso. Si los originales ya están en una carpeta de la biblioteca, puedes elegirla directamente y activar **Incluir fotos**. Studio lee esa carpeta por orden de nombre. Para indicar una secuencia numérica de cuatro cifras, usa nombres como `0001.jpg` y `1000.jpg`. La orden `create` del agente acepta el mismo identificador de carpeta y `photos: true`.
+A local folder can hold up to 1,150 supported media items when it includes photos. For video alone the cap is 150. A browser upload can add one WAV or MP3 track. Each file must contain data and be under 8 GiB. The browser's selection order is preserved even when filenames or bytes repeat. Existing folders use filename order. For a four-digit sequence, use names like `0001.jpg` and `1000.jpg`. The local agent accepts the same folder ID and `photos: true`.
 
-Al preparar la película, Studio agrupa las copias idénticas en una sola toma del catálogo, en la posición de la primera copia válida. El espacio y el tiempo de preparación dependen de los originales distintos, su resolución y su duración. La copia desde el navegador necesita además espacio para **todos** los archivos seleccionados. El objetivo de la película sigue admitiendo entre 1,5 y 600 segundos y requiere suficiente material válido y música. Un álbum grande puede producir una película breve.
+**Nuevo proyecto** accepts a drop, a file selection or an existing local folder. **Cancelar copia** interrupts the transfer. Publication of a complete folder can win a race with cancellation. Show that folder when the server reports success, and reconcile against the library after an interrupted response.
 
-En **Manual · sin conexión**, el análisis y el montaje se ejecutan en el equipo. En **Automático · Gemini**, el análisis visual de clips distintos, el audio y la dirección pueden generar cargos. Se requiere consentimiento en el proyecto y, desde el agente, permiso explícito para operaciones externas. Si los duplicados dejan demasiado poco material para la duración elegida, el trabajador ofrece la duración disponible antes de iniciar el análisis externo. Google Fotos mantiene su límite de 230 elementos con fotos o 30 vídeos solos. La invitación familiar admite hasta ocho archivos.
+Local preparation keeps the first valid representative of identical media. It fingerprints each path and prepares a separate, verified temporary snapshot for the decoder. A changed path can fail independently. An incorrect image suffix can fail while a valid copy still opens. Allow space for every uploaded file, temporary originals for concurrent decoders, unique proxies, audio and exports. Distinct bytes can still be visually similar.
 
-## Prueba reproducible
+The requested film length stays between 1.5 and 600 seconds. Studio and agents report available duration if duplication leaves too little footage. Confirm the shorter choice before proceeding. The local duration check precedes paid analysis of the selection. Manual mode runs locally. Automatic analysis and direction may incur charges and still require project consent and explicit agent authorization for external operations. Google Photos keeps its own 230 mixed or 30 video limit. Family contributions retain the eight-item cap.
 
-Ejecuta la prueba desde la raíz del proyecto en macOS o Linux con las dependencias instaladas.
+## Two separate trials on Linux
+
+The test browser used local requests only. Each trial compared all 1,150 ordered uploaded files against prior SHA-256 digests, including the final video. Storage, CPU, short fixture length and a virtual display make the timings specific to this machine.
+
+| Evidence | Licensed album with repeated sources | Unique calibration items |
+| --- | ---: | ---: |
+| Selection | 1,000 photos + 150 videos | 1,000 photos + 150 videos |
+| Uploaded bytes | 987,014,820 | 4,183,182 |
+| Distinct sources in Studio and in the agent | 230 | 1,150 |
+| Repeated items | 920 | 0 |
+| Thumbnails loaded at first view, 390 px | 18 | 19 |
+| Thumbnails after visiting the end | 46 | 46 |
+| First view / end of catalog, ms | 2,067 / 2,290 | 2,805 / 3,471 |
+
+1. Start with the [230-source film album](distinct-album.md). Use every original once, then four rounds of smaller exact copies of the same media types. The browser preserved the order and took 13.765 s through the first copy. For the indexing trial, prefill 1,410 verified cache entries. Stop the worker after 53 of 1,150 items. Reclaim the same job under a new attempt after lease expiry. The browser offered three stories of 5,400 frames, with 60, 36 and 55 shots. A separate warm reindex took 37.715 s and returned the same stories. Check the count of copies and locate the 230th unique source.
+2. Generate 1,000 numbered stills and 150 distinct two-second H.264 files with FFmpeg. Select one extra file and observe rejection before upload. Start a large licensed transfer, cancel with two files staged and verify an empty staging area. Retry in the same browser with the calibration set. Its small inputs took 551 ms to upload. A cold worker took 174.93 s through indexing and two story suggestions. Verify the final source and check for horizontal overflow.
+
+The first trial measures large input bytes with repeated content and a warm media cache. The second measures a high unique count with small files. Large, distinct phone originals on a low-space computer still require a separate trial. Neither timing predicts final render speed.
+
+## Regression checks
 
 ```sh
 (ulimit -n 128 && pnpm exec vitest run tests/album-import.test.ts --maxWorkers=1)
+pnpm exec playwright test tests/first-film.spec.ts tests/local.spec.ts --workers=1
 ```
 
-La prueba pasa cuerpos multipart por el receptor real y comprueba todas las posiciones y bytes, incluidos nombres repetidos y copias con el mismo contenido. Recorre un lote de 230 archivos, los dos máximos locales con pista, el rechazo de un archivo adicional y la limpieza después de cancelar una transferencia. También abre la carpeta desde la orden local del agente, comprueba los permisos del modo automático y vuelve a leer una carpeta con nombres de tres cifras. Las comprobaciones de preparación usan medios y proveedores simulados para contar las decodificaciones y las solicitudes. Esta prueba mide la admisión de archivos. El tiempo de renderizado depende de la máquina y del material.
+The multipart tests check positions and bytes, duplicate names, earlier three-digit folders, both local maxima with a track, overflows, cancellation, CLI access and automatic permissions. Simulated decoders and providers verify that failed owners of a shared decode cannot poison good copies and a retry after an explicit refresh uses the current folder.
+
+## Failure trials before integration
+
+A separate review proposed three counterexamples. Each failed in the lab before the correction.
+
+- Inject a full disk while copying the second of two valid stills. The first alone would have covered the film. Preparation previously reached analysis. It now reports a storage problem, makes zero analysis attempts and preserves both originals. A real device whose entire filesystem is full may also be unable to save the error. Free space before retrying.
+- Replace both original files of a saved edit with three copies of a new file. The failed refresh formerly changed the beat identity and reported two duplicates against the old catalog. It also requested analysis before discovering the missing sources. Source and protection checks now precede the first request. The previous cut, catalog and counts stay together on failure.
+- Use a two-track MOV. A new import chooses 440 Hz. A refresh of an older unfinished project retains its 990 Hz stream. The provider test indexes two streams of the same source and repeats both calls. It should receive the right words per stream and make no repeat requests. Old transcription caches that cannot identify the track are skipped. The next authorized automatic reanalysis may incur a charge.
+
+```sh
+pnpm exec vitest run tests/source.test.ts tests/ai-signals.test.ts tests/album-import.test.ts --maxWorkers=1
+pnpm exec vitest run tests/index-retry.test.ts tests/automatic.test.ts tests/story.test.ts tests/archive.test.ts --maxWorkers=1
+```
+
+The two commands passed 22 and 17 checks on Linux. A Chromium run also passed initial story selection, a lost import response, a stills-only export and recovery of a failed first direction without resending the catalog. API traffic used test doubles.

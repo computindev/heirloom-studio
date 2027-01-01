@@ -14,6 +14,14 @@ function display(track: Track) {
     : { width: track.width, height: track.height, aspect };
 }
 
+// MP4's default movie clock rounds edit lists to whole milliseconds.
+// Preserve an existing sub-millisecond AAC endpoint when copying its packets.
+export function audioEditClock(track: Track) {
+  return track.time_base === "1/48000" && (track.duration_ts ?? 0) % 48 !== 0
+    ? ["-movie_timescale", "48000"]
+    : [];
+}
+
 async function audioHash(file: string, index: number, signal: AbortSignal) {
   const { out } = await ff(
     [
@@ -93,6 +101,7 @@ export async function lightCopy(
       "yuv420p",
       "-c:a",
       "copy",
+      ...audioEditClock(audio),
       "-movflags",
       "+faststart",
       dest,

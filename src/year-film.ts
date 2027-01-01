@@ -1,5 +1,5 @@
 import { editableFrames, longPhotoFrames } from "./photo-time";
-import { scoreFor } from "./scores";
+import { editFrameLimit } from "./scores";
 import { momentAt, momentConflict } from "./kept-moment";
 import type { Project } from "./schemas/commands";
 import { clean, type Sequence } from "./arrange";
@@ -90,8 +90,7 @@ export function photoFilm(
     Math.floor(
       Math.min(
         slow ? longPhotoFrames : 108,
-        (scoreFor(p.musicId) ? 18000 : Math.min(p.musicFrames, 18000)) /
-          clips.length,
+        Math.min(editFrameLimit(p), 18000) / clips.length,
         ...clips.map((c) => editableFrames(c!)),
       ) / 3,
     );

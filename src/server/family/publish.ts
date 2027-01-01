@@ -24,6 +24,7 @@ export async function publishFamily(
   files: string[],
   text: string,
   signal: AbortSignal,
+  beforePublish?: (label: string) => void,
 ) {
   const { entries } = readFamilyManifest(text);
   if (entries.length !== files.length) throw Error();
@@ -88,6 +89,7 @@ export async function publishFamily(
     mode: 0o600,
   });
   signal.throwIfAborted();
+  beforePublish?.(label);
   const dest = join(inputs, label);
   const existing = await lstat(dest).catch((error: NodeJS.ErrnoException) => {
     if (error.code !== "ENOENT") throw error;
