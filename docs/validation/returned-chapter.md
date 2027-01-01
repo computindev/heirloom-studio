@@ -1,6 +1,6 @@
 # A returned film becomes a chapter
 
-IMPLEMENTED · AUTOMATED_TESTS_PASSED · VISUALLY_INSPECTED · HUMAN_VALIDATION_PENDING
+IMPLEMENTED · AUTOMATED_TESTS_PASSED · REAL_MEDIA_VERIFIED · VISUALLY_INSPECTED · AUDIO_VERIFIED · HUMAN_VALIDATION_PENDING
 
 A relative sends a recording with a name and a private recollection. After the owner finishes a film from that return, they can bring the edition they just watched to an existing story.
 

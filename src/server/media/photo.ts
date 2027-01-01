@@ -3,7 +3,8 @@ import { copyFileSync, existsSync, readFileSync, renameSync } from "node:fs";
 import { join } from "node:path";
 import type { Project } from "../../schemas/commands";
 import { artifact, atomic, inside, root } from "../jobs/db";
-import { unchangedFile } from "./verified";
+import { unchangedFile, sha256 } from "../archive/files";
+import { changedRecording } from "./editing-files";
 import { longPhotoFrames } from "../../photo-time";
 import { ff, probe } from "./process";
 import { normalize } from "./normalize";
@@ -116,7 +117,13 @@ export const photoMovie = (clipId: string, extended: boolean) =>
 // the worker will actually read before committing the owner's first choice.
 export function photoInput(p: Project, clipId: string, extended: boolean) {
   const mov = artifact(p, photoMovie(clipId, extended));
-  const input = existsSync(mov) ? mov : artifact(p, clipId + "-still.mkv");
+  const pinnedStill =
+    p.editingDigests?.[clipId] &&
+    p.catalog?.clips.some(
+      (c) => c.clipId === clipId && c.proxyId.endsWith("-6.mp4"),
+    );
+  const input =
+    !pinnedStill && existsSync(mov) ? mov : artifact(p, clipId + "-still.mkv");
   return unchangedFile(inside(root, input));
 }
 
@@ -125,6 +132,7 @@ export async function preparePhoto(
   tmp: string,
   clipId: string,
   signal: AbortSignal,
+  confirmMaster: () => void,
   extended = false,
 ) {
   const frames = extended ? longPhotoFrames : 120;
@@ -132,7 +140,46 @@ export async function preparePhoto(
   const file = artifact(p, photoMovie(clipId, extended));
   const record = artifact(p, key + "-photo-encoder.json");
   const evidence = p.evidence?.[clipId];
-  if (existsSync(file)) {
+  // A held frame is a replaceable derivative of a single lossless still.
+  // Earlier cache entries had only an encoder name, never a digest.
+  const clip = p.catalog?.clips.find((c) => c.clipId === clipId);
+  const pin = clip?.proxyId.endsWith("-6.mp4")
+    ? p.editingDigests?.[clipId]
+    : undefined;
+  const master = artifact(p, clipId + "-still.mkv");
+  // Retain the preflight identity even if the photo waited for an encoder.
+  // A rejected job must never leave a valid receipt for a replacement.
+  confirmMaster();
+  function check(file: string) {
+    const verify = unchangedFile(file);
+    return () => {
+      try {
+        verify();
+      } catch {
+        throw Error(changedRecording);
+      }
+    };
+  }
+  if (pin && existsSync(file) && existsSync(record)) {
+    try {
+      const prior = JSON.parse(readFileSync(record, "utf8"));
+      if (
+        prior?.pin === pin &&
+        prior.frames === frames &&
+        (prior.encoder === "videotoolbox" || prior.encoder === "libx264")
+      ) {
+        const verify = check(file);
+        if ((await sha256(file, signal)) === prior.sha256) {
+          verify();
+          if (evidence) evidence.encoder = prior.encoder;
+          return verify;
+        }
+      }
+    } catch {
+      signal.throwIfAborted();
+    }
+  }
+  if (!pin && existsSync(file)) {
     if (evidence?.encoder === "ffv1" && existsSync(record)) {
       const prior = JSON.parse(readFileSync(record, "utf8"));
       if (prior === "videotoolbox" || prior === "libx264")
@@ -140,7 +187,6 @@ export async function preparePhoto(
     }
     return;
   }
-  const master = artifact(p, clipId + "-still.mkv");
   if (!existsSync(master))
     throw Error("Falta la copia de la foto. Vuelve a importar el álbum.");
   const dest = join(tmp, key + ".mov");
@@ -161,7 +207,12 @@ export async function preparePhoto(
   const result = await probe(dest, signal);
   if (Number(result.video?.nb_frames) !== frames || result.fps !== 30)
     throw Error("No se pudo preparar la fotografía seleccionada.");
-  atomic(record, encoder);
+  const receipt = pin
+    ? { encoder, frames, pin, sha256: await sha256(dest, signal) }
+    : encoder;
+  confirmMaster();
   renameSync(dest, file);
+  atomic(record, receipt);
   if (evidence) evidence.encoder = encoder;
+  return pin ? check(file) : undefined;
 }

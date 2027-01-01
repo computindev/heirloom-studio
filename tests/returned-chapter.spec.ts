@@ -255,7 +255,19 @@ test("el dueño lleva una edición de un aporte a otra historia y elige el créd
   await expect(
     chapters.getByRole("button", { name: /Después de la siesta/ }),
   ).toContainText("Cámara del patio");
+  // Keep a record of any stale player that briefly appeared while approval
+  // was being read back. A click there would start the two-chapter cut.
+  await chapters.evaluate((box) => {
+    const monitor = new MutationObserver(() => {
+      if (box.querySelectorAll("video").length > 1)
+        box.setAttribute("data-double-preview", "yes");
+    });
+    monitor.observe(box, { childList: true, subtree: true });
+  });
   await approve.click();
+  await expect(approve).toHaveCount(0);
+  await expect(chapters.getByLabel("Versión de la historia")).toHaveValue("3");
+  await expect(chapters).not.toHaveAttribute("data-double-preview", "yes");
   const player = chapters.locator("video");
   await chapters
     .getByRole("button", { name: /1 El patio al amanecer/ })

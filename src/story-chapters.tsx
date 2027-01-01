@@ -149,6 +149,10 @@ function ChapterWorkspacePanel({
       if (!reply.ok) return;
       if ("decision" in request) {
         const approved = request.decision === "approve";
+        // A replay of the old approval must not open next to the proposal
+        // during a slow inventory read. Wait for the committed story.
+        const refreshed = await query.refetch();
+        if (refreshed.isError || !refreshed.data?.ok) return;
         expand(approved);
         const expired =
           !approved &&
@@ -171,8 +175,8 @@ function ChapterWorkspacePanel({
       } else {
         expand(false);
         clearIncoming();
+        await query.refetch();
       }
-      await query.refetch();
     },
   });
   const busy = query.isFetching || save.isPending;
