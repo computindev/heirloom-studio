@@ -256,6 +256,7 @@ function actionFor(
     )
   )
     return a("photos", "serie");
+  if (target && text === "hold") return a("hold");
   const destination = text.match(
     /^(?:mueve|pasa|move) (?:al? |to )?(?:la |the )?(?:(?:posicion|position|toma|shot) )?(inicio|principio|final|start|end|first|last|uno|dos|tres|one|two|three|#?\d+)$/,
   );
@@ -375,7 +376,7 @@ export function localPlan(raw: string, focus: number, count: number): Plan {
         actions: [],
       };
     if (action.op === "move") selected = action.amount;
-    else if (action.op === "scene") selected = action.shot;
+    else selected = action.shot;
     actions.push(action);
   }
   // The recording a person explicitly names is the first one to illustrate.

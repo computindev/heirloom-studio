@@ -359,8 +359,17 @@ export function applyPlan(
     edl = proposedEdit(p, { acts });
     staged.clear();
   }
+  // After a move, the vacated number points to a different recording.
+  // Ask for a fresh command instead of guessing which one the person meant.
+  const vacated = new Set<number>();
   for (const a of plan.actions) {
     const { op, text, amount, shot } = a;
+    if (shotOps.includes(op) && vacated.has(shot))
+      fail(
+        "La toma " +
+          shot +
+          " cambió de lugar. Para evitar editar otra grabación en su posición anterior, pide primero el movimiento y después elige la toma en el nuevo orden.",
+      );
     const i = shot - 1;
     const cuts = acts.flat(),
       cut = cuts[i];
@@ -783,6 +792,8 @@ export function applyPlan(
         if (acts === next)
           fail("Usa dos posiciones diferentes dentro del montaje.");
         acts = next;
+        vacated.add(shot);
+        vacated.delete(amount);
         changes.push("Toma " + shot + " a la posición " + amount);
         break;
       }

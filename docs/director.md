@@ -2,12 +2,16 @@
 
 Abre un proyecto que ya tenga un montaje. Guarda o descarta los cambios pendientes en **Montaje**. Pulsa **Hablar con el director** y elige una toma. Puedes escribir en español o inglés. Las respuestas de edición se muestran en español.
 
+## Cómo señalar una toma
+
+«Deja respirar la toma 3 y quita la música» aplica los dos cambios a la tercera toma. Si la mueves, puedes continuar con «y deja solo su voz». Un punto o un punto y coma vuelve a la selección inicial para la siguiente petición sin número. Si pides editar la posición que acabas de dejar libre, el Director te pide separar los pasos. Revisa antes el nuevo orden y elige la grabación que quieras cambiar.
+
 ## Una primera prueba sin clave
 
 1. Selecciona **Local** y pide «Revisa el montaje». Si hay una recomendación, el director explica qué cambiaría. «Aplica la sugerencia 1» la ensaya sin exportar. También puedes pulsar **Probar esta idea** cuando aparezca una sugerencia al abrir el chat.
 2. Selecciona una toma con sonido y prueba «Conserva su voz, quita la música y termina con el abrazo». Se conserva la grabación de la toma seleccionada, incluidos los demás sonidos. El director no identifica ni aísla personas. Si no encuentra un abrazo completo, avisa qué parte falta.
 3. Abre **Comparar cortes y sonido**. Alterna entre **Versión guardada** y **Propuesta**. El reproductor parte del primer cambio y permite avanzar hasta el siguiente. El acabado de la prueba es aproximado. Las transiciones y la mezcla definitiva se procesan al exportar.
-4. Añade otra petición, por ejemplo «Deja respirar la última toma». Se sumará tiempo si lo permiten el archivo, la música y los demás cortes. Usa **Deshacer cambio** para regresar a la prueba anterior. **Empezar de nuevo** borra la conversación y sus pruebas.
+4. Añade otra petición, por ejemplo «Deja respirar la última toma». Se sumará tiempo si lo permiten el archivo, la música y los demás cortes. Usa **Deshacer cambio** para regresar a la prueba anterior. Puedes deshacer hasta 15 cambios. Las preguntas y las aclaraciones no consumen esos pasos. **Empezar de nuevo** borra la conversación y sus pruebas.
 5. **Pasar a revisión** deja una propuesta en el proyecto. Puedes cerrar el navegador y recuperarla. Solo **Aceptar y exportar** crea la versión siguiente. **Descartar** conserva la edición anterior.
 
 La conversación y las pruebas del chat se mantienen en la pestaña mientras sigas en la misma página. Se pierden al recargar o cambiar de vista. Pasa a revisión antes de salir si quieres conservar la propuesta. Los tiempos se calculan a 30 fotogramas por segundo. El director comprueba el catálogo y la versión antes de aceptar una petición. Si cambió la edición, abre la versión al día y empieza otra conversación.

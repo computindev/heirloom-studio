@@ -81,6 +81,21 @@ test("elegir antes de crear y cambiar la foto sin perder el sonido", async ({
   await expect(
     panel.getByText(new RegExp("Foto " + index + " sobre el sonido original")),
   ).toBeVisible();
+  // Sixteen status requests must not consume earlier edits or collapse
+  // two intentional changes into one undo operation.
+  await edit.fill("Tono cálido");
+  await edit.press("Enter");
+  await expect(panel.getByText("Color cálido", { exact: true })).toBeVisible();
+  for (let i = 0; i < 16; i++) {
+    await edit.fill("¿Cuánto dura?");
+    await edit.press("Enter");
+    await expect(edit).toHaveValue("");
+  }
+  await panel.getByRole("button", { name: "Deshacer cambio" }).click();
+  await expect(panel.getByText("Color cálido", { exact: true })).toHaveCount(0);
+  await expect(
+    panel.getByText(new RegExp("Foto " + index + " sobre el sonido original")),
+  ).toBeVisible();
   await panel.getByRole("button", { name: "Deshacer cambio" }).click();
   await panel.getByRole("button", { name: "Cerrar director" }).click();
   await page.setViewportSize({ width: 1260, height: 920 });

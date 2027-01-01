@@ -12,6 +12,12 @@ import { readPlan } from "../src/server/agent/contract";
 import { proposedEdit } from "../src/server/agent/proposal";
 import { cutawayWindow } from "../src/cutaway";
 import { clean } from "../src/arrange";
+import {
+  remember,
+  messageContext,
+  undoDepth,
+  type Entry,
+} from "../src/agent/history";
 
 type Clip = Catalog["clips"][number];
 const hug = { kind: "abrazo" as const, inFrame: 21, outFrame: 52 };
@@ -83,6 +89,100 @@ function propose(p: Project, text: string, focus = 1, previous?: Candidate) {
   const count = (previous?.acts ?? p.edl!.acts).flat().length;
   return applyPlan(p, readPlan(localPlan(text, focus, count)), previous);
 }
+
+test("las preguntas no se comen las pruebas y el contexto remoto sigue limitado", () => {
+  const p = project();
+  const candidate = propose(p, "Título: El bosque").candidate!;
+  let log: Entry[] = [];
+  function submit(
+    message: string,
+    edit: boolean,
+    provider: Entry["provider"] = "local",
+    session = 1,
+    error = false,
+  ) {
+    log = remember(log, {
+      message,
+      answer: "",
+      changes: [],
+      base: "a",
+      provider,
+      session,
+      error,
+      ...(edit ? { candidate } : {}),
+    });
+  }
+  submit("primer borrador", true, "openai");
+  submit("segundo borrador", true, "gemini");
+  for (let i = 0; i < 60; i++) submit("¿Cuánto dura?", false);
+  expect(log.filter((x) => x.candidate).map((x) => x.message)).toEqual([
+    "primer borrador",
+    "segundo borrador",
+  ]);
+  expect(messageContext(log, "openai", 1)).toEqual([]);
+  for (const text of ["A", "B", "C", "D"]) submit(text, false, "gemini");
+  submit("oculto", false, "gemini", 1, true);
+  submit("otro", false, "openai");
+  submit("cambio", false, "gemini", 2);
+  expect(messageContext(log, "gemini", 1)).toEqual(["B", "C", "D"]);
+  expect(messageContext(log, "gemini", 2)).toEqual(["cambio"]);
+  for (let i = 1; i <= 40; i++) submit("prueba " + i, true);
+  for (let i = 1; i <= 40; i++) submit("status", false);
+  expect(log.length).toBeLessThanOrEqual(2 * undoDepth + 1);
+  for (let i = 40; i > 40 - undoDepth; i--) {
+    const j = log.findLastIndex((e) => e.candidate);
+    expect(log[j].message).toBe("prueba " + i);
+    expect(log[j].boundary).toBeUndefined();
+    log = log.slice(0, j);
+  }
+  expect(log).toMatchObject([{ message: "prueba 25", boundary: true }]);
+  submit("otro intento", true);
+  expect(log[0].boundary).toBe(true);
+});
+
+test("los siguientes cambios de la misma frase conservan la toma indicada", () => {
+  for (const message of [
+    "Baja el sonido original de la toma 3 en 9 dB y quita la música",
+    "Pon la foto 5 en la toma 3 y quita la música",
+    "Deja respirar la última toma y quita la música",
+    "Hold shot 3, then keep the original voice",
+    "Shorten shot 3 by 5 frames and preserve the original voice",
+    "Mueve la toma 2 al final y baja el ruido del público en 9 dB",
+  ])
+    expect(
+      localPlan(message, 1, 3).actions.map((a) => a.shot),
+      message,
+    ).toEqual([message.startsWith("Mueve") ? 2 : 3, 3]);
+  expect(
+    localPlan(
+      "Deja respirar la última toma; quita la música",
+      1,
+      3,
+    ).actions.map((a) => a.shot),
+  ).toEqual([3, 1]);
+  expect(
+    localPlan(
+      "Deja respirar la última toma y quita la música de la toma 2",
+      1,
+      3,
+    ).actions.map((a) => a.shot),
+  ).toEqual([3, 2]);
+});
+
+test("no uses la antigua posición de una toma movida para editar otra grabación", () => {
+  const p = project({ hasAudio: true }, { hasAudio: true });
+  for (const text of [
+    "Mueve la toma 1 al final y acorta la toma 1 en 3 fotogramas",
+    "Move shot 1 to the end and lower the original audio of shot 1 by 6 dB",
+    "Mueve la primera toma al final; toma 1 sin música",
+  ])
+    expect(() => propose(p, text), text).toThrow(/posición anterior/);
+  const r = propose(
+    p,
+    "Mueve la toma 2 al inicio; alarga la primera toma en 0,5 segundos",
+  );
+  expect(r.candidate?.acts.flat()[0]).toMatchObject({ clipId: "middle" });
+});
 
 test("ambos idiomas conservan el micrófono elegido y el silencio musical al mover un abrazo confirmado", () => {
   const p = project();

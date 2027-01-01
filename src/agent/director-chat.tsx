@@ -19,20 +19,9 @@ import { configured } from "../schemas/google";
 import { chatTurn, chatSettings } from "../server/functions/assistant";
 import { DirectorTarget, useDirectorTools } from "./target";
 import "./director-chat.css";
-import {
-  agentModels,
-  type AssistantReply,
-  type Candidate,
-  type Provider,
-  type Turn,
-} from "./types";
+import { agentModels, type Candidate, type Provider, type Turn } from "./types";
 
-type Entry = AssistantReply & {
-  message: string;
-  provider: Provider;
-  session: number;
-  base: string;
-};
+import { remember, messageContext, type Entry } from "./history";
 type ChatProps = {
   p: Project;
   busy: boolean;
@@ -44,14 +33,6 @@ type ChatProps = {
 const providerName = { local: "Local", gemini: "Gemini", openai: "OpenAI" };
 const remoteData =
   "mi petición y hasta tres mensajes anteriores a este proveedor, la toma elegida, duración y mezcla de las tomas de referencia";
-const maxHistory = 15;
-// Retain the last preview even after many questions without edits.
-function remember(log: Entry[], next: Entry) {
-  const last = log.findLastIndex((entry) => entry.candidate);
-  if (!next.candidate && last === 0 && log.length >= maxHistory)
-    return [log[0], ...log.slice(2 - maxHistory), next];
-  return [...log.slice(1 - maxHistory), next];
-}
 export function DirectorChat({
   p,
   busy,
@@ -234,17 +215,7 @@ export function DirectorChat({
       provider,
       message: text,
       ...(candidate ? { previous: candidate } : {}),
-      context: outside
-        ? log
-            .filter(
-              (entry) =>
-                entry.session === session &&
-                entry.provider === provider &&
-                !entry.error,
-            )
-            .slice(-3)
-            .map((entry) => entry.message)
-        : [],
+      context: outside ? messageContext(log, provider, session) : [],
       remote: outside && remote,
       useAnalysisKey: provider === "gemini" && useAnalysisKey,
     };
@@ -417,8 +388,8 @@ export function DirectorChat({
               className="chatLog"
               aria-relevant="additions"
             >
-              {log.map((entry, i) => (
-                <div className="chatTurn" key={i}>
+              {log.map((entry) => (
+                <div className="chatTurn" key={entry.number}>
                   <p className="chatUser">{entry.message}</p>
                   <small>
                     {providerName[entry.provider]}
@@ -448,7 +419,7 @@ export function DirectorChat({
             {candidate && !inProgress && (
               <div className="chatCandidate">
                 <CompareEdits
-                  key={candidateIndex}
+                  key={log[candidateIndex].number}
                   p={p}
                   acts={candidate.acts}
                   finish={candidate.finish}
@@ -458,7 +429,7 @@ export function DirectorChat({
                 <div className="actions">
                   <button
                     type="button"
-                    disabled={blocked}
+                    disabled={blocked || log[candidateIndex].boundary}
                     onClick={() => {
                       setLog((old) => old.slice(0, candidateIndex));
                       inform("");
@@ -476,6 +447,13 @@ export function DirectorChat({
                     {staging ? "Preparando…" : "Pasar a revisión"}
                   </button>
                 </div>
+                {log[candidateIndex].boundary && (
+                  <small>
+                    Has llegado al inicio del historial disponible. Empezar de
+                    nuevo descarta toda la prueba y conserva la versión
+                    guardada.
+                  </small>
+                )}
                 <small>
                   {viewingSaved
                     ? "Vuelve a Propuesta para pasarla a revisión."
