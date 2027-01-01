@@ -831,3 +831,212 @@ test("quiet return audition measures the exact stereo WAV interval, including an
     rmSync(temp, { recursive: true, force: true });
   }
 });
+
+test("music bridge reaches the photo in PCM and AAC while the recordings stay aligned", async () => {
+  const { Effect } = await import("effect");
+  const { mkdirSync } = await import("node:fs");
+  const { captionProject } = await import("./caption-project");
+  const { artifact } = await import("../src/server/jobs/db");
+  const { RenderEngine } = await import("../src/server/effect/services");
+  const { FfmpegEngineLive, verify, measureAudibleCut } =
+    await import("../src/server/render/ffmpeg");
+  const { findRender } = await import("../src/server/render/cache");
+  const { writeScore } = await import("../src/server/media/score");
+  const { scores } = await import("../src/scores");
+  const p = captionProject(null),
+    source = p.catalog!.clips[0];
+  const shot = (clipId: string, frames: number, mic = false) => ({
+    clipId,
+    cutId: clipId,
+    locked: true,
+    inFrame: 0,
+    outFrame: frames,
+    keepOriginalAudio: mic,
+  });
+  const acts = [
+    [shot("intro", 540), shot("field", 60, true)],
+    [shot("photo", 120), shot("answer", 60, true)],
+    [
+      shot("video", 30),
+      shot("still", 120),
+      shot("lastMic", 60, true),
+      shot("silentPhoto", 45),
+      shot("silentMic", 60, true),
+      shot("tail", 105),
+    ],
+  ] as const;
+  const frames = 1200;
+  const catalogClip = (c: (typeof acts)[number][number]) => ({
+    ...source,
+    clipId: c.clipId,
+    photo: ["photo", "still", "silentPhoto"].includes(c.clipId),
+    hasAudio: c.keepOriginalAudio,
+    voice: [],
+    frames: c.outFrame,
+  });
+  const [firstCut, ...otherCuts] = acts.flat();
+  p.catalog = {
+    ...p.catalog!,
+    clips: [catalogClip(firstCut), ...otherCuts.map(catalogClip)],
+  };
+  const plan: RenderPlan = {
+    edl: { ...p.edl!, durationFrames: frames, acts },
+    musicId: "music.wav",
+    mixId: "bridge",
+    width: 1920,
+    height: 1080,
+    sources: acts
+      .flat()
+      .map((c) => ({ clipId: c.clipId, sourceId: "slate.mp4" })),
+  };
+  p.run.effective = "ffmpeg";
+  p.finish = {
+    title: "",
+    credit: "",
+    dissolve: false,
+    color: "natural",
+    duckDb: 18,
+  };
+  const dir = artifact(p, ""),
+    slate = join(dir, "slate.mp4");
+  const ff = (...args: string[]) =>
+    execFileSync("ffmpeg", ["-v", "error", "-filter_threads", "1", ...args], {
+      maxBuffer: 16_000_000,
+    });
+  const sig = new AbortController().signal;
+  mkdirSync(dir, { recursive: true });
+  try {
+    await writeScore(scores[0], frames, join(dir, plan.musicId), sig);
+    ff(
+      "-f",
+      "lavfi",
+      "-i",
+      "color=s=64x48:r=30:d=40",
+      "-c:v",
+      "libx264",
+      "-threads",
+      "1",
+      slate,
+    );
+    for (const id of ["field", "answer", "lastMic"])
+      ff(
+        "-f",
+        "lavfi",
+        "-i",
+        "sine=f=463:r=48000:d=2",
+        "-ac",
+        "2",
+        join(dir, id + ".wav"),
+      );
+    ff(
+      "-f",
+      "lavfi",
+      "-i",
+      "anullsrc=r=48000:cl=stereo",
+      "-t",
+      "2",
+      join(dir, "silentMic.wav"),
+    );
+    expect(
+      await measureAudibleCut(join(dir, "field.wav"), 0, 60, sig, true),
+    ).toBe(false);
+    expect(await measureAudibleCut(join(dir, "field.wav"), 0, 60, sig)).toBe(
+      true,
+    );
+    async function run(name: string) {
+      const tmp = join(dir, name);
+      mkdirSync(tmp);
+      await findRender(p, plan, sig);
+      const id = await Effect.runPromise(
+        Effect.gen(function* () {
+          return yield* (yield* RenderEngine).render(plan);
+        }).pipe(Effect.provide(FfmpegEngineLive(p, tmp, slate))),
+      );
+      const receipt = await verify(join(dir, id), frames, sig, {
+        width: 64,
+        height: 48,
+      });
+      expect(receipt.passed).toBe(true);
+      const decode = (file: string) => ff("-i", file, "-f", "f32le", "-");
+      return {
+        pcm: decode(join(tmp, "mix.wav")),
+        aac: decode(join(tmp, "encoded.m4a")),
+      };
+    }
+    const usual = await run("usual");
+    p.finish = { ...p.finish, musicBridge: true };
+    const bridge = await run("bridge");
+    const rms = (buf: Buffer, from: number, to: number) => {
+      const slice = buf.subarray(from * 12800, to * 12800);
+      let sum = 0;
+      for (let i = 0; i < slice.length; i += 4)
+        sum += slice.readFloatLE(i) ** 2;
+      return Math.sqrt(sum / (slice.length / 4));
+    };
+    const delta = (format: "pcm" | "aac", from: number, to: number) =>
+      20 *
+      Math.log10(rms(bridge[format], from, to) / rms(usual[format], from, to));
+    expect(delta("pcm", 654, 666)).toBeCloseTo(-13.32, 3);
+    expect(Math.abs(delta("aac", 654, 666) + 13.32)).toBeLessThan(1);
+    expect(delta("pcm", 851, 875)).toBe(0);
+    expect(delta("pcm", 925, 928)).toBeLessThan(-14);
+    expect(
+      Math.abs(delta("aac", 925, 928) - delta("pcm", 925, 928)),
+    ).toBeLessThan(1);
+    for (const [from, to] of [
+      [40, 500],
+      [548, 590],
+      [727, 770],
+      [940, 978],
+      [991, 1035],
+      [1050, 1170],
+    ]) {
+      expect(
+        bridge.pcm
+          .subarray(from * 12800, to * 12800)
+          .equals(usual.pcm.subarray(from * 12800, to * 12800)),
+      ).toBe(true);
+      expect(Math.abs(delta("aac", from, to))).toBeLessThan(0.5);
+    }
+    p.finish = { ...p.finish, softenAmbience: true, musicBridge: false };
+    const softened = await run("softened");
+    p.finish = { ...p.finish, musicBridge: true };
+    const combined = await run("combined");
+    expect(combined.pcm.equals(softened.pcm)).toBe(true);
+    expect(combined.aac.equals(softened.aac)).toBe(true);
+
+    // A microphone trim keeps its stricter mastering reference. The music
+    // pause, returning piano and closing ceiling still bound every photo.
+    Object.assign(acts[0][1], { originalReduction: 6 });
+    Object.assign(acts[2][0], { muteMusic: true });
+    p.finish = {
+      ...p.finish,
+      softenAmbience: false,
+      quietEnding: true,
+      quietReturn: true,
+      musicBridge: false,
+    };
+    const edited = await run("protected");
+    p.finish = { ...p.finish, musicBridge: true };
+    const both = await run("protected-bridge");
+    for (const [from, to] of [
+      [540, 600],
+      [780, 810],
+      [930, 990],
+    ]) {
+      expect(
+        both.pcm
+          .subarray(from * 12800, to * 12800)
+          .equals(edited.pcm.subarray(from * 12800, to * 12800)),
+      ).toBe(true);
+    }
+    expect(rms(both.pcm, 781, 809)).toBe(0);
+    for (let frame = 810; frame < 930; frame++) {
+      expect(rms(both.pcm, frame, frame + 1)).toBeLessThanOrEqual(
+        rms(edited.pcm, frame, frame + 1) + 1e-7,
+      );
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

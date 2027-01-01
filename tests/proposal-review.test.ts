@@ -330,3 +330,35 @@ test("start an ending audition in the scored part when the ramp begins during a 
     ),
   ).toBe(false);
 });
+
+test("jump to the four-second photo that connects two recordings, on the side with the option", () => {
+  const scanned = {
+    ...catalog,
+    clips: [{ ...film, voice: [] }, photo] as const,
+  };
+  const acts: Sequence = [
+    [cut(0, 80)],
+    [cut(0, 120, { clipId: "photo", keepOriginalAudio: false })],
+    [cut(100, 260)],
+  ];
+  const plain = reviewVersion(acts, scanned);
+  const eased = reviewVersion(acts, scanned, {
+    ...plain.finish,
+    musicBridge: true,
+  });
+  expect(finishChanges(plain, eased)).toContainEqual({
+    label: "Música suave entre las tomas",
+    saved: "No",
+    proposal: "Sí",
+  });
+  expect(reviewStops(plain, eased)[0]).toMatchObject({
+    kind: "bridge",
+    side: "proposal",
+    frame: 80,
+  });
+  expect(reviewStops(eased, plain)[0]).toMatchObject({
+    kind: "bridge",
+    side: "saved",
+    frame: 80,
+  });
+});

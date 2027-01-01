@@ -1,3 +1,4 @@
+import { photoRuns } from "../../music-bridge";
 import { firstReturnShot, hasScoredEnding, musicPauses } from "../../mix";
 import { movieId, matchesMovie } from "./identity";
 import { existsSync, readFileSync, linkSync } from "node:fs";
@@ -17,7 +18,7 @@ export function sampleHit(p: Project, cached: boolean) {
 function renderKey(p: Project, plan: RenderPlan, version: string) {
   // Keep approved render receipts reusable, including after turning the
   // option back off or when the final pause runs through the credits.
-  const { quietReturn, ...look } = p.finish ?? {};
+  const { quietReturn, musicBridge, ...look } = p.finish ?? {};
   const cuts = plan.edl.acts.flat();
   const reducedMic = cuts.some(
     (c) => c.originalReduction && c.keepOriginalAudio,
@@ -27,6 +28,11 @@ function renderKey(p: Project, plan: RenderPlan, version: string) {
     "export-9",
     ...(reducedMic ? ["relative-mic-1"] : []),
     ...(p.finish ? ["finish-4", look] : []),
+    ...(musicBridge &&
+    p.finish?.duckDb !== 0 &&
+    photoRuns(cuts, p.catalog?.clips ?? []).length
+      ? ["music-bridge-1", plan.edl.catalogHash]
+      : []),
     ...(returnChangesMix
       ? [reducedMic ? "quiet-return-1" : "quiet-return-2"]
       : []),
@@ -53,16 +59,26 @@ function renderKeys(p: Project, plan: RenderPlan, version: string) {
   const primary = renderKey(p, plan, version);
   const f = p.finish;
   // A project with no stored finish acquires the four default fields on
-  // its first manual edit. Try its old receipt only on an explicit return-off.
+  // its first manual edit. Try its old receipt only after an explicit switch off.
   if (
-    f?.quietReturn !== false ||
+    !f ||
+    (f.quietReturn !== false && f.musicBridge !== false) ||
+    f.quietReturn ||
+    f.musicBridge ||
     f.title !== "" ||
     f.credit !== "" ||
     f.color !== "natural" ||
     f.dissolve !== false ||
     Object.keys(f).some(
       (k) =>
-        !["title", "credit", "color", "dissolve", "quietReturn"].includes(k),
+        ![
+          "title",
+          "credit",
+          "color",
+          "dissolve",
+          "quietReturn",
+          "musicBridge",
+        ].includes(k),
     )
   )
     return [primary];

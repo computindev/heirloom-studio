@@ -161,6 +161,7 @@ async function setup(finish?: Project["finish"]) {
 test.each([
   previousFinish,
   { ...previousFinish, quietReturn: true },
+  { ...previousFinish, musicBridge: true },
   undefined,
 ])(
   "volver crea una propuesta exacta con la pista actual y acabado %o",
@@ -330,6 +331,7 @@ test("rechaza revisiones obsoletas, ajenas, con catálogo distinto, o sin export
 test.each([
   previousFinish,
   { ...previousFinish, quietReturn: true },
+  { ...previousFinish, musicBridge: true },
   undefined,
 ])(
   "el acabado opcional de una propuesta del agente solo se aplica al aceptar (%o)",

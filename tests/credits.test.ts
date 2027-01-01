@@ -354,6 +354,9 @@ test("turning off quiet return finds the verified legacy export with an absent f
   p.finish = { ...look, quietReturn: false };
   expect(await findRender(p, changed, signal)).toBe(id);
   expect(p.run.renderKey).toBe(key);
+  p.finish = { ...look, musicBridge: false };
+  expect(await findRender(p, changed, signal)).toBe(id);
+  expect(p.run.renderKey).toBe(key);
   p.finish = { ...p.finish, duckDb: 7 };
   expect(await findRender(p, changed, signal)).toBeUndefined();
 });
@@ -391,5 +394,39 @@ test("quiet return mastering retires only receipts with an effective return and 
       [],
     ]);
     expect(p.run.renderKey === previous).toBe(reduced);
+  }
+});
+
+test("music bridge cache preserves ordinary mix and picture keys across edits", async () => {
+  const { captionProject } = await import("./caption-project");
+  const { findRender, pictureKey } = await import("../src/server/render/cache");
+  const p = captionProject(null),
+    src = p.catalog!.clips[0];
+  p.catalog = {
+    ...p.catalog!,
+    clips: [
+      { ...src, clipId: "a", photo: true, hasAudio: false },
+      { ...src, clipId: "b", voice: [] },
+    ],
+  };
+  const changed = structuredClone(plan);
+  Object.assign(changed.edl.acts[1][0], { keepOriginalAudio: true });
+  const signal = new AbortController().signal;
+  for (const active of [true, false]) {
+    Object.assign(changed.edl.acts[0][0], { muteMusic: !active });
+    for (const duckDb of [0, 7] as const) {
+      p.finish = { ...look, duckDb };
+      await findRender(p, changed, signal);
+      const base = p.run.renderKey,
+        picture = pictureKey(changed.edl, p.finish);
+      for (const musicBridge of [true, false]) {
+        p.finish = { ...look, duckDb, musicBridge };
+        await findRender(p, changed, signal);
+        expect(p.run.renderKey === base).toBe(
+          !active || !musicBridge || !duckDb,
+        );
+        expect(pictureKey(changed.edl, p.finish)).toBe(picture);
+      }
+    }
   }
 });
