@@ -490,3 +490,36 @@
 .oneDayPhotos span {
   white-space: nowrap;
 }
+
+.threeYearFilm {
+  margin-block: 12px 18px;
+  padding: 12px 14px;
+  background: #fff;
+  border-radius: 12px;
+}
+.threeYearFilm summary {
+  cursor: pointer;
+  font-weight: 650;
+}
+.threeYearWatch {
+  display: grid;
+  gap: 10px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.threeYearStill {
+  display: grid;
+  place-items: center;
+  border-radius: 8px;
+  overflow: hidden;
+  background: #1d1d1a;
+}
+.threeYearStill img {
+  grid-area: 1 / 1;
+  display: block;
+  width: 100%;
+  max-height: 50dvh;
+  object-fit: contain;
+}
+.threeYearStill img[aria-hidden="true"] {
+  visibility: hidden;
+}

@@ -43,6 +43,7 @@ import {
   announceNotebookChange,
   useNotebookChanges,
 } from "./notebook-notifications";
+import { AlbumFilm } from "./album-film";
 import "./years.css";
 
 type Clip = Catalog["clips"][number];
@@ -1262,7 +1263,7 @@ function AlbumComparison({
     resultTarget.current = element;
   };
   const focusResult = useRef(false);
-  const query = useQuery({
+  const query = useQuery<Awaited<ReturnType<typeof albumAnotherYear>>>({
     ...privateQuery,
     queryKey: ["albumTradition", projectId, revision, lookup],
     queryFn: ({ signal }) =>
@@ -1398,6 +1399,20 @@ function AlbumComparison({
           </figure>
         ))}
       </div>
+      {idea.film && lookup && (
+        <AlbumFilm
+          key={idea.film.filmReview}
+          stamp={{
+            projectId,
+            peer: idea.peer,
+            id: idea.id,
+            review: idea.review,
+            ...idea.film,
+          }}
+          sources={idea.sources}
+          busy={editing.busy}
+        />
+      )}
       {noThirdYear && (
         <p role="status" ref={trackResult} tabIndex={-1}>
           {nextAfter
