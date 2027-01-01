@@ -1,0 +1,293 @@
+import { afterAll, expect, test, vi } from "vitest";
+import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import {
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  renameSync,
+  existsSync,
+  rmSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { voiceRanges } from "../src/voice-note";
+
+const base = mkdtempSync(join(tmpdir(), "heirloom-voice-"));
+afterAll(() => {
+  vi.unstubAllEnvs();
+  rmSync(base, { recursive: true, force: true });
+});
+function ff(...args: string[]) {
+  return execFileSync(
+    "ffmpeg",
+    [
+      "-v",
+      "error",
+      "-nostdin",
+      "-filter_threads",
+      "1",
+      "-threads",
+      "1",
+      ...args,
+    ],
+    { maxBuffer: 16 * 1024 * 1024 },
+  );
+}
+test("the owner can carry a locally credited, uninterrupted photo story into a separate library", async () => {
+  const work = join(base, "work"),
+    inputs = join(base, "imports");
+  vi.stubEnv("WORKSPACE_ROOT", work);
+  vi.stubEnv("IMPORT_ROOT", inputs);
+  vi.stubEnv("MEDIA_CONCURRENCY", "1");
+  vi.stubEnv("RENDER_ENGINE", "ffmpeg");
+  const db = await import("../src/server/jobs/db");
+  const { receive } = await import("../src/server/functions/import.server");
+  const { processJob } = await import("../src/server/effect/pipeline/run");
+  const { exportProject } = await import("../src/server/archive/export");
+  const audio = join(base, "original.wav");
+  ff(
+    "-f",
+    "lavfi",
+    "-i",
+    "aevalsrc=0.2*sin(2*PI*(210*t+25*t*t)):s=48000:d=6.041",
+    "-ac",
+    "2",
+    audio,
+  );
+  const body = new FormData();
+  body.set("memo", new File([readFileSync(audio)], "voz.wav"));
+  body.set("name", "El álbum");
+  body.set("credit", "La narradora");
+  body.set("commandId", crypto.randomUUID());
+  for (const color of ["red", "lime", "blue"]) {
+    const path = join(base, color + ".png");
+    ff(
+      "-f",
+      "lavfi",
+      "-i",
+      "color=" + color + ":s=160x90",
+      "-frames:v",
+      "1",
+      "-threads",
+      "1",
+      path,
+    );
+    body.append("photo", new File([readFileSync(path)], color + ".png"));
+  }
+  const post = (extra: Record<string, string> = {}) =>
+    receive(
+      new Request("http://127.0.0.1:38881/api/import", {
+        method: "POST",
+        body,
+        headers: {
+          "x-heirloom-import": "1",
+          "x-heirloom-voice-note": "1",
+          ...extra,
+        },
+      }),
+    );
+  expect((await post()).status).toBe(400);
+  body.set("permission", "local-voice-v1");
+  expect((await post({ origin: "https://foreign.invalid" })).status).toBe(403);
+  expect(readdirSync(inputs)).toEqual([]);
+  const result = await post();
+  expect(result.status, await result.clone().text()).toBe(200);
+  const { projectId: id } = await result.json();
+  expect((await (await post()).json()).projectId).toBe(id);
+  expect(db.sources().music.every((m) => !m.label.includes("voz"))).toBe(true);
+  const raw = readFileSync(audio),
+    digest = createHash("sha256").update(raw).digest("hex");
+  expect(
+    readFileSync(join(inputs, ".voice-originals", digest + ".wav")).equals(raw),
+  ).toBe(true);
+  await processJob(db.claim(id)!);
+  const p = db.get(id);
+  expect(p.run.status, p.run.error).toBe("succeeded");
+  expect(p.familyLocal).toBe(true);
+  expect(db.canSendAi(p)).toBe(false);
+  const cuts = p.edl!.acts.flat();
+  expect(cuts.map(({ inFrame, outFrame }) => ({ inFrame, outFrame }))).toEqual(
+    voiceRanges(182, 3),
+  );
+  expect(
+    cuts.every(
+      (c) => c.keepOriginalAudio && c.muteMusic && c.clipId === cuts[0].clipId,
+    ),
+  ).toBe(true);
+  expect(p.catalog!.clips.every((c) => c.transcript === null)).toBe(true);
+  const dir = db.sourceDirectory(p);
+  const prepared = join(
+    dir,
+    p.familyFiles!.find((n) => n.endsWith(".mov"))!,
+  );
+  const pcm = (source: string) =>
+    ff(
+      "-i",
+      source,
+      "-map",
+      "0:a:0",
+      "-ar",
+      "48000",
+      "-ac",
+      "2",
+      "-f",
+      "s16le",
+      "pipe:1",
+    );
+  expect(pcm(prepared).equals(pcm(audio))).toBe(true);
+  const film = db.artifact(p, p.output!.id);
+  const decoded = ff(
+    "-i",
+    film,
+    "-vn",
+    "-ar",
+    "48000",
+    "-ac",
+    "1",
+    "-f",
+    "s16le",
+    "pipe:1",
+  );
+  const original = ff(
+    "-i",
+    audio,
+    "-ar",
+    "48000",
+    "-ac",
+    "1",
+    "-f",
+    "s16le",
+    "pipe:1",
+  );
+  // Align every 20 ms block against the source, including picture boundaries.
+  for (
+    let offset = 960;
+    offset + 960 < original.length / 2 - 1440;
+    offset += 960
+  ) {
+    let ab = 0,
+      aa = 0,
+      bb = 0;
+    for (let i = offset; i < offset + 960; i++) {
+      const a = original.readInt16LE(i * 2),
+        b = decoded.readInt16LE(i * 2);
+      ab += a * b;
+      aa += a * a;
+      bb += b * b;
+    }
+    expect(ab / Math.sqrt(aa * bb), "audio sample " + offset).toBeGreaterThan(
+      0.97,
+    );
+  }
+  const pixels = ff(
+    "-i",
+    film,
+    "-vf",
+    "scale=1:1",
+    "-pix_fmt",
+    "rgb24",
+    "-threads",
+    "1",
+    "-f",
+    "rawvideo",
+    "pipe:1",
+  );
+  expect(pixels.length).toBe(182 * 3);
+  for (const [i, cut] of cuts.entries())
+    for (let n = cut.inFrame; n < cut.outFrame; n++) {
+      const rgb = [...pixels.subarray(n * 3, n * 3 + 3)];
+      expect(rgb.indexOf(Math.max(...rgb)), "frame " + n).toBe(i);
+    }
+  const bundle = join(base, "bundle"),
+    restored = join(base, "restored");
+  await exportProject(id, bundle, {
+    work,
+    inputs,
+    originals: true,
+    transcripts: false,
+    contributions: true,
+  });
+  const manifest = JSON.parse(
+    readFileSync(join(bundle, "project.json"), "utf8"),
+  );
+  expect(
+    manifest.contributions.some(
+      (c: { credit: string }) => c.credit === "La narradora",
+    ),
+  ).toBe(true);
+  const compact = join(base, "compact");
+  await exportProject(id, compact, {
+    work,
+    inputs,
+    originals: false,
+    transcripts: false,
+  });
+  const compactManifest = JSON.parse(
+    readFileSync(join(compact, "project.json"), "utf8"),
+  );
+  expect(compactManifest.voiceNote.original).toBeUndefined();
+  expect(compactManifest.contributions).toBeUndefined();
+  expect(existsSync(join(compact, "originals"))).toBe(false);
+  renameSync(inputs, join(base, "disconnected"));
+  execFileSync(process.execPath, [
+    "--import",
+    "tsx",
+    "--input-type=module",
+    "-e",
+    'const {restoreProject}=await import("./src/server/archive/restore.ts");await restoreProject(process.argv[1],process.argv[2]);',
+    bundle,
+    restored,
+  ]);
+  expect(
+    readFileSync(join(bundle, "originals", digest + ".wav")).equals(raw),
+  ).toBe(true);
+  expect(
+    readFileSync(
+      join(
+        restored,
+        "workspace",
+        id,
+        "artifacts",
+        "voice-original-" + digest + ".wav",
+      ),
+    ).equals(raw),
+  ).toBe(true);
+  const restoredMovie = join(
+    restored,
+    "workspace",
+    id,
+    "artifacts",
+    p.output!.id,
+  );
+  expect(readFileSync(restoredMovie).equals(readFileSync(film))).toBe(true);
+  renameSync(work, join(base, "offline-workspace"));
+  // A separate process edits the restored timeline using only its own media.
+  execFileSync(
+    process.execPath,
+    [
+      "--import",
+      "tsx",
+      "--input-type=module",
+      "-e",
+      `const db = await import("./src/server/jobs/db.ts");
+       const {processJob} = await import("./src/server/effect/pipeline/run.ts");
+       const p = db.get(process.argv[1]);
+       db.command({
+         action: "edit", commandId: "after-restore", projectId: p.id, expectedRevision: p.revision,
+         cutId: p.edl.acts[0][0].cutId, change: {op: "shorten", frames: 3}
+       });
+       await processJob(db.claim(p.id));
+       const q = db.get(p.id);
+       if (q.run.status !== "succeeded" || q.output.revision !== 2) throw Error(q.run.error);`,
+      id,
+    ],
+    {
+      env: {
+        ...process.env,
+        WORKSPACE_ROOT: join(restored, "workspace"),
+        IMPORT_ROOT: join(restored, "imports"),
+      },
+    },
+  );
+}, 180000);

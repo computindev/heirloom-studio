@@ -1,3 +1,4 @@
+import { memoOriginalName, voiceSilence } from "../../voice-note";
 import { Schema as S } from "effect";
 import { matchesMovie } from "../render/identity";
 import { captionsFor, captionFile } from "../../captions";
@@ -62,6 +63,12 @@ const Manifest = S.Struct({
   notes: S.optionalKey(YearEntries.check(S.isMinLength(1))),
   familyLocal: S.optionalKey(S.Literal(true)),
   contributions: S.optionalKey(FamilyEntries),
+  voiceNote: S.optionalKey(
+    S.Struct({
+      photos: S.Int.check(S.isBetween({ minimum: 3, maximum: 5 })),
+      original: S.optionalKey(S.String.check(S.isPattern(memoOriginalName))),
+    }),
+  ),
   captionRevisions: S.Array(length),
   originals: S.NullOr(S.Array(token)),
   revisions: S.NonEmptyArray(Revision),
@@ -131,7 +138,9 @@ export function readManifest(value: unknown) {
         Math.abs(edl.durationFrames - output.frames) <= 1 &&
         r.musicFrames >= edl.durationFrames &&
         musicPattern.test(grid.musicHash) &&
-        (!r.scoreId || scoreFor(r.scoreId)) &&
+        (!r.scoreId ||
+          scoreFor(r.scoreId) ||
+          (r.scoreId === voiceSilence && m.voiceNote)) &&
         output.receipt.mixId === hash([grid.musicHash, edl.acts]),
       "La edición no corresponde a la película aprobada.",
     );
@@ -182,6 +191,11 @@ export function readManifest(value: unknown) {
       ),
     "La referencia de los subtítulos no es válida.",
   );
+  if (m.voiceNote)
+    requireArchive(
+      m.familyLocal && (!m.voiceNote.original || m.originals),
+      "La grabación original requiere una copia familiar con originales.",
+    );
   if (m.contributions) {
     const sources = sourceHashes(m);
     requireArchive(
@@ -295,7 +309,9 @@ export function captureRevision(
     grid: p.grid,
     output: portableOutput(p.output),
     musicFrames: p.musicFrames,
-    ...(scoreFor(p.musicId) ? { scoreId: p.musicId } : {}),
+    ...(scoreFor(p.musicId) || p.musicId === voiceSilence
+      ? { scoreId: p.musicId }
+      : {}),
     ...(p.finish ? { finish: p.finish } : {}),
     photos: !!p.photos,
     protectVoices: !!p.protectVoices,
@@ -329,6 +345,7 @@ export function recovered(m: Manifest, r: Revision): Project {
     ...(m.familyLocal
       ? { familyLocal: true, familyFiles: archivedFamilyFiles(m, r) }
       : {}),
+    ...(m.voiceNote ? { voiceNote: m.voiceNote } : {}),
     consent: false,
     limitedUse: false,
     mode: "manual",
@@ -367,6 +384,13 @@ export function texts(m: Manifest) {
       m.originals
         ? "originals/ contiene los archivos que Heirloom importó por su huella SHA-256. Fotos o Google Fotos pueden haber entregado una conversión."
         : "Conserva tus originales por separado. media/ contiene las copias de montaje.",
+      ...(m.voiceNote?.original
+        ? [
+            "La grabación original se encuentra en originals/" +
+              m.voiceNote.original +
+              ". El vídeo MOV preparado combina la grabación y las fotos para el montaje.",
+          ]
+        : []),
       m.includeTranscripts
         ? "Esta copia puede contener conversaciones privadas completas de los clips con voz seleccionada."
         : "Esta copia omite las transcripciones y los subtítulos. La película y el sonido pueden contener voces.",
@@ -416,6 +440,13 @@ export function masterId(c: Catalog["clips"][number]) {
 // never select extra filesystem paths or remove an editing dependency.
 export function payload(m: Manifest) {
   const files = new Map<string, { artifact: string; pinned?: string }>();
+  if (m.voiceNote?.original) {
+    const name = m.voiceNote.original;
+    files.set("originals/" + name, {
+      artifact: "voice-original-" + name,
+      pinned: name.split(".")[0],
+    });
+  }
   for (const r of m.revisions) {
     for (const c of r.catalog.clips) {
       for (const id of [

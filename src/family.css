@@ -56,3 +56,24 @@
 .familyRow input[type="text"] {
   width: 100%;
 }
+
+.voiceRow {
+  display: flex;
+  gap: 0.6rem;
+  align-items: center;
+}
+.voiceRow > div {
+  width: 3.5rem;
+  height: 3rem;
+  flex-shrink: 0;
+}
+.voiceRow > span {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.voiceScreen {
+  background: #171614;
+  width: 100%;
+  aspect-ratio: 16/9;
+}
