@@ -127,6 +127,33 @@ test("an unavailable recording can yield to a second eligible source", () => {
   ).toBe("other");
 });
 
+test("declining a source interval leaves adjacent audio and the same time on another recording eligible", () => {
+  const other = { ...snow, clipId: "other", sourceHash: "other" };
+  const passage = find()!;
+  const decline = {
+    sourceHash: snow.sourceHash,
+    inFrame: passage.inFrame,
+    outFrame: passage.outFrame,
+  };
+  expect(
+    unheard(
+      [snow, other],
+      [opening, { ...opening, clipId: "other" }],
+      new Set(),
+      () => true,
+      [decline],
+    ),
+  ).toEqual({
+    ...passage,
+    clipId: "other",
+  });
+  expect(
+    unheard([snow], [opening], new Set(), () => true, [
+      { ...decline, inFrame: 200, outFrame: passage.inFrame },
+    ]),
+  ).toEqual(passage);
+});
+
 test("try the omitted reply after shot 14 of a finished three-minute edit", () => {
   const p = captionProject(null);
   p.musicId = "walzer-tender";
