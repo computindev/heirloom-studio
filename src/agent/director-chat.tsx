@@ -10,6 +10,10 @@ import {
   Undo2,
   X,
 } from "lucide-react";
+import {
+  RecordingSuggestion,
+  type ListeningSuggestion,
+} from "../recording-suggestion";
 import type { ReviewSide } from "../comparison";
 import { CompareEdits } from "../compare";
 import { albumPhotos, canIllustrate } from "../cutaway";
@@ -31,6 +35,7 @@ type ChatProps = {
   busy: boolean;
   drafting: boolean;
   hasGemini: boolean;
+  listening?: ListeningSuggestion;
   serverError: string;
   stage: (draft: Candidate) => Promise<boolean>;
 };
@@ -42,6 +47,7 @@ export function DirectorChat({
   busy,
   drafting,
   hasGemini,
+  listening,
   serverError,
   stage,
 }: ChatProps) {
@@ -119,6 +125,8 @@ export function DirectorChat({
           : "";
   const blocked = !!problem || busy || staging || !!waiting;
   const canSend = !blocked && !unrelated && hasKey && (!outside || remote);
+  const currentListen =
+    !outside && !blocked && !candidate && !viewingSaved ? listening : undefined;
   const canAskAboutPlace =
     !waiting && !staging && !!placeHistoryLanguage(message);
 
@@ -298,6 +306,7 @@ export function DirectorChat({
     running: inProgress || !!waiting || busy || staging,
     localReady: canSend && !outside && !message,
     comparison,
+    recordingCheck: currentListen?.cue,
   });
   const example = (text: string) => {
     write(text);
@@ -356,6 +365,19 @@ export function DirectorChat({
                   Prueba una idea y compárala con la versión {p.revision}. Tú
                   decides qué conservar.
                 </p>
+                {currentListen && (
+                  <RecordingSuggestion
+                    key={[p.id, p.output?.id, currentListen.cue.shot].join("/")}
+                    p={p}
+                    suggestion={currentListen}
+                    action={"Seleccionar toma " + currentListen.cue.shot}
+                    choose={() => {
+                      pick(currentListen.cue.shot);
+                      input.current?.focus();
+                    }}
+                    onDismiss={() => input.current?.focus()}
+                  />
+                )}
                 {tip && !outside && (
                   <div className="directorTip">
                     <strong>

@@ -17,6 +17,8 @@ import { StoryPicker } from "./story-picker";
 import { StoryChapters } from "./story-chapters";
 import { Portable, RecoverCopy } from "./portable";
 import { Screening, TVManager } from "./screening";
+import { recordingCheck } from "./recording-check";
+import type { ListeningSuggestion } from "./recording-suggestion";
 import { Workbench } from "./workbench";
 import { VersionHistory } from "./version-history";
 import { ProposalBrief } from "./proposal-brief";
@@ -27,7 +29,7 @@ import { clipForCue } from "./library-finder-contract";
 import { LibraryFinder } from "./library-finder";
 import { takeMemoryCue } from "./library-finder-handoff";
 import { formats, type Format } from "./schemas/formats";
-import { useState, useRef, useEffect, type ReactNode } from "react";
+import { useState, useRef, useEffect, useMemo, type ReactNode } from "react";
 import { ListeningNotice, useClipExplorer, ClipPreview } from "./clip-explorer";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useForm, useStore } from "@tanstack/react-form";
@@ -1175,6 +1177,17 @@ export function ProjectView({
   const { submit, error, busy } = useCommand();
   const [drafting, setDrafting] = useState(false);
   const [reviewingSaved, setReviewingSaved] = useState(false);
+  const [dismissed, dismiss] = useState("");
+  const cue = useMemo(() => p && recordingCheck(p), [p]);
+  const cut = cue && p?.edl?.acts.flat()[cue.shot - 1];
+  const cueKey =
+    p &&
+    cut &&
+    JSON.stringify([p.id, p.revision, cut.clipId, cut.inFrame, cut.outFrame]);
+  const listening =
+    cue && cueKey && dismissed !== cueKey && !drafting && !busy
+      ? { cue, dismiss: () => dismiss(cueKey) }
+      : undefined;
   useEffect(() => {
     if (!p) return;
     try {
@@ -1238,6 +1251,7 @@ export function ProjectView({
           <DirectorChat
             key={p.id}
             p={p}
+            listening={listening}
             hasGemini={configured(data.google.gemini)}
             busy={busy}
             drafting={drafting}
@@ -1652,6 +1666,7 @@ export function ProjectView({
           p={p}
           drafting={drafting}
           setDrafting={setDrafting}
+          listening={listening}
         />
       )}
       {view === "preview" && p.output && (
@@ -2034,7 +2049,9 @@ function Director({
   p,
   drafting,
   setDrafting,
+  listening,
 }: {
+  listening?: ListeningSuggestion;
   p: Project;
   drafting: boolean;
   setDrafting: (dirty: boolean) => void;
@@ -2080,6 +2097,7 @@ function Director({
         p={p}
         disabled={busy || pending(p)}
         dirty={setDrafting}
+        listening={listening}
         save={({ acts, finish, keptMoment }) => {
           const key = recoveryKey(p);
           const unchanged = sameMoment(keptMoment, p.edl!.keptMoment);

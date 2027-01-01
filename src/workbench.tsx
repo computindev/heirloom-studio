@@ -7,6 +7,10 @@ import {
 } from "./music-bridge";
 import { creditLayout, creditTiming, finalImageFrames } from "./credit";
 import { formats } from "./schemas/formats";
+import {
+  RecordingSuggestion,
+  type ListeningSuggestion,
+} from "./recording-suggestion";
 import { DialoguePanel } from "./dialogue-panel";
 import { recover, recoveryKey } from "./draft";
 import { keepShot, momentAt, momentConflict, sameMoment } from "./kept-moment";
@@ -582,7 +586,9 @@ export function Workbench({
   save,
   disabled,
   dirty,
+  listening,
 }: {
+  listening?: ListeningSuggestion;
   p: Project;
   save: (draft: Revision) => void;
   disabled: boolean;
@@ -603,6 +609,8 @@ export function Workbench({
   const active = stack[cursor].edit,
     cuts = active.acts.flat(),
     finish = active.finish;
+  const fine = useRef<HTMLDetailsElement>(null);
+  const level = useRef<HTMLSelectElement>(null);
   const entrance = firstReturnShot(cuts);
   const bridgeRun =
     finish.duckDb === 0
@@ -880,6 +888,20 @@ export function Workbench({
           </small>
         </div>
       </div>
+      {listening && !changed && !saved && !older && !disabled && (
+        <RecordingSuggestion
+          key={[p.id, p.output?.id, listening.cue.shot].join("/")}
+          p={p}
+          suggestion={listening}
+          action={"Revisar el nivel de la toma " + listening.cue.shot}
+          choose={() => {
+            jump(listening.cue.shot - 1);
+            fine.current!.open = true;
+            requestAnimationFrame(() => level.current?.focus());
+          }}
+          onDismiss={() => fine.current?.querySelector("summary")?.focus()}
+        />
+      )}
       {p.interpretDialogue && (
         <DialoguePanel p={p} acts={active.acts} at={at} jump={jump} />
       )}
@@ -1151,9 +1173,15 @@ export function Workbench({
               : "Conserva este fragmento y su sonido al probar otros montajes."}
         </small>
       </div>
-      <details>
+      <details ref={fine}>
         <summary>Ajuste fino y sonido de la toma</summary>
-        <Trim p={p} acts={active.acts} at={at} apply={adjust} />
+        <Trim
+          p={p}
+          acts={active.acts}
+          at={at}
+          apply={adjust}
+          levelRef={level}
+        />
         {clips.some((c) => c.hasAudio) && (
           <div className="mixControl">
             <label>
