@@ -1,10 +1,11 @@
+import { voiceSilence } from "../../voice-note";
 import { familyMarker } from "../family/source";
 import { randomUUID } from "node:crypto";
 import { hash } from "../editorial/bounds";
 import { reclaimRecoveries, beginRecovery } from "./recovery-journal";
 import type { Project } from "../../schemas/commands";
 import { mkdir, realpath, rename, stat, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { join, sep } from "node:path";
 import {
   archivedFamilyFiles,
   payload,
@@ -212,11 +213,16 @@ async function copyPayload(
     ...(m.originals ?? []).map((n) => ["originals/" + n, join(sources, n)]),
   ]) {
     const source = await regular(dir, path);
-    if (path.startsWith("originals/")) sourceBytes += (await stat(source)).size;
+    if (name.startsWith(sources + sep))
+      sourceBytes += (await stat(source)).size;
     else bytes += (await stat(source)).size;
     tasks.push({ source, dest: name, sum: sums.get(path)! });
   }
-  const music = new Set(m.revisions.map((r) => r.grid.musicHash));
+  const music = new Set(
+    m.revisions
+      .filter((r) => r.scoreId !== voiceSilence)
+      .map((r) => r.grid.musicHash),
+  );
   for (const id of music)
     sourceBytes += (await stat(await regular(dir, "media/" + id))).size;
   if ((await stat(sources)).dev === (await stat(artifacts)).dev)
