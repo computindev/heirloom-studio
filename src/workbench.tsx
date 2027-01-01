@@ -126,6 +126,7 @@ export function Preview({
   jump,
   auditionRef,
   initialOffset = 0,
+  initialListenEnd,
   onPosition,
   memory,
 }: {
@@ -135,12 +136,14 @@ export function Preview({
   jump: (to: number) => void;
   auditionRef?: Ref<(shot: number, offset?: number) => void>;
   initialOffset?: number;
+  initialListenEnd?: number;
   onPosition?: (frame: number) => void;
   memory?: { current: PreviewCursor };
 }) {
   const video = useRef<HTMLVideoElement>(null),
     music = useRef<HTMLAudioElement>(null);
-  const [playing, play] = useState(false),
+  const listenUntil = useRef(initialListenEnd);
+  const [playing, play] = useState(initialListenEnd !== undefined),
     [frame, seek] = useState(initialOffset),
     [mute, silence] = useState(memory?.current.mute ?? false),
     [loop, repeat] = useState(memory?.current.loop ?? false);
@@ -311,12 +314,38 @@ export function Preview({
       a = music.current;
     let tick = 0,
       stale = false;
+    const readPosition = () =>
+      Math.max(0, Math.round((v.currentTime * 30) / rate) - cut.inFrame);
+    // A background tab can stop receiving animation frames while audio
+    // continues. Pause both sources immediately, even during score setup.
+    const stop = () => {
+      stale = true;
+      cancelAnimationFrame(tick);
+      v.pause();
+      a?.pause();
+      play(false);
+    };
+    const pauseHidden = () => {
+      if (listenUntil.current !== undefined && document.hidden) stop();
+    };
+    const reachedEnd = () => {
+      const end = listenUntil.current;
+      if (
+        stale ||
+        end === undefined ||
+        (!v.ended && start + readPosition() < end)
+      )
+        return false;
+      const last = end - start - 1;
+      listenUntil.current = undefined;
+      stop();
+      v.currentTime = proxyTime(last);
+      seek(last);
+      return true;
+    };
     const next = () => {
-      if (stale) return;
-      const delta = Math.max(
-        0,
-        Math.round((v.currentTime * 30) / rate) - cut.inFrame,
-      );
+      if (stale || reachedEnd()) return;
+      const delta = readPosition();
       if (delta >= size || v.ended) {
         v.pause();
         a?.pause();
@@ -349,7 +378,12 @@ export function Preview({
       } else a?.pause();
       tick = requestAnimationFrame(next);
     };
-    if (playing && audition.ready && !pendingMeter) {
+    if (playing && listenUntil.current !== undefined) {
+      document.addEventListener("visibilitychange", pauseHidden);
+      v.addEventListener("timeupdate", reachedEnd);
+      pauseHidden();
+    }
+    if (playing && !stale && audition.ready && !pendingMeter) {
       if (a) {
         a.currentTime = scoreTime(start + frame);
         a.volume = volume(frame);
@@ -365,6 +399,8 @@ export function Preview({
     return () => {
       stale = true;
       cancelAnimationFrame(tick);
+      document.removeEventListener("visibilitychange", pauseHidden);
+      v.removeEventListener("timeupdate", reachedEnd);
       v.pause();
       a?.pause();
     };
@@ -380,6 +416,7 @@ export function Preview({
     duck,
   ]);
   function locate(n: number, resume = false) {
+    listenUntil.current = undefined;
     play(resume);
     let i = 0;
     while (i < cuts.length - 1 && n >= lengthOf(cuts[i]))

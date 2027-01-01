@@ -5,6 +5,8 @@ import { CompareEdits, type InspectMoment } from "./compare";
 import type { ReviewSide } from "./comparison";
 import {
   reviewVersion,
+  recordingDb,
+  reviewRecordingLevels,
   finishChanges,
   reviewStops,
   selectionChange,
@@ -135,7 +137,8 @@ function ActDetails({
                             {cut.keepOriginalAudio
                               ? "Audio original"
                               : "Sin audio original"}
-                            {cut.originalReduction &&
+                            {cut.keepOriginalAudio &&
+                              cut.originalReduction &&
                               " −" + cut.originalReduction + " dB"}{" "}
                             · {cut.muteMusic ? "Sin música" : "Con música"}
                             {shot.overlay &&
@@ -184,7 +187,15 @@ export function ProposalBrief({
     [p.proposal, p.catalog, finish],
   );
   const changes = finishChanges(saved, proposal);
-  const stops = useMemo(() => reviewStops(saved, proposal), [saved, proposal]);
+  const { recordingLevelChanges: levels, separateRecordingLevels: separate } =
+    useMemo(
+      () => reviewRecordingLevels(saved.timeline, proposal.timeline),
+      [saved, proposal],
+    );
+  const stops = useMemo(
+    () => reviewStops(saved, proposal, levels),
+    [saved, proposal, levels],
+  );
   const inspect = useRef<InspectMoment>(null);
   const [audition, setAudition] = useState<ReviewSide>("closed");
   const showSaved = audition !== "closed" && audition !== "proposal";
@@ -217,6 +228,72 @@ export function ProposalBrief({
           )}
         </div>
         <div className="reviewGuide">
+          {!!levels.length && (
+            <div className="recordingLevels">
+              <h4>Nivel del original por toma</h4>
+              <p className="reviewNote">
+                Cada botón indica el ajuste de esa toma. Escucharás la mezcla de
+                cada versión.
+              </p>
+              {levels.map((level) => (
+                <fieldset key={level.proposal.frame}>
+                  <legend>
+                    Toma {level.proposal.shot} ·{" "}
+                    {nameOf(proposal, level.clipId)} ·{" "}
+                    {timecode(level.proposal.frame)}
+                  </legend>
+                  <div className="actions">
+                    {(["saved", "proposal"] as const).map((side) => {
+                      const position = level[side];
+                      return (
+                        <button
+                          type="button"
+                          key={side}
+                          onClick={() =>
+                            inspect.current?.(side, position.frame, {
+                              level,
+                              play: true,
+                            })
+                          }
+                        >
+                          Escuchar {side === "saved" ? "guardada" : "propuesta"}
+                          {side === "saved" &&
+                            position.shot !== level.proposal.shot &&
+                            ` · toma ${position.shot}`}
+                          {" · "}
+                          {recordingDb(position.reduction)}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </fieldset>
+              ))}
+            </div>
+          )}
+          {!!separate.length && (
+            <div className="recordingLevels">
+              <h4>Niveles en fragmentos distintos</h4>
+              <p className="reviewNote">
+                Estos fragmentos no comparten un mismo instante de audio. Abre
+                cada uno por separado.
+              </p>
+              {separate.map(({ side, frame, shot, clipId, reduction }) => (
+                <fieldset key={side + frame}>
+                  <legend>
+                    {side === "saved" ? "Guardada" : "Propuesta"} · Toma {shot}{" "}
+                    · {nameOf(side === "saved" ? saved : proposal, clipId)} ·{" "}
+                    {timecode(frame)}
+                  </legend>
+                  <button
+                    type="button"
+                    onClick={() => inspect.current?.(side, frame)}
+                  >
+                    Ver fragmento · {recordingDb(reduction)}
+                  </button>
+                </fieldset>
+              ))}
+            </div>
+          )}
           {!!changes.length && (
             <div>
               <h4>Acabado que cambia</h4>
@@ -252,7 +329,13 @@ export function ProposalBrief({
               <button
                 type="button"
                 className="reviewJump"
-                onClick={() => inspect.current?.(stop.side, stop.frame)}
+                onClick={() =>
+                  inspect.current?.(
+                    stop.side,
+                    stop.frame,
+                    stop.level ? { level: stop.level } : undefined,
+                  )
+                }
               >
                 <Headphones aria-hidden="true" /> Ir al momento{" "}
                 <span>{timecode(stop.frame)}</span>
