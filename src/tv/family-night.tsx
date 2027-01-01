@@ -73,7 +73,7 @@ export function FamilyNight({
                   <strong>{film.title}</strong>
                   <small>
                     Versión {film.revision} · {duration(film.frames)}
-                    {tooLong && " · Supera los 10 min"}
+                    {tooLong && " · El programa superaría los 10 min"}
                   </small>
                 </span>
                 {chosen && (

@@ -1446,6 +1446,7 @@ async function openFamilyNight(tv: Page, proof = false) {
     await tv.keyboard.press("ArrowUp");
   await expect(entry).toBeFocused();
   await select(tv);
+  await expect(tv.getByRole("status")).toHaveText("0 cortos · 0:00 en total");
 }
 
 async function shareShort(
@@ -1770,10 +1771,10 @@ test("family night forgets the selection on leaving, tab changes, disconnect and
   ).toBeVisible();
   await expect(tv.locator("video")).toHaveCount(0);
   await tv.keyboard.press("Escape");
-  await openFamilyNight(tv);
-  await expect(tv.getByRole("status")).toHaveText("0 cortos · 0:00 en total");
+  await reviewShorts(tv);
   await select(tv);
-  // Leave the tab while building a program.
+  await expect.poll(async () => (await state(tv)).frames).toBeGreaterThan(0);
+  // The receiver must unmount the active player while the tab is hidden.
   await tv.evaluate(() => {
     Object.defineProperty(document, "hidden", {
       value: true,
@@ -1843,7 +1844,7 @@ test("family night enforces ten minutes at the frame boundary", async ({
   const over = tv.getByRole("button", { name: /Paseo al río/ });
   await expect(over).toBeFocused();
   await expect(over).toBeDisabled();
-  await expect(over).toContainText("Supera los 10 min");
+  await expect(over).toContainText("El programa superaría los 10 min");
   await select(tv);
   await expect(tv.getByRole("status")).toHaveText("1 corto · 5:00 en total");
   await expect(button(tv, "Revisar programa")).toBeDisabled();
