@@ -1,6 +1,6 @@
 import { archivalSilence } from "./archival-silence";
-import { useMemo, useRef, useState } from "react";
-import { Clapperboard, Volume2, Check } from "lucide-react";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Clapperboard, Volume2, Check, Expand, X } from "lucide-react";
 import {
   storyPhotoGroups,
   storyWithPhotos,
@@ -16,6 +16,102 @@ import "./story-picker.css";
 
 const unchanged: PhotoChoice[] = [];
 
+type Still = {
+  id: string;
+  poster: string;
+  label: string;
+  taken: boolean;
+};
+
+function PhotoLook({
+  stills,
+  selected,
+  shot,
+  portrait,
+  busy,
+  choose,
+  close,
+}: {
+  stills: Still[];
+  selected: number;
+  shot: number;
+  portrait: boolean;
+  busy: boolean;
+  choose: (index: number) => void;
+  close: () => void;
+}) {
+  const [view, setView] = useState(selected);
+  const dialog = useRef<HTMLDialogElement>(null);
+  useLayoutEffect(() => {
+    const element = dialog.current!;
+    element.showModal();
+    element.querySelector<HTMLInputElement>("input:checked")?.focus();
+    return () => element.close();
+  }, []);
+  const still = stills[view];
+  return (
+    <dialog
+      ref={dialog}
+      className="storyPhotoLook"
+      aria-labelledby="storyLookTitle"
+      onCancel={(e) => {
+        e.preventDefault();
+        close();
+      }}
+    >
+      <div className="storyLookHeading">
+        <h3 id="storyLookTitle">Toma {shot} · Fotos parecidas</h3>
+        <button
+          type="button"
+          className="icon"
+          aria-label="Cerrar"
+          onClick={close}
+        >
+          <X aria-hidden />
+        </button>
+      </div>
+      <figure data-portrait={portrait}>
+        <img src={still.poster} alt={still.label} />
+        <figcaption aria-live="polite">
+          <strong>{still.label}</strong>
+          <span>
+            {view === 0 ? "Sugerida" : "Alternativa"} ·{" "}
+            {view === selected
+              ? "En esta toma"
+              : "La toma usa la " + stills[selected].label.toLowerCase()}
+          </span>
+        </figcaption>
+      </figure>
+      <fieldset>
+        <legend className="sr-only">Ver foto en grande</legend>
+        {stills.map((item, i) => (
+          <label key={item.id}>
+            <input
+              type="radio"
+              name="storyLookPhoto"
+              disabled={busy || item.taken}
+              checked={view === i}
+              onChange={() => setView(i)}
+            />
+            {item.label}
+            {item.taken && " · En otra toma"}
+          </label>
+        ))}
+      </fieldset>
+      <button
+        type="button"
+        disabled={busy || view === selected || still.taken}
+        onClick={() => {
+          choose(view);
+          close();
+        }}
+      >
+        Usar en esta toma
+      </button>
+    </dialog>
+  );
+}
+
 function PhotoComparison({
   p,
   groups,
@@ -30,9 +126,23 @@ function PhotoComparison({
   change: (choices: PhotoChoice[], index: number) => void;
 }) {
   const [current, setCurrent] = useState(0);
+  const [looking, setLooking] = useState(false);
   const { photos, cutId, index } = groups[current];
   const choice = choices.find((c) => c.cutId === cutId);
   const others = choices.filter((c) => c.cutId !== cutId);
+  const stills = photos.map((photo) => ({
+    id: photo.clipId,
+    poster: "/api/media/" + p.id + "/" + photo.keyframeIds[0],
+    label: "Foto " + (p.catalog!.clips.indexOf(photo) + 1),
+    taken: others.some((c) => c.clipId === photo.clipId),
+  }));
+  const selected = choice ? stills.findIndex((s) => s.id === choice.clipId) : 0;
+  const choose = (i: number) => {
+    change(
+      i === 0 ? others : [...others, { cutId, clipId: stills[i].id }],
+      index,
+    );
+  };
   return (
     <details className="storyPhotos">
       <summary>
@@ -63,37 +173,46 @@ function PhotoComparison({
         <strong>Toma {index + 1}</strong>
       )}
       <div key={cutId} className="storyStills">
-        {photos.map((photo, i) => {
-          const active = (choice?.clipId ?? photos[0].clipId) === photo.clipId;
-          return (
-            <button
-              type="button"
-              key={photo.clipId}
-              disabled={busy || others.some((c) => c.clipId === photo.clipId)}
-              aria-pressed={active}
-              onClick={() =>
-                change(
-                  i === 0
-                    ? others
-                    : [...others, { cutId, clipId: photo.clipId }],
-                  index,
-                )
-              }
-            >
-              <img
-                alt=""
-                loading="lazy"
-                src={"/api/media/" + p.id + "/" + photo.keyframeIds[0]}
-              />
-              <span>
-                {active && <Check aria-hidden />} Foto{" "}
-                {p.catalog!.clips.indexOf(photo) + 1}
-                {i === 0 && " · Sugerida"}
-              </span>
-            </button>
-          );
-        })}
+        {stills.map((still, i) => (
+          <button
+            type="button"
+            key={still.id}
+            disabled={busy || still.taken}
+            aria-pressed={i === selected}
+            onClick={() => choose(i)}
+          >
+            <img alt="" loading="lazy" src={still.poster} />
+            <span>
+              {i === selected && <Check aria-hidden />} {still.label}
+              {i === 0 && " · Sugerida"}
+              {still.taken && " · En otra toma"}
+            </span>
+          </button>
+        ))}
       </div>
+      <button
+        type="button"
+        disabled={busy}
+        aria-haspopup="dialog"
+        onClick={(e) => {
+          e.currentTarget.focus({ preventScroll: true });
+          document.dispatchEvent(new Event("heirloom:pause"));
+          setLooking(true);
+        }}
+      >
+        <Expand aria-hidden /> Comparar en grande
+      </button>
+      {looking && (
+        <PhotoLook
+          stills={stills}
+          selected={selected}
+          shot={index + 1}
+          portrait={p.format === "portrait"}
+          busy={busy}
+          choose={choose}
+          close={() => setLooking(false)}
+        />
+      )}
       {choice && (
         <button
           disabled={busy}
@@ -123,6 +242,9 @@ export function StoryPicker({
   const story = ideas[selected];
   const [byStory, setByStory] = useState<Record<string, PhotoChoice[]>>({});
   const choices = byStory[story.id] ?? unchanged;
+  const pendingStories = ideas
+    .filter((s) => byStory[s.id]?.length)
+    .map((s) => "«" + s.title + "»");
   const groups = useMemo(
     () => storyPhotoGroups(story.edl, p.catalog!),
     [story, p.catalog],
@@ -351,6 +473,13 @@ export function StoryPicker({
             >
               <Volume2 size={18} /> Ir a la voz
             </button>
+          )}
+          {pendingStories.length > 0 && (
+            <small className="storyPhotoNotice">
+              Cambios de foto sin guardar en {pendingStories.join(", ")}. Si
+              sales o recargas, se pierden. «Crear esta película» guarda solo la
+              historia seleccionada.
+            </small>
           )}
           <button
             className="primary"

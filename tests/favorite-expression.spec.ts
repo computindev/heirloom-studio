@@ -6,7 +6,7 @@ import type { Project } from "../src/schemas/commands";
 
 test("comparar dos miradas antes de crear la película conserva la voz", async ({
   page,
-}) => {
+}, testInfo) => {
   test.skip(
     !/\bflite\b/.test(
       execFileSync("ffmpeg", ["-hide_banner", "-filters"], {
@@ -50,7 +50,10 @@ test("comparar dos miradas antes de crear la película conserva la voz", async (
     gaze(0),
     gaze(40),
     "color=c=teal:s=320x180",
-    "color=c=yellow:s=320x180",
+    "color=c=teal:s=320x180,drawbox=x=0:y=170:w=320:h=10:c=white:t=fill",
+    gaze(20),
+    // A half stripe sits within the signature tolerance of both teal cards.
+    "color=c=teal:s=320x180,drawbox=x=0:y=170:w=160:h=10:c=white:t=fill",
   ].map((filter, i) => make("look-" + i + ".png", filter, "-frames:v", "1"));
   files.push(
     make(
@@ -95,26 +98,98 @@ test("comparar dos miradas antes de crear la película conserva la voz", async (
   await panel.getByText(/Comparar fotos parecidas/).click();
   const monitor = panel.getByLabel("Prueba de montaje");
   const choose = panel.getByRole("button", { name: "Foto 2" });
-  await choose.click();
+  const large = panel.getByRole("button", { name: "Comparar en grande" });
+  const dialog = page.getByRole("dialog", { name: "Toma 1 · Fotos parecidas" });
+  const warning = panel.getByText(/Cambios de foto sin guardar/);
+  await expect(warning).toHaveCount(0);
+  await large.click();
+  const displayed = dialog.getByRole("img");
+  await expect(dialog.getByRole("radio", { name: "Foto 1" })).toBeFocused();
+  await expect(dialog.getByText("Sugerida · En esta toma")).toBeVisible();
+  const frame = await displayed.boundingBox();
+  expect(frame!.width).toBeGreaterThan(270);
+  await page.keyboard.press("ArrowRight");
+  await expect(displayed).toHaveAttribute(
+    "src",
+    new RegExp(second.keyframeIds[0] + "$"),
+  );
+  await expect(displayed).toHaveCSS("object-fit", "contain");
+  await expect(
+    dialog.getByText("Alternativa · La toma usa la foto 1"),
+  ).toBeVisible();
+  expect(await displayed.boundingBox()).toEqual(frame);
+  await page.screenshot({ path: testInfo.outputPath("phone.png") });
+  await page.keyboard.press("ArrowRight");
+  await expect(dialog.getByRole("radio", { name: "Foto 5" })).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(large).toBeFocused();
+  await expect(choose).toHaveAttribute("aria-pressed", "false");
+  await expect(warning).toHaveCount(0);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(
+    320,
+  );
+
+  await large.click();
+  await dialog.getByRole("radio", { name: "Foto 2" }).check();
+  await dialog.getByRole("button", { name: "Usar en esta toma" }).click();
+  await expect(large).toBeFocused();
   await expect(choose).toHaveAttribute("aria-pressed", "true");
+  await expect(warning).toContainText("Si sales o recargas");
   await expect(monitor).toHaveAttribute(
     "src",
     new RegExp(second.proxyId + "$"),
   );
-  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(
-    320,
-  );
   await panel.getByRole("button", { name: "Deshacer cambio de foto" }).click();
+  await expect(warning).toHaveCount(0);
   await expect(monitor).toHaveAttribute("src", new RegExp(first.proxyId + "$"));
+
+  const group = panel.getByRole("combobox", { name: "Toma para comparar" });
+  await group.selectOption("1");
+  await panel.getByRole("button", { name: "Foto 6" }).click();
+  await group.selectOption("2");
+  await expect(
+    panel.getByRole("button", { name: /Foto 6.*En otra toma/ }),
+  ).toBeDisabled();
+  await large.click();
+  const shared = page.getByRole("dialog");
+  await expect(
+    shared.getByRole("radio", { name: /Foto 6.*En otra toma/ }),
+  ).toBeDisabled();
+  await shared.getByRole("button", { name: "Cerrar" }).click();
+  await group.selectOption("1");
+  await panel.getByRole("button", { name: "Deshacer cambio de foto" }).click();
+  await group.selectOption("0");
+  await choose.click();
+  await page.reload();
+  await voice.click();
+  await panel.getByText(/Comparar fotos parecidas/).click();
+  await expect(choose).toHaveAttribute("aria-pressed", "false");
+  await expect(warning).toHaveCount(0);
   await choose.click();
   await page.setViewportSize({ width: 1280, height: 990 });
   await panel.getByRole("button", { name: "Tal como llegó" }).click();
   await expect(monitor).toHaveAttribute("src", new RegExp(first.proxyId + "$"));
+  await expect(warning).toContainText("«Una voz para empezar»");
+  await expect(warning).toContainText("solo la historia seleccionada");
+  await panel
+    .locator(".storyNote")
+    .screenshot({ path: testInfo.outputPath("notice.png") });
   await voice.click();
   await expect(monitor).toHaveAttribute(
     "src",
     new RegExp(second.proxyId + "$"),
   );
+  await panel.getByText(/Comparar fotos parecidas/).click();
+  await large.click();
+  await expect(dialog.getByRole("radio", { name: "Foto 2" })).toBeChecked();
+  await expect(dialog.getByText("Alternativa · En esta toma")).toBeVisible();
+  expect((await displayed.boundingBox())!.width).toBeGreaterThan(750);
+  await page.keyboard.press("ArrowLeft");
+  await expect(
+    dialog.getByText("Sugerida · La toma usa la foto 2"),
+  ).toBeVisible();
+  await page.screenshot({ path: testInfo.outputPath("desktop.png") });
+  await page.keyboard.press("Escape");
   await panel.getByRole("button", { name: "Ir a la voz" }).click();
   await expect(monitor).toHaveJSProperty("muted", false);
   await expect(panel.locator("audio")).toHaveJSProperty("muted", true);
