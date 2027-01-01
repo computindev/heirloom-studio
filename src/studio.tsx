@@ -225,7 +225,10 @@ function Create({
         format,
         photos: familyLocal ? familyPhotos > 0 : photos,
         ...(familyLocal
-          ? { familySelection: familyItems.map((item) => item.sourceHash) }
+          ? {
+              familySelection: familyItems.map((item) => item.sourceHash),
+              familyCreditReview: familyItems.map((item) => item.creditReview),
+            }
           : {}),
         finish:
           showTitle || transition !== "cut"
@@ -260,6 +263,7 @@ function Create({
         targetFrames: Math.round(v.seconds * 30),
       });
       if (r) location.assign("/projects/" + r.projectId);
+      else if (familyLocal) await familyQuery.refetch();
     },
   });
   const { folderId, musicId, seconds } = useStore(form.store, (s) => s.values);

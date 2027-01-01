@@ -1319,6 +1319,7 @@ export function FamilyCredits({ p }: { p: Project }) {
     hash: string;
     revision: number;
     credit: string;
+    reuseCredit: boolean;
     text: string;
   }>();
   const query = useQuery({
@@ -1416,6 +1417,31 @@ export function FamilyCredits({ p }: { p: Project }) {
                             }
                           />
                         </label>
+                        {data.canReuseCredit && (
+                          <>
+                            <label className="familyChoice">
+                              <input
+                                type="checkbox"
+                                disabled={editing.busy}
+                                checked={draft.reuseCredit}
+                                onChange={(e) =>
+                                  setDraft({
+                                    ...draft,
+                                    reuseCredit: e.target.checked,
+                                  })
+                                }
+                              />
+                              Usar también este crédito en proyectos nuevos de
+                              esta carpeta
+                            </label>
+                            <small>
+                              Las aclaraciones quedan en este proyecto. Las
+                              películas ya creadas conservan sus créditos. Para
+                              restablecer el crédito recibido en proyectos
+                              nuevos, escríbelo y marca esta opción.
+                            </small>
+                          </>
+                        )}
                         {draft.revision !== data.revision && (
                           <p role="status">
                             Las notas cambiaron. Cancela y vuelve a editar con
@@ -1437,6 +1463,7 @@ export function FamilyCredits({ p }: { p: Project }) {
                                   sourceHash: entry.sourceHash,
                                   text: draft.text,
                                   credit: draft.credit,
+                                  reuseCredit: draft.reuseCredit,
                                 },
                                 "Corrección guardada.",
                               )
@@ -1464,6 +1491,7 @@ export function FamilyCredits({ p }: { p: Project }) {
                             revision: data.revision,
                             text: entry.clarification ?? "",
                             credit: entry.credit,
+                            reuseCredit: false,
                           })
                         }
                       >

@@ -5,6 +5,7 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  renameSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -411,4 +412,173 @@ test("concurrent first arrivals keep one review order on later retries", async (
   expect(
     db.familyChoices(ids[0].folderId).map((item) => item.sourceHash),
   ).toEqual(stored);
+});
+
+test("a folder credit requires opt-in, affects only future projects from the same accepted folder, and can be reset", async () => {
+  const original = {
+    ...first,
+    credit: "Crédito recibido",
+    context: "Relato recibido",
+  };
+  const submission = await copy([photo, video], json([original, second]));
+  const { folderId } = await submission.json();
+  const folder = db.sources().folders.find((f) => f.id === folderId)!;
+  const receipt = join(inputs, folder.label, familyMarker);
+  const bytes = readFileSync(receipt);
+  const otherId = (
+    await (
+      await copy([photo], json([{ ...original, context: "Otro relato" }]))
+    ).json()
+  ).folderId;
+  const { getYearNotes, editYears } =
+    await import("../src/server/functions/years.server");
+  const create = (id: string, source = folderId) => {
+    const { projectId } = db.command({
+      action: "create",
+      commandId: id,
+      name: id,
+      folderId: source,
+      musicId: "walzer-tender",
+      targetFrames: 90,
+    });
+    const p = db.claim(projectId)!;
+    p.catalog = {
+      version: 1,
+      projectId,
+      fps: 30,
+      targetFrames: 90,
+      clips: [
+        {
+          sourceHash: original.sourceHash,
+          clipId: original.sourceHash,
+          photo: true,
+          frames: 120,
+          hasAudio: false,
+          proxyId: "source.mp4",
+          keyframeIds: ["a.jpg", "b.jpg", "c.jpg"],
+          description: "Foto",
+          transcript: null,
+          voice: null,
+          laughter: null,
+          emotionScore: null,
+          visualQuality: null,
+        },
+      ],
+    };
+    expect(db.update(p, "succeeded")).toBe(true);
+    return projectId;
+  };
+  const owner = create("folder-credit-owner");
+  const existing = create("folder-credit-existing");
+  const read = (id: string) => getYearNotes(id).contributions[0];
+  const apply = (credit: string, reuse = false) =>
+    editYears({
+      projectId: owner,
+      expectedRevision: getYearNotes(owner).revision,
+      action: {
+        kind: "clarify",
+        sourceHash: original.sourceHash,
+        text: "Aclaración privada del proyecto",
+        credit,
+        ...(reuse ? { reuseCredit: true } : {}),
+      },
+    });
+  apply("Solo aquí");
+  expect(db.familyChoices(folderId)[0].credit).toBe(original.credit);
+  expect(read(create("folder-credit-no-consent")).credit).toBe(original.credit);
+  const stale = db.familyChoices(folderId)[0].creditReview;
+  apply("Nombre corregido", true);
+  const count = db.projects().length;
+  expect(() =>
+    db.command({
+      action: "create",
+      commandId: "stale-credit-review",
+      name: "Vista anterior",
+      folderId,
+      musicId: "walzer-tender",
+      targetFrames: 90,
+      familySelection: [original.sourceHash],
+      familyCreditReview: [stale],
+    }),
+  ).toThrow(/créditos familiares cambiaron/);
+  expect(db.projects()).toHaveLength(count);
+  expect(db.familyChoices(folderId)[1].credit).toBe(second.credit);
+  const { readStore, writeStore, applyFolderCredits } =
+    await import("../src/server/editorial/year-store");
+  expect(
+    readStore(work, (sql) =>
+      sql!
+        .prepare("SELECT * FROM family_credit_overrides WHERE folder=?")
+        .get(folderId),
+    ),
+  ).toEqual({
+    folder: folderId,
+    source_hash: original.sourceHash,
+    submitted_credit: original.credit,
+    credit: "Nombre corregido",
+  });
+  const differentClaim = {
+    sourceHash: original.sourceHash,
+    credit: "Otra autora",
+    context: "",
+  };
+  expect(
+    readStore(work, (sql) =>
+      applyFolderCredits(sql, "main", folderId, [differentClaim]),
+    ),
+  ).toEqual([differentClaim]);
+  writeStore(work, (sql) =>
+    sql.exec(
+      "CREATE TRIGGER interrupted_credit BEFORE INSERT ON memories BEGIN SELECT RAISE(ABORT,'interrupted correction'); END",
+    ),
+  );
+  try {
+    expect(() => apply("Transacción interrumpida", true)).toThrow(
+      /interrupted correction/,
+    );
+    expect(read(owner).credit).toBe("Nombre corregido");
+    expect(db.familyChoices(folderId)[0].credit).toBe("Nombre corregido");
+  } finally {
+    writeStore(work, (sql) => sql.exec("DROP TRIGGER interrupted_credit"));
+  }
+
+  expect(db.familyChoices(folderId)[0]).toMatchObject({
+    credit: "Nombre corregido",
+    context: original.context,
+  });
+  expect(read(create("folder-credit-after"))).toEqual({
+    sourceHash: original.sourceHash,
+    credit: "Nombre corregido",
+    submittedCredit: original.credit,
+    context: original.context,
+  });
+  expect(read(existing).credit).toBe(original.credit);
+  expect(db.familyChoices(otherId)[0].credit).toBe(original.credit);
+  expect(read(create("folder-credit-other", otherId)).credit).toBe(
+    original.credit,
+  );
+  apply(original.credit, true);
+  expect(db.familyChoices(folderId)[0].credit).toBe(original.credit);
+  expect(read(create("folder-credit-reset"))).toEqual({
+    sourceHash: original.sourceHash,
+    credit: original.credit,
+    context: original.context,
+  });
+  expect(
+    readStore(work, (sql) =>
+      sql!
+        .prepare("SELECT credit FROM family_credit_overrides WHERE folder=?")
+        .get(folderId),
+    ),
+  ).toBeUndefined();
+  expect(readFileSync(receipt)).toEqual(bytes);
+  renameSync(inputs, inputs + "-unmounted");
+  try {
+    expect(getYearNotes(owner).canReuseCredit).toBe(false);
+    expect(() => apply("No hay carpeta", true)).toThrow(/crédito recibido/);
+    apply("Guardado sin la carpeta");
+    expect(read(owner).credit).toBe("Guardado sin la carpeta");
+  } finally {
+    renameSync(inputs + "-unmounted", inputs);
+  }
 });

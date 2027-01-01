@@ -14,11 +14,14 @@ import {
   readRow,
   readStore,
   writeStore,
+  setFolderCredit,
 } from "../editorial/year-store";
 import { hash } from "../editorial/bounds";
 import { choosingFirstFilm, photoFilm } from "../../year-film";
 import {
   get,
+  acceptedFamilyFolder,
+  checkSubmittedCredit,
   mediaFile,
   root,
   sourceDirectory,
@@ -42,6 +45,8 @@ export function getYearNotes(input: unknown) {
   const { revision, state } = readStore(root, (db) => readRow(id, db));
   return {
     revision,
+    canReuseCredit:
+      !!state.contributions?.length && !!acceptedFamilyFolder(get(id)),
     entries: state.entries,
     contributions:
       state.contributions?.filter((entry) =>
@@ -64,6 +69,15 @@ export function editYears(input: unknown) {
         "Las notas cambiaron en otra pestaña. Revisa la versión guardada antes de continuar.",
       );
     const next = applyYearChange(state, currentCatalog(projectId), action);
+    if (action.kind === "clarify" && action.reuseCredit === true) {
+      const project = get(projectId);
+      const current = next.contributions!.find(
+        (e) => e.sourceHash === action.sourceHash,
+      )!;
+      const submitted = current.submittedCredit ?? current.credit;
+      checkSubmittedCredit(project, action.sourceHash, submitted);
+      setFolderCredit(db, project.folderId, current, submitted);
+    }
     if (next === state) return revision;
     db.prepare(
       "INSERT OR REPLACE INTO memories(project,revision,data) VALUES (?,?,?)",

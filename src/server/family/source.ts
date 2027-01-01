@@ -72,9 +72,10 @@ export function familyBatchLabel(
   );
 }
 
+export const managedFamilyLabel = /^Aportes familiares [a-f0-9]{16}$/;
 export function isFamilyDirectory(dir: string) {
   return (
-    /^Aportes familiares [a-f0-9]{16}$/.test(basename(dir)) ||
+    managedFamilyLabel.test(basename(dir)) ||
     existsSync(join(dir, familyMarker))
   );
 }

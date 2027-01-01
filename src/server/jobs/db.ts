@@ -8,10 +8,15 @@ import {
   verifiedFamilyBytes,
   recoveredFamilyFiles,
   isFamilyDirectory,
+  managedFamilyLabel,
 } from "../family/source";
 import { choosingFirstFilm } from "../../year-film";
 import { keepShot, momentConflict } from "../../kept-moment";
-import { withRecoveryNotes } from "../editorial/year-store";
+import {
+  withRecoveryNotes,
+  readStore,
+  applyFolderCredits,
+} from "../editorial/year-store";
 import type { YearNote } from "../editorial/years";
 import { matchesMovie } from "../render/identity";
 import { selectionFiles } from "./selection";
@@ -154,12 +159,42 @@ function familyFolder(source: { id: string; label: string }) {
   }
   return { dir, ...familyInventory(dir, recoveryOrder) };
 }
+export function acceptedFamilyFolder(p: Project) {
+  if (!p.familyLocal) return;
+  try {
+    return sources().folders.find(
+      (f) => f.id === p.folderId && managedFamilyLabel.test(f.label),
+    );
+  } catch {
+    // Project-local notes remain available when the import drive is disconnected.
+    return;
+  }
+}
+export function checkSubmittedCredit(
+  p: Project,
+  sourceHash: string,
+  submitted: string,
+) {
+  const folder = acceptedFamilyFolder(p);
+  if (
+    !folder ||
+    !familyFolder(folder).entries?.some(
+      (e) => e.sourceHash === sourceHash && e.credit === submitted,
+    )
+  )
+    throw Error("Revisa el crédito recibido en la carpeta familiar.");
+}
+const creditReviewId = (folderId: string, sourceHash: string, credit: string) =>
+  hash([folderId, sourceHash, credit]);
 export function familyChoices(id: string) {
   if (typeof id !== "string" || !/^[0-9a-f]{64}$/.test(id))
     throw Error("Vuelve a elegir la carpeta familiar.");
   const source = sources().folders.find((f) => f.id === id && f.familyLocal);
   if (!source) throw Error("Vuelve a elegir la carpeta familiar.");
-  const { files, entries } = familyFolder(source);
+  const { files, entries: submitted } = familyFolder(source);
+  const entries = submitted?.length
+    ? readStore(root, (sql) => applyFolderCredits(sql, "main", id, submitted))
+    : undefined;
   return files.map((file) => {
     const sourceHash = file.split(".")[0],
       entry = entries?.find((e) => e.sourceHash === sourceHash);
@@ -167,6 +202,7 @@ export function familyChoices(id: string) {
       sourceHash,
       photo: familyPhoto.test(file),
       credit: entry?.credit ?? "",
+      creditReview: creditReviewId(id, sourceHash, entry?.credit ?? ""),
       context: entry?.clarification || entry?.context || "",
     };
   });
@@ -622,9 +658,38 @@ function executeCommand(
         undefined,
         (insertNotes) => runCommand(a, reviewed, { id, files, insertNotes }),
         entries,
+        (attached) => {
+          const current = applyFolderCredits(
+            attached,
+            "notebook",
+            source.id,
+            entries,
+          );
+          const expected = a.familyCreditReview;
+          if (
+            expected &&
+            (expected.length !== files.length ||
+              files.some((file, i) => {
+                const sum = file.split(".")[0];
+                return (
+                  expected[i] !==
+                  creditReviewId(
+                    source.id,
+                    sum,
+                    current?.find((e) => e.sourceHash === sum)?.credit ?? "",
+                  )
+                );
+              }))
+          )
+            throw Error(
+              "Los créditos familiares cambiaron. Revisa la selección y vuelve a crear el proyecto.",
+            );
+          return current;
+        },
       );
     }
-    if (a.familySelection) throw Error("Vuelve a elegir la carpeta familiar.");
+    if (a.familySelection || a.familyCreditReview)
+      throw Error("Vuelve a elegir la carpeta familiar.");
   }
   return runCommand(a, reviewed);
 }

@@ -57,6 +57,11 @@ export const Command = S.Union([
     format: S.optional(S.Literals(["wide", "portrait", "uhd"])),
     name: Id,
     folderId: Id,
+    familyCreditReview: S.optionalKey(
+      S.Array(S.String.check(S.isPattern(/^[a-f0-9]{64}$/))).check(
+        S.isBetweenLength(1, familyLimit),
+      ),
+    ),
     familySelection: S.optionalKey(
       S.Array(S.String.check(S.isPattern(/^[a-f0-9]{64}$/))).check(
         S.isBetweenLength(1, familyLimit),

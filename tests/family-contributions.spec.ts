@@ -160,9 +160,54 @@ test("una invitación sin conexión devuelve solo lo que el familiar y el organi
   await source
     .getByLabel("Aclaración familiar", { exact: true })
     .fill("Fue en junio.");
+  const reuse = source.getByRole("checkbox", {
+    name: "Usar también este crédito en proyectos nuevos de esta carpeta",
+  });
+  await expect(reuse).not.toBeChecked();
+  await reuse.check();
   await source.getByRole("button", { name: "Guardar corrección" }).click();
   await expect(source).toContainText("Aclaración familiar · Fue en junio.");
   await expect(credits.locator("strong")).toHaveCount(2);
+  const later = await page.context().newPage();
+  try {
+    await later.goto("/");
+    await later.getByText("Nuevo proyecto", { exact: true }).click();
+    await later
+      .getByLabel("Carpeta de vídeos")
+      .selectOption({ label: folder! });
+    await later
+      .getByText("Elegir originales de la carpeta familiar (2)")
+      .click();
+    await expect(
+      later.getByRole("checkbox", {
+        name: /Foto 1 · Tía Julieta · La feria de mayo/,
+      }),
+    ).toBeChecked();
+    await later
+      .getByRole("checkbox", { name: /Vídeo 2 · Tía Julia/ })
+      .uncheck();
+    await later
+      .getByLabel("Nombre del proyecto")
+      .fill("Otro proyecto de la feria");
+    await later.getByLabel("Pista musical").selectOption({ label: "Test.wav" });
+    await later.getByRole("button", { name: "Crear montaje" }).click();
+    await expect(
+      later.getByText("Editar montaje", { exact: true }),
+    ).toBeVisible({ timeout: 90000 });
+    await later.getByRole("link", { name: "Clips", exact: true }).click();
+    await later.getByText("Aportes familiares", { exact: true }).click();
+    const carried = later.getByRole("region", {
+      name: "Créditos y relatos familiares",
+    });
+    await expect(carried.locator("strong")).toContainText("Tía Julieta");
+    await expect(carried).toContainText(
+      "Crédito recibido originalmente · Tía Julia",
+    );
+    await expect(carried).toContainText("La feria de mayo.");
+    await expect(carried).not.toContainText("Fue en junio.");
+  } finally {
+    await later.close();
+  }
   await page.getByRole("link", { name: "Vista previa", exact: true }).click();
   await page.getByText("Guardar una copia privada").click();
   const backup = page.getByRole("region", { name: "Copia privada" });
@@ -224,6 +269,8 @@ test("una invitación sin conexión devuelve solo lo que el familiar y el organi
     "Crédito recibido originalmente · Tía Julia",
   );
   await expect(source).toContainText("Fue en junio.");
+  await source.getByRole("button", { name: /Corregir el aporte/ }).click();
+  await expect(reuse).toHaveCount(0);
   const recovered = page.url().match(/projects\/([a-f0-9-]+)/)![1];
   await page.goto("/");
   await page.getByText("Nuevo proyecto", { exact: true }).click();
