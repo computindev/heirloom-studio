@@ -6,9 +6,11 @@ import { readyForAssembly } from "./assembly";
 import { recoveryKey } from "./draft";
 import { momentAt, sameMoment } from "./kept-moment";
 import { configured, type GoogleAction } from "./schemas/google";
-import { moods, type measureAlbum } from "./album";
+import { FolderPreview } from "./family-import";
+import { familyFolderChoices } from "./server/functions/years";
+import { moods, albumLength, type measureAlbum } from "./album";
 import { scoreFor } from "./scores";
-import { ProjectYears, ReturnIdea } from "./years";
+import { FamilyCredits, ProjectYears, ReturnIdea } from "./years";
 import { StoryPicker } from "./story-picker";
 import { StoryChapters } from "./story-chapters";
 import { Portable, RecoverCopy } from "./portable";
@@ -208,7 +210,12 @@ function Create({
   // person starts typing. The form and consent belong to this selection.
   const [defaults] = useState(() => ({
     name: "",
-    folderId: data.folders[0]?.id || "",
+    // An accepted family return can sort before a person's usual albums.
+    // Do not silently change the initial project to a restricted selection.
+    folderId:
+      data.folders.find((folder) => !folder.familyLocal)?.id ??
+      data.folders[0]?.id ??
+      "",
     musicId: data.music[0]?.id || "",
     seconds: data.music[0]?.label === "Prueba · Ambiente.wav" ? 6 : 30,
   }));
@@ -222,7 +229,13 @@ function Create({
         mode,
         style,
         format,
-        photos,
+        photos: familyLocal ? familyPhotos > 0 : photos,
+        ...(familyLocal
+          ? {
+              familySelection: familyItems.map((item) => item.sourceHash),
+              familyCreditReview: familyItems.map((item) => item.creditReview),
+            }
+          : {}),
         finish:
           showTitle || transition !== "cut"
             ? {
@@ -256,10 +269,45 @@ function Create({
         targetFrames: Math.round(v.seconds * 30),
       });
       if (r) location.assign("/projects/" + r.projectId);
+      else if (familyLocal) await familyQuery.refetch();
     },
   });
   const { folderId, musicId, seconds } = useStore(form.store, (s) => s.values);
+  const familyLocal = !!data.folders.find((f) => f.id === folderId)
+    ?.familyLocal;
+  const [omitted, omit] = useState<{ id: string; hashes: string[] }>({
+    id: "",
+    hashes: [],
+  });
+  const [watching, watch] = useState("");
+  useEffect(() => watch(""), [folderId]);
+  const familyQuery = useQuery({
+    queryKey: ["familyFolder", folderId],
+    enabled: familyLocal,
+    queryFn: () => familyFolderChoices({ data: folderId }),
+    gcTime: 0,
+    retry: false,
+  });
+  const familyOptions = familyQuery.data?.ok ? familyQuery.data.value : [];
+  const familyItems = familyOptions.filter(
+    (item) =>
+      omitted.id !== folderId || !omitted.hashes.includes(item.sourceHash),
+  );
+  const familyPhotos = familyItems.filter((item) => item.photo).length;
+  const familySeconds = familyItems.length
+    ? albumLength(
+        familyPhotos,
+        familyItems.filter((item) => !item.photo).map(() => null),
+      )
+    : undefined;
+  useEffect(() => {
+    if (familyLocal) {
+      setMode("manual");
+      resetConsent();
+    }
+  }, [familyLocal]);
   const unavailable =
+    (familyLocal && !familyItems.length) ||
     !data.folders.some((x) => x.id === folderId) ||
     !data.music.some((x) => x.id === musicId);
   const ownTrack = !!musicId && !scoreFor(musicId);
@@ -270,7 +318,9 @@ function Create({
     retry: false,
   });
   const suggested = Math.min(
-    album?.seconds ?? defaults.seconds,
+    album?.seconds ??
+      (familyLocal ? familySeconds : undefined) ??
+      defaults.seconds,
     track ?? Infinity,
   );
   const tooLong = track != null && seconds > track;
@@ -307,6 +357,7 @@ function Create({
           onBusy={setImporting}
           onImported={(folder, music, withPhotos, measured) => {
             if (folder) {
+              omit({ id: "", hashes: [] });
               form.setFieldValue("folderId", folder);
               setPhotos(withPhotos);
               setAlbum(measured);
@@ -400,7 +451,10 @@ function Create({
                   disabled={importing}
                   onChange={(e) => {
                     f.handleChange(e.target.value);
-                    if (k === "folderId") setAlbum(undefined);
+                    if (k === "folderId") {
+                      setAlbum(undefined);
+                      omit({ id: "", hashes: [] });
+                    }
                     resetConsent();
                   }}
                 >
@@ -449,18 +503,99 @@ function Create({
             );
           }}
         </form.Subscribe>
-        <label className="consent">
-          <input
-            type="checkbox"
-            checked={photos}
-            onChange={(e) => {
-              setPhotos(e.target.checked);
-              setAlbum(undefined);
-              resetConsent();
+        {familyLocal ? (
+          <details
+            key={folderId}
+            className="familyPanel"
+            onToggle={(e) => {
+              if (!e.currentTarget.open) watch("");
             }}
-          />
-          Incluir fotos JPG, PNG y WebP · 4 s por foto
-        </label>
+          >
+            <summary>
+              Elegir originales de la carpeta familiar ({familyItems.length})
+            </summary>
+            {familyQuery.isError || familyQuery.data?.ok === false ? (
+              <p role="alert">
+                No se pudo leer la selección aprobada.{" "}
+                <button
+                  type="button"
+                  onClick={() => void familyQuery.refetch()}
+                >
+                  Reintentar
+                </button>
+              </p>
+            ) : familyQuery.isPending ? (
+              <small role="status">Leyendo los aportes…</small>
+            ) : (
+              <>
+                <p>
+                  Desmarca cualquier original que prefieras dejar fuera de este
+                  nuevo proyecto.
+                </p>
+                {familyOptions.map((item, i) => (
+                  <div className="familyRow" key={item.sourceHash}>
+                    <label className="familyChoice">
+                      <input
+                        type="checkbox"
+                        checked={familyItems.includes(item)}
+                        onChange={(e) => {
+                          const hashes =
+                            omitted.id === folderId ? omitted.hashes : [];
+                          omit({
+                            id: folderId,
+                            hashes: e.target.checked
+                              ? hashes.filter((h) => h !== item.sourceHash)
+                              : [...hashes, item.sourceHash],
+                          });
+                          setAlbum(undefined);
+                        }}
+                      />
+                      {item.photo ? "Foto" : "Vídeo"} {i + 1}
+                      {item.credit && " · " + item.credit}
+                      {item.context && " · " + item.context}
+                    </label>
+                    <button
+                      type="button"
+                      aria-expanded={watching === item.sourceHash}
+                      onClick={() =>
+                        watch(
+                          watching === item.sourceHash ? "" : item.sourceHash,
+                        )
+                      }
+                    >
+                      {watching === item.sourceHash
+                        ? "Cerrar vista previa"
+                        : "Ver original"}{" "}
+                      · {item.photo ? "Foto" : "Vídeo"} {i + 1}
+                    </button>
+                    {watching === item.sourceHash && (
+                      <FolderPreview
+                        folderId={folderId}
+                        sourceHash={item.sourceHash}
+                        name={(item.photo ? "Foto " : "Vídeo ") + (i + 1)}
+                        photo={item.photo}
+                      />
+                    )}
+                  </div>
+                ))}
+              </>
+            )}
+          </details>
+        ) : (
+          <label className="consent">
+            <input
+              type="checkbox"
+              checked={photos}
+              onChange={(e) => {
+                setPhotos(e.target.checked);
+                setAlbum(undefined);
+                resetConsent();
+              }}
+            />
+            Incluir fotos JPG, PNG y WebP · 4 s por foto
+          </label>
+        )}
+
         <label>
           Estilo de montaje
           <select
@@ -532,6 +667,7 @@ function Create({
           Modo
           <select
             value={mode}
+            aria-describedby={familyLocal ? "family-mode-note" : undefined}
             onChange={(e) => {
               setMode(e.target.value as typeof mode);
               listen(false);
@@ -539,10 +675,21 @@ function Create({
             }}
           >
             <option value="manual">Manual · sin conexión</option>
-            <option value="automatic">Automático · Gemini</option>
-            <option value="fixture">Demostración · IA simulada</option>
+            <option value="automatic" disabled={familyLocal}>
+              Automático · Gemini
+            </option>
+            <option value="fixture" disabled={familyLocal}>
+              Demostración · IA simulada
+            </option>
           </select>
         </label>
+        {familyLocal && (
+          <small id="family-mode-note">
+            La familia autorizó el montaje local. Encontrarás sus créditos y
+            relatos en Clips.
+          </small>
+        )}
+
         <label className="consent">
           <input
             type="checkbox"
@@ -1740,6 +1887,9 @@ function ClipTable({ p, listen }: { p: Project; listen: boolean }) {
   }, [p]);
   return (
     <>
+      {p.familyLocal && p.catalog && (
+        <FamilyCredits key={p.id + "-aportes"} p={p} />
+      )}
       <ProjectYears key={p.id} p={p} />
       {unavailableCue && (
         <p className="notice" role="status">

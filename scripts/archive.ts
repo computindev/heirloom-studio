@@ -4,13 +4,16 @@ import { restoreProject, verifyProject } from "../src/server/archive/restore";
 
 const help = [
   "Copia privada de un proyecto terminado",
-  "pnpm archive export ID CARPETA_NUEVA [--include-transcripts] [--include-originals] [--include-notes]",
+  "pnpm archive export ID CARPETA_NUEVA [--include-transcripts] [--include-originals] [--include-notes] [--include-contributions]",
   "pnpm archive verify CARPETA",
   "pnpm archive restore CARPETA RECUPERACION_NUEVA",
+  "--include-contributions incluye créditos, relatos y aclaraciones familiares sin cifrar.",
   "--include-notes añade las notas privadas de las fuentes de este proyecto, incluidas las excluidas de sugerencias. Se guardan sin cifrar.",
   "--include-transcripts incluye el texto privado completo de los clips con voz seleccionada y los subtítulos disponibles.",
   "--include-originals incluye los archivos importados, que pueden ser conversiones de Fotos.",
 ].join("\n");
+const familySummary = (count: number) =>
+  count ? " · Aportes familiares sin cifrar: " + count : "";
 async function main() {
   const [command, ...args] = process.argv.slice(2);
   if (command === "--help" || command === "-h" || !command)
@@ -18,18 +21,20 @@ async function main() {
   if (command === "verify" && args.length === 1) {
     const r = await verifyProject(args[0]);
     return console.log(
-      "Copia verificada · %d revisiones · %d archivos · Notas privadas sin cifrar: %d",
+      "Copia verificada · %d revisiones · %d archivos · Notas privadas sin cifrar: %d%s",
       r.revisions,
       r.files,
       r.notes,
+      familySummary(r.contributions),
     );
   }
   if (command === "restore" && args.length === 2) {
     const r = await restoreProject(args[0], args[1]);
     return console.log(
-      "Proyecto recuperado en modo local · %d revisiones · Notas privadas: %d · Sugerencias en Inicio desactivadas",
+      "Proyecto recuperado en modo local · %d revisiones · Notas privadas: %d · Sugerencias en Inicio desactivadas%s",
       r.revisions,
       r.notes,
+      familySummary(r.contributions),
     );
   }
   const [id, dest, ...flags] = args;
@@ -42,6 +47,7 @@ async function main() {
         "--include-transcripts",
         "--include-originals",
         "--include-notes",
+        "--include-contributions",
       ].includes(f),
     )
   ) {
@@ -50,13 +56,15 @@ async function main() {
       inputs: process.env.IMPORT_ROOT || "imports",
       transcripts: flags.includes("--include-transcripts"),
       notes: flags.includes("--include-notes"),
+      contributions: flags.includes("--include-contributions"),
       originals: flags.includes("--include-originals"),
     });
     return console.log(
-      "Copia privada terminada · %d revisiones · %d archivos · Notas privadas sin cifrar: %d",
+      "Copia privada terminada · %d revisiones · %d archivos · Notas privadas sin cifrar: %d%s",
       r.revisions,
       r.files,
       r.notes,
+      familySummary(r.contributions),
     );
   }
   throw Error(help);

@@ -162,6 +162,7 @@ async function* projects(
     ensure(
       m.id === chapter.projectId &&
         !m.notes &&
+        !m.contributions &&
         !m.includeTranscripts &&
         m.originals === null,
       "Se esperaba una copia de montaje del proyecto sin datos privados adicionales.",

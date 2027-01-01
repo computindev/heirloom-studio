@@ -1,5 +1,7 @@
 # Portable local projects
 
+For a project made from relatives’ contributions, the independent private-copy option preserves source credits, accounts and later clarifications. [Offline family contribution workflow](validation/family-contributions.md)
+
 ## Guardar y recuperar una película
 
 1. En **Vista previa → Guardar una copia privada** elige si deseas añadir los archivos importados, las transcripciones o las notas de **Recuerdos entre años**. Las opciones empiezan desmarcadas. La de notas solo aparece si hay notas guardadas para los originales de las versiones de este proyecto. Pulsa **Crear copia en este equipo** y espera a **Copia verificada**.

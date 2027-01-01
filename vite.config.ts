@@ -14,6 +14,7 @@ export default defineConfig({
         "**/.env*",
         "**/client_secret*.json",
         "**/private-years.sqlite*",
+        "**/.heirloom-family-local",
         process.cwd() + "/workspace/**",
         "**/imports/**",
         "**/.git/**",

@@ -1,3 +1,4 @@
+import { familyLimit } from "../family-contribution";
 import { Schema as S } from "effect";
 import {
   Draft,
@@ -56,6 +57,16 @@ export const Command = S.Union([
     format: S.optional(S.Literals(["wide", "portrait", "uhd"])),
     name: Id,
     folderId: Id,
+    familyCreditReview: S.optionalKey(
+      S.Array(S.String.check(S.isPattern(/^[a-f0-9]{64}$/))).check(
+        S.isBetweenLength(1, familyLimit),
+      ),
+    ),
+    familySelection: S.optionalKey(
+      S.Array(S.String.check(S.isPattern(/^[a-f0-9]{64}$/))).check(
+        S.isBetweenLength(1, familyLimit),
+      ),
+    ),
     musicId: Id,
     targetFrames: S.Int.check(S.isBetween({ minimum: 45, maximum: 18000 })),
   }),
@@ -126,7 +137,12 @@ export const Command = S.Union([
   }),
 ]);
 export type Command = typeof Command.Type;
-export type Source = { id: string; label: string; fromGoogle?: boolean };
+export type Source = {
+  id: string;
+  label: string;
+  fromGoogle?: boolean;
+  familyLocal?: boolean;
+};
 export type Status =
   "queued" | "running" | "failed" | "cancelled" | "succeeded";
 export type Run = {
@@ -162,6 +178,8 @@ export type StoryOption = {
   edl: Edl;
 };
 export type Project = {
+  familyLocal?: boolean;
+  familyFiles?: readonly string[];
   discover?: boolean;
   speechLanguage?: "es" | "en";
   stories?: StoryOption[];
