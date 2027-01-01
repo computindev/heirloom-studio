@@ -6,6 +6,7 @@ import { projectSignal } from "./agent/project-signal";
 import { editSignal } from "./server/functions/assistant";
 import { frameClock as time, exportStatus } from "./export-state";
 import {
+  canFinishHere,
   localOtherCut,
   otherCutNotices,
   readyForAssembly,
@@ -43,6 +44,7 @@ import { takeMemoryCue } from "./library-finder-handoff";
 import { formats, type Format } from "./schemas/formats";
 import {
   useState,
+  useId,
   useRef,
   useEffect,
   useLayoutEffect,
@@ -261,6 +263,8 @@ function Create({
   const [measurement, setAlbum] = useState<
     Awaited<ReturnType<typeof measureAlbum>> & { version?: string }
   >();
+  const photoDecision = useRef<HTMLInputElement>(null);
+  const photoReminder = useId();
   const durationEdited = useRef(false);
   const durationFocused = useRef(false);
   const [showTitle, toggleTitle] = useState(false);
@@ -388,6 +392,10 @@ function Create({
       : defaultChoice;
   const photos = choice === true;
   const selection = inventory && projectAlbum(inventory, choice);
+  const needsPhotos =
+    inventory &&
+    inventory.photos > 0 &&
+    (choice === undefined || (!inventory.videos && !photos));
   useEffect(resetConsent, [version]);
   function choosePhotos(include: boolean) {
     if (version) setPhotoChoice({ version, include });
@@ -653,6 +661,7 @@ function Create({
                     <legend>Qué incluir</legend>
                     <label className="consent">
                       <input
+                        ref={photoDecision}
                         name="albumContents"
                         type="radio"
                         value="mixed"
@@ -675,6 +684,7 @@ function Create({
                 ) : inventory.photos > 0 ? (
                   <label className="consent">
                     <input
+                      ref={photoDecision}
                       type="checkbox"
                       checked={photos}
                       onChange={(e) => choosePhotos(e.target.checked)}
@@ -1142,7 +1152,25 @@ function Create({
           </label>
         )}
         {error && <p role="alert">{error}</p>}
+        {needsPhotos && (
+          <button
+            id={photoReminder}
+            type="button"
+            onClick={() => {
+              const input = photoDecision.current;
+              if (!input) return;
+              input.focus({ preventScroll: true });
+              input.scrollIntoView({ block: "center" });
+            }}
+          >
+            <ArrowUp aria-hidden="true" />
+            {inventory.videos
+              ? "Decidir si incluir las fotos"
+              : "Revisar la selección de fotos"}
+          </button>
+        )}
         <button
+          aria-describedby={needsPhotos ? photoReminder : undefined}
           disabled={
             unavailable ||
             reviewing ||
@@ -1448,6 +1476,7 @@ export function ProjectView({
   const sameRevision = p.output && p.output.revision === p.revision;
   const legacyQa = sameRevision && p.qa?.final?.passed ? p.qa : undefined;
   const canRecover = readyForAssembly(p);
+  const offerLocal = canFinishHere(p);
   const final = receipt?.final ?? legacyQa?.final;
   const available = shorterTarget(p);
   const counts = p.selectionSummary;
@@ -1459,6 +1488,7 @@ export function ProjectView({
       | "retry"
       | "index"
       | "localAssembly"
+      | "finishHere"
       | "direct"
       | "qa"
       | "accept"
@@ -1470,7 +1500,7 @@ export function ProjectView({
       commandId: crypto.randomUUID(),
       expectedRevision: p.revision,
     };
-    if (action === "cancel" || action === "retry")
+    if (action === "cancel" || action === "retry" || action === "finishHere")
       return submit({ ...base, action, runId: p.run.id });
     if (action === "accept" || action === "discard") {
       if (!p.proposalId) return;
@@ -1510,13 +1540,15 @@ export function ProjectView({
       <div className="row projectTitle">
         <h1>{p.name}</h1>
         <span className="badge">
-          {p.mode === "fixture"
-            ? "IA simulada · "
-            : p.localAssembly
-              ? "Análisis Gemini · Montaje local · "
-              : p.mode === "automatic"
-                ? "Gemini · "
-                : ""}
+          {p.localOnly
+            ? "Solo en este equipo · "
+            : p.mode === "fixture"
+              ? "IA simulada · "
+              : p.localAssembly
+                ? "Análisis Gemini · Montaje local · "
+                : p.mode === "automatic"
+                  ? "Gemini · "
+                  : ""}
           Versión {p.revision}
         </span>
       </div>
@@ -1564,7 +1596,9 @@ export function ProjectView({
         </div>
       )}
       {["failed", "cancelled"].includes(p.run.status) && (
-        <div className={canRecover ? "notice stack" : "notice row"}>
+        <div
+          className={canRecover || offerLocal ? "notice stack" : "notice row"}
+        >
           <span role="alert">
             {canRecover &&
             p.run.error?.startsWith(
@@ -1579,6 +1613,14 @@ export function ProjectView({
               equipo sin gastar más cuota de Gemini.
             </span>
           )}
+          {offerLocal && (
+            <span>
+              Si eliges «Terminar en este equipo», el montaje y el chat de este
+              proyecto serán siempre locales. Usaremos los clips preparados sin
+              las descripciones ni las transcripciones de Gemini. Los envíos y
+              posibles cargos anteriores se mantienen.
+            </span>
+          )}
           <div className="actions">
             {canRecover && (
               <button
@@ -1589,7 +1631,23 @@ export function ProjectView({
                 <Clapperboard /> Montar en local
               </button>
             )}
-            {canRecover && !configured(data.google.gemini) ? (
+            {offerLocal && (
+              <button
+                className={canRecover ? undefined : "primary"}
+                disabled={busy}
+                onClick={() => {
+                  if (
+                    confirm(
+                      "¿Terminar en este equipo y desactivar los proveedores externos para siempre en este proyecto?",
+                    )
+                  )
+                    run("finishHere");
+                }}
+              >
+                <Clapperboard /> Terminar en este equipo
+              </button>
+            )}
+            {(canRecover || offerLocal) && !configured(data.google.gemini) ? (
               <small>
                 Para reintentar con Gemini, configura la clave en Conexiones.
               </small>
@@ -1607,7 +1665,7 @@ export function ProjectView({
                 {canRecover
                   ? "Reintentar con Gemini"
                   : Object.keys(p.indexErrors ?? {}).length
-                    ? "Reintentar pendientes"
+                    ? "Reintentar pendientes con Gemini"
                     : "Reintentar"}
               </button>
             )}
@@ -1625,7 +1683,7 @@ export function ProjectView({
           </details>
         )}
       {view === "catalog" &&
-        p.localAssembly &&
+        (p.localAssembly || p.localOnly) &&
         sameRevision &&
         p.run.status === "succeeded" && (
           <div className="notice actions" role="status">

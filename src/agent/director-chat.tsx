@@ -57,7 +57,9 @@ export function DirectorChat({
   const bottom = useRef<HTMLDivElement>(null);
   const active = useRef<AbortController | null>(null);
   const [open, show] = useState(false);
-  const [provider, choose] = useState<Provider>("local");
+  const [selectedProvider, choose] = useState<Provider>("local");
+  const localOnly = p.familyLocal || p.localOnly;
+  const provider = localOnly ? "local" : selectedProvider;
   const [remote, authorize] = useState(false);
   const [useAnalysisKey, reuse] = useState(false);
   const [session, switchSession] = useState(0);
@@ -564,11 +566,13 @@ export function DirectorChat({
                     inform("");
                   }}
                 >
-                  <option value="local">Local · sin clave</option>
-                  <option value="gemini" disabled={p.familyLocal}>
+                  <option value="local">
+                    {p.localOnly ? "Local" : "Local · sin clave"}
+                  </option>
+                  <option value="gemini" disabled={localOnly}>
                     Gemini
                   </option>
-                  <option value="openai" disabled={p.familyLocal}>
+                  <option value="openai" disabled={localOnly}>
                     OpenAI
                   </option>
                 </select>

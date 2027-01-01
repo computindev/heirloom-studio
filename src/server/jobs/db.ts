@@ -26,6 +26,7 @@ import { fromGoogle, selectionFiles } from "./selection";
 export { fromGoogle, pickerMarker } from "./selection";
 import { scores, scoreFor } from "../../scores";
 import { readyForAssembly } from "../../assembly";
+import { finishHere, rememberLocalAudio } from "./finish-here";
 import "dotenv/config";
 import { geminiSetting } from "../google/credentials";
 import { suggestScene } from "../editorial/story";
@@ -49,6 +50,7 @@ import { join, resolve, sep } from "node:path";
 import { randomUUID } from "node:crypto";
 import { Schema as S } from "effect";
 import {
+  AgentCommand,
   Command,
   Finish,
   type Project,
@@ -622,13 +624,13 @@ export function command(raw: unknown, albumVersion?: string) {
 // The owner UI can replace a draft. A connected agent must first accept or
 // discard the exact proposal the owner reviewed.
 export function agentCommand(raw: unknown) {
-  return executeCommand(raw, { preserveProposal: true });
+  return executeCommand(raw, { agent: true });
 }
 
 type CommandContext = {
   albumVersion?: string;
   reviewed?: { p: Project; recheck: () => void };
-  preserveProposal?: boolean;
+  agent?: boolean;
   voiceNote?: Project["voiceNote"];
 };
 
@@ -682,7 +684,9 @@ function commandReceipt(a: Command) {
 }
 function executeCommand(raw: unknown, context?: CommandContext) {
   const voiceNote = context?.voiceNote;
-  const a = S.decodeUnknownSync(Command, { onExcessProperty: "error" })(raw);
+  const a = S.decodeUnknownSync(context?.agent ? AgentCommand : Command, {
+    onExcessProperty: "error",
+  })(raw);
   if (a.action === "create") {
     // A lost response can be retried even after the owner disconnects or moves the sources.
     const existing = commandReceipt(a);
@@ -846,7 +850,9 @@ function runCommand(
       if (p.revision !== a.expectedRevision)
         throw Error("La edición cambió. Recarga el proyecto.");
       if (
-        (a.action === "cancel" || a.action === "retry") &&
+        (a.action === "cancel" ||
+          a.action === "retry" ||
+          a.action === "finishHere") &&
         p.run.id !== a.runId
       )
         throw Error("El trabajo cambió. Recarga el proyecto.");
@@ -863,7 +869,7 @@ function runCommand(
       // Check in the same transaction as the write, *after* receipt replay.
       // A second client may have proposed an edit at the same revision.
       if (
-        (context?.preserveProposal || a.action === "direct") &&
+        (context?.agent || a.action === "direct") &&
         p.proposal &&
         a.action !== "accept" &&
         a.action !== "discard" &&
@@ -913,6 +919,7 @@ function runCommand(
           p.changes = undefined;
           p.proposal = undefined;
         } else if (pending(p)) throw Error("Ya hay un trabajo en curso.");
+        if (a.action === "finishHere") finishHere(p);
         if (
           a.action === "localAssembly" &&
           (!["failed", "cancelled"].includes(p.run.status) ||
@@ -1036,6 +1043,7 @@ function runCommand(
                 "Faltan las fuentes de esta copia. Puedes seguir editando y exportando el montaje.",
               );
           }
+          rememberLocalAudio(p);
           if (
             a.action === "index" &&
             !p.edl &&
@@ -1067,7 +1075,7 @@ function runCommand(
         if (a.action === "ingest" && !p.archive) {
           p.revision++;
           p.grid = undefined;
-          p.refreshAudio = undefined;
+          if (!p.localOnly) p.refreshAudio = undefined;
           p.catalog = undefined;
           p.selectionSummary = undefined;
           p.stories = undefined;
@@ -1190,6 +1198,12 @@ export function claim(id?: string) {
 }
 function currentAttempt(p: Project, saved: Project) {
   return (
+    // A worker may save progress, never reinstate an earlier cloud policy.
+    (!saved.localOnly ||
+      (p.localOnly === true &&
+        p.mode === "manual" &&
+        !p.consent &&
+        !p.limitedUse)) &&
     saved.run.id === p.run.id &&
     saved.run.attempt === p.run.attempt &&
     saved.run.status === "running" &&
@@ -1234,7 +1248,8 @@ export function update(
     const old = get(p.id);
     if (!currentAttempt(p, old)) return false;
     // A paid answer from an earlier attempt can arrive after this claim.
-    if (p.mode === "automatic" && old.usage) p.usage = old.usage;
+    if ((p.mode === "automatic" || old.localOnly) && old.usage)
+      p.usage = old.usage;
     p.run.lease = Date.now() + 15000;
     if (terminal) transition(p.run, terminal);
     save(p, checkpoint || !!terminal);
@@ -1244,10 +1259,19 @@ export function update(
 
 // Worker claims have an attempt ID. Standalone provider calls have no lease.
 export function canSendAi(p: Project) {
-  if (p.familyLocal) return false;
-  return p.run.attempt === undefined
-    ? p.run.status === "running"
-    : currentAttempt(p, get(p.id));
+  if (p.localOnly || p.familyLocal || p.mode !== "automatic" || !p.consent)
+    return false;
+  const row = db.prepare("SELECT data FROM projects WHERE id=?").get(p.id);
+  if (!row) return p.run.attempt === undefined && p.run.status === "running";
+  const saved = readProject(row.data);
+  return (
+    !!p.run.attempt &&
+    !saved.localOnly &&
+    !saved.familyLocal &&
+    saved.mode === "automatic" &&
+    !!saved.consent &&
+    currentAttempt(p, saved)
+  );
 }
 
 export function recordAiUsage(

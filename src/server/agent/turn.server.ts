@@ -68,6 +68,8 @@ export async function askStudio(
         : failure("El cuaderno estará disponible cuando se indexen los clips.");
     if (p.familyLocal && turn.provider !== "local")
       return failure(familyLocalNotice);
+    if (p.localOnly && turn.provider !== "local")
+      return failure("El chat de este proyecto solo funciona en local.");
     if (p.proposal)
       return failure(
         "Acepta o descarta la propuesta pendiente antes de pedir otro cambio.",
@@ -100,7 +102,18 @@ export async function askStudio(
         () => import("./model"),
       );
       const remote = yield* Effect.tryPromise({
-        try: (s) => remotePlan(p, turn, AbortSignal.any([s, req.signal])),
+        try: (s) =>
+          remotePlan(p, turn, AbortSignal.any([s, req.signal]), () => {
+            const current = snapshot(turn);
+            return (
+              !!current &&
+              !current.localOnly &&
+              !current.familyLocal &&
+              !pending(current) &&
+              !current.proposal &&
+              current.run.id === p.run.id
+            );
+          }),
         catch: (e) =>
           e instanceof ModelProblem
             ? { ...failure(e.message), tokens: e.tokens }

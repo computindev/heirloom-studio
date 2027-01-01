@@ -190,7 +190,8 @@ export async function processJob(p: Project, stop = new AbortController()) {
           (p.musicFrames / 30).toFixed(1) +
           " s. Reduce la duración.",
       );
-    const automatic = p.mode === "fixture" || p.mode === "automatic";
+    const automatic =
+      !p.localOnly && (p.mode === "fixture" || p.mode === "automatic");
     const localAssembly = operation === "localAssembly";
     if (localAssembly && (!p.catalog || (!p.edl && !readyForAssembly(p))))
       throw Error("El catálogo guardado no está listo para montar en local.");
@@ -215,15 +216,27 @@ export async function processJob(p: Project, stop = new AbortController()) {
       operation === "ingest" &&
       !!p.catalog &&
       p.edl?.revision === p.revision;
+    // The owner already stripped provider fields in the transaction. Reuse
+    // the same prepared media even after a cancellation or lost lease.
+    const preparedLocal =
+      p.localOnly && p.catalog && !p.edl && operation !== "index";
     const willIndex =
-      recoveredIngest || !p.catalog || operation === "index" || retryIndex;
+      recoveredIngest ||
+      !p.catalog ||
+      operation === "index" ||
+      retryIndex ||
+      preparedLocal;
     if (mood && p.edl && !willIndex)
       p.edl = { ...p.edl, beatsHash: hash(p.grid) };
-    const dir = willIndex && !retryIndex ? sourceDirectory(p) : undefined;
+    const dir =
+      willIndex && !retryIndex && !preparedLocal
+        ? sourceDirectory(p)
+        : undefined;
     if (dir && isFamilyDirectory(dir) && !p.familyLocal)
       throw Error(familyLocalNotice);
     if (dir) p.fromGooglePhotos = !!p.fromGooglePhotos || fromGoogle(dir);
     if (
+      automatic &&
       p.mode === "automatic" &&
       !localAssembly &&
       !p.limitedUse &&
@@ -336,9 +349,20 @@ export async function processJob(p: Project, stop = new AbortController()) {
               provider: "local",
             };
         const knownClips = new Set(retained);
+        const savedClips = p.localOnly
+          ? new Map(p.catalog?.clips.map((clip) => [clip.clipId, clip]))
+          : undefined;
         const added = assets.flatMap((a, i) => {
           if (!a || knownClips.has(a.clipId)) return [];
           knownClips.add(a.clipId);
+          const saved = savedClips?.get(a.clipId);
+          const pin = p.localOnly ? p.refreshAudio?.[a.sourceHash] : undefined;
+          const reservedVoice =
+            saved?.reservedVoice ??
+            (pin?.clipId === a.clipId &&
+            (pin.audioStream === undefined || pin.audioStream === a.audioStream)
+              ? pin.reservedVoice
+              : undefined);
           return [
             {
               motion: a.motion,
@@ -356,10 +380,11 @@ export async function processJob(p: Project, stop = new AbortController()) {
                 ? a.photo
                   ? "Fotografía " + i
                   : "Grabación con el álbum completo"
-                : automatic
-                  ? "Clip " + (i + 1)
+                : automatic || p.localOnly
+                  ? (saved?.description ?? "Clip " + (i + 1))
                   : files[i],
               transcript: null,
+              ...(reservedVoice?.length ? { reservedVoice } : {}),
               voice: null,
               laughter: null,
               emotionScore: null,
@@ -417,7 +442,8 @@ export async function processJob(p: Project, stop = new AbortController()) {
             localVoices(p, clip, tmp, s),
           );
           const scanned = { ...clip, voice };
-          evidence[clip.clipId].audioModel = "Silero VAD v6 · local";
+          if (evidence[clip.clipId])
+            evidence[clip.clipId].audioModel = "Silero VAD v6 · local";
           if (p.interpretDialogue && voice?.length) {
             stage(
               (p.speechLanguage === "en"
@@ -486,7 +512,7 @@ export async function processJob(p: Project, stop = new AbortController()) {
       }
       if (mood && p.edl) p.edl = { ...p.edl, beatsHash: hash(p.grid) };
       p.catalog = next;
-      p.refreshAudio = undefined;
+      if (!p.localOnly) p.refreshAudio = undefined;
       p.excluded = excludedFiles;
       p.selectionSummary = selectionSummary;
       p.evidence = evidence;
@@ -506,7 +532,7 @@ export async function processJob(p: Project, stop = new AbortController()) {
             failed +
             " de " +
             clips.length +
-            " clips. Reintenta desde Clips.",
+            (p.edl ? " clips. Reintenta desde Clips." : " clips."),
         );
       if (p.edl && (operation === "index" || retryIndex)) return;
     }

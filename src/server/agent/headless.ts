@@ -17,6 +17,7 @@ import {
 import { audioRequest, laughterRequest } from "../../arrange";
 import { recordingCheck } from "../../recording-check";
 import {
+  canFinishHere,
   localOtherCut,
   otherCutNotices,
   readyForAssembly,
@@ -24,7 +25,11 @@ import {
 } from "../../assembly";
 import { captionFile, captionsFor, searchCaptions } from "../../captions";
 import { searchClips } from "../../clip-search";
-import { Command, ProposalCommand, type Project } from "../../schemas/commands";
+import {
+  AgentCommand as Command,
+  ProposalCommand,
+  type Project,
+} from "../../schemas/commands";
 import type { Catalog, Edl } from "../../schemas/contracts";
 import { scoreFor } from "../../scores";
 import { hash } from "../editorial/bounds";
@@ -304,6 +309,8 @@ function summary(p: Project, permissions: Permissions) {
     projectId: p.id,
     revision: p.revision,
     mode: p.mode ?? "manual",
+    localOnly: !!p.localOnly,
+    canFinishHereInStudio: canFinishHere(p),
     localAssembly: !!p.localAssembly,
     canAssembleLocally:
       ["failed", "cancelled"].includes(run.status) && readyForAssembly(p),
@@ -774,7 +781,7 @@ function director(
 // Automatic projects can implicitly enter indexing or direction when they
 // lack a catalog or edit, even for an order normally handled by FFmpeg.
 function needsProvider(p: Project, action: string) {
-  if (p.mode !== "automatic") return false;
+  if (p.localOnly || p.mode !== "automatic") return false;
   if (
     [
       "scene",

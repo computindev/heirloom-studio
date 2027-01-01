@@ -37,7 +37,7 @@ const propose = S.Struct({
   expectedCatalogHash: Id,
 });
 export const ProposalCommand = S.Union([propose, restoreVersion]);
-export const Command = S.Union([
+export const AgentCommand = S.Union([
   S.Struct({
     action: S.Literal("create"),
     protectVoices: S.optional(S.Boolean),
@@ -140,6 +140,12 @@ export const Command = S.Union([
     ]),
   }),
 ]);
+export type AgentCommand = typeof AgentCommand.Type;
+// The permanent project privacy choice belongs to the owner in Studio.
+export const Command = S.Union([
+  ...AgentCommand.members,
+  S.Struct({ ...base, action: S.Literal("finishHere"), runId: Id }),
+]);
 export type Command = typeof Command.Type;
 export type Source = {
   id: string;
@@ -193,6 +199,7 @@ export type Project = {
   chosenStory?: StoryOption["kind"];
   fromGooglePhotos?: boolean;
   localAssembly?: boolean;
+  localOnly?: true;
   protectVoices?: boolean;
   interpretDialogue?: boolean;
   adaptScore?: boolean;
@@ -268,8 +275,15 @@ export type Project = {
   edl?: Edl;
   qa?: QaReport;
   excluded: string[];
-  // Technical stream choices survive a failed refresh before the first cut.
-  refreshAudio?: Record<string, { clipId: string; audioStream?: number }>;
+  // Source-hash keyed stream pins also carry withheld audio timings for local-only projects.
+  refreshAudio?: Record<
+    string,
+    {
+      clipId: string;
+      audioStream?: number;
+      reservedVoice?: NonNullable<Catalog["clips"][number]["reservedVoice"]>;
+    }
+  >;
   selectionSummary?: {
     files: number;
     distinct: number;
