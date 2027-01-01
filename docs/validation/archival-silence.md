@@ -1,6 +1,6 @@
 # Archival silence
 
-The owner can choose **Conservar el silencio original** when starting a manual local project. It accepts photographs and moving images that were recorded without an audio track. The project stays on this device. Studio never chooses silence on the owner's behalf.
+The owner can choose **Conservar el silencio original** when starting a manual local project. It accepts photographs and moving images that were recorded without an audio track. Studio prepares and renders it locally. The owner explicitly chooses silence for each new project.
 
 ## Acceptance contract
 
@@ -11,4 +11,18 @@ The owner can choose **Conservar el silencio original** when starting a manual l
 
 ## Verification
 
-Use synthetic trackless pictures for automated checks. Exercise ordinary audio, digitally silent input with an audio stream, unsupported audio, an unreadable selection and a very quiet nonzero final track. Confirm that the ordinary audio policy still rejects an accidental silent film. Independent playback checks can use public-domain trackless footage. Physical television behavior requires a separate viewing.
+In **Nuevo proyecto**, keep **Manual · sin conexión** and select **Conservar el silencio original** under **Pista musical**. Import or choose a local folder, include any photographs you want, and create the film. Style choices control the pictures and transitions. A successful film shows **Silencio original verificado · AAC estéreo a 48 kHz** in the preview. The delivery receipt stores the decoded sample count per channel. Integrated loudness and true peak are empty for this delivery.
+
+Run the focused checks from the repository root with the project’s Node and FFmpeg toolchains.
+
+```sh
+pnpm exec vitest run tests/integration.test.ts tests/source.test.ts -t 'archival silence' --maxWorkers=1
+pnpm exec vitest run tests/engines.test.ts -t 'archival audio policy' --maxWorkers=1
+pnpm exec playwright test tests/duration.spec.ts -g 'conservar el silencio original' --workers=1
+```
+
+The media fixture combines a trackless test pattern and a photograph. Its 59-frame first cut ends at sample 94,400 on each channel. The strict decoder checks both channels and all returned AAC padding. It detects a quiet signal isolated to the second channel, a damaged packet, missing or extra streams, and incomplete playback. An uploaded copy of the private WAV exercises the ordinary audible-mix rejection. Intake tests keep the previous edition when an original is unreadable or contains recorded sound, a digital-zero audio track or an unsupported audio track.
+
+The same fixture covers a longer edited version, a cache hit, original and lightweight TV viewing copies, and rebuilding the picture and audio after removing each restored playback file. Full and compact project copies retain the verified film, private WAV and editing media. The full copy also retains the selected originals. Restoring into a fresh library keeps the private WAV out of the soundtrack picker.
+
+The browser check creates a local film from a photograph and checks the owner’s choices, editing controls and receipt. Its temporary library and the media tests use synthetic inputs. Independent viewing can use public-domain trackless footage. Physical television playback requires a separate viewing.

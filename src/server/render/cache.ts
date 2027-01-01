@@ -1,6 +1,11 @@
 import { photoRuns } from "../../music-bridge";
 import { firstReturnShot, hasScoredEnding, musicPauses } from "../../mix";
-import { movieId, matchesMovie, mixIdentity } from "./identity";
+import {
+  movieId,
+  matchesMovie,
+  mixIdentity,
+  validateAudioPlan,
+} from "./identity";
 import { existsSync, readFileSync, linkSync } from "node:fs";
 import type { Project } from "../../schemas/commands";
 import type { RenderPlan } from "../../schemas/contracts";
@@ -97,6 +102,7 @@ export async function findRender(
   plan: RenderPlan,
   signal: AbortSignal,
 ) {
+  validateAudioPlan(p, plan);
   const version = (await ff(["-version"], signal)).out.match(
     /^ffmpeg version (\S+)/,
   )?.[1];

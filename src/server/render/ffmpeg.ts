@@ -1,4 +1,4 @@
-import { archivalSilence, completeSilentSamples } from "../../archival-silence";
+import { completeSilentSamples } from "../../archival-silence";
 import {
   ambientEdge,
   connectedRecording,
@@ -17,6 +17,7 @@ import {
 } from "../../mix";
 import { pictureCuts } from "../../cutaway";
 import { finishFilters } from "./finish";
+import { validateAudioPlan } from "./identity";
 import { findRender, sampleHit, keepMovie, previousPicture } from "./cache";
 import { Layer, Effect } from "effect";
 import { renameSync, existsSync } from "node:fs";
@@ -738,20 +739,8 @@ export function FfmpegEngineLive(p: Project, tmp: string, picture?: string) {
   async function render(plan: RenderPlan, signal: AbortSignal) {
     const cuts = plan.edl.acts.flat(),
       total = plan.edl.durationFrames;
-    if (
-      !!plan.archivalSilence !== (p.musicId === archivalSilence) ||
-      (plan.archivalSilence &&
-        (!p.localOnly ||
-          p.mode !== "manual" ||
-          plan.musicId !== p.grid?.musicHash ||
-          !p.catalog ||
-          p.catalog.clips.some((c) => c.hasAudio) ||
-          cuts.some((c) => c.keepOriginalAudio)))
-    )
-      throw Error(
-        "El montaje no corresponde a una selección de originales sin audio.",
-      );
-    if (!picture) {
+    if (picture) validateAudioPlan(p, plan);
+    else {
       const cached = await findRender(p, plan, signal);
       if (cached) return cached;
     }
