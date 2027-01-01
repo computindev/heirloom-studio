@@ -3,6 +3,7 @@ import { indexTimeline } from "./comparison";
 import { creditTiming, finalImageFrames } from "./credit";
 import { endingRamp, hasScoredEnding, musicPauses } from "./mix";
 import type { Catalog } from "./schemas/contracts";
+import { bridgeAudition, photoRuns } from "./music-bridge";
 import type { Project } from "./schemas/commands";
 
 type Look = NonNullable<Project["finish"]>;
@@ -132,6 +133,7 @@ export function finishChanges(saved: Version, proposal: Version) {
       "Ambiente suave": yes(f.softenAmbience),
       "Cierre tranquilo": yes(f.quietEnding),
       "Vuelta suave de la música": yes(f.quietReturn),
+      "Música suave entre las tomas": yes(f.musicBridge),
     };
   }
   const before = settings(saved.finish),
@@ -317,6 +319,15 @@ export function reviewStops(saved: Version, proposal: Version) {
           Math.max(scored.start, ramp),
         );
     }
+  }
+  if (!!saved.finish.musicBridge !== !!proposal.finish.musicBridge) {
+    const version = proposal.finish.musicBridge ? proposal : saved;
+    const cuts = version.acts.flat();
+    const cue = bridgeAudition(
+      cuts,
+      photoRuns(cuts, [...version.clips.values()]),
+    );
+    if (cue) add("bridge", "Música entre las tomas", version, cue.frame);
   }
   if (!!saved.finish.quietReturn !== !!proposal.finish.quietReturn) {
     const version = proposal.finish.quietReturn ? proposal : saved;

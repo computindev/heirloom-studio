@@ -38,3 +38,32 @@ pnpm exec vitest run tests/integration.test.ts --maxWorkers=1 -t 'music bridge|q
 pnpm exec playwright test tests/music-bridge.spec.ts tests/quiet-return.spec.ts --workers=1
 pnpm typecheck
 ```
+
+## Listening test in a recovered album
+
+A family wants to keep the space after laughter. The [fourth cut](quiet-return.md) did that, then the piano became the loudest thing in a four-second photo at 01:31.700. Just before the last take another bass attack pulled attention away from the scene. Preserve the original recordings, pauses, pictures, titles and timing. Let the editor choose how the music enters the scene.
+
+1. Restore the edition with two quiet returns. Choose **Hablar con el director**. Ask “Suaviza la música entre las tomas”. The local interpreter also accepts “Smooth the music between shots”.
+2. Compare the saved and proposed mixes. In a film with a short scored photo between two suitable ambient recordings, start on that photo. With longer runs, start up to two seconds ahead of the approaching recording. Check the same point on both sides. Undo, then ask again.
+3. Inspect the review. Look for **Música suave entre las tomas** and the listening cue **Música entre las tomas**. Approval is separate. Export, download, close Studio and play the whole MP4 with the network disabled. Listen to the original conversations, the transition to birds and the last bass notes. Return to the saved version to check that it still uses the original mix.
+
+The full album run exercised the comparison, approval and download before the new review summary was integrated. A regression first reproduced the summary missing a direct route to the photo. Unit checks cover its location, the setting in both directions and the older mix. Browser fixtures exercise the transport, undo and whole-film review separately. Run `pnpm test`, `pnpm test:integration` and `pnpm exec playwright test tests/music-bridge.spec.ts tests/quiet-return.spec.ts tests/proposal-review.spec.ts`.
+
+## What we heard
+
+US National Park Service material, Yellowstone, from multiple years. No relationship between visitors is assumed. On a restoration of the four approved films, the Director cued frame 2751. Playing the saved and proposed takes around frame 2811 gave music monitor gains of 0.80 and 0.173. The monitor is a guide. Decoded stereo in the approved MP4 determines the measurements below.
+
+| Listening window in 30 fps frames, end excluded | Change in RMS |
+| --- | ---: |
+| First approach [2514, 2522) | −14.60 dB |
+| Middle of the photo [2805, 2817) | −12.90 dB |
+| Approach to birds [2857, 2866) | −17.21 dB |
+| Approach to the herd [4010, 4018) | −14.77 dB |
+| Bass before the last recording [5012, 5020) | −14.52 dB |
+| End [5243, 5385) | +0.43 dB |
+
+Decode both AAC streams to stereo PCM at 48 kHz. Slice 1,600 samples per channel per movie frame. Compare the new RMS divided by the previous RMS in dB. Across the seven complete recording windows, correlation exceeded 0.9997 and the level change was +0.42 to +0.44 dB after mastering. Source timing matched at zero lag. The H.264 stream in both files had SHA-256 `076c90ca4df6a9cafd3e05958f1b67df3cdb525d86af012fc8d6f1cfe37704d3`. Opening, closing, scene and join contact sheets also matched byte for byte.
+
+The restored FFmpeg 7.1.5 project reused the picture. The fifth mix measured −14.80 LUFS and −1.41 dBTP. Independent Chrome playback reached 180 s in 180.134 s, unmuted and offline. It reported 108 drops among 5,396 display frames on this host. All 5,400 encoded frames decoded. Download SHA-256 `1349f12a9cc2309796dbed9ec1d6c303e8ded0ccbf771f2f070ea394bf4d4ea2`.
+
+The photo now feels like part of the walk. The last entrance is easier to hear without the bass competing. This is an editorial assessment by an agent. A family has yet to compare the mixes on its own speakers.
