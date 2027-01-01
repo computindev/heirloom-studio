@@ -2496,11 +2496,13 @@ function Director({
               expectedCatalogHash: p.edl!.catalogHash,
               ...(unchanged
                 ? {}
-                : {
-                    keepShot: keptMoment
-                      ? momentAt(acts.flat(), keptMoment) + 1
-                      : null,
-                  }),
+                : keptMoment?.answer
+                  ? { keepAnswer: keptMoment }
+                  : {
+                      keepShot: keptMoment
+                        ? momentAt(acts.flat(), keptMoment) + 1
+                        : null,
+                    }),
               draft: { acts },
               finish,
             },

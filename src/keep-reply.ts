@@ -1,4 +1,5 @@
 import type { Piece, Sequence } from "./arrange";
+import { answerAudioCuts } from "./mix";
 import { indexTimeline } from "./comparison";
 import { bridgeCurves, closingMix, photoRuns } from "./music-bridge";
 import { creditTiming, finalImageFrames, openingTiming } from "./credit";
@@ -40,13 +41,14 @@ export function placeReply(
     muteMusic: true,
   };
   const finish = p.finish;
-  const photoEnding = closingMix(finish, cuts, catalog.clips);
+  const recordings = answerAudioCuts(cuts, edl.keptMoment);
+  const photoEnding = closingMix(finish, recordings, catalog.clips);
   const bridgeEdges = new Set<number>();
   if (finish?.musicBridge && finish.duckDb !== 0) {
-    for (const run of photoRuns(cuts, catalog.clips)) {
-      bridgeEdges.add(run.after);
+    for (const run of photoRuns(recordings, catalog.clips)) {
+      bridgeEdges.add(run.end);
       if (bridgeCurves([run], () => true).some((curve) => curve.symmetric))
-        bridgeEdges.add(run.first);
+        bridgeEdges.add(run.start);
     }
   }
   const closing = cuts.at(-1)!;
@@ -84,7 +86,7 @@ export function placeReply(
   for (const { index, cut: before, end: frame } of boundaries) {
     const after = index + 1,
       next = cuts[after];
-    if ((!next && keepEnding) || bridgeEdges.has(after)) continue;
+    if ((!next && keepEnding) || bridgeEdges.has(frame)) continue;
     if (next && before.clipId === next.clipId) {
       // A technical split, or two trims within the same exchange, remains
       // one passage even across act and microphone boundaries.
@@ -121,7 +123,15 @@ export function placeReply(
           creditTiming(total, finalImageFrames(draft, frames)).start
       )
         continue;
-      if (photoEnding && !closingMix(finish, draft, catalog.clips)) continue;
+      if (
+        photoEnding &&
+        !closingMix(
+          finish,
+          answerAudioCuts(draft, edl.keptMoment),
+          catalog.clips,
+        )
+      )
+        continue;
     }
     return {
       after,
