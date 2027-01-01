@@ -482,6 +482,13 @@ progress {
   width: 100%;
   margin-top: 8px;
 }
+.importsOffline {
+  flex-wrap: wrap;
+  font-size: 0.9rem;
+}
+.importsOffline > span {
+  flex: 1 1 24rem;
+}
 .notice > div {
   flex: 1;
 }

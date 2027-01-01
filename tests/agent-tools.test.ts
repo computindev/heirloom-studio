@@ -1623,6 +1623,55 @@ test("el catálogo autorizado conserva ambas omisiones, incluso al buscar una fr
   });
 });
 
+test("el agente puede advertir sobre voces sin leer el nombre del archivo ni la transcripción", async () => {
+  const { db, p, projectId } = await workspace();
+  const { invoke } = await import("../src/server/agent/headless");
+  const edl = p.edl!;
+  p.stories = [
+    {
+      id: "inicio",
+      kind: "sequence",
+      title: "Inicio privado",
+      detail: "Detalle privado",
+      edl,
+    },
+    {
+      id: "aire",
+      kind: "ambience",
+      title: "Título privado",
+      detail: "Detalle privado",
+      edl,
+    },
+  ];
+  p.edl = undefined;
+  db.update(p, "succeeded");
+  const permissions = {
+    write: false,
+    transcripts: false,
+    labels: false,
+    allowExternal: false,
+  };
+  const item = {
+    id: "aire",
+    kind: "ambience",
+    reviewOriginalSound: true,
+    undetectedSpeechPossible: true,
+  };
+  const detail = await invoke("project", { projectId }, permissions);
+  expect(detail).toMatchObject({
+    ok: true,
+    stories: [{ kind: "sequence" }, item],
+  });
+  const summary = await invoke("projects", {}, permissions);
+  expect(summary).toMatchObject({
+    ok: true,
+    projects: [{ stories: [{ kind: "sequence" }, item] }],
+  });
+  expect(JSON.stringify([detail, summary])).not.toMatch(
+    /privado|privada|bytes-privados/,
+  );
+});
+
 test("MCP discovers and proposes one whole passage without exporting or disclosing labels", async () => {
   const { p, env, projectId, db } = await workspace();
   p.catalog = {

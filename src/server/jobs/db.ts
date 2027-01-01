@@ -31,7 +31,7 @@ import { albumInventory } from "./album-preview";
 import { fromGoogle, selectionFiles } from "./selection";
 export { fromGoogle, pickerMarker } from "./selection";
 import { editFrameLimit, scores, scoreFor } from "../../scores";
-import { readyForAssembly } from "../../assembly";
+import { canReopenStories, readyForAssembly } from "../../assembly";
 import { finishHere, rememberLocalAudio } from "./finish-here";
 import "dotenv/config";
 import { geminiSetting } from "../google/credentials";
@@ -90,6 +90,34 @@ export function inside(base: string, path: string) {
 }
 export const limitedUseNotice =
   "Para usar Gemini con Google Fotos, confirma el uso sin entrenamiento al crear el proyecto.";
+// A disconnected import drive must not make saved projects disappear.
+// Keep the strict sources() path for writes, indexing and media lookup.
+export function listAvailableSources() {
+  try {
+    return { ...sources(), importsUnavailable: false };
+  } catch (error) {
+    const { path, code } = error as NodeJS.ErrnoException;
+    if (
+      path !== imports ||
+      !code ||
+      ![
+        "ENOENT",
+        "ENOTDIR",
+        "EIO",
+        "ESTALE",
+        "ENODEV",
+        "EACCES",
+        "EPERM",
+      ].includes(code)
+    )
+      throw error;
+    return {
+      importsUnavailable: true,
+      folders: [],
+      music: scores.map(({ id, label }) => ({ id, label })),
+    };
+  }
+}
 export function sources() {
   const registered = db.prepare("SELECT 1 FROM projects WHERE id=?");
   const familyFolders = new Set(
@@ -509,7 +537,25 @@ function rememberFilm(sql: DatabaseSync, id: string, o: Project["output"]) {
     .prepare("INSERT OR IGNORE INTO published_films VALUES(?,?,?,?)")
     .run(id, o.revision, o.id, JSON.stringify(o));
 }
+function matchesFirstStoryExport(p: Project) {
+  return (
+    !!p.edl &&
+    p.firstStoryExport?.edlHash === hash(p.edl) &&
+    p.edl.catalogHash === hash(p.catalog) &&
+    p.edl.beatsHash === hash(p.grid)
+  );
+}
 function save(p: Project, checkpoint = false) {
+  if (
+    p.firstStoryExport &&
+    (p.firstStoryExport.runId !== p.run.id ||
+      p.run.status === "succeeded" ||
+      p.proposal ||
+      p.output ||
+      ((p.run.status === "cancelled" || p.run.status === "failed") &&
+        !matchesFirstStoryExport(p)))
+  )
+    p.firstStoryExport = undefined;
   if (!p.proposal) {
     p.proposalFinish = undefined;
     p.proposalId = undefined;
@@ -914,6 +960,7 @@ function runCommand(
       if (
         (a.action === "cancel" ||
           a.action === "retry" ||
+          a.action === "reopenStories" ||
           a.action === "finishHere") &&
         p.run.id !== a.runId
       )
@@ -939,7 +986,30 @@ function runCommand(
       )
         throw Error("Revisa o descarta la propuesta pendiente.");
       if (a.action === "cancel") transition(p.run, "cancelled");
-      else {
+      else if (a.action === "reopenStories") {
+        const offer = p.firstStoryExport;
+        if (!offer || !canReopenStories(p) || !matchesFirstStoryExport(p))
+          throw Error(
+            "Ya no puedes volver a elegir la historia de esta exportación.",
+          );
+        // A save from another tab carries only a revision, not a run ID.
+        p.revision++;
+        p.stories = offer.options.map((story) => ({
+          ...story,
+          edl: { ...story.edl, revision: p.revision },
+        }));
+        p.edl = undefined;
+        p.chosenStory = undefined;
+        p.qa = undefined;
+        p.changes = undefined;
+        p.run = {
+          id: randomUUID(),
+          status: "succeeded",
+          operation: "reopenStories",
+          stage: "Elige una historia",
+          progress: 100,
+        };
+      } else {
         if (a.action === "edit" || a.action === "save") {
           if (!p.catalog) throw Error("Falta el catálogo.");
           const first = !!reviewed && choosingFirstFilm(p);
@@ -1005,7 +1075,6 @@ function runCommand(
             );
           p.edl = validate(S.decodeUnknownSync(Edl)(choice.edl), p.catalog);
           p.chosenStory = choice.kind;
-          p.stories = undefined;
         }
         if (a.action === "scene") {
           if (!p.edl || !p.catalog) throw Error("Falta el montaje.");
@@ -1224,6 +1293,22 @@ function runCommand(
             operation,
             retryClipId: a.action === "retryClip" ? a.clipId : undefined,
           };
+          if (a.action === "chooseStory") {
+            // Keep the exact offered cuts and audition ranges across updates.
+            if (
+              p.stories!.length > 1 &&
+              !p.output &&
+              !p.history?.length &&
+              !p.archive &&
+              !p.proposal
+            )
+              p.firstStoryExport = {
+                runId: p.run.id,
+                edlHash: hash(p.edl),
+                options: p.stories!,
+              };
+            p.stories = undefined;
+          }
         }
       }
     }

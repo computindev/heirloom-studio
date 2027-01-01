@@ -8,7 +8,7 @@ import {
   command,
   projects,
   sourceTrack,
-  sources,
+  listAvailableSources,
 } from "../jobs/db";
 import { probe } from "../media/process";
 export function local(request: Request) {
@@ -36,7 +36,7 @@ export async function list() {
     google: googleStatus(photosRedirect(getRequest())),
     bloodshot: !bloodshotIssue,
     projects: projects(),
-    ...sources(),
+    ...listAvailableSources(),
   };
 }
 export function readAlbum(id: string) {
