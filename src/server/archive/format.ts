@@ -1,3 +1,4 @@
+import { archivalSilence } from "../../archival-silence";
 import {
   detailLabel,
   memoOriginalName,
@@ -5,7 +6,11 @@ import {
   voiceSilence,
 } from "../../voice-note";
 import { Schema as S } from "effect";
-import { matchesMovie } from "../render/identity";
+import {
+  matchesAudioDelivery,
+  matchesMovie,
+  mixIdentity,
+} from "../render/identity";
 import { captionsFor, captionFile } from "../../captions";
 import { Finish, type Project } from "../../schemas/commands";
 import { BeatGrid, Catalog, Edl, QaReport } from "../../schemas/contracts";
@@ -114,6 +119,8 @@ function checkOutput(o: Output) {
       r.final.passed &&
       r.final.decoded &&
       r.final.hasAudio &&
+      (!r.final.archivalSilence ||
+        matchesAudioDelivery(archivalSilence, r.final)) &&
       r.final.fps === 30 &&
       r.final.codec === "h264" &&
       /^[A-Za-z0-9._+~:-]+$/.test(r.version) &&
@@ -142,6 +149,7 @@ export function readManifest(value: unknown) {
     throw Error("El índice de la copia contiene datos no válidos.");
   }
   projectId(m.id);
+  const archival = m.revisions[0].scoreId === archivalSilence;
   let last = 0;
   for (const r of m.revisions) {
     const { catalog, edl, grid, output } = r;
@@ -154,10 +162,31 @@ export function readManifest(value: unknown) {
         musicPattern.test(grid.musicHash) &&
         (!r.scoreId ||
           scoreFor(r.scoreId) ||
+          r.scoreId === archivalSilence ||
           (r.scoreId === voiceSilence && m.voiceNote)) &&
-        output.receipt.mixId === hash([grid.musicHash, edl.acts]),
+        (r.scoreId === archivalSilence) === archival &&
+        matchesAudioDelivery(r.scoreId, output.receipt.final) &&
+        output.receipt.mixId ===
+          mixIdentity(r.scoreId, grid.musicHash, edl.acts),
       "La edición no corresponde a la película aprobada.",
     );
+    if (archival)
+      requireArchive(
+        m.localOnly &&
+          !m.voiceNote &&
+          !r.protectVoices &&
+          !r.speechLanguage &&
+          edl.durationFrames === output.frames &&
+          edl.beatsHash === hash(grid) &&
+          grid.musicHash.endsWith(".wav") &&
+          grid.method === "none" &&
+          grid.confidence === null &&
+          !grid.beats.length &&
+          !grid.onsets.length &&
+          catalog.clips.every((c) => !c.hasAudio) &&
+          Object.values(r.evidence).every((e) => e.provider === "local"),
+        "La copia no corresponde a un proyecto local con originales sin audio.",
+      );
     validate(edl, catalog);
     for (const c of catalog.clips) {
       requireArchive(
@@ -187,7 +216,8 @@ export function readManifest(value: unknown) {
     checkOutput(output);
     const previous = movies.get(output.id);
     requireArchive(
-      output.revision <= last &&
+      matchesAudioDelivery(m.revisions[0].scoreId, output.receipt.final) &&
+        output.revision <= last &&
         (!previous || previous === output.receipt.final.sha256),
       "La revisión o la huella de la película no es coherente.",
     );
@@ -345,7 +375,9 @@ export function captureRevision(
     grid: p.grid,
     output: portableOutput(p.output),
     musicFrames: p.musicFrames,
-    ...(scoreFor(p.musicId) || p.musicId === voiceSilence
+    ...(scoreFor(p.musicId) ||
+    p.musicId === voiceSilence ||
+    p.musicId === archivalSilence
       ? { scoreId: p.musicId }
       : {}),
     ...(p.finish ? { finish: p.finish } : {}),

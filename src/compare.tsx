@@ -1,3 +1,4 @@
+import { archivalSilence } from "./archival-silence";
 import { bridgeAudition, photoRuns } from "./music-bridge";
 import {
   useEffect,
@@ -239,6 +240,7 @@ export function CompareEdits({
   );
   const selected = Math.min(position, cuts.length - 1);
   const seconds = (timeline.frames / 30).toFixed(1);
+  const archival = p.musicId === archivalSilence;
   const onlyPhotos =
     !!savedPreview &&
     cuts.every((c) => photos.has(c.clipId) && !c.keepOriginalAudio);
@@ -345,7 +347,11 @@ export function CompareEdits({
               cuts[selected].originalReduction &&
               ` · −${cuts[selected].originalReduction} dB`}
             {!onlyPhotos && " · "}
-            {cuts[selected].muteMusic ? "Sin música" : "Con música"}
+            {archival
+              ? "Silencio original"
+              : cuts[selected].muteMusic
+                ? "Sin música"
+                : "Con música"}
             {cuts[selected].cutawayPhotoId && " · Foto sobre la grabación"}
             {side === "saved" &&
               cursor &&
@@ -366,7 +372,7 @@ export function CompareEdits({
           />
           <small>
             {seconds} s · {cuts.length} {onlyPhotos ? "fotos" : "tomas"} ·{" "}
-            {finishDescription(look, onlyPhotos)}
+            {finishDescription(look, onlyPhotos || archival)}
           </small>
           <small>
             Prueba con copias ligeras. Las transiciones y el acabado final se

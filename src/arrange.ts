@@ -1,3 +1,4 @@
+import { archivalSilence } from "./archival-silence";
 import {
   candidate,
   completeAudioAt,
@@ -167,6 +168,20 @@ export function move(acts: Sequence, from: number, to: number) {
   return acts.map((act) => order.splice(0, act.length));
 }
 
+const adjacentRanges = (before: Piece, after: Piece) =>
+  before.clipId === after.clipId && before.outFrame === after.inFrame;
+
+function passages(cuts: Piece[], joins = adjacentRanges) {
+  const groups: Piece[][] = [];
+  for (const cut of cuts) {
+    const group = groups.at(-1);
+    const last = group?.at(-1);
+    if (group && last && joins(last, cut)) group.push(cut);
+    else groups.push([cut]);
+  }
+  return groups;
+}
+
 // Open and close on different shots by rotating at a source boundary.
 // Treat adjacent source ranges as one passage, even across act boundaries
 // or where the editor changed music, attenuation or microphone settings.
@@ -175,13 +190,7 @@ export function* alternateOrders(
   savedOpening: Piece,
 ): Generator<Sequence> {
   const cuts = acts.flat();
-  const groups: Piece[][] = [];
-  for (const cut of cuts) {
-    const last = groups.at(-1)?.at(-1);
-    if (last?.clipId === cut.clipId && last.outFrame === cut.inFrame)
-      groups.at(-1)!.push(cut);
-    else groups.push([cut]);
-  }
+  const groups = passages(cuts);
   if (groups.length < 2) return;
 
   const duration = (group: Piece[]) =>
@@ -276,6 +285,11 @@ export function* alternateOrders(
     }
   }
 }
+// The same moving image can span two technical acts without repeating a frame.
+export function continuousVideo(before: Piece, after: Piece, source: Clip) {
+  return !source.photo && adjacentRanges(before, after);
+}
+
 // The RGB signature contains three 36-bin samples. Reject near copies without
 // equating different files just because their names or dates are similar.
 export function similar(a: Clip, b: Clip) {
@@ -318,22 +332,18 @@ function aroundMoment(
     cuts.reduce((n, c) => n + lengthOf(c), 0) !== total
   )
     return [];
-  const groups: Piece[][] = [];
-  for (const c of cuts) {
-    const last = groups.at(-1)?.at(-1);
-    if (
-      last?.clipId === c.clipId &&
-      last.outFrame === c.inFrame &&
-      ((c.keepOriginalAudio && last.keepOriginalAudio) ||
-        (c.clipId === mark.clipId &&
-          c.inFrame > mark.inFrame &&
-          c.inFrame < mark.outFrame))
-    )
-      groups.at(-1)!.push(c);
-    else groups.push([c]);
-  }
-  if (groups.length < 2) return [];
   const album = new Map(cat.clips.map((c, i) => [c.clipId, i]));
+  const groups = passages(
+    cuts,
+    (before, after) =>
+      continuousVideo(before, after, cat.clips[album.get(after.clipId)!]) ||
+      // A protected photograph can also have a technical split inside its hold.
+      (adjacentRanges(before, after) &&
+        after.clipId === mark.clipId &&
+        after.inFrame > mark.inFrame &&
+        after.inFrame < mark.outFrame),
+  );
+  if (groups.length < 2) return [];
   groups.sort(
     ([a], [b]) =>
       album.get(a.clipId)! - album.get(b.clipId)! || a.inFrame - b.inFrame,
@@ -377,15 +387,19 @@ export function ideas(
   const cat = p.catalog!,
     total = p.edl!.durationFrames,
     all = planningClips(cat.clips, p.edl!);
+  const archival = p.musicId === archivalSilence;
   const { subject, mute, sound, muteMusic } = audioRequest(text);
   const mark = draft === undefined ? p.edl?.keptMoment : draft?.keptMoment;
   const roles = brief(subject),
     request = plain(text);
   const byId = new Map(all.map((c) => [c.clipId, c]));
   const originalSound = sound || /audio original/.test(request);
-  const shape = (acts: Sequence) => {
+  const shape = (acts: Sequence, existing?: readonly Piece[]) => {
+    if (archival) return acts;
     if (mute) {
-      const pauses = p.edl!.acts.flat().filter((c) => c.muteMusic);
+      const pauses = (existing ?? p.edl!.acts.flat()).filter(
+        (c) => c.muteMusic,
+      );
       return acts.map((act) =>
         act.map((c) => ({
           ...c,
@@ -432,7 +446,9 @@ export function ideas(
           }),
       ),
     );
-    if (muteMusic && acts.flat().some((c) => !c.muteMusic))
+    if (archival && (muteMusic === false || originalSound))
+      missing.push("esta película conserva el silencio original");
+    if (!archival && muteMusic && acts.flat().some((c) => !c.muteMusic))
       missing.push("sin música");
     if (
       mark &&
@@ -473,6 +489,44 @@ export function ideas(
     copies: Clip[] = [];
   for (const c of pool)
     (distinct.some((other) => similar(c, other)) ? copies : distinct).push(c);
+  const available = [...distinct];
+  let capacity = available.reduce((n, c) => n + c.frames, 0);
+  for (const c of copies)
+    if (capacity < total) {
+      available.push(c);
+      capacity += c.frames;
+    }
+  if (available.length < 3) {
+    const existing = draft?.acts ?? clean(p.edl!);
+    const cuts = existing.flat();
+    const groups = passages(cuts, (before, after) =>
+      continuousVideo(before, after, byId.get(after.clipId)!),
+    );
+    // One passage has one order. With two, reversal and rotation coincide.
+    return recipes.slice(0, groups.length).map(({ name }, style) => {
+      const order =
+        style === 1
+          ? [...groups].reverse()
+          : style === 2
+            ? [...groups.slice(1), groups[0]]
+            : groups;
+      const flat = order.flat().map((cut) => ({
+        ...cut,
+        keepOriginalAudio:
+          cut.keepOriginalAudio ||
+          (originalSound && canUseOriginalAudio(byId.get(cut.clipId), cut)),
+      }));
+      const acts = shape(
+        existing.map((act) => flat.splice(0, act.length)),
+        cuts,
+      );
+      const detail =
+        groups.length === 1
+          ? "Conserva el orden de la grabación continua."
+          : "Pocas fuentes. Reordena los tramos completos.";
+      return { name, detail, acts, missing: missingFrom(acts) };
+    });
+  }
   const variants = new Set<string>();
   return recipes.flatMap(({ name, detail, frames }, style) => {
     const pace = /tranquil|lent|calma/.test(request)
@@ -484,39 +538,6 @@ export function ideas(
       Math.floor(total / 15),
       Math.max(3, Math.round(total / (frames * pace))),
     );
-    const available = [...distinct];
-    let capacity = available.reduce((n, c) => n + c.frames, 0);
-    for (const c of copies)
-      if (capacity < total) {
-        available.push(c);
-        capacity += c.frames;
-      }
-    // Very short albums reuse disjoint ranges from the existing validated cut.
-    if (available.length < 3) {
-      const flat = clean(p.edl!)
-        .flat()
-        .map((cut) => ({
-          ...cut,
-          keepOriginalAudio:
-            cut.keepOriginalAudio ||
-            (originalSound && canUseOriginalAudio(byId.get(cut.clipId), cut)),
-        }));
-      const ordered =
-        style === 1
-          ? flat.reverse()
-          : style === 2
-            ? [...flat.slice(1), flat[0]]
-            : flat;
-      const acts = shape(p.edl!.acts.map((a) => ordered.splice(0, a.length)));
-      return [
-        {
-          name,
-          detail: "Pocas fuentes. Reordena los tramos existentes.",
-          acts,
-          missing: missingFrom(acts),
-        },
-      ];
-    }
     let n = Math.min(available.length, goal);
     const longest = available.map((c) => c.frames).sort((a, b) => b - a);
     while (
@@ -653,6 +674,14 @@ export function ideas(
     const key = JSON.stringify(framed);
     if (variants.has(key)) return [];
     variants.add(key);
-    return [{ name, detail, acts: framed, missing: missingFrom(framed) }];
+    const description =
+      archival && style
+        ? style === 1
+          ? "Más tiempo para los gestos y las miradas."
+          : "Cortes breves que siguen el movimiento."
+        : detail;
+    return [
+      { name, detail: description, acts: framed, missing: missingFrom(framed) },
+    ];
   });
 }
