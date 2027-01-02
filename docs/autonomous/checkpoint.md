@@ -2,9 +2,9 @@
 
 Read the [job ledger](execution-ledger.md) for states, the [product inventory](../product/current-state.md) for boundaries and the [quality review](../validation/quality.md) for evidence and confidence. Keep this page short enough to resume after a lost session. Confirm the active branch and remote checks before starting another run.
 
-## Daily briefing · 05:48 UTC
+## Daily briefing · 06:09 UTC
 
-- Main reached d4fee9e. PRs 23–110 passed both merge gates. Main passed after PR 109. Check [first start](../validation/first-start.md) if either runtime fails on a new library. The [editable cost model](../product/unit-economics.md) separates the streaming subscription from full-resolution storage.
+- Main reached 08d2d88. PRs 23–111 passed both merge gates. Main passed after PR 110. Check [first start](../validation/first-start.md) if either runtime fails on a new library. The [editable cost model](../product/unit-economics.md) separates the streaming subscription from full-resolution storage.
 - Start with the [mixed album](../validation/distinct-album.md) for 200 photographs, 30 recordings and all 28 steps. A [forgotten answer](../validation/keep-reply.md) made the three-minute film longer. In the [photo comparison](../validation/whole-answer.md), the extra silhouette suggested a speaker we could not identify. I prefer the recording. No family has judged it.
 - [Three winters](../validation/three-winters.md) tested a quieter approach to dates. [Two radio calls](../validation/hear-the-years.md) exposed a shared word missed by local transcription. Selecting the words manually and confirming each year made the pair audible. Withdrawal stopped future requests.
 - [Two approved films](../validation/chapters.md) played again after restoration. The [second household](../validation/second-household.md) could watch an independent copy without the editing library. Paired screens are revocable. Downloaded films must be treated as permanent gifts.
@@ -14,7 +14,7 @@ Read the [job ledger](execution-ledger.md) for states, the [product inventory](.
 ## Resume in order of dependency
 
 1. Check local changes, worktree owners, open PRs, latest commit and review status. Use the ledger to resume. Keep one worker per library and two implementation writers across separate worktrees. Never run tests in an owner's live library.
-2. After H131, find the restored line in H132 even where transcription dropped a word. Check the restored pair in H133 and H134 on separate screens.
+2. After H132, check one restored pair on the private shelf in H133 and on a chosen TV in H134. Try disconnection and a fresh start in H40.
 3. H135 → H136 → H137. Compare a different last photograph and an alternative to the returning score. Check the original soundtrack again after restoring.
 4. H138 → H140 → H141. Rediscover a phrase, save the exact preview and check a third year on a separate TV profile. Watch for accidental claims about identity.
 5. Keep independent review and human listening separate. Follow [family contributions](../validation/family-contributions.md), [two summers](../validation/place-history.md) and [levels](../validation/recording-level.md) with household feedback when available.
