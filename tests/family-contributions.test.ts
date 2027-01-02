@@ -755,6 +755,39 @@ test("two photo accounts keep separate consent through withdrawal and opt-in off
   db.update(siblingState, "succeeded");
   expect(() => submit(sibling, ana.account)).toThrow(/otro proyecto/);
   expect(getFamilyNotes(sibling).photoAccounts).toEqual([]);
+  // Two separate files can travel through different family members. The
+  // sender's withdrawal can get there before the account it refers to.
+  const early = make("Nora", "Era la noche anterior.");
+  const reserve = (
+    slip: unknown,
+    expectedRevision = getYearNotes(sibling).revision,
+  ) =>
+    editYears({
+      projectId: sibling,
+      expectedRevision,
+      action: { kind: "photo-slip", slip, beforeArrival: true },
+    });
+  const late = { ...early.account, projectId: sibling };
+  expect(() => submit(sibling, early.withdrawal)).toThrow(/no corresponde/);
+  expect(() =>
+    reserve({ ...early.withdrawal, sourceHash: second.sourceHash }),
+  ).toThrow(/foto/);
+  expect(() => reserve(late)).toThrow(/retirada/);
+  expect(getFamilyNotes(sibling).photoAccounts).toEqual([]);
+  const before = getYearNotes(sibling).revision;
+  const registered = reserve(early.withdrawal);
+  expect(registered).toBe(before + 1);
+  expect(() => reserve(early.withdrawal, before)).toThrow(/otra pestaña/);
+  expect(reserve(early.withdrawal)).toBe(registered);
+  expect(() => submit(sibling, late)).toThrow(/se retiró/);
+  expect(getFamilyNotes(sibling).photoAccounts).toEqual([
+    { sourceHash, id: late.id, withdrawn: true },
+  ]);
+  submit(sibling, { ...teo.account, projectId: sibling });
+  expect(() => reserve(teo.withdrawal)).toThrow(/revisar/);
+  expect(getFamilyNotes(sibling).photoAccounts[1]).toMatchObject({
+    author: "Mateo",
+  });
   const original = join(
     inputs,
     db.sources().folders.find((f) => f.id === folderId)!.label,
@@ -792,6 +825,13 @@ test("two photo accounts keep separate consent through withdrawal and opt-in off
   expect(() => applyYearChange(full, published.catalog!, nextSlip)).toThrow(
     /128 fichas/,
   );
+  expect(() =>
+    applyYearChange(full, published.catalog!, {
+      kind: "photo-slip",
+      slip: readPhotoSlip(JSON.stringify(early.withdrawal)),
+      beforeArrival: true,
+    }),
+  ).toThrow(/128 fichas/);
   const videoOnly: Catalog = {
     ...published.catalog!,
     clips: [{ ...published.catalog!.clips[0], photo: false }],

@@ -81,6 +81,8 @@ test("dos familiares cuentan lo que recuerdan y retiran su relato por separado",
     { author: "Mateo", text: "La barca trajo el pan para el almuerzo." },
   ];
   const returns: { story: string; withdrawal: string }[] = [];
+  const earlyStory = info.outputPath("relato-pendiente.json");
+  const earlySlip = info.outputPath("retirada-pendiente.json");
   for (const [index, { author, text }] of storytellers.entries()) {
     const context = await browser.newContext({
       offline: true,
@@ -132,9 +134,48 @@ test("dos familiares cuentan lo que recuerdan y retiran su relato por separado",
         .getByRole("button", { name: "Guardar mi relato para enviar" })
         .click();
       await (await returned).saveAs(story);
+      const id = JSON.parse(readFileSync(story, "utf8")).id.slice(0, 8);
+      const words = relative.getByLabel("Tu recuerdo");
+      const withdraw = relative.getByRole("button", {
+        name: "Guardar mi ficha de retirada",
+      });
+      if (index === 0) {
+        await words.fill(text + " ");
+        await expect(withdraw).toBeVisible({ timeout: 3000 });
+        await expect(agree).not.toBeChecked();
+        await agree.check();
+        const same = relative.waitForEvent("download");
+        await relative
+          .getByRole("button", { name: "Guardar mi relato para enviar" })
+          .click();
+        expect(readFileSync((await (await same).path())!, "utf8")).toBe(
+          readFileSync(story, "utf8"),
+        );
+        await words.fill("Otra tarde en el puerto.");
+        await expect(withdraw).toBeVisible();
+        await agree.check();
+        const different = relative.waitForEvent("download");
+        await relative
+          .getByRole("button", { name: "Guardar mi relato para enviar" })
+          .click();
+        await (await different).saveAs(earlyStory);
+        const nextId = JSON.parse(readFileSync(earlyStory, "utf8")).id.slice(
+          0,
+          8,
+        );
+        expect(nextId).not.toEqual(id);
+        const second = relative.waitForEvent("download");
+        await relative
+          .getByRole("button", {
+            name: "Guardar mi ficha de retirada · " + nextId,
+          })
+          .click();
+        await (await second).saveAs(earlySlip);
+        await screenshot(relative.locator("main"), "05-dos-fichas.png");
+      }
       const receipt = relative.waitForEvent("download");
       await relative
-        .getByRole("button", { name: "Guardar mi ficha de retirada" })
+        .getByRole("button", { name: "Guardar mi ficha de retirada · " + id })
         .click();
       await (await receipt).saveAs(withdrawal);
       const storyText = readFileSync(story, "utf8");
@@ -240,6 +281,9 @@ test("dos familiares cuentan lo que recuerdan y retiran su relato por separado",
   expect(restoredId).not.toBe(originalId);
   await showAccounts();
   await expect(accounts.locator("blockquote")).toHaveCount(2);
+  await received.setInputFiles(earlyStory);
+  await expect(accounts.getByRole("alert")).toContainText("nueva invitación");
+  await expect(accounts).not.toContainText("Otra tarde");
   // A second owner tab has this withdrawal open for review. Its copy of
   // the words and author must disappear when the first tab accepts it.
   const other = await page.context().newPage();
@@ -253,6 +297,9 @@ test("dos familiares cuentan lo que recuerdan y retiran su relato por separado",
     .setInputFiles(returns[0].withdrawal);
   await expect(otherAccounts.getByRole("group")).toContainText(
     storytellers[0].text,
+  );
+  await expect(otherAccounts.getByRole("group")).toContainText(
+    "Las copias guardadas anteriormente",
   );
   await acceptFile(returns[0].withdrawal, "withdrawal");
   await expect(otherAccounts.locator("blockquote")).toHaveCount(1);
@@ -269,6 +316,7 @@ test("dos familiares cuentan lo que recuerdan y retiran su relato por separado",
   await accounts
     .getByRole("button", { name: "Retirar el relato de Mateo" })
     .click();
+  await expect(accounts).toContainText("Las copias guardadas anteriormente");
   await accounts.getByRole("button", { name: "Cancelar", exact: true }).click();
   await expect(accounts.locator("blockquote")).toHaveCount(1);
   await page.goto("/projects/" + originalId + "/preview");
@@ -306,6 +354,24 @@ test("dos familiares cuentan lo que recuerdan y retiran su relato por separado",
       ) + "\n",
     );
 
+  // A withdrawal can arrive first. The organizer must check it and agree.
+  await received.setInputFiles(earlySlip);
+  await expect(accounts.getByRole("group")).toContainText(
+    "aún no está guardado",
+  );
+  await expect(
+    accounts.getByRole("button", { name: "Confirmar la retirada" }),
+  ).toBeDisabled();
+  await screenshot(accounts.locator(".."), "06-retirada-primero.png");
+  await accounts.getByRole("button", { name: "Cancelar revisión" }).click();
+  await received.setInputFiles(earlyStory);
+  await expect(accounts.getByRole("group")).toContainText("Otra tarde");
+  await accounts.getByRole("button", { name: "Cancelar revisión" }).click();
+  await acceptFile(earlySlip, "withdrawal");
+  await received.setInputFiles(earlyStory);
+  await expect(accounts.getByRole("status")).toContainText("ya se retiró");
+  await expect(accounts).not.toContainText("Otra tarde");
+  await expect(accounts.locator("blockquote")).toHaveCount(1);
   await page.goto("/projects/" + originalId);
   page.once("dialog", (dialog) => dialog.accept());
   await page.getByRole("button", { name: "Reimportar", exact: true }).click();
