@@ -308,7 +308,7 @@ export function StoryPicker({
   // technical acts would otherwise restart the player twice and make
   // "Repetir toma" loop just the first third. Keep the real EDL untouched.
   const preview = useMemo(() => {
-    if (!continuous || !hasAmbience || story.kind !== "sequence") return draft;
+    if (!continuous || story.kind !== "sequence") return draft;
     const takes = draft.acts.flat();
     if (
       takes.some(
@@ -321,7 +321,7 @@ export function StoryPicker({
       ...draft,
       acts: [[{ ...takes[0], outFrame: takes.at(-1)!.outFrame }]],
     };
-  }, [continuous, hasAmbience, story.kind, draft]);
+  }, [continuous, story.kind, draft]);
   const duration = (story.edl.durationFrames / 30).toLocaleString("es", {
     maximumFractionDigits: 1,
   });
@@ -507,7 +507,7 @@ export function StoryPicker({
           {voiceCue && (
             <FirstVoiceNotice
               cue={voiceCue}
-              id={p.id}
+              p={p}
               story={selected + 1}
               keepStoryOpen={selected > 0 || pendingStories.length > 0}
             />

@@ -4,6 +4,7 @@ import type { Project } from "./schemas/commands";
 
 type VoiceCue = {
   clipNumber: number;
+  outside?: true;
   at: number;
   inFrame: number;
   outFrame: number;
@@ -37,14 +38,13 @@ export function firstVoiceCue(p: Project, story = 1): VoiceCue | undefined {
   const withSound = new Set(
     catalog.clips.filter((c) => c.hasAudio && !c.photo).map((c) => c.clipId),
   );
-  if (
-    edl.acts
-      .flat()
-      .some((cut) => cut.keepOriginalAudio && withSound.has(cut.clipId))
-  )
+  const cuts = edl.acts.flat();
+  if (cuts.some((cut) => cut.keepOriginalAudio && withSound.has(cut.clipId)))
     return;
+  const pictured = new Set(cuts.map((cut) => cut.clipId));
 
   let first: VoiceCue | undefined;
+  let best = -1;
   for (const [index, clip] of catalog.clips.entries()) {
     if (
       !withSound.has(clip.clipId) ||
@@ -59,11 +59,18 @@ export function firstVoiceCue(p: Project, story = 1): VoiceCue | undefined {
     const voice = clip.voice?.find((s) => validClipRange(clip, s));
     const line = lines?.find((l) => !/[()[\]♪♫]/u.test(l.text));
     const span = gap ?? voice ?? line;
-    if (!span || (first && !gap)) continue;
+    if (!span) continue;
+    const outside = !pictured.has(clip.clipId);
+    // An unused recording may help when there is no lead in the edit.
+    // Never displace a visible recording just because another has a gap.
+    const rank = (outside ? 0 : 2) + (gap ? 1 : 0);
+    if (rank <= best) continue;
+    best = rank;
     const at =
       gap?.omissionAfter && !gap.omissionBefore ? gap.outFrame : span.inFrame;
     const cue: VoiceCue = {
       clipNumber: index + 1,
+      ...(outside && { outside: true as const }),
       at,
       inFrame: Math.max(0, at - 60),
       outFrame: Math.min(
@@ -72,14 +79,15 @@ export function firstVoiceCue(p: Project, story = 1): VoiceCue | undefined {
       ),
       evidence: gap ? "omission" : voice ? "voice" : "transcript",
     };
-    if (gap) return cue;
+    if (gap && !outside) return cue;
     first = cue;
   }
   return first;
 }
 
 // A transcript may survive only at the end of a recording. When the
-// highlighted gap and the earliest other voice are disjoint, offer both.
+// onset precedes the gap by at least a second, offer both, even when
+// continuous speech extends into the gap.
 // Never infer that a detector located the missing words or a new speaker.
 export function earlierVoice(
   clip: NonNullable<Project["catalog"]>["clips"][number],
@@ -87,7 +95,7 @@ export function earlierVoice(
 ) {
   if (gap.evidence !== "omission") return;
   const voice = clip.voice
-    ?.filter((v) => validClipRange(clip, v) && v.outFrame <= gap.inFrame)
+    ?.filter((v) => validClipRange(clip, v) && v.inFrame <= gap.inFrame - 30)
     .sort((a, b) => a.inFrame - b.inFrame)[0];
   if (!voice) return;
   return {
@@ -108,27 +116,40 @@ export function voiceEvidence(cue: VoiceCue) {
     clipTime(cue.at) +
     " en el clip " +
     cue.clipNumber +
-    "."
+    (cue.outside ? ", que no aparece en este montaje." : ".")
   );
+}
+
+// Scope owner navigation to the version actually on screen. Do not put
+// transcript words, filenames or the private search query in this link.
+export function voiceScope(p: Project, story: number) {
+  const origin = p.edl
+    ? "film-" + p.output?.receipt?.final.sha256
+    : "story-" + p.stories?.[story - 1]?.id;
+  return [p.run.id, p.revision, origin].join(".");
 }
 
 export function FirstVoiceNotice({
   cue,
-  id,
+  p,
   story = 1,
   keepStoryOpen = false,
 }: {
   cue: VoiceCue;
-  id: string;
+  p: Project;
   story?: number;
   keepStoryOpen?: boolean;
 }) {
+  const query = new URLSearchParams({
+    voz: String(story),
+    origen: voiceScope(p, story),
+  });
   return (
     <div className="stack">
       <p>Este montaje deja fuera el sonido original. {voiceEvidence(cue)}</p>
       <a
         className="btn"
-        href={`/projects/${id}/catalog?voz=${story}#voz-original`}
+        href={`/projects/${p.id}/catalog?${query}#voz-original`}
         target={keepStoryOpen ? "_blank" : undefined}
         rel={keepStoryOpen ? "noopener" : undefined}
       >

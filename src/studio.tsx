@@ -34,6 +34,7 @@ import {
   firstVoiceCue,
   FirstVoiceNotice,
   voiceEvidence,
+  voiceScope,
 } from "./first-voice";
 import { previewClock } from "./clip-search";
 import { StoryPicker } from "./story-picker";
@@ -1487,11 +1488,13 @@ export function ProjectView({
   view,
   listen = false,
   voiceStory,
+  voiceOrigin,
 }: {
   id: string;
   view: string;
   listen?: boolean;
   voiceStory?: number;
+  voiceOrigin?: string;
 }) {
   const { data, isError, refetch, isFetching } = useLibrary();
   const p = data?.projects.find((x) => x.id === id);
@@ -1848,9 +1851,7 @@ export function ProjectView({
                   ? "Sin música"
                   : data?.music.find((x) => x.id === p.musicId)?.label}
             </small>
-            {savedVoiceCue && (
-              <FirstVoiceNotice cue={savedVoiceCue} id={p.id} />
-            )}
+            {savedVoiceCue && <FirstVoiceNotice cue={savedVoiceCue} p={p} />}
             {p.evidence && (
               <small>
                 {Object.values(p.evidence).filter((x) => x.transfer).length}{" "}
@@ -2064,15 +2065,17 @@ export function ProjectView({
         </section>
       )}
       {view === "catalog" &&
-        p.catalog &&
         (voiceStory ? (
           <OriginalVoiceReview
-            key={id + "/" + voiceStory}
+            key={JSON.stringify([id, voiceStory, voiceOrigin])}
             p={p}
             story={voiceStory}
+            origin={voiceOrigin}
           />
         ) : (
-          <ClipTable key={id + String(listen)} p={p} listen={listen} />
+          p.catalog && (
+            <ClipTable key={id + String(listen)} p={p} listen={listen} />
+          )
         ))}
       {view === "director" && p.edl && p.catalog && (
         <div
@@ -2219,8 +2222,17 @@ export function ProjectView({
   );
 }
 type Clip = Catalog["clips"][number];
-function OriginalVoiceReview({ p, story }: { p: Project; story: number }) {
-  const cue = firstVoiceCue(p, story);
+function OriginalVoiceReview({
+  p,
+  story,
+  origin,
+}: {
+  p: Project;
+  story: number;
+  origin?: string;
+}) {
+  const cue =
+    origin === voiceScope(p, story) ? firstVoiceCue(p, story) : undefined;
   const [selected, select] = useState<{
     clip: Clip;
     inFrame: number;
@@ -2232,6 +2244,11 @@ function OriginalVoiceReview({ p, story }: { p: Project; story: number }) {
   }, []);
   const clip = cue && p.catalog?.clips[cue.clipNumber - 1];
   const earlier = cue && clip && earlierVoice(clip, cue);
+  // A proposal or a retry can temporarily hide the cue. Closing also
+  // forgets the play request so that its return never starts audio.
+  useLayoutEffect(() => {
+    if (selected && selected.clip !== clip) select(undefined);
+  }, [clip, selected]);
   return (
     <section
       className="act stack"
@@ -2266,7 +2283,7 @@ function OriginalVoiceReview({ p, story }: { p: Project; story: number }) {
                 onClick={() => select({ clip, ...earlier })}
               >
                 <Play aria-hidden />
-                Escuchar otra posible voz
+                Escuchar antes del salto
               </button>
             </>
           )}

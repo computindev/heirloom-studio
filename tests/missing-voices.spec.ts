@@ -114,10 +114,11 @@ test("revisar en Clips el salto de una historia sin micrófono, sin autorizarlo 
     });
     await review.focus();
     await page.keyboard.press("Enter");
-    const fromStory = page.url();
     const section = page.getByRole("region", { name: "Revisar el original" });
     const play = section.getByRole("button", { name: /Escuchar el clip 1/ });
     await expect(play).toBeFocused();
+    const fromStory = page.url();
+    expect(new URL(fromStory).searchParams.get("origen")).toContain(story.id);
     await test.info().attach("escucha-en-clips", {
       body: await section.screenshot(),
       contentType: "image/png",
@@ -198,6 +199,34 @@ test("revisar en Clips el salto de una historia sin micrófono, sin autorizarlo 
       page.getByRole("link", { name: "Volver al resumen" }),
     ).toBeVisible();
     const fromPublication = page.url();
+    // A proposal hides this review. Discarding it in the other tab must
+    // never bring a playing excerpt back without another deliberate press.
+    await other.click();
+    await expect(dialog.locator("video")).toHaveAttribute("src", /^blob:/, {
+      timeout: 10000,
+    });
+    const replace = db.prepare("UPDATE projects SET data=? WHERE id=?");
+    const refresh = () =>
+      page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
+    replace.run(
+      JSON.stringify({
+        ...p,
+        proposal: p.edl,
+        proposalId: randomUUID(),
+        updated: 1,
+      }),
+      p.id,
+    );
+    await refresh();
+    await expect(section).toContainText(
+      "Este fragmento ya no está disponible",
+      { timeout: 10000 },
+    );
+    await expect(dialog).toHaveCount(0);
+    replace.run(publishedRow, p.id);
+    await refresh();
+    await expect(play).toBeVisible({ timeout: 10000 });
+    await expect(dialog).toHaveCount(0);
     expect(fromPublication).not.toBe(fromStory);
     await page.goto(fromStory);
     await expect(section).toContainText("Este fragmento ya no está disponible");
@@ -219,7 +248,7 @@ test("revisar en Clips el salto de una historia sin micrófono, sin autorizarlo 
     ).toBeVisible();
     expect(
       moments.filter((url) => !url.searchParams.has("still")),
-    ).toHaveLength(2);
+    ).toHaveLength(3);
     expect(row()).toBe(publishedRow);
   } finally {
     db.prepare("DELETE FROM projects WHERE id=?").run(p.id);

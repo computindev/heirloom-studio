@@ -391,6 +391,10 @@ test("el primer montaje sin micrófono lleva al borde del salto sin copiar texto
     ["omissionBefore", 60],
     ["omissionAfter", 85],
   ] as const) {
+    p.edl = {
+      ...p.edl!,
+      acts: [take("a", 0), take(last.clipId, 50), take("a", 15)],
+    };
     p.catalog = {
       ...catalog,
       clips: [base, { ...last, transcript: [{ ...line, [edge]: true }] }],
@@ -493,6 +497,8 @@ test("el aviso prefiere una grabación que sí aparece en la película", () => {
     ],
   };
   expect(firstVoiceCue(p)?.clipNumber).toBe(2);
+  p.catalog = { ...p.catalog!, clips: [p.catalog!.clips[0], short] };
+  expect(firstVoiceCue(p)).toMatchObject({ clipNumber: 1, outside: true });
 });
 
 test("el comienzo de una voz larga puede estar muy lejos de las palabras que sobrevivieron", () => {
