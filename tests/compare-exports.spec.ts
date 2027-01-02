@@ -298,6 +298,15 @@ test("compare unobstructed pictures on a narrow phone and download exactly the v
 }) => {
   await page.setViewportSize({ width: 320, height: 704 });
   const { a, b, select, p, other, original } = await pair(page);
+  const viewer = page.getByRole("link", { name: "Descargar visor familiar" });
+  await expect(viewer).toBeVisible({ timeout: 4000 });
+  const handoff = page.waitForEvent("download");
+  await viewer.click();
+  const file = await handoff;
+  expect(file.suggestedFilename()).toBe("ver-en-familia.html");
+  expect(readFileSync(await file.path(), "utf8")).toBe(
+    readFileSync("public/ver-en-familia.html", "utf8"),
+  );
   const originalBox = await a.boundingBox();
   expect(await select.locator("option").last().innerText()).toBe(
     "Versión 2 · 00:02",

@@ -146,6 +146,8 @@ En **Vista previa → Ver en TV** puedes usar AirPlay desde la app de Mac o pant
 
 Para regalar una versión completa, ve a **Abrir capítulos → Crear una copia para ver en familia**. Elige si quieres incluir algún subtítulo y comparte la carpeta con `Ver.html`. Esta [copia sin conexión](docs/portability.md#compartir-una-historia-para-ver-en-familia) es permanente y se guarda sin cifrar.
 
+Para pedir una opinión sobre un momento, descarga el MP4 de la versión actual y el **visor familiar** en **Vista previa**. Si te devuelven un archivo de respuesta, ábrelo en **Montaje → Respuesta familiar**. Elige una marca para verla en pausa. [Cómo probar una imagen distinta sin perder la voz](docs/validation/returned-marks.md).
+
 ## Google Fotos y Gemini
 
 Si Gemini falla al elegir los cortes y ya existe un catálogo completo, abre **Clips → Montar en local** para terminar la primera edición sin nuevas llamadas. **Reintentar con Gemini** puede consumir cuota. [Cómo recuperar la película y comprobar los modelos efectivos](docs/google-fotos.md#recuperar-un-montaje-de-gemini).

@@ -5,6 +5,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { returnedMarks } from "./returned-marks";
 import { hash } from "../src/server/editorial/bounds";
 
 test("proteger una respuesta, cambiar la foto, recortar el plano y exportar desde el móvil", async ({
@@ -358,15 +359,34 @@ test("proteger una respuesta, cambiar la foto, recortar el plano y exportar desd
       );
     expect(a.length).toBe((end - spans[0].inFrame) * 400);
     expect(b.length).toBe(a.length);
-    let xy = 0,
-      xx = 0,
-      yy = 0;
-    for (let i = 0; i < a.length; i++) {
-      xy += a[i] * b[i];
-      xx += a[i] * a[i];
-      yy += b[i] * b[i];
+    // Programme mastering moves the gain during speech. Test every frame
+    // on the original clock so a loud word cannot hide a missing quiet one.
+    // The sources are synthesized, including a 15-frame digital pause.
+    const samplesPerFrame = 400;
+    for (let start = 0; start < a.length; start += samplesPerFrame) {
+      let xy = 0,
+        xx = 0,
+        yy = 0;
+      for (let i = start; i < start + samplesPerFrame; i++) {
+        xy += a[i] * b[i];
+        xx += a[i] * a[i];
+        yy += b[i] * b[i];
+      }
+      const frame = spans[0].inFrame + start / samplesPerFrame;
+      const label = "Source frame " + frame;
+      if (frame >= spans[0].outFrame && frame < spans[1].inFrame) {
+        // Allow low-level resampler and AAC tails on the adjoining frames.
+        expect(Math.sqrt(yy / samplesPerFrame), label).toBeLessThan(0.0001);
+      } else {
+        expect(xx, label).toBeGreaterThan(0);
+        expect(xy / Math.sqrt(xx * yy), label).toBeGreaterThan(0.98);
+        // Correlation by itself would pass an almost inaudible copy.
+        expect(Math.sqrt(yy / xx), label).toBeGreaterThan(0.8);
+        expect(Math.sqrt(yy / xx), label).toBeLessThan(5);
+      }
     }
-    expect(xy / Math.sqrt(xx * yy)).toBeGreaterThan(0.98);
+    await returnedMarks(page, published, spans[0].inFrame + 3);
+    expect(db.get(projectId).revision).toBe(3);
   } finally {
     sql.close();
     rmSync(fixture, { recursive: true, force: true });

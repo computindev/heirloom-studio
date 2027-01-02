@@ -11,6 +11,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { randomUUID } from "node:crypto";
+import { answerChoices } from "../src/kept-moment";
 import { captionProject } from "./caption-project";
 
 const dir = mkdtempSync(join(tmpdir(), "heirloom-tv-"));
@@ -59,6 +60,21 @@ async function publish(name: string, source: string, historical = false) {
     durationFrames: 450,
     acts: [act("A", 0), act("B", 150), act("C", 0)],
   };
+  if (name === "Al caer la tarde") {
+    // One eligible synthetic edition. The other tests still grant the film alone.
+    const acts: typeof p.edl.acts = [
+      [{ ...p.edl.acts[0][0], clipId: "intro" }],
+      ...p.edl.acts.slice(1),
+    ];
+    p.musicFrames = 450;
+    p.edl = {
+      ...p.edl,
+      acts,
+      catalogHash: hash(p.catalog),
+      beatsHash: hash(p.grid),
+      keptMoment: answerChoices(acts.flat(), 1, p.catalog.clips[0])[0],
+    };
+  }
   p.output!.id = hash(name) + ".mp4";
   p.output!.frames = 450;
   mkdirSync(artifact(p, ""), { recursive: true });

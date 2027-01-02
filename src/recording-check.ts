@@ -1,3 +1,4 @@
+import { pausedSource } from "./mix";
 import type { Piece } from "./arrange";
 import { indexTimeline } from "./comparison";
 import { momentAt, validMoment } from "./kept-moment";
@@ -84,8 +85,10 @@ export function recordingCheck(p: Project): RecordingCheck | undefined {
   const timeline = indexTimeline(cuts);
   if (timeline.frames !== edl.durationFrames) return;
   const clips = new Map(catalog.clips.map((clip) => [clip.clipId, clip]));
-  const protectedAt = (cut: Piece, span: Span) =>
-    cut.muteMusic || (mark?.clipId === cut.clipId && overlaps(mark, span));
+  const protectedSpans = (cut: Piece) =>
+    [pausedSource(cut), mark?.clipId === cut.clipId ? mark : undefined].filter(
+      (span): span is Span => !!span && overlaps(cut, span),
+    );
   // Integer tenths of a dB keep the threshold boundaries exact.
   const absoluteFloor = -252,
     minimumContrast = 108;
@@ -98,7 +101,7 @@ export function recordingCheck(p: Project): RecordingCheck | undefined {
     const clip = clips.get(cut.clipId);
     if (
       !clip ||
-      protectedAt(cut, span) ||
+      protectedSpans(cut).some((s) => overlaps(s, span)) ||
       clip.reservedVoice?.some((r) => overlaps(r, span))
     )
       return false;
@@ -128,7 +131,6 @@ export function recordingCheck(p: Project): RecordingCheck | undefined {
   for (const { cut } of timeline.shots) {
     const clip = clips.get(cut.clipId);
     if (
-      !protectedAt(cut, cut) ||
       !cut.keepOriginalAudio ||
       !clip?.hasAudio ||
       clip.photo ||
@@ -136,17 +138,17 @@ export function recordingCheck(p: Project): RecordingCheck | undefined {
     )
       continue;
     const voices = [...(clip.voice ?? []), ...(clip.transcript ?? [])];
-    const protectedSpan =
-      cut.muteMusic || !mark
-        ? cut
-        : {
-            inFrame: Math.max(cut.inFrame, mark.inFrame),
-            outFrame: Math.min(cut.outFrame, mark.outFrame),
-          };
-    const first = Math.ceil(protectedSpan.inFrame / 3);
-    const bins = binsInside(p, clip, protectedSpan).filter((_, i) => {
-      const center = (first + i) * 3 + 1.5;
-      return voices.some((v) => v.inFrame <= center && center < v.outFrame);
+    const protectedRanges = protectedSpans(cut);
+    if (!protectedRanges.length) continue;
+    const first = Math.ceil(cut.inFrame / 3);
+    const bins = binsInside(p, clip, cut).filter((_, i) => {
+      const frame = (first + i) * 3;
+      const center = frame + 1.5;
+      return (
+        protectedRanges.some(
+          (s) => s.inFrame <= frame && frame + 3 <= s.outFrame,
+        ) && voices.some((v) => v.inFrame <= center && center < v.outFrame)
+      );
     });
     if (bins.length < 8) continue;
     bins.sort((a, b) => a - b);

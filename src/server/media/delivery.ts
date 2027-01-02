@@ -57,6 +57,12 @@ type Read = () => string;
 const verified = new Map<string, Read>();
 const working = new Map<string, Promise<Read>>();
 
+// A comparison may only consume a viewing copy that was already inspected.
+// The retained callback rechecks both stamps without creating a derivative.
+export function preparedDelivery(file: string, expectedSHA: string) {
+  return verified.get(file + "\0" + expectedSHA);
+}
+
 async function prepare(file: string, expected: string): Promise<Read> {
   const source = unchangedFile(file);
   const signal = AbortSignal.timeout(15 * 60 * 1000);

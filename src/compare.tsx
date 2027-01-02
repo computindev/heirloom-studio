@@ -15,12 +15,7 @@ import {
   useRef,
   useState,
 } from "react";
-import {
-  answerAudioCuts,
-  endingRamp,
-  musicPauses,
-  firstReturnShot,
-} from "./mix";
+import { answerAudioCuts, endingRamp, musicPauses, pausedSource } from "./mix";
 import {
   changedRanges,
   comparisonSide,
@@ -91,11 +86,13 @@ export function CompareEdits({
   onReview,
   savedPreview,
   fileReview,
+  proposedAnswer,
   inspectRef,
 }: {
   p: Project;
   acts: Sequence;
   savedPreview?: Sequence;
+  proposedAnswer?: DraftEdit["keptMoment"];
   fileReview?: { open: DraftEdit; keptMoment: DraftEdit["keptMoment"] };
   inspectRef?: Ref<InspectMoment>;
   finish?: Look;
@@ -149,7 +146,7 @@ export function CompareEdits({
     ? undefined
     : fileReview
       ? fileReview.keptMoment
-      : p.edl?.keptMoment;
+      : (proposedAnswer ?? p.edl?.keptMoment);
   const openMic = useMemo(
     () => answerAudioCuts(current.flat(), openMark),
     [current, openMark],
@@ -158,15 +155,12 @@ export function CompareEdits({
     () => answerAudioCuts(acts.flat(), newMark),
     [acts, newMark],
   );
-  const pauses = useMemo(() => musicPauses(newMic), [newMic]);
-  const firstReturn =
-    !!finish?.quietReturn !== !!openFinish?.quietReturn
-      ? firstReturnShot(acts.flat())
-      : -1;
-  // Hear the end of the unscored shot before either entrance.
+  const pauses = useMemo(() => musicPauses(acts.flat()), [acts]);
+  const firstReturn = pauses.find((w) => w.end < after.frames);
+  // Start inside the pause, even when the first return is inside shot one.
   const returnCue =
-    firstReturn > 0
-      ? Math.max(pauses[0].start, after.shots[firstReturn].start - 30)
+    firstReturn && !!finish?.quietReturn !== !!openFinish?.quietReturn
+      ? Math.max(firstReturn.start, firstReturn.end - 30)
       : undefined;
   const bridgeCue =
     !!finish?.musicBridge !== !!openFinish?.musicBridge
@@ -356,7 +350,9 @@ export function CompareEdits({
                 onClick={() => visit(useNew, protectedFrame)}
               >
                 {mark?.answer
-                  ? "Ir a la respuesta protegida"
+                  ? useNew && proposedAnswer
+                    ? "Ir a la respuesta elegida"
+                    : "Ir a la respuesta protegida"
                   : "Ir a la toma protegida"}{" "}
                 · {timecode(protectedFrame)}
               </button>
@@ -417,7 +413,9 @@ export function CompareEdits({
               ? "Silencio original"
               : cuts[selected].muteMusic
                 ? "Sin música"
-                : "Con música"}
+                : pausedSource(cuts[selected])
+                  ? "Música con pausa"
+                  : "Con música"}
             {cuts[selected].cutawayPhotoId && " · Foto sobre la grabación"}
             {side === "saved" &&
               cursor &&

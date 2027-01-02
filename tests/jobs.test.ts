@@ -730,7 +730,7 @@ test("another opening leaves the early exchange, music, overlays and last image 
   expect(chat.changes.join(" ")).toMatch(/primera foto/);
   const { keepShot } = await import("../src/kept-moment");
   const marked = replay();
-  marked.edl = { ...marked.edl, keptMoment: keepShot(saved[4], later) };
+  marked.edl = { ...marked.edl, keptMoment: keepShot(saved[4], later, saved) };
   expect(nextLocalCut(marked)!.acts.flat()[0].clipId).toBe("late");
   const shorter: typeof catalog = {
     ...later,

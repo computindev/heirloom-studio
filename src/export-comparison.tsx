@@ -429,6 +429,26 @@ export function ExportComparison({
       >
         {download}
       </Screening>
+      {download && (
+        <div className="stack">
+          <div className="actions">
+            <a
+              className="btn"
+              href="/ver-en-familia.html"
+              download="ver-en-familia.html"
+            >
+              <Download aria-hidden /> Descargar visor familiar
+            </a>
+          </div>
+          <small>
+            Entrega el visor junto al MP4 elegido para que tu familia pueda
+            marcar momentos sin conexión. Si te devuelven una respuesta para la
+            versión actual, ábrela en Montaje → Respuesta familiar. Solo
+            comparte una copia si quienes aparecen están de acuerdo. Una vez
+            entregada, no podrás retirarla.
+          </small>
+        </div>
+      )}
       {old && (
         <>
           <HistoricalCaptionPlayer
