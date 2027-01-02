@@ -87,6 +87,9 @@ export function editSnapshot(
         c.originalReduction ?? 0,
         !!c.muteMusic,
         c.cutawayPhotoId,
+        ...(c.musicPause
+          ? [[c.musicPause.inFrame, c.musicPause.outFrame]]
+          : []),
       ]),
     ),
     finish.title,

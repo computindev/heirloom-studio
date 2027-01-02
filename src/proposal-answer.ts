@@ -1,3 +1,4 @@
+import { sameMusicPause } from "./mix";
 import { Schema as S } from "effect";
 import { plainLook, type Candidate } from "./agent/types";
 import { archivalSilence } from "./archival-silence";
@@ -30,6 +31,7 @@ export function changedAnswerPhoto(
         before.outFrame !== after.outFrame ||
         before.keepOriginalAudio !== after.keepOriginalAudio ||
         before.originalReduction !== after.originalReduction ||
+        !sameMusicPause(before, after) ||
         !!before.muteMusic !== !!after.muteMusic
       )
         return;
