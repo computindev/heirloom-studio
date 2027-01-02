@@ -27,7 +27,13 @@ type WithMark = { voiceMark?: VoiceMark };
 type Clip = Catalog["clips"][number];
 type SavedProject = Pick<
   Project,
-  "id" | "name" | "mode" | "catalog" | "evidence" | "indexErrors"
+  | "id"
+  | "name"
+  | "mode"
+  | "catalog"
+  | "evidence"
+  | "indexErrors"
+  | "editingDigests"
 >;
 type Event = Extract<MemoryReason, "voice" | "laughter" | "sonrisa" | "abrazo">;
 
@@ -302,6 +308,9 @@ export function findMemories<A extends SavedProject>(
             inFrame: hit.inFrame,
             outFrame: hit.outFrame,
             reasons: [marked ? "ownerVoice" : "transcript"],
+            ...(marked && project.editingDigests?.[saved.clipId]
+              ? { canJoinMovie: true as const }
+              : {}),
           },
         });
         continue;
@@ -401,9 +410,15 @@ export function findMemories<A extends SavedProject>(
   }
   if (input.compareYears) {
     const byYear = new Map<number, { match: YearPhraseMatch; clip: Clip }>();
-    for (const entry of dated.values())
-      if (!byYear.has(entry.match.documentedYear))
+    // A single visible result per year. Prefer an owner's marked selection
+    // to an automatic match, and verified editing media for the shared film.
+    const rank = (hit: YearPhraseMatch) =>
+      hit.canJoinMovie ? 2 : hit.reasons.includes("ownerVoice") ? 1 : 0;
+    for (const entry of dated.values()) {
+      const previous = byYear.get(entry.match.documentedYear);
+      if (!previous || rank(previous.match) < rank(entry.match))
         byYear.set(entry.match.documentedYear, entry);
+    }
     if (byYear.size >= 2)
       response.matches = [...byYear.values()]
         .sort((a, b) => a.match.documentedYear - b.match.documentedYear)
