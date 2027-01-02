@@ -64,7 +64,8 @@ export function contextFor(p: Project, t: Turn) {
           shot: i + 1,
           frames: c.outFrame - c.inFrame,
           hasAudio: !!media.get(c.clipId)?.hasAudio,
-          mic: c.keepOriginalAudio,
+          mic: c.keepOriginalAudio || !!c.closingSound,
+          ...(c.closingSound ? { continuedRecording: true } : {}),
           ...(c.originalReduction
             ? { originalReduction: c.originalReduction }
             : {}),

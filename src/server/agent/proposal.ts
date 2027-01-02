@@ -1,3 +1,9 @@
+import {
+  carried,
+  sameCarry,
+  ownerCarry,
+  checkCarriedSound,
+} from "../../closing-sound";
 import { plainLook, type Look } from "../../agent/types";
 import type { Project } from "../../schemas/commands";
 import type { Draft } from "../../schemas/contracts";
@@ -70,6 +76,9 @@ export function proposedEdit(p: Project, draft: typeof Draft.Type) {
     p.catalog,
     p.edl.keptMoment,
   );
+  if (!sameCarry(carried(p.edl.acts.flat()), carried(edl.acts.flat())))
+    throw new EditRequestError(ownerCarry, "review_in_studio");
+  checkCarriedSound(p, edl);
   if (edl.durationFrames > editFrameLimit(p))
     throw new EditRequestError(
       "La propuesta supera la duración de la pista.",
@@ -141,6 +150,17 @@ export function editSnapshot(
         c.originalReduction ?? 0,
         !!c.muteMusic,
         c.cutawayPhotoId,
+        ...(c.closingSound
+          ? [
+              [
+                "closingSound",
+                c.closingSound.clipId,
+                c.closingSound.inFrame,
+                c.closingSound.outFrame,
+                c.closingSound.wasMuted,
+              ],
+            ]
+          : []),
         ...(c.musicPause
           ? [[c.musicPause.inFrame, c.musicPause.outFrame]]
           : []),

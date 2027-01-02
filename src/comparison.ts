@@ -1,3 +1,4 @@
+import { sameCarry } from "./closing-sound";
 import { pausedSource } from "./mix";
 import { cutawayWindow } from "./cutaway";
 import { lengthOf, type Piece } from "./arrange";
@@ -93,6 +94,7 @@ export function changedRanges(before: Timeline, after: Timeline) {
       a.cut.inFrame === b.cut.inFrame &&
       a.cut.originalReduction === b.cut.originalReduction &&
       a.cut.keepOriginalAudio === b.cut.keepOriginalAudio &&
+      sameCarry(a.cut.closingSound, b.cut.closingSound) &&
       quiet(a, time) === quiet(b, time) &&
       a.cut.cutawayPhotoId === b.cut.cutawayPhotoId;
     if (!same && !changing) ranges.push(time);

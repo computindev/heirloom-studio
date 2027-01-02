@@ -1,3 +1,4 @@
+import { checkCarriedSound } from "../../closing-sound";
 import { checkWind } from "../../wind";
 import { archivalSilence, completeSilentSamples } from "../../archival-silence";
 import type { Project } from "../../schemas/commands";
@@ -20,6 +21,7 @@ export function mixIdentity(
 // Both engines can return a cached movie before rendering any media.
 export function validateAudioPlan(p: Project, plan: RenderPlan) {
   checkWind(p, plan.edl);
+  checkCarriedSound(p, plan.edl);
   const archival = p.musicId === archivalSilence;
   if (!archival && !plan.archivalSilence) return;
   if (

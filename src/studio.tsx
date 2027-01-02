@@ -2670,7 +2670,7 @@ function Director({
         dirty={setDrafting}
         voiceOrigin={voiceOrigin}
         listening={listening}
-        save={({ acts, finish, keptMoment }) => {
+        save={({ acts, finish, keptMoment, closingReview }) => {
           const key = recoveryKey(p);
           const unchanged = sameMoment(keptMoment, p.edl!.keptMoment);
           let checkpoint: string | null = null;
@@ -2681,6 +2681,7 @@ function Director({
             {
               ...base(),
               action: "save",
+              ...(closingReview && { closingReview }),
               expectedCatalogHash: p.edl!.catalogHash,
               ...(unchanged
                 ? {}
@@ -2804,12 +2805,18 @@ function Director({
                         save(x, { op: "audio", keep: !x.keepOriginalAudio })
                       }
                     >
-                      {x.keepOriginalAudio ? <Volume2 /> : <VolumeX />}
-                      {!clip.hasAudio
-                        ? "Sin audio"
-                        : x.keepOriginalAudio
-                          ? "Quitar audio"
-                          : "Mantener audio"}
+                      {x.keepOriginalAudio || x.closingSound ? (
+                        <Volume2 />
+                      ) : (
+                        <VolumeX />
+                      )}
+                      {x.closingSound
+                        ? "Continúa la grabación"
+                        : !clip.hasAudio
+                          ? "Sin audio"
+                          : x.keepOriginalAudio
+                            ? "Quitar audio"
+                            : "Mantener audio"}
                     </button>
                     <button onClick={() => choose(x)}>
                       <Scissors /> Editar corte

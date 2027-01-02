@@ -1,3 +1,4 @@
+import { carryConflict } from "../../closing-sound";
 import { EditRequestError } from "../../edit-request-error";
 import {
   exchanges,
@@ -256,6 +257,12 @@ export function suggestScene(
 ) {
   const cut = edl.acts.flat().find((c) => c.cutId === id);
   if (!cut) throw new EditRequestError("Corte desconocido.", "read_project");
+  if (cut.closingSound)
+    throw new EditRequestError(
+      carryConflict,
+      "review_in_studio",
+      carryConflict,
+    );
   const { subject: text, mute, sound, muteMusic } = audioRequest(instruction);
   const source = cat.clips.find((c) => c.clipId === cut.clipId)!;
   const music = muteMusic === undefined ? {} : { muteMusic };

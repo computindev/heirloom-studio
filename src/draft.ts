@@ -1,3 +1,11 @@
+import {
+  carried,
+  canCarry,
+  closingSubject,
+  validCarry,
+  checkedCarry,
+  sameCarry,
+} from "./closing-sound";
 import { validMusicPause } from "./mix";
 import { canReduceWind, fieldMix } from "./wind";
 import { editableFrames } from "./photo-time";
@@ -11,11 +19,37 @@ import { lengthOf, type Sequence } from "./arrange";
 
 export type DraftEdit = {
   acts: Sequence;
+  closingReview?: string;
   keptMoment?: typeof KeptMoment.Type;
   finish: typeof Finish.Type;
   name: string;
   missing: string[];
 };
+// Reading a draft is separate from inspecting it. Check the receipt for
+// an extension before offering either the imported edit or its undo step.
+export async function checkedListening(p: Project, edit: DraftEdit) {
+  const sound = carried(edit.acts.flat());
+  if (!sound || sameCarry(sound, carried(p.edl?.acts.flat() ?? [])))
+    return true;
+  if (
+    !edit.closingReview ||
+    !p.output?.receipt?.final.passed ||
+    p.output.revision !== p.revision ||
+    p.proposal ||
+    p.proposalId ||
+    p.run.status !== "succeeded"
+  )
+    return false;
+  const bytes = new TextEncoder().encode(
+    JSON.stringify(closingSubject(p, sound)),
+  );
+  const digest = await crypto.subtle.digest("SHA-256", bytes);
+  return (
+    Array.from(new Uint8Array(digest), (b) =>
+      b.toString(16).padStart(2, "0"),
+    ).join("") === edit.closingReview
+  );
+}
 export type EditStep = { edit: DraftEdit; selection: number };
 
 export const sameDraftDecisions = S.toEquivalence(
@@ -31,6 +65,7 @@ export const sameDraftDecisions = S.toEquivalence(
 export const recoveryKey = (p: Project) => "heirloom:edit:" + p.id;
 const Checkpoint = S.Struct({
   revision: S.Natural,
+  closingReview: S.optionalKey(S.String.check(S.isPattern(/^[0-9a-f]{64}$/))),
   durationFrames: S.optional(S.Natural),
   catalogHash: S.String,
   acts: Draft.fields.acts,
@@ -109,6 +144,18 @@ export function checkedDraft(
       ? (value.keptMoment ?? undefined)
       : p.edl.keptMoment;
   if (keptMoment && !validMoment(keptMoment, p.catalog)) return;
+  const sound = carried(cuts);
+  if (!validCarry(p.catalog, cuts, keptMoment)) return;
+  if (sound) {
+    if (
+      !sameCarry(sound, carried(p.edl.acts.flat())) &&
+      (!value.closingReview ||
+        value.revision !== p.revision ||
+        !sameCarry(sound, canCarry(p, p.edl.acts.flat(), p.edl.keptMoment)))
+    )
+      return;
+    if (!checkedCarry(p, cuts, keptMoment)) return;
+  }
   if (
     value.finish.reduceWind &&
     (!fieldMix(p) || !canReduceWind(p, acts, value.finish, !!keptMoment))
@@ -116,6 +163,11 @@ export function checkedDraft(
     return;
   return {
     acts,
+    ...(value.closingReview &&
+    sound &&
+    !sameCarry(sound, carried(p.edl.acts.flat()))
+      ? { closingReview: value.closingReview }
+      : {}),
     keptMoment,
     finish: value.finish,
     name: "Borrador recuperado",

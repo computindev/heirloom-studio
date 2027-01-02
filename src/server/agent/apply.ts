@@ -1,3 +1,4 @@
+import { carryConflict } from "../../closing-sound";
 import { canCompareWind, canReduceWind, fieldMix, withWind } from "../../wind";
 import { archivalSilence, archivalSoundNotice } from "../../archival-silence";
 import {
@@ -322,7 +323,10 @@ export function report(p: Project) {
   if (p.musicId === archivalSilence)
     return `${cuts.length} tomas en ${duration} s. Toda la película conserva el silencio original.`;
   const live = seconds(
-    cuts.reduce((t, c) => t + (c.keepOriginalAudio ? lengthOf(c) : 0), 0),
+    cuts.reduce(
+      (t, c) => t + (c.keepOriginalAudio || c.closingSound ? lengthOf(c) : 0),
+      0,
+    ),
   );
   const unscored = seconds(
     musicPauses(cuts).reduce((t, w) => t + w.end - w.start, 0),
@@ -494,6 +498,12 @@ export function applyPlan(
       fail("Hay caracteres no válidos en la petición.");
     let request = text;
     if (op === "scene") {
+      if (cut.closingSound)
+        throw new EditRequestError(
+          carryConflict,
+          "review_in_studio",
+          carryConflict,
+        );
       const local = localPlan(text, shot, cuts.length).actions;
       if (
         local.length > 1 ||

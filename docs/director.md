@@ -149,3 +149,9 @@ En **Montaje**, selecciona una foto y pulsa **Comparar fotos**. Mira ambas expre
 Studio ofrece fotos que caben en el mismo tiempo y que aún no aparecen en el montaje. Si la imagen está protegida, atraviesa una división entre actos o acompaña una voz como plano de recurso, la comparación individual no está disponible. Consulta [la prueba del cierre](validation/choose-ending.md).
 
 También puedes pedir **«Termina con la foto 3»** o **«Cambia la foto de la toma 3 por la foto 4»**. El número de foto corresponde al álbum. El de toma indica su lugar en la película. Compara las dos imágenes y escucha el mismo pasaje antes de aceptar. El Director respeta las protecciones. Al volver a la foto inicial, una propuesta que ya no cambia la película deja de estar disponible para aprobación.
+
+### Mantener el ambiente bajo la última foto
+
+En **Montaje**, termina con una foto de entre medio segundo y seis segundos. En la toma anterior conserva la grabación y quita la música. Si queda suficiente ambiente sin usar, busca **Sonido de la última foto**. Primero pulsa **Escuchar el cierre actual**. Luego prueba **Escuchar la prueba**. La grabación continúa exactamente donde se cortó la imagen. La música queda en silencio y el fundido pasa al final.
+
+Escucha hasta el final por si se oye una conversación que el análisis pasó por alto. Elige **Usar en el borrador** solo si te gusta lo que oyes y quieres incluirlo. Puedes deshacerlo. **Quitar la continuación y recuperar la música** devuelve a la foto su sonido anterior. Si la prueba ya no corresponde a esos archivos o al montaje actual, vuelve a escucharla. El director no puede aprobar esa decisión por ti.

@@ -2054,3 +2054,27 @@ details.usage small {
 .recordingTrial button {
   min-height: 44px;
 }
+
+.closingTrial {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  align-items: center;
+  margin-block: 1rem;
+}
+.closingTrial video {
+  width: 100%;
+  background: #151514;
+}
+.closingTrial .actions {
+  display: flex;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+.closingTrial > b {
+  flex-basis: 100%;
+}
+.closingTrial button {
+  max-width: 100%;
+  white-space: normal;
+}

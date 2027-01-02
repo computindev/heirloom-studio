@@ -80,6 +80,14 @@ export const BeatGrid = S.Struct({
   onsets: S.Array(Frame),
 });
 const Pick = S.Struct({
+  closingSound: S.optionalKey(
+    S.Struct({
+      clipId: Id,
+      inFrame: Frame,
+      outFrame: Length,
+      wasMuted: S.Boolean,
+    }),
+  ),
   cutawayPhotoId: S.optionalKey(Id),
   originalReduction: S.optionalKey(S.Literals([6, 9])),
   muteMusic: S.optionalKey(S.Boolean),

@@ -6,6 +6,7 @@ import { Draft, KeptMoment } from "./schemas/contracts";
 
 const Step = S.Struct({
   selection: S.Natural,
+  closingReview: S.optionalKey(S.String.check(S.isPattern(/^[0-9a-f]{64}$/))),
   durationFrames: S.Natural,
   keptMoment: S.NullOr(KeptMoment),
   finish: Finish,
@@ -34,6 +35,7 @@ export function writeDraftFile(
   function step({ edit, selection }: EditStep): typeof Step.Type {
     return {
       selection,
+      ...(edit.closingReview && { closingReview: edit.closingReview }),
       durationFrames: edit.acts.flat().reduce((n, cut) => n + lengthOf(cut), 0),
       keptMoment: edit.keptMoment ?? null,
       finish: edit.finish,

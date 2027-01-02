@@ -484,3 +484,105 @@ export function sendMedia(
     { headers, status: requested !== null ? 206 : 200 },
   );
 }
+
+// The monitor can show another still from the same album. Only the current
+// reviewed audio interval is eligible and no neighbouring footage is served.
+export async function listenClosing(
+  req: Request,
+  projectId: string,
+  proxyId: string,
+) {
+  try {
+    local(req);
+    if (req.method !== "GET") throw Error();
+    const url = new URL(req.url);
+    const { closingChoice } = await import("../editorial/closing");
+    const { carried, checkCarriedSound, closingIdentity } =
+      await import("../../closing-sound");
+    const { closingPassage } = await import("../media/closing-passage");
+    const read = () => {
+      const p = get(projectId);
+      if (
+        p.id !== projectId ||
+        !p.edl ||
+        !p.catalog ||
+        p.catalog.projectId !== p.id ||
+        p.revision !== p.edl.revision ||
+        hash(p.catalog) !== p.edl.catalogHash ||
+        p.run.status !== "succeeded"
+      )
+        throw Error();
+      const photo = p.catalog.clips.findIndex(
+        (c) => c.photo && !c.hasAudio && c.proxyId === proxyId,
+      );
+      if (photo < 0) throw Error();
+      const cuts = p.edl.acts.flat();
+      checkCarriedSound(p, p.edl);
+      checkCarriedSound(p, p.proposal);
+      // A restored revision may have a different recording than the open
+      // film. Use it only on its own side while this exact proposal is pending.
+      const history = url.searchParams.get("restoring");
+      let staged;
+      if (history !== null) {
+        if (
+          !history ||
+          history !== p.proposalId ||
+          p.proposalSource !== "history" ||
+          !p.proposal
+        )
+          throw Error();
+        staged = p.proposal.acts.flat().at(-1);
+        if (
+          !staged?.closingSound ||
+          staged.clipId !== p.catalog.clips[photo].clipId
+        )
+          throw Error();
+      }
+      const saved = staged?.closingSound ?? carried(cuts);
+      const choice = saved ? undefined : closingChoice(p);
+      const sound = saved ?? choice!.sound;
+      if (
+        sound.clipId !== url.searchParams.get("closing") ||
+        String(sound.inFrame) !== url.searchParams.get("from") ||
+        String(sound.outFrame) !== url.searchParams.get("to")
+      )
+        throw Error();
+      const recording = p.catalog.clips.findIndex(
+        (c) => c.clipId === sound.clipId,
+      );
+      const selection = hash([
+        url.pathname + url.search,
+        hash(
+          JSON.parse(
+            closingIdentity(
+              p,
+              p.catalog.clips[photo].clipId,
+              sound,
+              choice?.token,
+            ),
+          ),
+        ),
+      ]);
+      if (selection !== req.headers.get("X-Heirloom-Selection")) throw Error();
+      return { selection, p, sound, recording, photo };
+    };
+    const { p, sound, recording, photo, selection } = read();
+    return await preparePassage(
+      req,
+      { video: proxyId, from: sound.inFrame, to: sound.outFrame },
+      () => read().selection === selection,
+      selection,
+      () =>
+        closingPassage(
+          p,
+          photo,
+          recording,
+          sound.inFrame,
+          sound.outFrame,
+          req.signal,
+        ),
+    );
+  } catch {
+    return new Response(null, { status: 404, headers: noStore });
+  }
+}
