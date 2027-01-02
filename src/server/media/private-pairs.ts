@@ -29,6 +29,9 @@ function shelf<T>(
           number INTEGER PRIMARY KEY AUTOINCREMENT,
           id TEXT UNIQUE NOT NULL, sha256 TEXT UNIQUE NOT NULL,
           frames INTEGER NOT NULL, film BLOB NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS shelf_state (
+          singleton INTEGER PRIMARY KEY CHECK(singleton = 1), latest TEXT NOT NULL
         )`);
     } else if (
       !db
@@ -78,10 +81,39 @@ export function readPair(root: string, id: string) {
   });
 }
 
+// A single change token, with no record of deleted speech, IDs or hashes.
+function lastRemoval(db: DatabaseSync) {
+  const value = db
+    .prepare("SELECT latest FROM shelf_state WHERE singleton=1")
+    .get()?.latest;
+  if (value === undefined) return "";
+  if (typeof value !== "string" || !uuid.test(value)) throw Error();
+  return value;
+}
+
+export function removalStamp(root: string) {
+  return shelf(root, false, "", (db) =>
+    db
+      .prepare(
+        "SELECT 1 FROM sqlite_schema WHERE type='table' AND name='shelf_state'",
+      )
+      .get()
+      ? lastRemoval(db)
+      : "",
+  );
+}
+
 export function removePair(root: string, id: string) {
   if (!uuid.test(id)) throw Error();
   return shelf(root, true, undefined, (db) => {
-    db.prepare("DELETE FROM pairs WHERE id=?").run(id);
+    db.exec("BEGIN IMMEDIATE");
+    const { changes } = db.prepare("DELETE FROM pairs WHERE id=?").run(id);
+    if (changes)
+      db.prepare(
+        "INSERT OR REPLACE INTO shelf_state(singleton,latest) VALUES (1,?)",
+      ).run(randomUUID());
+    db.exec("COMMIT");
+    return !!changes;
   });
 }
 
@@ -90,7 +122,7 @@ export function storePair(
   bytes: Uint8Array,
   sha256: string,
   frames: number,
-  recheck: () => void,
+  recheck: (removal: string) => void,
 ) {
   if (
     !bytes.length ||
@@ -124,7 +156,7 @@ export function storePair(
       pairDigest(row.film) !== sha256
     )
       throw Error();
-    recheck();
+    recheck(lastRemoval(db));
     db.exec("COMMIT");
     return row.id;
   });

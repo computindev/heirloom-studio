@@ -4,9 +4,20 @@ import { privatePairs } from "./server/functions/finder";
 
 type Film = { id: string; number: number; frames: number };
 
-export function usePrivatePairs() {
+const shelfChannel = "heirloom-private-copies";
+
+// Announce only a change, never a movie, name, ID or phrase.
+export function notifyPrivatePairs() {
+  if (typeof BroadcastChannel === "undefined") return;
+  const channel = new BroadcastChannel(shelfChannel);
+  channel.postMessage("changed");
+  channel.close();
+}
+
+export function usePrivatePairs(open = false) {
   return useQuery({
     queryKey: ["privatePairs"],
+    refetchInterval: open ? 2200 : false,
     queryFn: async ({ signal }): Promise<Film[]> => {
       const response = await privatePairs({ data: { action: "list" }, signal });
       if (!response.ok) throw Error();
@@ -22,19 +33,43 @@ export function PrivatePairs() {
   const [confirm, ask] = useState("");
   const [removing, pending] = useState(false);
   const [error, fail] = useState("");
-  const list = usePrivatePairs();
+  const list = usePrivatePairs(!!selected);
+  useEffect(() => {
+    const changed = () => {
+      void client.invalidateQueries({ queryKey: ["privatePairs"] });
+    };
+    const channel =
+      typeof BroadcastChannel === "undefined"
+        ? null
+        : new BroadcastChannel(shelfChannel);
+    if (channel) channel.onmessage = changed;
+    window.addEventListener("pageshow", changed);
+    return () => {
+      window.removeEventListener("pageshow", changed);
+      channel?.close();
+    };
+  }, [client]);
+  useEffect(() => {
+    if (selected && list.data && !list.data.some((f) => f.id === selected))
+      select("");
+    if (confirm && list.data && !list.data.some((f) => f.id === confirm))
+      ask("");
+  }, [selected, confirm, list.data]);
   async function remove(id: string) {
     fail("");
     pending(true);
     try {
       const response = await privatePairs({ data: { action: "remove", id } });
       if (response.status !== 204) throw Error();
+      notifyPrivatePairs();
+      await client.cancelQueries({ queryKey: ["privatePairs"] });
       client.setQueryData<Film[]>(["privatePairs"], (films) =>
         films?.filter((film) => film.id !== id),
       );
       ask("");
       if (selected === id) select("");
     } catch {
+      void client.invalidateQueries({ queryKey: ["privatePairs"] });
       fail("No se pudo quitar la copia. Vuelve a intentarlo.");
     } finally {
       pending(false);
@@ -127,6 +162,17 @@ function PrivatePlayer({ id }: { id: string }) {
   const player = useRef<HTMLVideoElement>(null);
   const [url, show] = useState("");
   const [error, fail] = useState(false);
+  const client = useQueryClient();
+  useEffect(() => {
+    const video = player.current;
+    return () => {
+      if (video) {
+        video.pause();
+        video.removeAttribute("src");
+        video.load();
+      }
+    };
+  }, [url, error]);
   useEffect(() => {
     const controller = new AbortController();
     const { signal } = controller;
@@ -176,6 +222,9 @@ function PrivatePlayer({ id }: { id: string }) {
       controlsList="nodownload noremoteplayback"
       src={url}
       aria-label="Película privada guardada"
+      onPlay={() =>
+        void client.invalidateQueries({ queryKey: ["privatePairs"] })
+      }
       onError={() => fail(true)}
     />
   ) : (

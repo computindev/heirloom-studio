@@ -405,17 +405,18 @@ test("two separate recordings keep only the marked sound and picture, across a s
   const keptId = (await (await run(retry)).json()).id;
   expect(keptId).not.toBe(id);
   expect((await (await run(duplicateReceipt)).json()).id).toBe(keptId);
-  const arrived = Promise.withResolvers<void>();
-  const release = Promise.withResolvers<void>();
+  let arrive!: () => void, release!: () => void;
+  const arrived = new Promise<void>((r) => (arrive = r));
+  const allow = new Promise<void>((r) => (release = r));
   const paused = vi
     .spyOn(space, "enoughSpace")
     .mockImplementationOnce(async () => {
-      arrived.resolve();
-      await release.promise;
+      arrive();
+      await allow;
     });
   try {
     const pending = run(retry);
-    await arrived.promise;
+    await arrived;
     // Another owner can remove the copy on a separate Studio process.
     execFileSync(process.execPath, [
       "--import",
@@ -427,7 +428,7 @@ test("two separate recordings keep only the marked sound and picture, across a s
       keptId,
     ]);
     expect(listPairs(db.root)).toEqual([]);
-    release.resolve();
+    release();
     expect((await pending).status).toBe(410);
     expect((await run(duplicateReceipt)).status).toBe(410);
     expect(listPairs(db.root)).toEqual([]);
@@ -437,7 +438,7 @@ test("two separate recordings keep only the marked sound and picture, across a s
     expect(nextId).not.toBe(keptId);
     removePair(db.root, nextId);
   } finally {
-    release.resolve();
+    release();
     paused.mockRestore();
   }
   const abort = new AbortController();

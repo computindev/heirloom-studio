@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import {
   listPairs,
   pairDigest,
+  removalStamp,
   readPair,
   removePair,
   storePair,
@@ -113,6 +114,7 @@ const reviews = new Map<
     bytes: Buffer;
     sha256: string;
     frames: number;
+    removal: string | undefined;
     expires: number;
     timer: NodeJS.Timeout;
   }
@@ -129,7 +131,15 @@ function remember(selection: string, bytes: Buffer, frames: number) {
   const timer = setTimeout(() => {
     reviews.delete(key);
   }, lifetime).unref();
+  // Missing shelf access must not break the independent preview or MP4 download.
+  let removal: string | undefined;
+  try {
+    removal = removalStamp(root);
+  } catch {
+    /* refuse a later keep */
+  }
   reviews.set(key, {
+    removal,
     selection,
     bytes,
     sha256: pairDigest(bytes),
@@ -170,13 +180,26 @@ export async function twoRecordings(raw: unknown, requestSignal: AbortSignal) {
       status = 503;
       await enoughSpace(root, kept.bytes.length * 2);
       const key = input.keep;
-      const id = storePair(root, kept.bytes, kept.sha256, kept.frames, () => {
-        status = 409;
-        if (reviews.get(key) !== kept || Date.now() >= kept.expires)
-          throw Error();
-        recheck();
-        status = 503;
-      });
+      if (kept.removal === undefined)
+        return new Response(null, { status: 410, headers });
+      const id = storePair(
+        root,
+        kept.bytes,
+        kept.sha256,
+        kept.frames,
+        (removal) => {
+          status = 410;
+          if (
+            removal !== kept.removal ||
+            reviews.get(key) !== kept ||
+            Date.now() >= kept.expires
+          )
+            throw Error();
+          status = 409;
+          recheck();
+          status = 503;
+        },
+      );
       return Response.json({ id }, { headers });
     }
     if (input.prepared) return new Response(null, { status: 204, headers });
@@ -234,7 +257,10 @@ export function ownerPairs(raw: unknown) {
     if (input.action === "list")
       return Response.json(listPairs(root), { headers });
     if (input.action === "remove") {
-      removePair(root, input.id);
+      if (removePair(root, input.id)) {
+        for (const review of reviews.values()) clearTimeout(review.timer);
+        reviews.clear();
+      }
       return new Response(null, { status: 204, headers });
     }
     const film = readPair(root, input.id);

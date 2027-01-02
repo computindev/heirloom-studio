@@ -1,6 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
-import { usePrivatePairs } from "./private-pairs";
+import { notifyPrivatePairs, usePrivatePairs } from "./private-pairs";
 import { recordingBreakFrames } from "./library-finder-contract";
 import type {
   FinderInput,
@@ -251,6 +251,7 @@ function Screening({ first, second, clue, onUnavailable }: ScreeningProps) {
       if (action === "keep") {
         if (response.status !== 200) throw Error();
         const { id } = await response.json();
+        notifyPrivatePairs();
         await client.invalidateQueries({ queryKey: ["privatePairs"] });
         if (!signal.aborted) markKept(id);
         return;
