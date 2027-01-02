@@ -146,3 +146,7 @@ From a [private phrase search](../validation/hear-the-years.md), mark the part y
 ### Carrying selected phrases between computers
 
 A [separate owner-reviewed file](../validation/carry-words.md) can accompany a private project backup. Recover the confirmed years and authorized recordings first. The phrase file identifies its source project. A new Studio recovery can accept the immediate source’s file after checking each actual recording. Ordinary notebook exports, project archives and family viewing copies continue to omit the phrase marks. Keep the files private. The optional download contains readable text.
+
+### Find one passage before comparing years
+
+The [private marked-phrase search](../validation/find-a-line.md) finds a single owner-written line even if a transcript missed it. You can listen at its original bounds and check the corresponding frame of a verified current movie. The separate cross-year search still requires a shared phrase.
