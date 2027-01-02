@@ -229,6 +229,7 @@ test.each([
   const s = fixture();
   const choice = s.choice();
   const film = s.show();
+  s.house.progress(s.screen.id, film, 42, 1);
   const original = s.house.screen(s.screen.id).grants[0];
   const other = randomUUID();
   s.house.publish(s.screen.id, {
@@ -252,7 +253,21 @@ test.each([
   });
   expect(() => s.house.progress(s.screen.id, film, 15, 1)).toThrow();
   s.house.cleanup();
-  if (reason === "locked shelf") s.db.exec("ROLLBACK");
+  if (reason === "locked shelf") {
+    s.house.progress(s.screen.id, other, 12, 2);
+    s.restart();
+    expect(s.house.session(s.screen.token)).toMatchObject({
+      films: [{ id: other, position: 12 }],
+    });
+    s.db.exec("ROLLBACK");
+    expect(s.house.session(s.screen.token)).toMatchObject({
+      films: [
+        { id: other, position: 12 },
+        { id: film, position: 42 },
+      ],
+    });
+    return;
+  }
   expect(() => s.house.showPair(s.screen.id, choice)).toThrow();
   expect(s.house.session(s.screen.token)).toMatchObject({
     films: [{ id: other }],
@@ -289,6 +304,54 @@ test.each(["remove", "withdraw", "revoke"])(
     request.destroy();
   },
 );
+
+test("a brief shelf lock cannot undo an explicit withdrawal", () => {
+  const s = fixture();
+  const id = s.show();
+  s.db.exec("BEGIN EXCLUSIVE");
+  try {
+    s.house.cleanup();
+    expect(
+      s.house.dashboard().screens.find((item) => item.id === s.screen.id)
+        ?.grants,
+    ).toHaveLength(1);
+    expect(s.house.authenticate(s.screen.token)?.grants).toEqual([]);
+    s.house.withdraw(s.screen.id, id);
+  } finally {
+    s.db.exec("ROLLBACK");
+  }
+  expect(s.house.session(s.screen.token)).toMatchObject({ films: [] });
+});
+
+test("two films of equal length on the same TV need distinct owner-approved titles", () => {
+  const s = fixture();
+  const id = s.show();
+  const bytes = Buffer.alloc(222, 66);
+  s.db
+    .prepare("INSERT INTO pairs(id,sha256,frames,film) VALUES(?,?,?,?)")
+    .run(randomUUID(), pairDigest(bytes), 120, bytes);
+  const second = s.choice();
+  for (const name of [
+    undefined,
+    "dos   grabaciones",
+    " DOS grabaciones ",
+    "",
+    "\n",
+    "\tNombre",
+    "a".repeat(65),
+  ]) {
+    expect(() => s.house.showPair(s.screen.id, second, name)).toThrow();
+  }
+  s.house.showPair(s.screen.id, second, "En la playa");
+  s.restart();
+  expect(s.house.session(s.screen.token)).toMatchObject({
+    films: [
+      { title: "En la playa", frames: 120 },
+      { id, title: "Dos grabaciones", frames: 120 },
+    ],
+  });
+  expect(s.house.session(s.other.token)).toMatchObject({ films: [] });
+});
 
 test("the permission ends with the screen even if fewer than 24 hours remain", () => {
   const s = fixture();
