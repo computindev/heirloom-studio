@@ -3,6 +3,8 @@ import { execFileSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import {
   copyFileSync,
+  writeFileSync,
+  rmSync,
   mkdirSync,
   readFileSync,
   readdirSync,
@@ -1832,6 +1834,7 @@ test("una frase marcada abre el original y la película actual en su fotograma",
             {
               sourceHash: clip.sourceHash,
               year: 1998,
+              subject: "Jardín",
               evidence: "Ficha privada del colibrí",
             },
           ],
@@ -1868,13 +1871,17 @@ test("una frase marcada abre el original y la película actual en su fotograma",
     await expect
       .poll(() =>
         video.evaluate((v) =>
-          v.readyState >= 2 && v.paused ? v.currentTime : -1,
+          v instanceof HTMLVideoElement && v.readyState >= 2 && v.paused
+            ? v.currentTime
+            : -1,
         ),
       )
       .toBeCloseTo(32 / 30, 3);
-    expect(await oldVideo!.evaluate((v) => v.paused && !v.isConnected)).toBe(
-      true,
-    );
+    expect(
+      await oldVideo!.evaluate(
+        (v) => v instanceof HTMLVideoElement && v.paused && !v.isConnected,
+      ),
+    ).toBe(true);
     const url = await video.getAttribute("src");
     expect(url).toBeTruthy();
     expect(decodeURIComponent(url!)).not.toMatch(/colibr|siempre|vuelve/i);
@@ -1887,6 +1894,17 @@ test("una frase marcada abre el original y la película actual en su fotograma",
     const partial = await range();
     expect(partial.status()).toBe(206);
     expect(partial.headers()["cache-control"]).toContain("no-store");
+    // A cached delivery, an old checkpoint, or a replacement mark cannot authorize this link.
+    writeFileSync(movieFile, "damaged synthetic film");
+    expect((await range()).status()).toBe(404);
+    copyFileSync(source, movieFile);
+    const live = db.prepare("UPDATE projects SET data=? WHERE id=?");
+    live.run(
+      JSON.stringify({ ...p, revision: p.revision + 1, history: [p.output] }),
+      id,
+    );
+    expect((await range()).status()).toBe(404);
+    live.run(JSON.stringify(p), id);
     db.prepare("DELETE FROM revisions WHERE project=?").run(id);
     expect((await range()).status()).toBe(404);
     db.prepare("INSERT INTO revisions(project,rev,data) VALUES(?,?,?)").run(
@@ -1910,6 +1928,12 @@ test("una frase marcada abre el original y la película actual en su fotograma",
     await consent.uncheck();
     await expect(list).toHaveCount(0);
     await expect(query).toHaveValue("");
+    // A hidden owner view releases its permission and clears a newly entered clue.
+    await consent.check();
+    await query.fill("vuelve el colibrí");
+    await page.evaluate(() => window.dispatchEvent(new Event("pagehide")));
+    await expect(consent).not.toBeChecked();
+    await expect(query).toHaveValue("");
   } finally {
     writeStore(root, (notebook) =>
       notebook.prepare("DELETE FROM memories WHERE project=?").run(id),
@@ -1917,5 +1941,6 @@ test("una frase marcada abre el original y la película actual en su fotograma",
     db.prepare("DELETE FROM revisions WHERE project=?").run(id);
     db.prepare("DELETE FROM projects WHERE id=?").run(id);
     db.close();
+    rmSync(dir, { recursive: true, force: true });
   }
 });

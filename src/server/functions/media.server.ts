@@ -24,7 +24,7 @@ import type { PassageInput } from "../media/passage";
 import type { Project } from "../../schemas/commands";
 import { local } from "./local.server";
 import { currentVoicePassage } from "./unheard.server";
-import { currentYearPassage } from "./finder.server";
+import { currentMarkedFilm, currentYearPassage } from "./finder.server";
 // Return the audibility or ordinary-ambience decision for a catalogued proxy. The stereo
 // source WAV stays local, including when the shot is a user's temporary trim.
 export async function measureMic(
@@ -362,6 +362,16 @@ export async function stream(req: Request, projectId: string, id: string) {
     local(req);
     const p = get(projectId),
       params = new URL(req.url).searchParams;
+    const marked = params.get("markedFilm");
+    const clipNumber = Number(params.get("source"));
+    if (
+      marked !== null &&
+      (params.size !== 2 ||
+        !Number.isSafeInteger(clipNumber) ||
+        clipNumber <= 0 ||
+        !currentMarkedFilm(p, id, clipNumber, marked))
+    )
+      throw Error();
     const full = params.get("continuous");
     if (full !== null) {
       const clip = p.catalog?.clips.find(
@@ -393,7 +403,13 @@ export async function stream(req: Request, projectId: string, id: string) {
         ? movie.receipt.final.sha256
         : await sha256(path, req.signal);
       const checked = await delivery(path, digest, req.signal);
-      const now = approved(get(projectId));
+      const current = get(projectId);
+      if (
+        marked !== null &&
+        !currentMarkedFilm(current, id, clipNumber, marked)
+      )
+        throw Error();
+      const now = approved(current);
       if (
         !now ||
         now.revision !== movie.revision ||

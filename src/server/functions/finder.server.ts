@@ -4,13 +4,22 @@ import {
   finderLimits,
   hasFinderCatalog,
 } from "../../library-finder-contract";
-import { findMemories } from "../editorial/finder";
+import { findMemories, markedMovieFrame } from "../editorial/finder";
 import { readRow, readStore } from "../editorial/year-store";
 import type { YearNote } from "../editorial/years";
 import { hash } from "../editorial/bounds";
 import type { Project } from "../../schemas/commands";
 import type { DatabaseSync } from "node:sqlite";
-import { cataloguedProjects, findProject, mediaFile, root } from "../jobs/db";
+import {
+  cataloguedProjects,
+  findProject,
+  matchesCurrentPublishedEdit,
+  mediaFile,
+  root,
+} from "../jobs/db";
+import { published } from "../chapters/films";
+import { library } from "../chapters/store";
+import { archivalSilence } from "../../archival-silence";
 import { local } from "./local.server";
 
 // A second local browser can miss the notebook broadcast. Bind each
@@ -58,12 +67,10 @@ function reviewId(
   return (scoped ? "s" : "l") + hash([state, projectId, clipId, start, end]);
 }
 
-export function currentYearPassage(
+function checkReview(
   review: string,
   projectId: string,
-  clipId: string,
-  from: number,
-  to: number,
+  check: (scoped: boolean, state: string, db: DatabaseSync) => boolean,
 ) {
   if (!/^[ls][a-f0-9]{64}$/.test(review)) return false;
   const scoped = review.startsWith("s");
@@ -73,15 +80,92 @@ export function currentYearPassage(
   return readStore(root, (db) => {
     if (!db) return false;
     db.exec("BEGIN");
+    return check(scoped, comparisonState(db, projects), db);
+  });
+}
+
+export function currentYearPassage(
+  review: string,
+  projectId: string,
+  clipId: string,
+  from: number,
+  to: number,
+) {
+  return checkReview(
+    review,
+    projectId,
+    (scoped, state) =>
+      reviewId(scoped, state, projectId, clipId, from, to) === review,
+  );
+}
+
+function markedFilm(
+  p: Project,
+  clipId: string,
+  from: number,
+  to: number,
+  passage: string,
+) {
+  const { edl, output } = p;
+  if (
+    !edl ||
+    !output?.receipt ||
+    p.musicId === archivalSilence ||
+    p.run.status !== "succeeded" ||
+    p.proposal ||
+    p.proposalId ||
+    p.stories?.length ||
+    edl.catalogHash !== hash(p.catalog)
+  )
+    return;
+  const frame = markedMovieFrame(edl.acts.flat(), clipId, from, to);
+  if (frame === undefined || !matchesCurrentPublishedEdit(p)) return;
+  const edition = {
+    projectId: p.id,
+    movieId: output.id,
+    revision: p.revision,
+    sha256: output.receipt.final.sha256,
+  };
+  try {
+    library(root, false, (db) => published(db, edition));
+  } catch {
+    // A damaged publication cannot suppress a still-playable original.
+    return;
+  }
+  return {
+    movieId: output.id,
+    frame,
+    review: passage[0] + hash(["marked-film", passage, edition, frame, edl]),
+  };
+}
+
+// The player can make later range requests from a different browser session.
+// Reconstruct its selection from the notebook. No search words travel in the URL.
+export function currentMarkedFilm(
+  p: Project,
+  movieId: string,
+  clipNumber: number,
+  review: string,
+) {
+  const clip = p.catalog?.clips[clipNumber - 1];
+  if (!clip || p.output?.id !== movieId || !mediaFile(p, clip.proxyId))
+    return false;
+  return checkReview(review, p.id, (scoped, state, db) => {
+    const mark = readRow(p.id, db).state.voiceMarks?.find(
+      (m) => m.sourceHash === clip.sourceHash,
+    );
+    if (!mark) return false;
+    const passage = reviewId(
+      scoped,
+      state,
+      p.id,
+      clip.clipId,
+      mark.inFrame,
+      mark.outFrame,
+    );
     return (
-      reviewId(
-        scoped,
-        comparisonState(db, projects),
-        projectId,
-        clipId,
-        from,
-        to,
-      ) === review
+      markedFilm(p, clip.clipId, mark.inFrame, mark.outFrame, passage)
+        ?.review === review
     );
   });
 }
@@ -113,26 +197,27 @@ export function lookupLibrary(raw: unknown) {
         return false;
       }
     });
-  if (!input.includeYearNotes && !input.compareYears) return search();
+  const privateSpeech = input.compareYears || input.markedPhrases;
+  if (!input.includeYearNotes && !privateSpeech) return search();
   try {
     return readStore(root, (db) => {
       if (db) db.exec("BEGIN");
       const result = search((id) => {
         const { entries, voiceMarks } = readRow(id, db).state;
-        if (!input.compareYears || !voiceMarks?.length) return entries;
+        if (!privateSpeech || !voiceMarks?.length) return entries;
         const bySource = new Map(voiceMarks.map((m) => [m.sourceHash, m]));
         return entries.map((note) => {
           const voiceMark = bySource.get(note.sourceHash);
           return voiceMark ? { ...note, voiceMark } : note;
         });
       });
-      if (input.compareYears && db && result.matches.length) {
+      if (privateSpeech && db && result.matches.length) {
         const state = comparisonState(db, projects);
         for (const hit of result.matches) {
           if (!("documentedYear" in hit)) continue;
-          const clip = projects.find((p) => p.id === hit.projectId)?.catalog
-            ?.clips[hit.clipNumber - 1];
-          if (!clip) throw Error();
+          const project = projects.find((p) => p.id === hit.projectId);
+          const clip = project?.catalog?.clips[hit.clipNumber - 1];
+          if (!project || !clip) throw Error();
           hit.yearReview = reviewId(
             !!scoped,
             state,
@@ -141,6 +226,16 @@ export function lookupLibrary(raw: unknown) {
             hit.inFrame,
             hit.outFrame,
           );
+          if (input.markedPhrases) {
+            const film = markedFilm(
+              project,
+              clip.clipId,
+              hit.inFrame,
+              hit.outFrame,
+              hit.yearReview,
+            );
+            if (film) hit.savedFilm = film;
+          }
         }
       }
       return result;
