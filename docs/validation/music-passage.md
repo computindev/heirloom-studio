@@ -31,4 +31,3 @@ pnpm exec playwright test tests/music-passage.spec.ts tests/kept-moment.spec.ts 
 ```
 
 Run with the supported FFmpeg build and Chromium. Exercise approval, undo, recovery, comparison, edit history and backup before changing the range format. Compare decoded sound as well as the proposed edit. Preview levels are estimates before mastering.
-
