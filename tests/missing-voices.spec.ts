@@ -66,8 +66,13 @@ test("revisar en Clips el salto de una historia sin micrófono, sin autorizarlo 
     "fps=30",
     "-threads",
     "1",
+    // Repeating an AAC file also repeats encoder padding. Rebuild the
+    // sample clock at the join as a real Studio import does, or FFmpeg 6
+    // refuses to mux an excerpt straddling the four-second boundary.
+    "-af",
+    "aresample=48000,asetpts=N/SR/TB",
     "-c:a",
-    "copy",
+    "aac",
     join(artifacts, "b.mp4"),
   ]);
   copyFileSync(
