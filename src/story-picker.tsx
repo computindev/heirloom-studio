@@ -1,7 +1,7 @@
 import { windOption } from "./wind";
 import { archivalSilence } from "./archival-silence";
-import { useLayoutEffect, useMemo, useRef, useState } from "react";
-import { Clapperboard, Volume2, Check, Expand, X } from "lucide-react";
+import { useMemo, useRef, useState } from "react";
+import { Clapperboard, Volume2, Check, Expand } from "lucide-react";
 import {
   storyPhotoGroups,
   storyWithPhotos,
@@ -14,105 +14,9 @@ import { ClipPreview } from "./clip-explorer";
 import { previewNeedsReview } from "./clip-search";
 import type { Project } from "./schemas/commands";
 import { Preview } from "./workbench";
-import "./story-picker.css";
+import { PhotoLook } from "./photo-look";
 
 const unchanged: PhotoChoice[] = [];
-
-type Still = {
-  id: string;
-  poster: string;
-  label: string;
-  taken: boolean;
-};
-
-function PhotoLook({
-  stills,
-  selected,
-  shot,
-  portrait,
-  busy,
-  choose,
-  close,
-}: {
-  stills: Still[];
-  selected: number;
-  shot: number;
-  portrait: boolean;
-  busy: boolean;
-  choose: (index: number) => void;
-  close: () => void;
-}) {
-  const [view, setView] = useState(selected);
-  const dialog = useRef<HTMLDialogElement>(null);
-  useLayoutEffect(() => {
-    const element = dialog.current!;
-    element.showModal();
-    element.querySelector<HTMLInputElement>("input:checked")?.focus();
-    return () => element.close();
-  }, []);
-  const still = stills[view];
-  return (
-    <dialog
-      ref={dialog}
-      className="storyPhotoLook"
-      aria-labelledby="storyLookTitle"
-      onCancel={(e) => {
-        e.preventDefault();
-        close();
-      }}
-    >
-      <div className="storyLookHeading">
-        <h3 id="storyLookTitle">Toma {shot} · Fotos parecidas</h3>
-        <button
-          type="button"
-          className="icon"
-          aria-label="Cerrar"
-          onClick={close}
-        >
-          <X aria-hidden />
-        </button>
-      </div>
-      <figure data-portrait={portrait}>
-        <img src={still.poster} alt={still.label} />
-        <figcaption aria-live="polite">
-          <strong>{still.label}</strong>
-          <span>
-            {view === 0 ? "Sugerida" : "Alternativa"} ·{" "}
-            {view === selected
-              ? "En esta toma"
-              : "La toma usa la " + stills[selected].label.toLowerCase()}
-          </span>
-        </figcaption>
-      </figure>
-      <fieldset>
-        <legend className="sr-only">Ver foto en grande</legend>
-        {stills.map((item, i) => (
-          <label key={item.id}>
-            <input
-              type="radio"
-              name="storyLookPhoto"
-              disabled={busy || item.taken}
-              checked={view === i}
-              onChange={() => setView(i)}
-            />
-            {item.label}
-            {item.taken && " · En otra toma"}
-          </label>
-        ))}
-      </fieldset>
-      <button
-        type="button"
-        disabled={busy || view === selected || still.taken}
-        onClick={() => {
-          choose(view);
-          close();
-        }}
-      >
-        Usar en esta toma
-      </button>
-    </dialog>
-  );
-}
 
 function PhotoComparison({
   p,
@@ -132,10 +36,12 @@ function PhotoComparison({
   const { photos, cutId, index } = groups[current];
   const choice = choices.find((c) => c.cutId === cutId);
   const others = choices.filter((c) => c.cutId !== cutId);
-  const stills = photos.map((photo) => ({
+  const stills = photos.map((photo, i) => ({
     id: photo.clipId,
+    kind: i === 0 ? "Sugerida" : "Alternativa",
     poster: "/api/media/" + p.id + "/" + photo.keyframeIds[0],
     label: "Foto " + (p.catalog!.clips.indexOf(photo) + 1),
+    description: photo.description,
     taken: others.some((c) => c.clipId === photo.clipId),
   }));
   const selected = choice ? stills.findIndex((s) => s.id === choice.clipId) : 0;
@@ -208,10 +114,13 @@ function PhotoComparison({
         <PhotoLook
           stills={stills}
           selected={selected}
-          shot={index + 1}
+          title={"Toma " + (index + 1) + " · Fotos parecidas"}
           portrait={p.format === "portrait"}
           busy={busy}
-          choose={choose}
+          choose={(i) => {
+            choose(i);
+            setLooking(false);
+          }}
           close={() => setLooking(false)}
         />
       )}

@@ -1,0 +1,135 @@
+import { expect, test } from "vitest";
+import { clean } from "../src/arrange";
+import { draftPhotoChoices, replaceDraftPhoto } from "../src/draft-photo";
+import type { DraftEdit } from "../src/draft";
+import { keepShot } from "../src/kept-moment";
+import type { Catalog } from "../src/schemas/contracts";
+import { captionProject } from "./caption-project";
+
+function album() {
+  const p = captionProject();
+  const voice = p.catalog!.clips[0];
+  const photo = (clipId: string, fields: Partial<typeof voice> = {}) => ({
+    ...voice,
+    clipId,
+    sourceHash: clipId,
+    photo: true,
+    hasAudio: false,
+    proxyId: clipId + "-6.mp4",
+    keyframeIds: [clipId + ".jpg", "b", "c"],
+    frames: 120,
+    signature: "00".repeat(108),
+    transcript: null,
+    ...fields,
+  });
+  const last = photo("last");
+  const near = photo("near");
+  const other = photo("other", { signature: undefined });
+  const clips: Catalog["clips"] = [
+    voice,
+    last,
+    other,
+    near,
+    photo("overlay"),
+    photo("used-alias", { sourceHash: voice.sourceHash }),
+    photo("overlay-alias", { sourceHash: "overlay" }),
+    photo("short", { frames: 119 }),
+    photo("mixed", { hasAudio: true }),
+    photo("failed"),
+    photo("last-alias", { sourceHash: "last" }),
+    photo("near-alias", { sourceHash: "near" }),
+  ];
+  p.indexErrors = { failed: "Error" };
+  p.catalog = { ...p.catalog!, clips };
+  const [a, b, c] = p.edl!.acts.flat();
+  p.edl = {
+    ...p.edl!,
+    durationFrames: 209,
+    acts: [
+      [
+        {
+          ...a,
+          clipId: "voice",
+          inFrame: 0,
+          outFrame: 60,
+          cutawayPhotoId: "overlay",
+          originalReduction: 6,
+        },
+      ],
+      [{ ...b, inFrame: 60, outFrame: 90, muteMusic: true }],
+      [
+        {
+          ...c,
+          clipId: "last",
+          inFrame: 1,
+          outFrame: 120,
+          keepOriginalAudio: false,
+          muteMusic: true,
+        },
+      ],
+    ],
+  };
+  const edit: DraftEdit = {
+    acts: clean(p.edl),
+    finish: { title: "Luz", credit: "", color: "sun", dissolve: true },
+    name: "Mi versión",
+    missing: [],
+  };
+  edit.keptMoment = keepShot(edit.acts[1][0], p.catalog, edit.acts.flat());
+  return { p, edit, near, other, last, photo };
+}
+
+test("only unused ordinary photos that fit the source out-point, related first", () => {
+  const { p, edit, near, other } = album();
+  expect(draftPhotoChoices(p, edit, 2)).toEqual([near, other]);
+  expect(draftPhotoChoices(p, edit, 0)).toEqual([]);
+  expect(draftPhotoChoices(p, edit, 1)).toEqual([]);
+  const next = replaceDraftPhoto(p, edit, 2, near);
+  expect(next).toEqual([
+    edit.acts[0],
+    edit.acts[1],
+    [{ ...edit.acts[2][0], clipId: "near" }],
+  ]);
+  expect(edit.acts[2][0].clipId).toBe("last");
+  expect(replaceDraftPhoto(p, edit, 2, p.catalog!.clips[4])).toBeUndefined();
+});
+
+test("declines a protected still, broken protection, technical splits and stale catalog choices", () => {
+  const { p, edit, near } = album();
+  const updated = {
+    ...p,
+    catalog: {
+      ...p.catalog!,
+      clips: p.catalog!.clips.map((c) =>
+        c === near ? { ...near, sourceHash: "different-original" } : c,
+      ) as unknown as Catalog["clips"],
+    },
+  };
+  expect(replaceDraftPhoto(updated, edit, 2, near)).toBeUndefined();
+  expect(
+    replaceDraftPhoto(p, edit, 2, { ...near, clipId: "retired" }),
+  ).toBeUndefined();
+  edit.keptMoment = keepShot(edit.acts[2][0], p.catalog!, edit.acts.flat());
+  expect(draftPhotoChoices(p, edit, 2)).toEqual([]);
+  edit.keptMoment = { ...edit.keptMoment, sourceHash: "stale" };
+  expect(draftPhotoChoices(p, edit, 2)).toEqual([]);
+  edit.keptMoment = undefined;
+  const cut = edit.acts[2][0];
+  edit.acts[1] = [{ ...cut, inFrame: 1, outFrame: 61 }];
+  edit.acts[2] = [{ ...cut, inFrame: 61 }];
+  expect(draftPhotoChoices(p, edit, 1)).toEqual([]);
+  expect(draftPhotoChoices(p, edit, 2)).toEqual([]);
+});
+
+test("uses long-still capacity only for compatible masters and checks the whole draft on apply", () => {
+  const { p, edit, near, photo } = album();
+  const legacy = photo("legacy", { proxyId: "legacy-old.mp4" });
+  p.catalog = { ...p.catalog!, clips: [...p.catalog!.clips, legacy] };
+  edit.acts[2][0] = { ...edit.acts[2][0], outFrame: 180 };
+  p.edl = { ...p.edl!, durationFrames: 269 };
+  expect(draftPhotoChoices(p, edit, 2)).toContain(near);
+  expect(draftPhotoChoices(p, edit, 2)).not.toContain(legacy);
+  expect(replaceDraftPhoto(p, edit, 2, near)).toBeDefined();
+  edit.acts[0][0] = { ...edit.acts[0][0], outFrame: 500 };
+  expect(replaceDraftPhoto(p, edit, 2, near)).toBeUndefined();
+});

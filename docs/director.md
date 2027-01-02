@@ -141,3 +141,9 @@ Pulsa **Escuchar la pausa con contexto** para oír la entrada y la vuelta de la 
 Si el primer montaje conservó las imágenes y dejó la voz fuera, abre el aviso de **Clips** y escucha el original. Si aparece **Probar el sonido en Montaje**, revisa el tramo y cuánto se alargará la película. Pulsa **Escuchar la prueba** y reproduce con sonido. La propuesta mantiene la grabación continua y quita la música de ese tramo.
 
 Con **Usar en el borrador** puedes probarlo y deshacerlo. La primera película se conserva al exportar la nueva. Si ya hay otra decisión pendiente, falta una parte de la grabación o la voz es privada, la prueba puede quedar fuera de las opciones. [Ensayo con dos ediciones](validation/first-recording.md).
+
+## Probar otra foto sin cambiar la duración
+
+En **Montaje**, selecciona una foto y pulsa **Comparar fotos**. Mira ambas expresiones a tamaño completo. **Esc** conserva la que tenías. **Usar en esta toma** deja la alternativa en el borrador. Puedes deshacerla antes de guardar. Escucha de nuevo la llegada a la foto para decidir si quieres conservar el cambio.
+
+Studio ofrece fotos que caben en el mismo tiempo y que aún no aparecen en el montaje. Si la imagen está protegida, atraviesa una división entre actos o acompaña una voz como plano de recurso, la comparación individual no está disponible. Consulta [la prueba del cierre](validation/choose-ending.md).

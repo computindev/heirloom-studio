@@ -1,3 +1,4 @@
+import { DraftPhotoPicker } from "./draft-photo-picker";
 import { firstRecording } from "./first-recording";
 import { voiceScope } from "./first-voice";
 import { RecordingTrial } from "./recording-trial";
@@ -167,10 +168,12 @@ export function Preview({
   onPosition,
   memory,
   onWindReady,
+  preserveStillPosition = false,
 }: {
   p: Project;
   draft: Pick<Revision, "acts" | "finish" | "keptMoment">;
   onWindReady?: (ready: boolean) => void;
+  preserveStillPosition?: boolean;
   at: number;
   jump: (to: number) => void;
   auditionRef?: Ref<(shot: number, offset?: number, resume?: boolean) => void>;
@@ -228,6 +231,7 @@ export function Preview({
   const proxyTime = (offset: number) =>
     ((cut.inFrame + offset - sourceOrigin) * rate) / 30;
   const start = cuts.slice(0, at).reduce((n, c) => n + lengthOf(c), 0);
+  const previousShot = useRef({ at, start, cut, photo: clip.photo });
   const total = cuts.reduce((n, x) => n + lengthOf(x), 0);
   const archival = p.musicId === archivalSilence;
   const checkedRecording =
@@ -441,7 +445,20 @@ export function Preview({
   useEffect(() => {
     const v = video.current!,
       a = music.current;
-    if (target.current.key !== key) target.current = { key, frame: 0 };
+    const previous = previousShot.current;
+    previousShot.current = { at, start, cut, photo: clip.photo };
+    if (target.current.key !== key) {
+      // A picture-only swap (including undo) keeps the paused movie frame.
+      const sameSlot =
+        preserveStillPosition &&
+        previous.photo &&
+        clip.photo &&
+        previous.at === at &&
+        previous.start === start &&
+        previous.cut.inFrame === cut.inFrame &&
+        previous.cut.outFrame === cut.outFrame;
+      target.current = { key, frame: sameSlot ? frame : 0 };
+    }
     // The timecode is an edit coordinate, independent of how soon a proxy
     // can decode. A second step before loadedmetadata must start from here.
     seek(target.current.frame);
@@ -1214,6 +1231,7 @@ export function Workbench({
           p={p}
           draft={active}
           transportRef={transport}
+          preserveStillPosition
           onWindReady={setWindReady}
           onPosition={(frame) => {
             cursorFrame.current = frame;
@@ -1652,6 +1670,13 @@ export function Workbench({
           {selected.description} · {seconds(lengthOf(cuts[at]))}
         </small>
         <div className="actions">
+          <DraftPhotoPicker
+            p={p}
+            edit={active}
+            at={at}
+            disabled={disabled || !!saved || !!older || reviewingFile}
+            apply={adjust}
+          />
           <button
             disabled={!at}
             aria-label="Mover a la izquierda"
