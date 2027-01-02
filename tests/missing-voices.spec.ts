@@ -105,6 +105,8 @@ test("revisar en Clips el salto de una historia sin micrófono, sin autorizarlo 
       name: "Revisar el original en Clips",
     });
     await expect(review).toBeVisible();
+    await expect(picker).toContainText("1 tramo continuo de vídeo");
+    await expect(picker).toContainText("Prueba local · 1/1", { timeout: 1500 });
     await expect(picker).not.toContainText("Palabras de prueba");
     await test.info().attach("historia", {
       body: await picker.screenshot(),
@@ -112,6 +114,7 @@ test("revisar en Clips el salto de una historia sin micrófono, sin autorizarlo 
     });
     await review.focus();
     await page.keyboard.press("Enter");
+    const fromStory = page.url();
     const section = page.getByRole("region", { name: "Revisar el original" });
     const play = section.getByRole("button", { name: /Escuchar el clip 1/ });
     await expect(play).toBeFocused();
@@ -156,7 +159,7 @@ test("revisar en Clips el salto de una historia sin micrófono, sin autorizarlo 
     await expect(approve).toBeEnabled();
     await page.keyboard.press("Escape");
     const other = section.getByRole("button", {
-      name: "Escuchar otra posible voz",
+      name: "Escuchar antes del salto",
     });
     await expect(other).toBeVisible({ timeout: 3000 });
     const count = moments.length;
@@ -194,6 +197,19 @@ test("revisar en Clips el salto de una historia sin micrófono, sin autorizarlo 
     await expect(
       page.getByRole("link", { name: "Volver al resumen" }),
     ).toBeVisible();
+    const fromPublication = page.url();
+    expect(fromPublication).not.toBe(fromStory);
+    await page.goto(fromStory);
+    await expect(section).toContainText("Este fragmento ya no está disponible");
+    await expect(play).toHaveCount(0);
+    db.prepare("UPDATE projects SET data=? WHERE id=?").run(
+      JSON.stringify({ ...p, run: { ...p.run, id: "new" } }),
+      p.id,
+    );
+    await page.goto(fromPublication);
+    await expect(section).toContainText("Este fragmento ya no está disponible");
+    await expect(play).toHaveCount(0);
+    db.prepare("UPDATE projects SET data=? WHERE id=?").run(publishedRow, p.id);
     await page.goto("/projects/" + p.id + "/catalog?voz=99");
     await expect(section).toContainText("Este fragmento ya no está disponible");
     await expect(play).toHaveCount(0);

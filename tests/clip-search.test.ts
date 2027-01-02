@@ -7,7 +7,7 @@ import {
   previewRange,
   type ClipFilters,
 } from "../src/clip-search";
-import { firstVoiceCue } from "../src/first-voice";
+import { earlierVoice, firstVoiceCue } from "../src/first-voice";
 import { captionProject } from "./caption-project";
 import { clipCaptions } from "../src/captions";
 import type { Catalog, Edl } from "../src/schemas/contracts";
@@ -469,4 +469,50 @@ test("una pista sin análisis, un archivo excluido o una simulación no ofrecen 
   expect(firstVoiceCue({ ...p, output: undefined })).toBeUndefined();
   expect(firstVoiceCue({ ...p, revision: p.revision + 1 })).toBeUndefined();
   expect(firstVoiceCue({ ...p, history: [p.output!] })).toBeUndefined();
+});
+
+test("el aviso prefiere una grabación que sí aparece en la película", () => {
+  const p = captionProject();
+  p.protectVoices = true;
+  p.edl = { ...edl, revision: p.revision };
+  p.catalog = {
+    ...catalog,
+    clips: [
+      {
+        ...last,
+        transcript: [
+          {
+            inFrame: 48,
+            outFrame: 76,
+            text: "Otras palabras",
+            omissionBefore: true,
+          },
+        ],
+      },
+      base,
+    ],
+  };
+  expect(firstVoiceCue(p)?.clipNumber).toBe(2);
+});
+
+test("el comienzo de una voz larga puede estar muy lejos de las palabras que sobrevivieron", () => {
+  const gap = {
+    clipNumber: 1,
+    at: 495,
+    inFrame: 435,
+    outFrame: 555,
+    evidence: "omission" as const,
+  };
+  const clip = {
+    ...base,
+    frames: 600,
+    voice: [{ inFrame: 200, outFrame: 540 }],
+  };
+  expect(earlierVoice(clip, gap)).toEqual({ inFrame: 170, outFrame: 435 });
+  expect(
+    earlierVoice({ ...clip, voice: [{ inFrame: 434, outFrame: 440 }] }, gap),
+  ).toBeUndefined();
+  expect(
+    earlierVoice({ ...clip, voice: [{ inFrame: 445, outFrame: 490 }] }, gap),
+  ).toBeUndefined();
 });
