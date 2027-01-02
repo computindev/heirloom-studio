@@ -33,6 +33,7 @@ import {
 import { ClipPreview } from "./clip-explorer";
 import { cueTime, previewNeedsReview } from "./clip-search";
 import type { Project } from "./schemas/commands";
+import { TwoRecordings } from "./two-recordings";
 import "./library-finder.css";
 
 const reasons: Record<MemoryReason, string> = {
@@ -160,6 +161,11 @@ function FinderForm({ projects, active, onListen }: ListenProps) {
       setError("Han cambiado las notas de año. Vuelve a buscar la frase.");
     }
   }, compareYears);
+
+  function unavailable() {
+    resetResult();
+    setError("La comparación ya no está disponible. Vuelve a buscar la frase.");
+  }
 
   function resetResult() {
     request.current?.abort();
@@ -452,16 +458,7 @@ function FinderForm({ projects, active, onListen }: ListenProps) {
                     <InlinePreview
                       project={projects.find((p) => p.id === hit.projectId)}
                       hit={hit}
-                      onUnavailable={
-                        year
-                          ? () => {
-                              resetResult();
-                              setError(
-                                "La comparación ya no está disponible. Vuelve a buscar la frase.",
-                              );
-                            }
-                          : undefined
-                      }
+                      onUnavailable={year ? unavailable : undefined}
                     />
                     <button type="button" onClick={() => setPreview(undefined)}>
                       Cerrar vista previa
@@ -472,6 +469,18 @@ function FinderForm({ projects, active, onListen }: ListenProps) {
             );
           })}
         </ul>
+      )}
+      {input?.compareYears && result && result.matches.length > 1 && (
+        <TwoRecordings
+          input={input}
+          result={result}
+          active={active && !preview}
+          onReview={() => {
+            onListen();
+            setPreview(undefined);
+          }}
+          onUnavailable={unavailable}
+        />
       )}
     </div>
   );

@@ -138,3 +138,34 @@
   display: block;
   margin-top: 6px;
 }
+
+.twoRecordings {
+  margin-top: 16px;
+  padding: 16px;
+  border-radius: 12px;
+  background: #f5f3ee;
+  overflow-wrap: anywhere;
+}
+.twoRecordings p,
+.twoRecordings .actions {
+  margin: 6px 0 12px;
+}
+.twoRecordings .actions {
+  flex-wrap: wrap;
+}
+.twoRecordings video {
+  display: block;
+  width: 100%;
+  max-height: 55vh;
+  margin: 12px 0 8px;
+  background: #141617;
+}
+.twoRecordings :is(button, select) {
+  white-space: normal;
+  min-height: 44px;
+  max-width: 100%;
+}
+.twoRecordings small {
+  display: block;
+  margin-top: 8px;
+}

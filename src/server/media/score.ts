@@ -1,3 +1,5 @@
+import { dirname } from "node:path";
+import { checkSpace } from "./space";
 import { open } from "node:fs/promises";
 import { setImmediate } from "node:timers/promises";
 import type { Mood } from "../../scores";
@@ -11,7 +13,8 @@ export async function writeScore(
   signal: AbortSignal,
 ) {
   signal.throwIfAborted();
-  const { bpm, header, blocks } = performanceOf(mood, frames);
+  const { bpm, header, blocks, bytes } = performanceOf(mood, frames);
+  await checkSpace(dirname(path), bytes, "score");
   const file = await open(path, "wx", 0o600);
   try {
     await file.writeFile(header);

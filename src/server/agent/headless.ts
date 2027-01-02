@@ -1,3 +1,4 @@
+import { spaceNotice } from "../../workspace-space";
 import { ownerAnswerRequired } from "../../proposal-answer";
 import { ownerDestination } from "../../agent/owner-review";
 import { windOption } from "../../wind";
@@ -367,6 +368,8 @@ function summary(p: Project, permissions: Permissions) {
     pendingAnalysis: Object.keys(p.indexErrors ?? {}).length,
     runId: run.id,
     status: run.status,
+    spaceNotice:
+      run.status === "failed" && run.space ? spaceNotice(run.space) : undefined,
     operation: run.operation ?? "create",
     stage: text(run.stage.split(" · ")[0]),
     progress: run.progress,

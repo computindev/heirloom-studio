@@ -35,3 +35,28 @@ export function safeMarkWords(text: string) {
     interpretSpanish(text) !== "delicate"
   );
 }
+
+// File transfers must resolve one unambiguous, still eligible local recording.
+export function phraseClip(
+  project: import("./schemas/commands").Project,
+  mark: { sourceHash: string; inFrame: number; outFrame: number },
+) {
+  const clips = project.catalog?.clips;
+  if (
+    !clips ||
+    project.catalog?.projectId !== project.id ||
+    project.mode === "fixture"
+  )
+    return;
+  const number = clips.findIndex((c) => c.sourceHash === mark.sourceHash) + 1;
+  const clip = clips[number - 1];
+  if (
+    clip &&
+    clips.findLastIndex((c) => c.sourceHash === mark.sourceHash) ===
+      number - 1 &&
+    !Object.hasOwn(project.indexErrors ?? {}, clip.clipId) &&
+    project.evidence?.[clip.clipId]?.provider !== "fixture" &&
+    canMarkRange(clip, mark.inFrame, mark.outFrame)
+  )
+    return { number, clip };
+}

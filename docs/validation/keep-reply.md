@@ -12,7 +12,7 @@ The local owner endpoint rechecks the Home preference version, exclusion notes, 
 
 ## Where the shot goes
 
-The added shot uses the full half-open source interval heard on Home, including its lead and tail, with the microphone on and the score muted. The insertion retains the three existing acts, shot ranges, photo covers, protected moment and finishing settings. For a source already in the film, the preferred position follows its nearest source take. For a new source, try the end of the middle act. Continue past technical splits, sections of the same exchange, adjacent photos and active title windows. If the chosen closing image needs to remain last, an earlier safe boundary may be used. The offer explains the position.
+The added shot uses the full half-open source interval heard on Home, including its lead and tail, with the microphone on and the score muted. The insertion retains the three existing acts, shot ranges, photo covers, protected moment and finishing settings. For a source already in the film, try nearby boundaries that keep the recording in source order first. If none is safe, the offer warns about a jump back. The owner can decline or rearrange the draft. For a new source, try the end of the middle act. Continue past technical splits, sections of the same exchange, adjacent photos and active title windows. If the chosen closing image needs to remain last, an earlier safe boundary may be used. The offer explains the position.
 
 The editor's existing score limit applies to the entire new duration. A fixed recording with insufficient time, or a film with no suitable boundary, produces an explanation. The owner can close it without changing the film.
 
