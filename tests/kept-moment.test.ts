@@ -1,6 +1,7 @@
 import { expect, test } from "vitest";
 import { clean, ideas, type Piece } from "../src/arrange";
 import { recover } from "../src/draft";
+import { writeDraftFile, readDraftFile } from "../src/draft-file";
 import { musicPauses } from "../src/mix";
 import type { Catalog } from "../src/schemas/contracts";
 import type { Project } from "../src/schemas/commands";
@@ -203,4 +204,123 @@ test("draft recovery keeps explicit changes in this revision and never applies a
       }),
     ),
   ).toBeUndefined();
+});
+
+test("a protected answer keeps every source frame and its changing mix across acts while the owner edits picture and handles", async () => {
+  const { answerChoices, momentAt, sameMoment, validMoment } =
+    await import("../src/kept-moment");
+  const source = {
+    ...clip("exchange"),
+    frames: 260,
+    transcript: [
+      { inFrame: 50, outFrame: 70, text: "¿Qué recuerdas?" },
+      { inFrame: 88, outFrame: 145, text: "La ventana daba al patio." },
+      { inFrame: 210, outFrame: 240, text: "Después cayó la noche." },
+    ],
+  };
+  const cat: Catalog = {
+    ...catalog,
+    clips: [source, clip("before"), clip("after"), clip("photo")],
+  };
+  const left = { ...recording, inFrame: 12, outFrame: 98 };
+  const right = {
+    ...recording,
+    inFrame: 98,
+    outFrame: 200,
+    muteMusic: false,
+    originalReduction: 6 as const,
+  };
+  const cuts = [before, left, right, after];
+  const [mark] = answerChoices(cuts, 2, source);
+  expect(mark).toMatchObject({
+    inFrame: 50,
+    outFrame: 145,
+    sourceHash: source.sourceHash,
+    keepOriginalAudio: true,
+  });
+  expect(answerChoices(cuts, 1, source)).toEqual([mark]);
+  const [context] = answerChoices(cuts, 1, source, true);
+  expect(context).toMatchObject({ inFrame: 20, outFrame: 172 });
+  expect(sameMoment(mark, context)).toBe(false);
+  expect(sameMoment(mark, { ...mark, answer: undefined })).toBe(false);
+  expect(validMoment(mark, cat)).toBe(true);
+  expect(
+    validMoment(mark, {
+      ...cat,
+      clips: [{ ...source, sourceHash: "changed" }],
+    }),
+  ).toBe(false);
+  const shorter = [
+    { ...left, inFrame: 33, cutawayPhotoId: "photo" },
+    { ...right, outFrame: 160 },
+  ];
+  expect(momentAt(shorter, mark)).toBe(0);
+  expect(momentAt(shorter, context)).toBe(-1);
+  expect(
+    momentAt(
+      [left, { ...right, outFrame: 115 }, { ...right, inFrame: 115 }],
+      mark,
+    ),
+  ).toBe(0);
+  for (const changed of [
+    [{ ...left, inFrame: 51 }, right],
+    [left, { ...right, outFrame: 144 }],
+    [left, { ...right, inFrame: 99 }],
+    [left, after, right],
+    [right, left],
+    [before, after],
+    [left, { ...right, keepOriginalAudio: false }],
+    [left, { ...right, muteMusic: true }],
+    [
+      { ...left, outFrame: 99 },
+      { ...right, inFrame: 99 },
+    ],
+    [left, { ...right, originalReduction: 9 as const }],
+  ])
+    expect(momentAt(changed, mark)).toBe(-1);
+  expect(
+    answerChoices([left, { ...right, keepOriginalAudio: false }], 0, source),
+  ).toEqual([]);
+  expect(
+    answerChoices(cuts, 1, {
+      ...source,
+      reservedVoice: [{ inFrame: 89, outFrame: 100 }],
+    }),
+  ).toEqual([]);
+  expect(
+    answerChoices([{ ...left, inFrame: 0, outFrame: 260 }], 0, source),
+  ).toHaveLength(2);
+  const p = marked();
+  p.catalog = cat;
+  p.edl = {
+    ...compile({ acts: [[before, left], [right], [after]] }, cat, 4),
+    keptMoment: mark,
+  };
+  const step = {
+    edit: {
+      name: "Prueba",
+      missing: [],
+      finish,
+      acts: clean(p.edl),
+      keptMoment: context,
+    },
+    selection: 2,
+  };
+  const portable = writeDraftFile(p, step, {
+    ...step,
+    edit: { ...step.edit, keptMoment: mark },
+  });
+  const restored = readDraftFile(p, portable);
+  expect(restored.current.edit.keptMoment).toEqual(context);
+  expect(restored.previous?.edit.keptMoment).toEqual(mark);
+  expect(portable).not.toContain("La ventana");
+  expect(
+    proposedEdit(p, { acts: [[before, shorter[0]], [shorter[1]], [after]] })
+      .keptMoment,
+  ).toEqual(mark);
+  expect(() =>
+    proposedEdit(p, {
+      acts: [[before], [{ ...left, inFrame: 150, outFrame: 180 }], [after]],
+    }),
+  ).toThrow();
 });

@@ -1,23 +1,43 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { useQuery } from "@tanstack/react-query";
+import {
+  announceNotebookChange,
+  useNotebookChanges,
+} from "./notebook-notifications";
 import { useNavigate } from "@tanstack/react-router";
-import { ChevronDown, Play, Search } from "lucide-react";
+import { AudioLines, ChevronDown, Play, Search } from "lucide-react";
 import {
   clipForCue,
+  canSuggestVoice,
+  type MemoryCue,
   finderInput,
   finderLimits,
+  hasFinderCatalog,
   type FinderResult,
   type MemoryMatch,
+  type YearPhraseMatch,
   type MemoryReason,
 } from "./library-finder-contract";
-import { sendMemoryCue, takeMemoryCue } from "./library-finder-handoff";
-import { searchLibrary } from "./server/functions/finder";
+import {
+  sendMemoryCue,
+  takeMemoryCue,
+  sendVoiceReply,
+  takeVoiceReply,
+} from "./library-finder-handoff";
+import {
+  searchLibrary,
+  voiceIdea,
+  changeVoiceIdea,
+} from "./server/functions/finder";
 import { ClipPreview } from "./clip-explorer";
-import { previewNeedsReview } from "./clip-search";
+import { cueTime, previewNeedsReview } from "./clip-search";
 import type { Project } from "./schemas/commands";
+import { TwoRecordings } from "./two-recordings";
 import "./library-finder.css";
 
 const reasons: Record<MemoryReason, string> = {
   transcript: "Frase transcrita",
+  ownerVoice: "Frase marcada por ti",
   description: "Descripción del clip",
   voice: "Posible voz",
   laughter: "Risa detectada",
@@ -26,50 +46,125 @@ const reasons: Record<MemoryReason, string> = {
   note: "Nota privada de año",
 };
 
-function cueTime(frame: number) {
-  const seconds = frame / 30;
-  return `${Math.floor(seconds / 60)}:${(seconds % 60).toFixed(2).padStart(5, "0").replace(".", ",")}`;
+const scopeUnavailable =
+  "Este proyecto ya no tiene clips disponibles para la búsqueda. Elige otro.";
+
+function projectChoices(projects: readonly Project[]) {
+  const eligible = projects.filter(hasFinderCatalog);
+  const byName = new Map<string, number>();
+  for (const { name } of eligible)
+    byName.set(name, (byName.get(name) ?? 0) + 1);
+  const duplicates = new Map<string, number>();
+  return eligible.map((project) => {
+    const { name, catalog, updated } = project;
+    if (byName.get(name) === 1) return { project, label: name };
+    const date = new Date(updated).toLocaleDateString("es-ES", {
+      day: "numeric",
+      month: "short",
+      year: "numeric",
+    });
+    const count = catalog.clips.length;
+    const detail = `${name} · ${count} ${count === 1 ? "clip" : "clips"} · ${date}`;
+    const occurrence = (duplicates.get(detail) ?? 0) + 1;
+    duplicates.set(detail, occurrence);
+    return {
+      project,
+      label: occurrence > 1 ? `${detail} (${occurrence})` : detail,
+    };
+  });
 }
 
 type LibraryProps = { projects: readonly Project[] };
 
 export function LibraryFinder({ projects }: LibraryProps) {
   const [open, setOpen] = useState(false);
+  const [listening, setListening] = useState<"voice" | "search">();
   return (
-    <section
-      className="memoryFinder"
-      aria-label="Buscar recuerdos en mis proyectos"
-    >
-      <button
-        className="memoryFinderToggle"
-        type="button"
-        aria-expanded={open}
-        aria-controls="memory-finder-form"
-        onClick={() => setOpen(!open)}
+    <>
+      <section
+        className="memoryFinder"
+        aria-label="Buscar recuerdos en mis proyectos"
       >
-        <Search aria-hidden />
-        Buscar recuerdos en mis proyectos
-        <ChevronDown aria-hidden className="memoryFinderChevron" />
-      </button>
-      <div id="memory-finder-form" hidden={!open}>
-        {open && <FinderForm projects={projects} />}
-      </div>
-    </section>
+        <button
+          className="memoryFinderToggle"
+          type="button"
+          aria-expanded={open}
+          aria-controls="memory-finder-form"
+          onClick={() => {
+            setOpen(!open);
+            setListening(undefined);
+          }}
+        >
+          <Search aria-hidden />
+          Buscar recuerdos en mis proyectos
+          <ChevronDown aria-hidden className="memoryFinderChevron" />
+        </button>
+        <div id="memory-finder-form" hidden={!open}>
+          {open && (
+            <FinderForm
+              projects={projects}
+              active={listening === "search"}
+              onListen={() => setListening("search")}
+            />
+          )}
+        </div>
+      </section>
+      <VoiceSuggestion
+        projects={projects}
+        active={listening === "voice"}
+        onListen={() => setListening("voice")}
+      />
+    </>
   );
 }
 
-function FinderForm({ projects }: LibraryProps) {
-  const [preview, setPreview] = useState<MemoryMatch>();
+type ListenProps = LibraryProps & { active: boolean; onListen: () => void };
+function FinderForm({ projects, active, onListen }: ListenProps) {
+  const [preview, setPreview] = useState<MemoryMatch | YearPhraseMatch>();
+  useEffect(() => {
+    if (!active) setPreview(undefined);
+  }, [active]);
   const [query, setQuery] = useState("");
+  const [projectId, setProjectId] = useState("");
+  const [searchedCatalog, setSearchedCatalog] = useState<Project["catalog"]>();
+  const [compareYears, setCompareYears] = useState(false);
   const [includeYearNotes, setIncludeYearNotes] = useState(false);
-  const [result, setResult] = useState<FinderResult>();
+  const [searchResult, setResult] = useState<FinderResult>();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const request = useRef<AbortController>(null);
   const navigate = useNavigate();
-  const input = finderInput({ query, includeYearNotes });
+  const choices = useMemo(() => projectChoices(projects), [projects]);
+  const catalog = choices.find(({ project }) => project.id === projectId)
+    ?.project.catalog;
+  const scopeMissing = !!projectId && !catalog;
+  const input = scopeMissing
+    ? undefined
+    : finderInput({
+        query,
+        includeYearNotes,
+        ...(compareYears && { compareYears: true }),
+        ...(projectId && { projectId }),
+      });
+  const current = !scopeMissing && catalog === searchedCatalog;
+  const result = current ? searchResult : undefined;
 
   useEffect(() => () => request.current?.abort(), []);
+  useEffect(() => {
+    if (!current) resetResult();
+  }, [catalog, current]);
+
+  useNotebookChanges(() => {
+    if (searchResult || request.current) {
+      resetResult();
+      setError("Han cambiado las notas de año. Vuelve a buscar la frase.");
+    }
+  }, compareYears);
+
+  function unavailable() {
+    resetResult();
+    setError("La comparación ya no está disponible. Vuelve a buscar la frase.");
+  }
 
   function resetResult() {
     request.current?.abort();
@@ -84,6 +179,7 @@ function FinderForm({ projects }: LibraryProps) {
     event.preventDefault();
     if (!input || request.current) return;
     resetResult();
+    setSearchedCatalog(catalog);
     const controller = new AbortController();
     request.current = controller;
     setBusy(true);
@@ -93,8 +189,10 @@ function FinderForm({ projects }: LibraryProps) {
         signal: controller.signal,
       });
       if (!controller.signal.aborted) {
-        if (response) setResult(response);
-        else setError("Escribe una palabra, un año o una pista del recuerdo.");
+        if (!response)
+          setError("Escribe una palabra, un año o una pista del recuerdo.");
+        else if ("scopeUnavailable" in response) setError(scopeUnavailable);
+        else setResult(response);
       }
     } catch {
       if (!controller.signal.aborted)
@@ -113,9 +211,17 @@ function FinderForm({ projects }: LibraryProps) {
     inFrame,
     outFrame,
     reviewAudio,
+    clipSnapshot,
   }: MemoryMatch) {
     setPreview(undefined);
-    sendMemoryCue({ projectId, clipId, inFrame, outFrame, reviewAudio });
+    sendMemoryCue({
+      projectId,
+      clipId,
+      inFrame,
+      outFrame,
+      reviewAudio,
+      clipSnapshot,
+    });
     void navigate({
       to: "/projects/$projectId/catalog",
       params: { projectId },
@@ -135,14 +241,20 @@ function FinderForm({ projects }: LibraryProps) {
         onSubmit={(event) => void submit(event)}
       >
         <p id="memory-finder-hint">
-          Busca en los clips guardados, por ejemplo, «risas en el lago».
+          {compareYears
+            ? "Escribe las palabras que recuerdas, por ejemplo, «te quiero»."
+            : "Busca en los clips guardados, por ejemplo, «risas en el lago»."}
         </p>
         <div className="memoryFinderFields">
           <input
             type="search"
             aria-label="Pista del recuerdo"
             aria-describedby="memory-finder-hint"
-            placeholder="Una frase, un lugar o un momento"
+            placeholder={
+              compareYears
+                ? "Las palabras de la frase"
+                : "Una frase, un lugar o un momento"
+            }
             autoComplete="off"
             autoCapitalize="none"
             spellCheck={false}
@@ -157,37 +269,102 @@ function FinderForm({ projects }: LibraryProps) {
             Buscar
           </button>
         </div>
+        {!!(choices.length || scopeMissing) && (
+          <label className="memoryFinderScope">
+            Buscar en
+            <select
+              value={projectId}
+              onChange={(event) => {
+                setProjectId(event.currentTarget.value);
+                resetResult();
+              }}
+            >
+              <option value="">Todos los proyectos</option>
+              {scopeMissing && (
+                <option value={projectId} disabled>
+                  Proyecto no disponible
+                </option>
+              )}
+              {choices.map(({ project, label }) => (
+                <option key={project.id} value={project.id}>
+                  {label}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+        {!compareYears && (
+          <label className="memoryFinderOptIn">
+            <input
+              type="checkbox"
+              checked={includeYearNotes}
+              onChange={(event) => {
+                setIncludeYearNotes(event.currentTarget.checked);
+                resetResult();
+              }}
+            />
+            Incluir notas privadas de año en esta búsqueda
+          </label>
+        )}
         <label className="memoryFinderOptIn">
           <input
             type="checkbox"
-            checked={includeYearNotes}
+            checked={compareYears}
+            aria-describedby="memory-finder-years"
             onChange={(event) => {
-              setIncludeYearNotes(event.currentTarget.checked);
+              setCompareYears(event.currentTarget.checked);
+              setIncludeYearNotes(false);
               resetResult();
             }}
           />
-          Incluir notas privadas de año en esta búsqueda
+          Escuchar la misma frase en distintos años
         </label>
+        <p id="memory-finder-years">
+          Esta opción consulta las transcripciones y las frases que marcaste en
+          tus notas privadas. Solo muestra el año confirmado de cada grabación.
+        </p>
       </form>
       <div role="status" aria-live="polite" aria-atomic="true">
-        {busy && <p>Buscando en tus proyectos…</p>}
+        {current && busy && (
+          <p>
+            {projectId
+              ? "Buscando en este proyecto…"
+              : "Buscando en tus proyectos…"}
+          </p>
+        )}
         {result && (
           <>
             <p>
-              {result.suggestionsNeeded
-                ? "Prueba con un lugar, una palabra de la frase o un momento, como «risas»."
-                : result.matches.length
-                  ? `${result.matches.length} ${result.matches.length === 1 ? "coincidencia" : "coincidencias"}${result.resultLimit ? " mostradas" : ""}`
-                  : "No encontramos coincidencias en los clips consultados. Prueba con otra palabra."}
+              {compareYears
+                ? result.matches.length
+                  ? `La frase aparece en ${result.matches.length} años${result.resultLimit ? " mostrados" : ""}. Elige un año para escucharla.`
+                  : "No encontramos la frase en grabaciones distintas de al menos dos años confirmados."
+                : result.suggestionsNeeded
+                  ? "Prueba con un lugar, una palabra de la frase o un momento, como «risas»."
+                  : result.matches.length
+                    ? `${result.matches.length} ${result.matches.length === 1 ? "coincidencia" : "coincidencias"}${result.resultLimit ? " mostradas" : ""}`
+                    : "No encontramos coincidencias en los clips consultados. Prueba con otra palabra."}
             </p>
+            {compareYears && !result.matches.length && (
+              <p>
+                Si falta una palabra en la transcripción, abre Clips y entra en
+                «Recuerdos entre años». Puedes marcar una frase junto a una nota
+                con fecha confirmada.
+              </p>
+            )}
             {result.scanLimit && (
               <p>
-                Se consultó una parte de los proyectos recientes con clips
-                guardados.
+                {projectId
+                  ? "Se consultó una parte de los clips de este proyecto."
+                  : "Se consultó una parte de los proyectos recientes con clips guardados. Elige un proyecto para buscar solo allí."}
               </p>
             )}
             {result.resultLimit && (
-              <p>Añade una pista para acotar los resultados.</p>
+              <p>
+                {compareYears
+                  ? "Se muestran los primeros años encontrados en orden cronológico."
+                  : "Añade una pista para acotar los resultados."}
+              </p>
             )}
             {result.notesUnavailable && (
               <p>No se pudieron consultar todas las notas privadas.</p>
@@ -201,10 +378,16 @@ function FinderForm({ projects }: LibraryProps) {
           </>
         )}
       </div>
-      {error && <p role="alert">{error}</p>}
+      {scopeMissing && <p role="alert">{scopeUnavailable}</p>}
+      {current && error && <p role="alert">{error}</p>}
       {!!result?.matches.length && (
         <ul className="memoryFinderResults" aria-label="Recuerdos encontrados">
           {result.matches.map((hit) => {
+            const projectLabel =
+              choices.find(({ project }) => project.id === hit.projectId)
+                ?.label ?? hit.projectName;
+            const year =
+              "documentedYear" in hit ? hit.documentedYear : undefined;
             const source = `${hit.photo ? "Foto" : "Clip"} ${hit.clipNumber}`;
             const cue =
               hit.outFrame === undefined ? "" : ` · ${cueTime(hit.inFrame)}`;
@@ -214,10 +397,13 @@ function FinderForm({ projects }: LibraryProps) {
                 : "Abrir en Clips";
             return (
               <li
-                key={`${hit.projectId}:${hit.clipId}:${hit.inFrame}:${hit.outFrame}`}
+                key={`${hit.projectId}:${hit.clipNumber}:${hit.inFrame}:${hit.outFrame}`}
               >
                 <div>
-                  <strong>{hit.projectName}</strong>
+                  <strong>
+                    {year && `${year} · `}
+                    {projectLabel}
+                  </strong>
                   <p>
                     {source}
                     {cue}
@@ -237,31 +423,41 @@ function FinderForm({ projects }: LibraryProps) {
                     <button
                       type="button"
                       aria-expanded={preview === hit}
-                      onClick={() => setPreview(hit)}
+                      onClick={() => {
+                        onListen();
+                        setPreview(hit);
+                      }}
                     >
-                      {hit.hasAudio ? "Escuchar aquí" : "Ver aquí"}
+                      {year
+                        ? `Escuchar ${year}`
+                        : hit.hasAudio
+                          ? "Escuchar aquí"
+                          : "Ver aquí"}
                     </button>
                   )}
-                  <button
-                    type="button"
-                    aria-label={`${action}: ${hit.projectName}, ${source}${cue}`}
-                    onClick={() => openMatch(hit)}
-                  >
-                    <Play aria-hidden /> {action}
-                  </button>
+                  {!("documentedYear" in hit) && (
+                    <button
+                      type="button"
+                      aria-label={`${action}: ${projectLabel}, ${source}${cue}`}
+                      onClick={() => openMatch(hit)}
+                    >
+                      <Play aria-hidden /> {action}
+                    </button>
+                  )}
                 </div>
-                {preview === hit && (
+                {active && preview === hit && (
                   <section
                     className="memoryPreview"
                     aria-label="Vista previa del recuerdo"
                   >
                     <strong>
-                      {hit.projectName} · {source}
+                      {projectLabel} · {source}
                       {cue}
                     </strong>
                     <InlinePreview
                       project={projects.find((p) => p.id === hit.projectId)}
                       hit={hit}
+                      onUnavailable={year ? unavailable : undefined}
                     />
                     <button type="button" onClick={() => setPreview(undefined)}>
                       Cerrar vista previa
@@ -273,6 +469,18 @@ function FinderForm({ projects }: LibraryProps) {
           })}
         </ul>
       )}
+      {input?.compareYears && result && result.matches.length > 1 && (
+        <TwoRecordings
+          input={input}
+          result={result}
+          active={active && !preview}
+          onReview={() => {
+            onListen();
+            setPreview(undefined);
+          }}
+          onUnavailable={unavailable}
+        />
+      )}
     </div>
   );
 }
@@ -280,12 +488,20 @@ function FinderForm({ projects }: LibraryProps) {
 function InlinePreview({
   project,
   hit,
+  homeVoice,
+  onUnavailable,
 }: {
   project?: Project;
-  hit: MemoryMatch;
+  hit: MemoryCue | YearPhraseMatch;
+  homeVoice?: string;
+  onUnavailable?: () => void;
 }) {
-  const clip = clipForCue(project, hit);
-  if (!clip)
+  const clipId =
+    "documentedYear" in hit
+      ? project?.catalog?.clips[hit.clipNumber - 1]?.clipId
+      : hit.clipId;
+  const clip = clipId && clipForCue(project, { ...hit, clipId });
+  if (!clip || ("documentedYear" in hit && !hit.yearReview))
     return (
       <p role="alert">Este momento ya no está disponible. Vuelve a buscarlo.</p>
     );
@@ -302,7 +518,305 @@ function InlinePreview({
       src={`/api/media/${hit.projectId}/${clip.proxyId}`}
       frame={hit.inFrame}
       outFrame={hit.outFrame}
+      clipSnapshot={hit.clipSnapshot}
+      homeVoice={homeVoice}
+      yearReview={"documentedYear" in hit ? hit.yearReview : undefined}
+      onUnavailable={onUnavailable}
       excerptOnly
     />
+  );
+}
+function VoiceSuggestion({ projects, active, onListen }: ListenProps) {
+  const [open, setOpen] = useState(false);
+  const settings = useRef<HTMLButtonElement>(null);
+  const navigate = useNavigate();
+  const [heard, setHeard] = useState<string>();
+  const audibleFrom = useRef<number | undefined>(undefined);
+  function restartListeningClock() {
+    audibleFrom.current = undefined;
+  }
+  const choices = useMemo(
+    () => projectChoices(projects).filter((c) => canSuggestVoice(c.project)),
+    [projects],
+  );
+  const query = useQuery({
+    queryKey: ["unheard", projects.map((p) => [p.id, p.updated])],
+    gcTime: 0,
+    retry: false,
+    networkMode: "always",
+    queryFn: ({ signal }) => voiceIdea({ signal }),
+    refetchInterval: (q) => (q.state.data?.suggestion ? 15000 : false),
+  });
+  const [error, setError] = useState("");
+  const [playing, setPlaying] = useState<string>();
+  const [busy, setBusy] = useState(false);
+  const request = useRef<AbortController>(null);
+  const data = query.isError ? undefined : query.data;
+  const selected = choices.find(
+    ({ project: p }) =>
+      p.id === data?.project && p.edl?.catalogHash === data.catalog,
+  );
+  const hit = data?.suggestion;
+  const current =
+    selected &&
+    hit &&
+    selected.project.output?.id === hit.movieId &&
+    selected.project.revision === hit.revision
+      ? hit
+      : null;
+  const token = current?.playback;
+  const visible = active && !!token && playing === token;
+  useNotebookChanges(() => {
+    setPlaying(undefined);
+    void query.refetch();
+  });
+  useEffect(() => () => request.current?.abort(), []);
+  useEffect(() => {
+    if (!active || playing !== token) setPlaying(undefined);
+  }, [active, token, playing]);
+  function listen() {
+    if (!token) return;
+    setError("");
+    onListen();
+    setPlaying(visible ? undefined : token);
+  }
+  async function act(change: Parameters<typeof changeVoiceIdea>[0]["data"]) {
+    if (request.current) return;
+    const controller = new AbortController();
+    request.current = controller;
+    setPlaying(undefined);
+    setError("");
+    setBusy(true);
+    try {
+      const saved = await changeVoiceIdea({
+        data: change,
+        signal: controller.signal,
+      });
+      if (controller.signal.aborted) return;
+      if (!saved) {
+        setError("La sugerencia cambió. Revisa la selección actual.");
+        await query.refetch();
+      } else if ("missingEdit" in saved) {
+        setError(
+          "Falta la edición verificada. Recupera una copia completa del proyecto o elige otra película.",
+        );
+      } else {
+        if (change.kind === "dismiss") {
+          setOpen(true);
+          settings.current?.focus({ preventScroll: true });
+        }
+        announceNotebookChange();
+        await query.refetch();
+      }
+    } catch {
+      if (!controller.signal.aborted)
+        setError(
+          "No se pudo actualizar la sugerencia local. Inténtalo de nuevo.",
+        );
+    } finally {
+      if (request.current === controller) {
+        request.current = null;
+        setBusy(false);
+      }
+    }
+  }
+  if (!choices.length && !data?.project && !query.isError) return null;
+  return (
+    <section
+      className="memoryFinder voiceSettings"
+      aria-label="Voces de mis películas"
+    >
+      <button
+        type="button"
+        ref={settings}
+        aria-expanded={open}
+        aria-controls="voice-idea-settings"
+        className="memoryFinderToggle"
+        onClick={() => setOpen(!open)}
+      >
+        <AudioLines aria-hidden />
+        Voces fuera del montaje
+        <ChevronDown aria-hidden className="memoryFinderChevron" />
+      </button>
+      {current && selected && data && (
+        <section
+          aria-label="Una voz fuera del montaje"
+          className="voiceIdea memoryFinderBody"
+        >
+          <strong>¿Reconoces este momento?</strong>
+          <p>
+            {selected.label} · Clip {current.clipNumber}
+          </p>
+          <p>
+            En {cueTime(current.at)} se detectó una posible voz que quedó fuera
+            de la película. Puede ser sonido ambiente.
+          </p>
+          {visible && (
+            <div
+              className="memoryPreview"
+              onPlayingCapture={restartListeningClock}
+              onSeekingCapture={restartListeningClock}
+              onVolumeChangeCapture={restartListeningClock}
+              onTimeUpdateCapture={(event) => {
+                const media = event.target;
+                if (
+                  heard === current.playback ||
+                  !(media instanceof HTMLVideoElement)
+                )
+                  return;
+                if (
+                  media.paused ||
+                  media.seeking ||
+                  media.muted ||
+                  media.volume <= 0 ||
+                  document.hidden
+                )
+                  return restartListeningClock();
+                const at = media.currentTime;
+                if (
+                  audibleFrom.current === undefined ||
+                  at < audibleFrom.current
+                )
+                  audibleFrom.current = at;
+                if (at - audibleFrom.current >= 0.15)
+                  setHeard(current.playback);
+              }}
+            >
+              <InlinePreview
+                project={selected.project}
+                hit={current}
+                homeVoice={current.playback}
+              />
+            </div>
+          )}
+          <div className="actions">
+            <button type="button" disabled={busy} onClick={listen}>
+              {!visible && <Play aria-hidden />}
+              {visible ? "Cerrar fragmento" : "Escuchar el fragmento"}
+            </button>
+            {visible && heard === token && (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => {
+                  setPlaying(undefined);
+                  sendVoiceReply(current.projectId, current.playback);
+                  void navigate({
+                    to: "/projects/$projectId/director",
+                    params: { projectId: current.projectId },
+                  }).catch(() => {
+                    takeVoiceReply(current.projectId);
+                    setError(
+                      "No se pudo abrir Montaje. Vuelve a escuchar el fragmento.",
+                    );
+                  });
+                }}
+              >
+                Probar en Montaje
+              </button>
+            )}
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() =>
+                void act({
+                  kind: "dismiss",
+                  version: data.version,
+                  key: current.key,
+                })
+              }
+            >
+              Descartar esta sugerencia
+            </button>
+          </div>
+        </section>
+      )}
+      {error && (
+        <p role="alert" className="memoryFinderBody">
+          {error}
+        </p>
+      )}
+      <div id="voice-idea-settings" hidden={!open}>
+        {open && query.isError && (
+          <div className="memoryFinderBody">
+            <p role="alert">No se pudo comprobar la preferencia de voz.</p>
+            <button onClick={() => void query.refetch()}>
+              Volver a comprobar
+            </button>
+          </div>
+        )}
+        {open && data && (
+          <div className="memoryFinderBody voiceChoice">
+            <label className="memoryFinderScope">
+              Película para buscar voces
+              <select
+                disabled={busy}
+                value={
+                  selected?.project.id ?? (data.project ? "unavailable" : "")
+                }
+                onChange={(e) => {
+                  const p = choices.find(
+                    (c) => c.project.id === e.currentTarget.value,
+                  )?.project;
+                  void act({
+                    kind: "choose",
+                    version: data.version,
+                    album: p
+                      ? {
+                          projectId: p.id,
+                          catalog: p.edl!.catalogHash,
+                          movieId: p.output!.id,
+                        }
+                      : null,
+                  });
+                }}
+              >
+                <option value="">Desactivado</option>
+                {data.project && !selected && (
+                  <option disabled value="unavailable">
+                    Proyecto sin edición disponible
+                  </option>
+                )}
+                {choices.map(({ project, label }) => (
+                  <option value={project.id} key={project.id}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <p>
+              Elige una película terminada para ver en Inicio un fragmento que
+              quedó fuera. Tú decides cuándo escuchar. Desactiva esta opción
+              para olvidar la selección en este equipo.
+            </p>
+            {data.hidden && selected ? (
+              <>
+                <p role="status">
+                  Ocultamos este fragmento. Puedes recuperarlo aquí.
+                </p>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() =>
+                    void act({
+                      kind: "restore",
+                      version: data.version,
+                      key: data.hidden!,
+                    })
+                  }
+                >
+                  Recuperar sugerencia
+                </button>
+              </>
+            ) : (
+              data.project &&
+              !current && (
+                <p role="status">Por ahora no hay otro fragmento disponible.</p>
+              )
+            )}
+          </div>
+        )}
+      </div>
+    </section>
   );
 }

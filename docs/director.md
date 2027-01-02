@@ -18,6 +18,12 @@ Con «Deja respirar esta escena», el Director busca espacio antes de la respues
 
 La conversación y las pruebas del chat se mantienen en la pestaña mientras sigas en la misma página. Se pierden al recargar o cambiar de vista. Pasa a revisión antes de salir si quieres conservar la propuesta. Los tiempos se calculan a 30 fotogramas por segundo. El director comprueba el catálogo y la versión antes de aceptar una petición. Si cambió la edición, abre la versión al día y empieza otra conversación.
 
+## Comparar el viento en una grabación
+
+Si elegiste **Escuchar el ambiente** para una grabación breve y continua, abre el director local y pide «Reduce el viento». En **Comparar cortes y sonido**, reproduce la **Propuesta** y cambia a **Versión guardada** para escuchar el mismo instante. El filtro atenúa los graves del micrófono. Escucha si también cambia un sonido que te importa. Puedes pedir «Deja el sonido original sin filtro» para recuperarlo.
+
+Envía el ajuste solo, en un mensaje. **Pasar a revisión** te permite descartar la prueba o aceptar y exportar una versión con ese sonido. La comparación utiliza la imagen ligera y el audio de entrega de la grabación comprobada. Si falta el micrófono, recupera los archivos y pulsa **Reintentar fragmento**. [Prueba del director con ambos sonidos](validation/direct-wind.md)
+
 ## Proteger una toma
 
 En **Montaje**, elige una toma. Abre **Ajuste fino y sonido de la toma** para ajustar sus límites y escucharla en bucle. Para oír solo la grabación, activa **Sonido original** y desactiva la música hasta que veas **Solo original**. También puedes elegir **Foto sobre la voz**.
@@ -29,6 +35,14 @@ Prueba **Cerca** y **En movimiento**. Con una toma protegida, estas opciones cam
 Si un cambio afecta a la toma, usa **Deshacer**, elige **Proteger esta en su lugar** o pulsa **Quitar protección**. Puedes deshacer o rehacer la protección. El borrador se queda en esta pestaña hasta que pulses **Guardar y exportar**. Después, los [agentes locales](agentes-cli.md#tomas-protegidas) también verán tu decisión.
 
 Si una versión anterior cambia la toma, aún puedes verla en **Vista previa** mientras esté en la lista de exportaciones. Para volver a proponerla o reimportar, quita la protección y guarda. Al recuperar un borrador de una versión anterior, prevalece la protección guardada en la versión actual.
+
+### Proteger la respuesta y cambiar la imagen
+
+En **Montaje**, elige la toma donde se oye la voz. Si hay una conversación detectada y completa, pulsa **Oír original** y reproduce el fragmento. Comprueba que la pregunta, la pausa y el final están ahí. **Incluir el contexto audible antes y después** puede añadir hasta un segundo antes y nueve décimas después, siempre que estén en el montaje. El indicador usa minutos, segundos y fotogramas a 30 fps.
+
+Pulsa **Proteger respuesta completa** para conservar esa grabación aunque cambies la foto. Puedes probar otra imagen en **Ajuste fino y sonido de la toma → Foto sobre la voz**, acortar los extremos libres o cambiar el orden. Las tomas que forman la respuesta quedan señaladas. La protección conserva el micrófono, su nivel por toma y las pausas de música durante ese intervalo. Mover la escena puede cambiar qué parte de la canción suena. Comprueba el resultado final en **Vista previa**.
+
+Hay una sola protección activa. Elegir otra reemplaza la anterior. Si la voz se corta o cambia su mezcla, usa **Deshacer**. Si la detección se saltó una palabra, vuelve a escuchar con contexto. Cuando falte una parte o no aparezca la opción, puedes ajustar los cortes y proteger la toma entera. Guarda y exporta solo cuando estés conforme.
 
 ## Una foto mientras sigue hablando
 
@@ -49,6 +63,16 @@ En el chat local, elige una toma con voz y abre **Elegir una foto**. La miniatur
 Al comparar, se conserva el instante de la película, aunque cambie el número de toma. **Siguiente cambio** recorre tramos distintos. Si la imagen de la propuesta ya es otra o esa parte desapareció, selecciona la toma que quieres editar o vuelve a **Propuesta**. Mientras miras la versión guardada no puedes aprobar la nueva.
 
 Para dejar que el sonido del lugar cierre la película, prueba «Un final más tranquilo». La música baja poco a poco antes de una pausa musical en los últimos segundos. Si todo el cierre ya está sin música, se mantienen los niveles de las escenas anteriores. La grabación continúa sola. «Recupera la música del final» quita ese ajuste. El mismo control está en **Montaje**. La normalización de la película completa puede cambiar ligeramente el nivel de las voces.
+
+## Elegir la respuesta al revisar una foto
+
+Pide «Pon la foto c89 en la toma 15» con los números de tu proyecto. Si el único cambio es añadir, sustituir o quitar la foto sobre una grabación y se detectó una respuesta completa sin otra protección activa, elige **Elegir la respuesta al revisar**. **Pasar a revisión** sigue disponible para probar solo el cambio de foto.
+
+En **Propuesta pendiente**, mira la foto y comprueba si se tomó el mismo día. ¿Podría parecer que habla la persona que aparece en ella? Usa **Ir al momento** para comparar esa imagen con la grabación. Pulsa **Oír original** y elige una respuesta. Activa **Incluir el contexto audible antes y después** si también quieres conservar ese margen. Al cambiar el margen, vuelve a elegir. En la comparación puedes ir al principio de la respuesta elegida.
+
+**Proteger y exportar** guarda la foto y la voz juntas en una sola versión. Si estás viendo la versión guardada, vuelve a **Propuesta** antes de aprobar. Puedes **Descartar** sin tocar la película anterior. Si no hay ninguna respuesta completa disponible para esta revisión, descártala y escucha el vídeo en **Montaje**.
+
+[Ensayo con una foto de otra visita](validation/answer-review.md)
 
 ## Frases para probar
 

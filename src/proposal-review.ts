@@ -1,9 +1,19 @@
 import { lengthOf, type Sequence } from "./arrange";
 import { indexTimeline } from "./comparison";
 import { creditTiming, finalImageFrames } from "./credit";
-import { endingRamp, hasScoredEnding, musicPauses } from "./mix";
-import type { Catalog } from "./schemas/contracts";
-import { bridgeAudition, photoRuns } from "./music-bridge";
+import {
+  answerAudioCuts,
+  endingRamp,
+  hasScoredEnding,
+  musicPauses,
+} from "./mix";
+import type { Catalog, KeptMoment } from "./schemas/contracts";
+import {
+  bridgeAudition,
+  photoRuns,
+  closingMix,
+  closingCue,
+} from "./music-bridge";
 import type { Project } from "./schemas/commands";
 
 type Look = NonNullable<Project["finish"]>;
@@ -18,6 +28,7 @@ export function reviewVersion(
   acts: Sequence,
   catalog: Catalog,
   finish: Look = natural,
+  mark?: KeptMoment,
 ) {
   const clips = new Map(catalog.clips.map((c) => [c.clipId, c]));
   const cuts = acts.flat();
@@ -40,6 +51,7 @@ export function reviewVersion(
     acts,
     clips,
     timeline,
+    recordings: answerAudioCuts(cuts, mark),
     finish,
     audio,
     pauseWindows: pauses,
@@ -85,6 +97,47 @@ export function selectionChange(saved: Version, proposal: Version) {
     after = picture(proposal);
   const equal = (a: string[], b: string[]) =>
     a.length === b.length && a.every((v, i) => v === b[i]);
+  if (before.length === after.length && before[0] !== after[0]) {
+    const changed = saved.timeline.shots.flatMap(({ cut }, i) =>
+      cut.clipId === proposal.timeline.shots[i].cut.clipId ? [] : [i],
+    );
+    const other = changed[1];
+    const shots = saved.timeline.shots;
+    const sameTiming = shots.every(({ cut }, i) => {
+      const b = proposal.timeline.shots[i].cut;
+      return (
+        cut.inFrame === b.inFrame &&
+        cut.outFrame === b.outFrame &&
+        cut.keepOriginalAudio === b.keepOriginalAudio &&
+        cut.originalReduction === b.originalReduction &&
+        !!cut.muteMusic === !!b.muteMusic &&
+        cut.cutawayPhotoId === b.cutawayPhotoId
+      );
+    });
+    if (
+      sameTiming &&
+      changed.length === 2 &&
+      changed[0] === 0 &&
+      other < before.length - 1 &&
+      changed.every(
+        (i, j) =>
+          saved.clips.get(shots[i].cut.clipId)?.photo &&
+          shots[i].cut.clipId ===
+            proposal.timeline.shots[changed[1 - j]].cut.clipId,
+      )
+    ) {
+      const sound = saved.audio.length
+        ? "Las grabaciones empiezan en el mismo instante. "
+        : "";
+      return (
+        "La primera foto cambia de lugar con la de la toma " +
+        (other + 1) +
+        ". " +
+        sound +
+        "Se conserva la imagen final."
+      );
+    }
+  }
   if (!equal(before, after))
     return equal(before.sort(), after.sort())
       ? "Cambia el orden de las tomas."
@@ -102,7 +155,8 @@ export function selectionChange(saved: Version, proposal: Version) {
       return (
         cut.keepOriginalAudio !== other.keepOriginalAudio ||
         !!cut.muteMusic !== !!other.muteMusic ||
-        cut.originalReduction !== other.originalReduction
+        (cut.keepOriginalAudio &&
+          cut.originalReduction !== other.originalReduction)
       );
     })
   )
@@ -112,9 +166,135 @@ export function selectionChange(saved: Version, proposal: Version) {
   return "Se conservan los cortes y los ajustes de sonido por toma.";
 }
 
+export const recordingDb = (reduction: number) =>
+  (reduction ? "−" + reduction : "0") + " dB";
+
+type Timeline = Version["timeline"];
+type Shot = Timeline["shots"][number];
+type LevelPosition = { shot: number; frame: number; reduction: number };
+export type RecordingLevelChange = {
+  clipId: string;
+  sourceInFrame: number;
+  sourceOutFrame: number;
+  saved: LevelPosition;
+  proposal: LevelPosition;
+};
+
+// Cut IDs are assigned by position on compile. The shared coordinate for a
+// microphone is its selected audio stream (clipId) and a frame in that source.
+export function reviewRecordingLevels(saved: Timeline, proposal: Timeline) {
+  type Edge = {
+    frame: number;
+    side: "saved" | "proposal";
+    shot: Shot;
+    opens: boolean;
+  };
+  const sources = new Map<string, Edge[]>();
+  for (const [side, timeline] of [
+    ["saved", saved],
+    ["proposal", proposal],
+  ] as const) {
+    for (const shot of timeline.shots) {
+      const { clipId, inFrame, outFrame } = shot.cut;
+      const edges = sources.get(clipId) ?? [];
+      edges.push(
+        { frame: inFrame, side, shot, opens: true },
+        { frame: outFrame, side, shot, opens: false },
+      );
+      sources.set(clipId, edges);
+    }
+  }
+  function position(shot: Shot, sourceFrame: number): LevelPosition {
+    return {
+      shot: shot.index + 1,
+      frame: shot.start + sourceFrame - shot.cut.inFrame,
+      reduction: shot.cut.originalReduction ?? 0,
+    };
+  }
+  const changes: RecordingLevelChange[] = [];
+  type Separate = LevelPosition & {
+    side: "saved" | "proposal";
+    clipId: string;
+    sourceInFrame: number;
+    sourceOutFrame: number;
+  };
+  const separateRecordingLevels: Separate[] = [];
+  for (const [clipId, edges] of sources) {
+    const active = { saved: new Set<Shot>(), proposal: new Set<Shot>() };
+    const shared = { saved: new Set<Shot>(), proposal: new Set<Shot>() };
+    let start = 0;
+    for (const { frame, side, shot, opens } of edges.sort(
+      (a, b) => a.frame - b.frame,
+    )) {
+      // Only report a change that belongs to exactly one occurrence on
+      // each side. Overlapping duplicates have no unambiguous counterpart.
+      if (
+        start < frame &&
+        active.saved.size === 1 &&
+        active.proposal.size === 1
+      ) {
+        const [before] = active.saved,
+          [after] = active.proposal;
+        if (before.cut.keepOriginalAudio && after.cut.keepOriginalAudio) {
+          shared.saved.add(before);
+          shared.proposal.add(after);
+          if (
+            (before.cut.originalReduction ?? 0) !==
+            (after.cut.originalReduction ?? 0)
+          )
+            changes.push({
+              clipId,
+              sourceInFrame: start,
+              sourceOutFrame: frame,
+              saved: position(before, start),
+              proposal: position(after, start),
+            });
+        }
+      }
+      if (opens) active[side].add(shot);
+      else active[side].delete(shot);
+      start = frame;
+    }
+    // A slip can replace every source frame. Expose the actual controls
+    // separately instead of linking two unrelated instants by shot number.
+    const unpaired = edges.filter(
+      ({ side, shot, opens }) =>
+        opens && shot.cut.keepOriginalAudio && !shared[side].has(shot),
+    );
+    const hasBothSides =
+      unpaired.some(({ side }) => side === "saved") &&
+      unpaired.some(({ side }) => side === "proposal");
+    if (unpaired.some(({ shot }) => shot.cut.originalReduction)) {
+      for (const { side, shot } of unpaired) {
+        if (!hasBothSides && !shot.cut.originalReduction) continue;
+        separateRecordingLevels.push({
+          side,
+          clipId,
+          ...position(shot, shot.cut.inFrame),
+          sourceInFrame: shot.cut.inFrame,
+          sourceOutFrame: shot.cut.outFrame,
+        });
+      }
+    }
+  }
+  separateRecordingLevels.sort((a, b) =>
+    a.side === b.side ? a.frame - b.frame : a.side === "saved" ? -1 : 1,
+  );
+  return {
+    recordingLevelChanges: changes.sort(
+      (a, b) => a.proposal.frame - b.proposal.frame,
+    ),
+    separateRecordingLevels,
+  };
+}
+
+export function recordingLevelChanges(saved: Timeline, proposal: Timeline) {
+  return reviewRecordingLevels(saved, proposal).recordingLevelChanges;
+}
+
 export function finishChanges(saved: Version, proposal: Version) {
-  function settings(f: Look) {
-    const db = (n: number) => (n ? "−" + n : "0") + " dB";
+  function settings(v: Version) {
+    const f = v.finish;
     const yes = (on?: boolean) => (on ? "Sí" : "No");
     return {
       Título: f.title || "Sin título",
@@ -128,16 +308,20 @@ export function finishChanges(saved: Version, proposal: Version) {
           ? "Fundido a negro"
           : "Corte directo",
       "Rótulos grandes": yes(f.largeCards),
-      "Música bajo el original": db(f.duckDb ?? 14),
-      "Nivel del original": db(f.sourceReduction ?? 0),
+      "Título abajo": yes(!!f.title.trim() && f.lowerTitle),
+      "Música bajo el original": recordingDb(f.duckDb ?? 14),
+      "Nivel del original": recordingDb(f.sourceReduction ?? 0),
       "Ambiente suave": yes(f.softenAmbience),
-      "Cierre tranquilo": yes(f.quietEnding),
+      "Reducir viento": yes(f.reduceWind),
+      "Cierre tranquilo": closingMix(f, v.recordings, [...v.clips.values()])
+        ? "Sí, también al pasar a las fotos"
+        : yes(f.quietEnding),
       "Vuelta suave de la música": yes(f.quietReturn),
       "Música suave entre las tomas": yes(f.musicBridge),
     };
   }
-  const before = settings(saved.finish),
-    after = settings(proposal.finish);
+  const before = settings(saved),
+    after = settings(proposal);
   return (Object.keys(before) as (keyof typeof before)[])
     .filter((k) => before[k] !== after[k])
     .map((label) => ({ label, saved: before[label], proposal: after[label] }));
@@ -203,8 +387,13 @@ type Stop = {
   label: string;
   side: "saved" | "proposal";
   frame: number;
+  level?: RecordingLevelChange;
 };
-export function reviewStops(saved: Version, proposal: Version) {
+export function reviewStops(
+  saved: Version,
+  proposal: Version,
+  levels = recordingLevelChanges(saved.timeline, proposal.timeline),
+) {
   const stops: Stop[] = [],
     examples: Stop[] = [];
   const add = (
@@ -238,33 +427,38 @@ export function reviewStops(saved: Version, proposal: Version) {
       pause.frame,
       pause.example,
     );
-  const revisedLevel = proposal.audio.find(({ cut, start }) => {
-    if (start >= saved.frames) return false;
-    const previous = saved.timeline.shots[saved.timeline.locate(start).index];
-    return (
-      previous.cut.clipId === cut.clipId &&
-      previous.cut.inFrame === cut.inFrame &&
-      previous.start === start &&
-      (!previous.cut.keepOriginalAudio ||
-        previous.cut.originalReduction !== cut.originalReduction)
-    );
-  });
-  const original =
-    revisedLevel ??
-    proposal.audio.find((s) => !s.cut.muteMusic) ??
-    proposal.audio[0];
-  if (original)
+  for (const [i, level] of levels.entries()) {
+    stops.push({
+      kind: i === 0 ? "original" : "original-" + (i + 1),
+      label: `Toma ${level.proposal.shot} · Original de ${recordingDb(level.saved.reduction)} a ${recordingDb(level.proposal.reduction)}`,
+      side: "proposal",
+      frame: level.proposal.frame,
+      level,
+    });
+  }
+  const addedAudio = removedAudioFrame(proposal, saved);
+  if (addedAudio !== undefined) {
     add(
-      "original",
-      original.cut.muteMusic ? "Sonido original" : "Original con música",
+      levels.length ? "addedAudio" : "original",
+      "Original que se añade",
       proposal,
-      original.start,
-      !revisedLevel &&
+      addedAudio,
+    );
+  } else if (!levels.length) {
+    const original =
+      proposal.audio.find((s) => !s.cut.muteMusic) ?? proposal.audio[0];
+    if (original)
+      add(
+        "original",
+        original.cut.muteMusic ? "Sonido original" : "Original con música",
+        proposal,
+        original.start,
         (saved.finish.sourceReduction ?? 0) ===
           (proposal.finish.sourceReduction ?? 0) &&
-        (original.cut.muteMusic ||
-          (saved.finish.duckDb ?? 14) === (proposal.finish.duckDb ?? 14)),
-    );
+          (original.cut.muteMusic ||
+            (saved.finish.duckDb ?? 14) === (proposal.finish.duckDb ?? 14)),
+      );
+  }
   const overlay = firstWindowChange(
     pictureWindows(saved),
     pictureWindows(proposal),
@@ -284,7 +478,9 @@ export function reviewStops(saved: Version, proposal: Version) {
   for (const key of ["title", "credit"] as const) {
     if (
       saved.finish[key] === proposal.finish[key] &&
-      !!saved.finish.largeCards === !!proposal.finish.largeCards
+      !!saved.finish.largeCards === !!proposal.finish.largeCards &&
+      (key !== "title" ||
+        !!saved.finish.lowerTitle === !!proposal.finish.lowerTitle)
     )
       continue;
     const version = proposal.finish[key] ? proposal : saved;
@@ -304,8 +500,15 @@ export function reviewStops(saved: Version, proposal: Version) {
       );
     }
   }
-  if (!!saved.finish.quietEnding !== !!proposal.finish.quietEnding) {
-    const version = proposal.finish.quietEnding ? proposal : saved;
+  if (
+    !!saved.finish.quietEnding !== !!proposal.finish.quietEnding ||
+    !!saved.finish.photoEnding !== !!proposal.finish.photoEnding
+  ) {
+    const version =
+      proposal.finish.quietEnding &&
+      (!saved.finish.quietEnding || proposal.finish.photoEnding)
+        ? proposal
+        : saved;
     if (hasScoredEnding(version.frames, version.pauseWindows)) {
       const ramp = endingRamp(version.frames, version.pauseWindows).start;
       const scored = version.timeline.shots.find(
@@ -316,13 +519,15 @@ export function reviewStops(saved: Version, proposal: Version) {
           "ending",
           "Música del cierre",
           version,
-          Math.max(scored.start, ramp),
+          closingCue(version.finish, version.recordings, [
+            ...version.clips.values(),
+          ]) ?? Math.max(scored.start, ramp),
         );
     }
   }
   if (!!saved.finish.musicBridge !== !!proposal.finish.musicBridge) {
     const version = proposal.finish.musicBridge ? proposal : saved;
-    const cuts = version.acts.flat();
+    const cuts = version.recordings;
     const cue = bridgeAudition(
       cuts,
       photoRuns(cuts, [...version.clips.values()]),

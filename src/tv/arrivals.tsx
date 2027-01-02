@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Film, FolderOpen, Tv } from "lucide-react";
-import { clock, subtitles } from "./client";
+import { clock, localDate, subtitles } from "./client";
 import type {
   Dashboard,
   OwnerAction,
@@ -10,19 +10,18 @@ import type {
 
 export type Admit = Extract<OwnerAction, { action: "admit" }>;
 
-export const localDate = (t: number) =>
-  new Date(t).toLocaleString("es", {
-    year: "numeric",
-    month: "short",
-    day: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
-
-export function PermissionDays({ explicit = false }: { explicit?: boolean }) {
+export function PermissionDays({
+  explicit = false,
+  received = false,
+}: {
+  explicit?: boolean;
+  received?: boolean;
+}) {
   return (
     <label>
-      Permiso para esta versión
+      {received
+        ? "Duración al añadir una película"
+        : "Permiso para esta versión"}
       <select
         name="days"
         defaultValue={explicit ? "" : "7"}
@@ -170,6 +169,7 @@ export function Arrivals({
                   <PermissionDays
                     key={shelf.relay ? screen.id : undefined}
                     explicit={shelf.relay}
+                    received={!shelf.relay}
                   />
                 )}
             </fieldset>
@@ -204,9 +204,14 @@ export function Arrivals({
                     {screen &&
                       (visible ? (
                         <p>
-                          Disponible en {screen.name}
-                          {shelf.relay &&
-                            " hasta el " + localDate(visible.film.expires)}
+                          Disponible en {screen.name} hasta el{" "}
+                          <time
+                            dateTime={new Date(
+                              visible.film.expires,
+                            ).toISOString()}
+                          >
+                            {localDate(visible.film.expires)}
+                          </time>
                         </p>
                       ) : (
                         <button

@@ -1,11 +1,29 @@
+import { canReduceWind, fieldMix } from "./wind";
 import { editableFrames } from "./photo-time";
 import { cutawayWindow } from "./cutaway";
-import { scoreFor } from "./scores";
+import { editFrameLimit } from "./scores";
 import { Schema as S } from "effect";
 import { Finish, type Project } from "./schemas/commands";
 import { Draft, KeptMoment } from "./schemas/contracts";
 import { validMoment } from "./kept-moment";
 import { lengthOf, type Sequence } from "./arrange";
+
+export type DraftEdit = {
+  acts: Sequence;
+  keptMoment?: typeof KeptMoment.Type;
+  finish: typeof Finish.Type;
+  name: string;
+  missing: string[];
+};
+export type EditStep = { edit: DraftEdit; selection: number };
+
+export const sameDraftDecisions = S.toEquivalence(
+  S.Struct({
+    acts: Draft.fields.acts,
+    keptMoment: S.optional(KeptMoment),
+    finish: Finish,
+  }),
+);
 
 // A tab-local recovery point contains only edit decisions and captions.
 // Never apply it automatically or transfer decisions to another source set.
@@ -21,76 +39,84 @@ const Checkpoint = S.Struct({
 export function recover(p: Project, raw: string, reviewOlder = false) {
   try {
     const value = S.decodeUnknownSync(Checkpoint)(JSON.parse(raw));
-    if (
-      !p.edl ||
-      !p.catalog ||
-      (value.revision !== p.revision &&
-        !(reviewOlder && value.revision < p.revision)) ||
-      value.catalogHash !== p.edl.catalogHash
-    )
-      return;
-    const acts: Sequence = value.acts.map((a) => [...a]);
-    const cuts = acts.flat();
-    const duration = value.durationFrames ?? p.edl.durationFrames;
-    if (
-      duration !== p.edl.durationFrames &&
-      ((!reviewOlder && duration < p.edl.durationFrames) ||
-        duration > (scoreFor(p.musicId) ? 18000 : (p.musicFrames ?? 0)))
-    )
-      return;
-    if (
-      cuts.length > duration / 15 ||
-      cuts.reduce((t, c) => t + lengthOf(c), 0) !== duration
-    )
-      return;
-    for (const c of cuts) {
-      const source = p.catalog.clips.find((x) => x.clipId === c.clipId);
-      if (c.cutawayPhotoId) {
-        const photo = p.catalog.clips.find(
-          (x) => x.clipId === c.cutawayPhotoId,
-        );
-        if (
-          !photo?.photo ||
-          photo.hasAudio ||
-          source?.photo ||
-          !c.keepOriginalAudio ||
-          !cutawayWindow(c, photo.frames)
-        )
-          return;
-      }
-      if (
-        !source ||
-        lengthOf(c) < 15 ||
-        c.outFrame > editableFrames(source) ||
-        (c.keepOriginalAudio && !source.hasAudio)
-      )
-        return;
-      if (
-        cuts.some(
-          (x) =>
-            x !== c &&
-            x.clipId === c.clipId &&
-            x.inFrame < c.outFrame &&
-            x.outFrame > c.inFrame,
-        )
-      )
-        return;
-    }
-    // An older draft may include a release or replacement the owner has
-    // since superseded. Reconcile its shots against today's protection.
-    const keptMoment =
-      value.revision === p.revision && value.keptMoment !== undefined
-        ? (value.keptMoment ?? undefined)
-        : p.edl.keptMoment;
-    if (keptMoment && !validMoment(keptMoment, p.catalog)) return;
-    return {
-      acts,
-      keptMoment,
-      finish: value.finish,
-      name: "Borrador recuperado",
-      missing: [],
-    };
+    return checkedDraft(p, value, reviewOlder);
   } catch {
     return;
   }
+}
+
+export function checkedDraft(
+  p: Project,
+  value: typeof Checkpoint.Type,
+  reviewOlder = false,
+): DraftEdit | undefined {
+  if (
+    !p.edl ||
+    !p.catalog ||
+    (value.revision !== p.revision &&
+      !(reviewOlder && value.revision < p.revision)) ||
+    value.catalogHash !== p.edl.catalogHash
+  )
+    return;
+  const acts: Sequence = value.acts.map((a) => [...a]);
+  const cuts = acts.flat();
+  const duration = value.durationFrames ?? p.edl.durationFrames;
+  // A trim can shorten the current cut without changing project revision.
+  // Apply the same score limit and structural checks to both recovery paths.
+  if (duration !== p.edl.durationFrames && duration > editFrameLimit(p)) return;
+  if (
+    cuts.length > duration / 15 ||
+    cuts.reduce((t, c) => t + lengthOf(c), 0) !== duration
+  )
+    return;
+  for (const c of cuts) {
+    const source = p.catalog.clips.find((x) => x.clipId === c.clipId);
+    if (c.cutawayPhotoId) {
+      const photo = p.catalog.clips.find((x) => x.clipId === c.cutawayPhotoId);
+      if (
+        !photo?.photo ||
+        photo.hasAudio ||
+        source?.photo ||
+        !c.keepOriginalAudio ||
+        !cutawayWindow(c, photo.frames)
+      )
+        return;
+    }
+    if (
+      !source ||
+      lengthOf(c) < 15 ||
+      c.outFrame > editableFrames(source) ||
+      (c.keepOriginalAudio && !source.hasAudio)
+    )
+      return;
+    if (
+      cuts.some(
+        (x) =>
+          x !== c &&
+          x.clipId === c.clipId &&
+          x.inFrame < c.outFrame &&
+          x.outFrame > c.inFrame,
+      )
+    )
+      return;
+  }
+  // An older draft may include a release or replacement the owner has
+  // since superseded. Reconcile its shots against today's protection.
+  const keptMoment =
+    value.revision === p.revision && value.keptMoment !== undefined
+      ? (value.keptMoment ?? undefined)
+      : p.edl.keptMoment;
+  if (keptMoment && !validMoment(keptMoment, p.catalog)) return;
+  if (
+    value.finish.reduceWind &&
+    (!fieldMix(p) || !canReduceWind(p, acts, value.finish, !!keptMoment))
+  )
+    return;
+  return {
+    acts,
+    keptMoment,
+    finish: value.finish,
+    name: "Borrador recuperado",
+    missing: [],
+  };
 }

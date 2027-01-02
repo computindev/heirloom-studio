@@ -1,3 +1,13 @@
+import { canUseOriginalAudio } from "../../dialogue";
+import {
+  compatibleFinish,
+  checkWind,
+  fieldMix,
+  windOption,
+  withWind,
+} from "../../wind";
+import { archivalSilence, archivalSoundNotice } from "../../archival-silence";
+import { audioRequest, clean } from "../../arrange";
 import { voiceSilence } from "../../voice-note";
 import {
   familyLocalNotice,
@@ -12,24 +22,45 @@ import {
   isFamilyDirectory,
   managedFamilyLabel,
 } from "../family/source";
+import { storyPhotoGroups, storyWithPhotos } from "../../story-photos";
 import { choosingFirstFilm } from "../../year-film";
-import { keepShot, momentConflict } from "../../kept-moment";
+import {
+  answerConflict,
+  keepShot,
+  momentConflict,
+  sameMoment,
+} from "../../kept-moment";
+import {
+  changedAnswerPhoto,
+  ownerAnswerRequired,
+  proposalAnswerChoices,
+} from "../../proposal-answer";
+import { EditRequestError } from "../../edit-request-error";
 import {
   withRecoveryNotes,
   readStore,
   applyFolderCredits,
 } from "../editorial/year-store";
 import type { YearNote } from "../editorial/years";
-import { matchesMovie } from "../render/identity";
-import { selectionFiles } from "./selection";
-import { scores, scoreFor } from "../../scores";
-import { readyForAssembly } from "../../assembly";
+import {
+  matchesMovie,
+  matchesAudioDelivery,
+  mixIdentity,
+} from "../render/identity";
+import { albumInventory } from "./album-preview";
+import { fromGoogle, selectionFiles } from "./selection";
+export { fromGoogle, pickerMarker } from "./selection";
+import { editFrameLimit, scores, scoreFor } from "../../scores";
+import { canReopenStories, readyForAssembly } from "../../assembly";
+import { finishHere, rememberLocalAudio } from "./finish-here";
 import "dotenv/config";
 import { geminiSetting } from "../google/credentials";
 import { suggestScene } from "../editorial/story";
-import { proposedEdit } from "../agent/proposal";
+import { editSnapshot, proposedEdit, savedEditNotice } from "../agent/proposal";
+import { rememberOtherCut, reorderedShots } from "../editorial/other-cut";
 import { DatabaseSync } from "node:sqlite";
 import { initializeJobs } from "./initialize";
+import { createScratch, reclaimScratch } from "./scratch";
 import {
   statSync,
   existsSync,
@@ -41,10 +72,11 @@ import {
   linkSync,
   rmSync,
 } from "node:fs";
-import { basename, join, resolve, sep } from "node:path";
+import { join, resolve, sep } from "node:path";
 import { randomUUID } from "node:crypto";
 import { Schema as S } from "effect";
 import {
+  AgentCommand,
   Command,
   Finish,
   type Project,
@@ -76,15 +108,35 @@ export function inside(base: string, path: string) {
     throw Error("Ruta no disponible.");
   return real;
 }
-export const pickerMarker = ".heirloom-google-photos";
 export const limitedUseNotice =
   "Para usar Gemini con Google Fotos, confirma el uso sin entrenamiento al crear el proyecto.";
-export function fromGoogle(dir: string) {
-  // Older batches have the generated name only. The marker survives renames.
-  return (
-    /^Google Fotos [\da-f]{8}-[\da-f]{3}$/.test(basename(dir)) ||
-    existsSync(join(dir, pickerMarker))
-  );
+// A disconnected import drive must not make saved projects disappear.
+// Keep the strict sources() path for writes, indexing and media lookup.
+export function listAvailableSources() {
+  try {
+    return { ...sources(), importsUnavailable: false };
+  } catch (error) {
+    const { path, code } = error as NodeJS.ErrnoException;
+    if (
+      path !== imports ||
+      !code ||
+      ![
+        "ENOENT",
+        "ENOTDIR",
+        "EIO",
+        "ESTALE",
+        "ENODEV",
+        "EACCES",
+        "EPERM",
+      ].includes(code)
+    )
+      throw error;
+    return {
+      importsUnavailable: true,
+      folders: [],
+      music: scores.map(({ id, label }) => ({ id, label })),
+    };
+  }
 }
 export function sources() {
   const registered = db.prepare("SELECT 1 FROM projects WHERE id=?");
@@ -139,6 +191,15 @@ export function sources() {
       ...music.filter((x) => recovered(x.name)).map(item),
     ],
   };
+}
+export function albumPreview(id: string) {
+  const source = sources().folders.find((f) => f.id === id);
+  if (!source || source.familyLocal) throw Error("Vuelve a elegir la carpeta.");
+  return albumInventory(
+    inside(imports, join(imports, source.label)),
+    id,
+    source.fromGoogle,
+  );
 }
 function familyFolder(source: { id: string; label: string }) {
   const dir = inside(imports, join(imports, source.label));
@@ -229,7 +290,12 @@ export function sourceDirectory(p: Project) {
   return inside(imports, join(imports, dir));
 }
 export function sourceTrack(musicId: string) {
-  if (scoreFor(musicId) || musicId === voiceSilence) return null;
+  if (
+    scoreFor(musicId) ||
+    musicId === voiceSilence ||
+    musicId === archivalSilence
+  )
+    return null;
   const file = sources().music.find((x) => x.id === musicId)?.label;
   if (!file) throw Error("No se encontró la pista musical.");
   return inside(imports, join(imports, file));
@@ -325,10 +391,14 @@ export function cataloguedProjects(limit: number) {
     .all(limit)
     .map((row) => readProject(row.data));
 }
-export function get(id: string): Project {
+export function findProject(id: string): Project | undefined {
   const row = db.prepare("SELECT data FROM projects WHERE id=?").get(id);
-  if (!row) throw Error("Proyecto inexistente.");
-  return readProject(row.data);
+  if (row) return readProject(row.data);
+}
+export function get(id: string): Project {
+  const project = findProject(id);
+  if (!project) throw Error("Proyecto inexistente.");
+  return project;
 }
 
 // Revision rows can also be checkpoints of cancelled jobs. A previous valid
@@ -362,14 +432,15 @@ function previousEdit(
       hash(saved.catalog) !== edl.catalogHash ||
       edl.catalogHash !== p.edl.catalogHash ||
       (!scoreFor(p.musicId) && !p.grid) ||
-      edl.durationFrames >
-        (scoreFor(p.musicId) ? 18000 : (p.musicFrames ?? 0)) ||
+      edl.durationFrames > editFrameLimit(p) ||
       output?.revision !== revision ||
       output.frames !== edl.durationFrames ||
       output.receipt?.final.passed !== true ||
       output.receipt.final.frames !== edl.durationFrames ||
       !saved.grid ||
-      output.receipt.mixId !== hash([saved.grid.musicHash, edl.acts]) ||
+      !matchesAudioDelivery(saved.musicId, output.receipt.final) ||
+      output.receipt.mixId !==
+        mixIdentity(saved.musicId, saved.grid.musicHash, edl.acts) ||
       (output.receipt.renderKey &&
         !matchesMovie(
           output.id,
@@ -412,6 +483,15 @@ function previousEdit(
     return;
   }
 }
+// A live EDL can coexist with an older export. A source supports a published
+// film only when the completed checkpoint and the live edition agree.
+export function matchesCurrentPublishedEdit(p: Project) {
+  const row = db
+    .prepare("SELECT data FROM revisions WHERE project=? AND rev=?")
+    .get(p.id, p.revision);
+  return !!row && !!previousEdit(p, p.revision, row.data, true);
+}
+
 export function editVersions(projectId: string, expectedRevision: number) {
   const p = get(projectId);
   if (p.revision !== expectedRevision)
@@ -450,6 +530,7 @@ export function lastPublishedEdit(p: Project) {
     finish: saved.finish,
     edl: saved.edl,
     musicId: saved.grid.musicHash,
+    score: saved.musicId,
   };
 }
 function versionForProposal(p: Project, revision: number) {
@@ -466,6 +547,66 @@ function versionForProposal(p: Project, revision: number) {
     edl: withMoment(previous.edl, p.catalog!, p.edl!.keptMoment),
   };
 }
+function requestedPhotoEdit(
+  p: Project,
+  order: Extract<Command, { action: "propose" }>,
+  cutId: string,
+) {
+  const saved = p.edl;
+  if (!saved || !p.catalog) throw Error("Falta el montaje.");
+  if (saved.revision !== p.revision)
+    throw Error("La edición cambió. Recarga el proyecto.");
+  const change = changedAnswerPhoto(saved, order.draft, cutId);
+  if (
+    !change ||
+    saved.durationFrames > editFrameLimit(p) ||
+    order.finish !== undefined
+  )
+    throw new EditRequestError(
+      "Para pedir una escucha, cambia solo la foto de esa toma y omite el acabado. Conserva el montaje y su sonido.",
+    );
+  // Retain the saved cut IDs and locks. Removing the photo also validates
+  // the old centered window, which no longer occurs in the proposed EDL.
+  validate(saved, p.catalog);
+  const acts = saved.acts.map((act) =>
+    act.map((cut) => {
+      if (cut.cutId !== cutId) return cut;
+      const { cutawayPhotoId, ...recording } = cut;
+      return change.cutawayPhotoId
+        ? { ...recording, cutawayPhotoId: change.cutawayPhotoId }
+        : recording;
+    }),
+  );
+  return validate(
+    S.decodeUnknownSync(Edl)({ ...saved, revision: p.revision + 1, acts }),
+    p.catalog,
+  );
+}
+
+function approvedAnswer(
+  p: Project,
+  order: Extract<Command, { action: "accept"; keepAnswer: unknown }>,
+) {
+  const { edl, catalog } = p;
+  if (!p.proposalReviewAnswerFor || !edl || !catalog)
+    throw Error("La propuesta cambió. Recarga el proyecto.");
+  if (
+    order.expectedCatalogHash !== edl.catalogHash ||
+    hash(catalog) !== edl.catalogHash
+  )
+    throw Error("El catálogo cambió. Vuelve a revisar el montaje.");
+  const choice = order.keepAnswer;
+  const context =
+    choice.inFrame !== choice.answer?.inFrame ||
+    choice.outFrame !== choice.answer?.outFrame;
+  const match = proposalAnswerChoices(p, context).find((mark) =>
+    sameMoment(mark, choice),
+  );
+  if (!match) throw Error(answerConflict);
+  withMoment(edl, catalog, match);
+  return match;
+}
+
 function tx<T>(fn: () => T) {
   db.exec("BEGIN IMMEDIATE");
   try {
@@ -485,21 +626,48 @@ function rememberFilm(sql: DatabaseSync, id: string, o: Project["output"]) {
     .prepare("INSERT OR IGNORE INTO published_films VALUES(?,?,?,?)")
     .run(id, o.revision, o.id, JSON.stringify(o));
 }
+function matchesFirstStoryExport(p: Project) {
+  return (
+    !!p.edl &&
+    p.firstStoryExport?.edlHash === hash(p.edl) &&
+    p.edl.catalogHash === hash(p.catalog) &&
+    p.edl.beatsHash === hash(p.grid)
+  );
+}
 function save(p: Project, checkpoint = false) {
+  if (
+    p.firstStoryExport &&
+    (p.firstStoryExport.runId !== p.run.id ||
+      p.run.status === "succeeded" ||
+      p.proposal ||
+      p.output ||
+      ((p.run.status === "cancelled" || p.run.status === "failed") &&
+        !matchesFirstStoryExport(p)))
+  )
+    p.firstStoryExport = undefined;
   if (!p.proposal) {
     p.proposalFinish = undefined;
     p.proposalId = undefined;
     p.proposalSource = undefined;
     p.proposalChanges = undefined;
   }
+  if (p.proposalSource !== "agent") p.proposalReviewAnswerFor = undefined;
   if (p.proposalSource !== "history") {
     p.proposalFromRevision = undefined;
-    if (p.proposalSource !== "agent") p.proposalFinish = undefined;
+    // A scene or local recut inherits the existing look. Recompute the
+    // optional microphone treatment from the actual proposed shots so that
+    // comparison and acceptance agree, including after reopening Studio.
+    if (p.proposalSource !== "agent") {
+      p.proposalFinish =
+        p.proposal && p.finish?.reduceWind
+          ? compatibleFinish(p, p.proposal)
+          : undefined;
+    }
   }
-  db.prepare("INSERT OR REPLACE INTO projects VALUES(?,?)").run(
-    p.id,
-    JSON.stringify(p),
-  );
+  // Preserve edition-bound child rows on ordinary project updates.
+  db.prepare(
+    "INSERT INTO projects VALUES(?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data",
+  ).run(p.id, JSON.stringify(p));
   db.prepare("INSERT OR REPLACE INTO runs VALUES(?,?)").run(
     p.run.id,
     JSON.stringify(p.run),
@@ -574,7 +742,12 @@ export function registerRecovery(
 export function flushNewWorkspace() {
   db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
 }
+export function jobScratch(p: Project) {
+  reclaimScratch(db, root);
+  return createScratch(db, root, p.id);
+}
 export function restore() {
+  reclaimScratch(db, root);
   tx(() => {
     for (const p of projects()) writeProjectViews(p);
   });
@@ -601,19 +774,61 @@ function queued(): Run {
     progress: 0,
   };
 }
-export function command(raw: unknown) {
-  return executeCommand(raw);
+export function albumFilmReceipt(identity: string) {
+  const prev = db
+    .prepare("SELECT receipt,signature FROM commands WHERE id=?")
+    .get("album-film/" + identity);
+  if (!prev) return;
+  if (prev.signature !== identity) throw Error("La propuesta cambió.");
+  return JSON.parse(String(prev.receipt)) as { projectId: string };
+}
+
+// Registration is the last step of a cross-album review. The caller holds
+// the read transaction on the three notebooks through this commit. Store a
+// receipt only, so retrying after a lost response cannot queue a second copy.
+export function registerAlbumFilm(
+  p: Project,
+  identity: string,
+  verify: () => void,
+  protect: (sql: DatabaseSync) => void,
+) {
+  return tx(() => {
+    verify();
+    const previous = albumFilmReceipt(identity);
+    if (previous) return previous;
+    const key = "album-film/" + identity;
+    if (findProject(p.id)) throw Error("El proyecto ya existe.");
+    save(p);
+    const receipt = { projectId: p.id };
+    db.prepare("INSERT INTO revisions VALUES(?,?,?)").run(
+      p.id,
+      p.revision,
+      JSON.stringify(p),
+    );
+    db.prepare("INSERT INTO commands VALUES(?,?,?)").run(
+      key,
+      identity,
+      JSON.stringify(receipt),
+    );
+    protect(db);
+    return receipt;
+  });
+}
+
+export function command(raw: unknown, albumVersion?: string) {
+  return executeCommand(raw, { albumVersion });
 }
 
 // The owner UI can replace a draft. A connected agent must first accept or
 // discard the exact proposal the owner reviewed.
 export function agentCommand(raw: unknown) {
-  return executeCommand(raw, { preserveProposal: true });
+  return executeCommand(raw, { agent: true });
 }
 
 type CommandContext = {
+  albumVersion?: string;
   reviewed?: { p: Project; recheck: () => void };
-  preserveProposal?: boolean;
+  agent?: boolean;
   voiceNote?: Project["voiceNote"];
 };
 
@@ -638,20 +853,42 @@ export function saveReviewedEdit(
     { reviewed: { p, recheck } },
   );
 }
-export function createVoiceNote(
+// Bind this id to the reviewed album before it becomes selectable. A lost
+// response or two simultaneous tabs may retry the exact same story. The
+// reservation holds only a digest and survives a crash during publication.
+export function reserveVoiceNote(
   raw: Extract<Command, { action: "create" }>,
   voiceNote: NonNullable<Project["voiceNote"]>,
 ) {
-  const receipt = executeCommand(raw, { voiceNote });
-  const saved = get(receipt.projectId).voiceNote;
-  if (
-    saved?.original !== voiceNote.original ||
-    JSON.stringify(saved?.cuts) !== JSON.stringify(voiceNote.cuts)
-  )
-    throw Error(
-      "Esta orden ya se usó con otra grabación o con otros cambios de foto.",
-    );
-  return receipt;
+  const command = S.decodeUnknownSync(Command, { onExcessProperty: "error" })(
+    raw,
+  );
+  const signature = hash([command, voiceNote]);
+  tx(() => {
+    const receipt = commandReceipt(command);
+    if (!receipt) {
+      db.prepare("INSERT OR IGNORE INTO voice_intake VALUES(?,?)").run(
+        command.commandId,
+        signature,
+      );
+      const reserved = db
+        .prepare("SELECT signature FROM voice_intake WHERE id=?")
+        .get(command.commandId);
+      if (reserved?.signature !== signature)
+        throw Error("Esta historia ya tiene otra selección de fotos.");
+      return;
+    }
+    const saved = get(receipt.projectId).voiceNote;
+    if (
+      saved?.original !== voiceNote.original ||
+      JSON.stringify(saved?.detail) !== JSON.stringify(voiceNote.detail) ||
+      JSON.stringify(saved?.cuts) !== JSON.stringify(voiceNote.cuts)
+    )
+      throw Error(
+        "Esta orden ya se usó con otra grabación o con otros cambios de foto.",
+      );
+  });
+  return () => executeCommand(command, { voiceNote });
 }
 function commandReceipt(a: Command) {
   const seen = db.prepare("SELECT * FROM commands WHERE id=?").get(a.commandId);
@@ -667,11 +904,33 @@ function commandReceipt(a: Command) {
 }
 function executeCommand(raw: unknown, context?: CommandContext) {
   const voiceNote = context?.voiceNote;
-  const a = S.decodeUnknownSync(Command, { onExcessProperty: "error" })(raw);
+  const a = S.decodeUnknownSync(context?.agent ? AgentCommand : Command, {
+    onExcessProperty: "error",
+  })(raw);
   if (a.action === "create") {
     // A lost response can be retried even after the owner disconnects or moves the sources.
     const existing = commandReceipt(a);
     if (existing) return existing;
+    if (
+      context?.albumVersion !== undefined &&
+      albumPreview(a.folderId).version !== context.albumVersion
+    )
+      throw Error("La carpeta cambió. Revisa de nuevo las fotos y los vídeos.");
+    if (
+      a.musicId === archivalSilence &&
+      (context?.agent ||
+        (a.mode ?? "manual") !== "manual" ||
+        a.consent ||
+        a.limitedUse ||
+        a.protectVoices ||
+        a.interpretDialogue ||
+        a.adaptScore ||
+        a.tempo ||
+        a.speechLanguage)
+    )
+      throw Error(
+        "El silencio de archivo se elige en Nuevo proyecto, en modo manual y sin análisis de voz.",
+      );
     if ((a.musicId === voiceSilence) !== !!voiceNote)
       throw Error("Crea esta película desde Una historia en voz propia.");
     const source = sources().folders.find((f) => f.id === a.folderId);
@@ -748,8 +1007,21 @@ function runCommand(
   return tx(() => {
     const existing = commandReceipt(a);
     if (existing) return existing;
+    const intake = db
+      .prepare("SELECT signature FROM voice_intake WHERE id=?")
+      .get(a.commandId);
+    if (intake) {
+      if (
+        !context?.voiceNote ||
+        intake.signature !== hash([a, context.voiceNote])
+      )
+        throw Error("Esta orden ya se usó para otro relato.");
+      db.prepare("DELETE FROM voice_intake WHERE id=?").run(a.commandId);
+    }
     let p: Project;
     if (a.action === "create") {
+      if (a.finish?.reduceWind)
+        throw Error("Elige primero una grabación para reducir el viento.");
       if (a.mode === "automatic" && !a.consent)
         throw Error("Se requiere autorización para los proveedores externos.");
       if (a.mode === "automatic" && !geminiSetting().value)
@@ -761,6 +1033,7 @@ function runCommand(
       if (a.discover && a.mode && a.mode !== "manual")
         throw Error("Las sugerencias previas requieren el modo local.");
       p = {
+        ...(a.musicId === archivalSilence ? { localOnly: true } : {}),
         ...(context?.voiceNote ? { voiceNote: context.voiceNote } : {}),
         discover: a.discover || undefined,
         speechLanguage:
@@ -809,24 +1082,23 @@ function runCommand(
       p = get(a.projectId);
       const reviewed = context?.reviewed;
       if (reviewed) {
-        const row = db
-          .prepare("SELECT data FROM revisions WHERE project=? AND rev=?")
-          .get(p.id, p.revision);
         reviewed.recheck();
         if (
           a.action !== "save" ||
           p.run.status !== "succeeded" ||
           p.proposal ||
           hash(reviewed.p) !== hash(p) ||
-          (!choosingFirstFilm(p) &&
-            (!row || !previousEdit(p, p.revision, row.data, true)))
+          (!choosingFirstFilm(p) && !matchesCurrentPublishedEdit(p))
         )
           throw Error("Revisa la película guardada antes de exportar.");
       }
       if (p.revision !== a.expectedRevision)
         throw Error("La edición cambió. Recarga el proyecto.");
       if (
-        (a.action === "cancel" || a.action === "retry") &&
+        (a.action === "cancel" ||
+          a.action === "retry" ||
+          a.action === "reopenStories" ||
+          a.action === "finishHere") &&
         p.run.id !== a.runId
       )
         throw Error("El trabajo cambió. Recarga el proyecto.");
@@ -843,7 +1115,7 @@ function runCommand(
       // Check in the same transaction as the write, *after* receipt replay.
       // A second client may have proposed an edit at the same revision.
       if (
-        context?.preserveProposal &&
+        (context?.agent || a.action === "direct") &&
         p.proposal &&
         a.action !== "accept" &&
         a.action !== "discard" &&
@@ -851,7 +1123,31 @@ function runCommand(
       )
         throw Error("Revisa o descarta la propuesta pendiente.");
       if (a.action === "cancel") transition(p.run, "cancelled");
-      else {
+      else if (a.action === "reopenStories") {
+        const offer = p.firstStoryExport;
+        if (!offer || !canReopenStories(p) || !matchesFirstStoryExport(p))
+          throw Error(
+            "Ya no puedes volver a elegir la historia de esta exportación.",
+          );
+        // A save from another tab carries only a revision, not a run ID.
+        p.revision++;
+        p.stories = offer.options.map((story) => ({
+          ...story,
+          edl: { ...story.edl, revision: p.revision },
+        }));
+        p.edl = undefined;
+        p.chosenStory = undefined;
+        if (p.finish?.reduceWind) p.finish = withWind(p.finish, false);
+        p.qa = undefined;
+        p.changes = undefined;
+        p.run = {
+          id: randomUUID(),
+          status: "succeeded",
+          operation: "reopenStories",
+          stage: "Elige una historia",
+          progress: 100,
+        };
+      } else {
         if (a.action === "edit" || a.action === "save") {
           if (!p.catalog) throw Error("Falta el catálogo.");
           const first = !!reviewed && choosingFirstFilm(p);
@@ -862,13 +1158,29 @@ function runCommand(
           else {
             let mark = p.edl?.keptMoment;
             if (
-              (a.keepShot !== undefined ||
+              (a.keepAnswer !== undefined ||
+                a.keepShot !== undefined ||
                 a.expectedCatalogHash !== undefined) &&
               (!a.expectedCatalogHash ||
                 a.expectedCatalogHash !== p.edl?.catalogHash)
             )
               throw Error("El catálogo cambió. Vuelve a revisar el montaje.");
-            if (a.keepShot === null) mark = undefined;
+            if (a.keepAnswer) {
+              const clip = p.catalog.clips.find(
+                (c) => c.clipId === a.keepAnswer!.clipId,
+              );
+              if (
+                a.keepShot !== undefined ||
+                !a.keepAnswer.answer ||
+                p.mode === "fixture" ||
+                !clip ||
+                p.evidence?.[clip.clipId]?.provider === "fixture" ||
+                !!p.indexErrors?.[clip.clipId] ||
+                !canUseOriginalAudio(clip, a.keepAnswer)
+              )
+                throw Error(answerConflict);
+              mark = a.keepAnswer;
+            } else if (a.keepShot === null) mark = undefined;
             else if (a.keepShot !== undefined) {
               const shot = a.draft.acts.flat()[a.keepShot - 1];
               if (!shot)
@@ -881,10 +1193,9 @@ function runCommand(
               mark,
             );
           }
-          if (
-            p.edl.durationFrames >
-            (scoreFor(p.musicId) ? 18000 : (p.musicFrames ?? 0))
-          )
+          if (a.action === "edit" || !a.finish)
+            p.finish = compatibleFinish(p, p.edl);
+          if (p.edl.durationFrames > editFrameLimit(p))
             throw Error("La selección supera la duración de la pista.");
           p.edl = { ...p.edl, beatsHash: hash(p.grid ?? []) };
           p.revision = revision;
@@ -893,6 +1204,7 @@ function runCommand(
           p.changes = undefined;
           p.proposal = undefined;
         } else if (pending(p)) throw Error("Ya hay un trabajo en curso.");
+        if (a.action === "finishHere") finishHere(p);
         if (
           a.action === "localAssembly" &&
           (!["failed", "cancelled"].includes(p.run.status) ||
@@ -917,12 +1229,39 @@ function runCommand(
             throw Error(
               "La selección cambió. Vuelve a ver las historias disponibles.",
             );
-          p.edl = validate(S.decodeUnknownSync(Edl)(choice.edl), p.catalog);
+          const edl = S.decodeUnknownSync(Edl)(choice.edl);
+          p.edl = validate(
+            a.photoChoices
+              ? storyWithPhotos(
+                  edl,
+                  storyPhotoGroups(edl, p.catalog),
+                  a.photoChoices,
+                )
+              : edl,
+            p.catalog,
+          );
+          if (a.reduceWind) {
+            if (!windOption(p, choice))
+              throw Error("No se puede reducir el viento en esta historia.");
+            p.finish = withWind(
+              p.finish ?? {
+                color: "natural",
+                dissolve: false,
+                title: "",
+                credit: "",
+              },
+              true,
+            );
+          }
           p.chosenStory = choice.kind;
-          p.stories = undefined;
         }
         if (a.action === "scene") {
           if (!p.edl || !p.catalog) throw Error("Falta el montaje.");
+          if (p.musicId === archivalSilence) {
+            const mix = audioRequest(a.instruction);
+            if (mix.mute || mix.sound || mix.muteMusic !== undefined)
+              throw Error(archivalSoundNotice);
+          }
           p.proposalFinish = undefined;
           p.proposal = suggestScene(p.edl, p.catalog, a.cutId, a.instruction);
           p.proposalId = randomUUID();
@@ -935,6 +1274,8 @@ function runCommand(
               "Acepta o descarta la propuesta pendiente antes de recuperar otra versión.",
             );
           const previous = versionForProposal(p, a.revision);
+          if (previous.finish?.reduceWind)
+            checkWind(p, previous.edl, previous.finish);
           p.proposal = previous.edl;
           p.proposalId = randomUUID();
           p.proposalSource = "history";
@@ -947,8 +1288,30 @@ function runCommand(
             throw Error("Revisa o descarta la propuesta pendiente.");
           if (p.edl?.catalogHash !== a.expectedCatalogHash)
             throw Error("El catálogo cambió. Vuelve a revisar el montaje.");
-          p.proposal = proposedEdit(p, a.draft);
-          p.proposalFinish = a.finish ?? p.finish;
+          if (a.reviewAnswerFor) {
+            p.proposal = requestedPhotoEdit(p, a, a.reviewAnswerFor);
+            p.proposalFinish = p.finish;
+          } else {
+            p.proposal = proposedEdit(p, a.draft);
+            // Comparing the same microphone must preserve the saved cut locks.
+            if (
+              p.edl &&
+              fieldMix(p) &&
+              hash(clean(p.edl)) === hash(clean(p.proposal))
+            ) {
+              if (
+                editSnapshot(p.proposal.acts, a.finish ?? p.finish) ===
+                editSnapshot(p.edl.acts, p.finish)
+              )
+                throw Error(savedEditNotice);
+              p.proposal = { ...p.proposal, acts: p.edl.acts };
+            }
+            if (p.edl && reorderedShots(p, p.proposal))
+              rememberOtherCut(p, p.proposal);
+            p.proposalFinish = a.finish ?? compatibleFinish(p, p.proposal);
+            checkWind(p, p.proposal, p.proposalFinish);
+          }
+          p.proposalReviewAnswerFor = a.reviewAnswerFor;
           p.proposalId = randomUUID();
           p.proposalSource = "agent";
           p.proposalChanges = undefined;
@@ -976,6 +1339,12 @@ function runCommand(
           throw Error("El clip no tiene un análisis pendiente.");
         if (a.action === "render" && a.engine) p.engine = a.engine;
         if (a.action === "music") {
+          if (a.musicId === archivalSilence || p.musicId === archivalSilence)
+            throw Error(
+              p.musicId === archivalSilence
+                ? archivalSoundNotice
+                : "El silencio de archivo se elige al crear un proyecto manual.",
+            );
           if (a.musicId === voiceSilence && !p.voiceNote)
             throw Error("Pista no disponible.");
           p.musicId = a.musicId;
@@ -1014,13 +1383,48 @@ function runCommand(
                 "Faltan las fuentes de esta copia. Puedes seguir editando y exportando el montaje.",
               );
           }
+          rememberLocalAudio(p);
+          if (
+            a.action === "index" &&
+            !p.edl &&
+            (p.mode === "automatic" || p.mode === "fixture")
+          ) {
+            // An explicit refresh replaces the first selection. A retry,
+            // shorter target or local assembly cannot use its previous catalog.
+            // A refresh still refers to the owner's existing recordings.
+            // Pin just the stream choice. No old words or timings are reusable.
+            if (p.catalog)
+              p.refreshAudio = Object.fromEntries(
+                p.catalog.clips
+                  .filter((c) => c.hasAudio)
+                  .map((c) => [
+                    c.sourceHash,
+                    {
+                      clipId: c.clipId,
+                      audioStream: p.evidence?.[c.clipId]?.audioStream,
+                    },
+                  ]),
+              );
+            p.catalog = undefined;
+            p.excluded = [];
+            p.selectionSummary = undefined;
+            p.indexErrors = undefined;
+            p.evidence = undefined;
+          }
         }
-        if (a.action === "ingest" && !p.archive) {
+        if (
+          a.action === "ingest" &&
+          !p.archive &&
+          !(p.musicId === archivalSilence && p.edl && p.catalog)
+        ) {
           p.revision++;
           p.grid = undefined;
+          if (!p.localOnly) p.refreshAudio = undefined;
           p.catalog = undefined;
+          p.selectionSummary = undefined;
           p.stories = undefined;
           p.chosenStory = undefined;
+          p.fieldRecording = undefined;
           p.localAssembly = undefined;
           p.indexErrors = undefined;
           p.evidence = undefined;
@@ -1031,6 +1435,10 @@ function runCommand(
         if (a.action === "accept") {
           if (!p.proposal || p.proposal.revision !== p.revision + 1)
             throw Error("No hay propuesta vigente.");
+          if (p.proposalReviewAnswerFor && !("keepAnswer" in a))
+            throw Error(ownerAnswerRequired);
+          const mark =
+            "keepAnswer" in a ? approvedAnswer(p, a) : p.edl?.keptMoment;
           if (p.proposalSource === "history") {
             const previous = versionForProposal(p, p.proposalFromRevision ?? 0);
             if (
@@ -1042,16 +1450,27 @@ function runCommand(
             p.finish = p.proposalFinish;
           } else if (p.proposalSource === "agent" && p.proposalFinish) {
             p.finish = p.proposalFinish;
+          } else if (p.finish?.reduceWind) {
+            p.finish = compatibleFinish(p, p.proposal);
           }
           if (!p.edl || !p.catalog) throw Error("Falta el montaje.");
-          p.edl = withMoment(p.proposal, p.catalog, p.edl.keptMoment);
-          if (p.proposalSource === "director") p.localAssembly = undefined;
+          const comparing =
+            p.proposalSource === "director" ||
+            (p.proposalSource === "agent" && reorderedShots(p, p.proposal));
+          p.edl = withMoment(p.proposal, p.catalog, mark);
           p.changes = p.proposalChanges;
+          // A request after accepting an alternate continues this comparison.
+          // A separate manual edit starts a new revision with new choices.
+          if (comparing && p.otherCuts?.revision === p.revision)
+            p.otherCuts.revision++;
           p.revision++;
           p.proposal = undefined;
           p.qa = undefined;
         }
         if (a.action === "discard") p.proposal = undefined;
+        if (!p.edl && p.finish?.reduceWind)
+          p.finish = withWind(p.finish, false);
+        checkWind(p, p.edl);
         if (pending(p)) {
           transition(p.run, "cancelled");
           saveRun(p.run);
@@ -1067,6 +1486,9 @@ function runCommand(
           // historical frames without doing the automatic adjustment on accept.
           if (a.action === "accept" && p.proposalSource === "history")
             operation = "restoreVersion";
+          // A photo and answer reviewed together are a manual edit. Keep
+          // unrelated unlocked cuts in place during automatic-project QA.
+          if (a.action === "accept" && "keepAnswer" in a) operation = "save";
           // Only an explicit alternative may skip the cached director and
           // return a proposal. A first cut can already exist on disk when a
           // worker resumes after a checkpoint or the user retries the export.
@@ -1085,6 +1507,22 @@ function runCommand(
             operation,
             retryClipId: a.action === "retryClip" ? a.clipId : undefined,
           };
+          if (a.action === "chooseStory") {
+            // Keep the exact offered cuts and audition ranges across updates.
+            if (
+              p.stories!.length > 1 &&
+              !p.output &&
+              !p.history?.length &&
+              !p.archive &&
+              !p.proposal
+            )
+              p.firstStoryExport = {
+                runId: p.run.id,
+                edlHash: hash(p.edl),
+                options: p.stories!,
+              };
+            p.stories = undefined;
+          }
         }
       }
     }
@@ -1133,6 +1571,13 @@ export function claim(id?: string) {
 }
 function currentAttempt(p: Project, saved: Project) {
   return (
+    // A worker may save progress, never reinstate an earlier cloud policy.
+    (!saved.localOnly ||
+      (p.localOnly === true &&
+        p.mode === "manual" &&
+        !p.consent &&
+        !p.limitedUse)) &&
+    (saved.musicId === archivalSilence) === (p.musicId === archivalSilence) &&
     saved.run.id === p.run.id &&
     saved.run.attempt === p.run.attempt &&
     saved.run.status === "running" &&
@@ -1141,15 +1586,15 @@ function currentAttempt(p: Project, saved: Project) {
   );
 }
 
-// A full recovery keeps its verified timeline until the last required
-// original has passed verification. Advance the revision in one transaction
+// Full recoveries and archival films keep their verified timeline until every
+// selected original passes intake. Advance the revision in one transaction
 // with the same lease, so a restarted or cancelled worker cannot advance it.
-export function startRecoveredEdit(p: Project) {
+export function startReimportedEdit(p: Project) {
   return tx(() => {
     const saved = get(p.id);
     if (
       !currentAttempt(p, saved) ||
-      !saved.archive?.originals ||
+      (!saved.archive?.originals && saved.musicId !== archivalSilence) ||
       saved.run.operation !== "ingest"
     )
       return false;
@@ -1159,6 +1604,8 @@ export function startRecoveredEdit(p: Project) {
     p.changes = undefined;
     p.stories = undefined;
     p.chosenStory = undefined;
+    p.fieldRecording = undefined;
+    if (p.finish?.reduceWind) p.finish = withWind(p.finish, false);
     p.proposal = undefined;
     p.localAssembly = undefined;
     p.run.operation = undefined;
@@ -1177,7 +1624,8 @@ export function update(
     const old = get(p.id);
     if (!currentAttempt(p, old)) return false;
     // A paid answer from an earlier attempt can arrive after this claim.
-    if (p.mode === "automatic" && old.usage) p.usage = old.usage;
+    if ((p.mode === "automatic" || old.localOnly) && old.usage)
+      p.usage = old.usage;
     p.run.lease = Date.now() + 15000;
     if (terminal) transition(p.run, terminal);
     save(p, checkpoint || !!terminal);
@@ -1187,10 +1635,19 @@ export function update(
 
 // Worker claims have an attempt ID. Standalone provider calls have no lease.
 export function canSendAi(p: Project) {
-  if (p.familyLocal) return false;
-  return p.run.attempt === undefined
-    ? p.run.status === "running"
-    : currentAttempt(p, get(p.id));
+  if (p.localOnly || p.familyLocal || p.mode !== "automatic" || !p.consent)
+    return false;
+  const row = db.prepare("SELECT data FROM projects WHERE id=?").get(p.id);
+  if (!row) return p.run.attempt === undefined && p.run.status === "running";
+  const saved = readProject(row.data);
+  return (
+    !!p.run.attempt &&
+    !saved.localOnly &&
+    !saved.familyLocal &&
+    saved.mode === "automatic" &&
+    !!saved.consent &&
+    currentAttempt(p, saved)
+  );
 }
 
 export function recordAiUsage(

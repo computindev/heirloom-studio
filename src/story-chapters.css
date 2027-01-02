@@ -164,3 +164,49 @@
     max-width: 42rem;
   }
 }
+
+.chapterGift {
+  margin-block: 0.75rem;
+}
+.chapterGift .details {
+  padding-block: 0.8rem;
+  border-bottom: 1px solid var(--line);
+}
+.chapterGift .details p {
+  font-weight: 600;
+  margin-bottom: 0.2rem;
+}
+.chapterGift .details small {
+  display: block;
+}
+.chapterGift .details ol {
+  padding: 0.6rem 1.3rem 0.6rem 2.75rem;
+  background: #faf9f5;
+  border: 1px solid var(--line);
+  border-radius: 0.7rem;
+  max-height: 13rem;
+  overflow: auto;
+  font-size: 0.94rem;
+}
+.chapterGift .details li {
+  margin-block: 0.45rem;
+}
+.chapterGift .details li small {
+  font-variant-numeric: tabular-nums;
+}
+.chapterGift button {
+  justify-self: start;
+}
+.chapterGift .consent {
+  margin: 0.45rem 0;
+}
+
+.returnedChapter {
+  margin-top: 0.85rem;
+}
+.returnedChapter .chapterHelp label {
+  width: min(100%, 32rem);
+}
+.returnedChapter select {
+  width: 100%;
+}

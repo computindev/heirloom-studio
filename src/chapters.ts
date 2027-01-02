@@ -1,4 +1,5 @@
 import { Schema as S } from "effect";
+import type { Project } from "./schemas/commands";
 
 export const StoryProject = S.String.check(
   S.isPattern(/^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/),
@@ -11,7 +12,46 @@ const film = {
   movieId: S.String.check(S.isPattern(/^[a-f0-9]{64}\.mp4$/)),
   sha256: digest,
 };
-export type ChapterFilm = Pick<Chapter, keyof typeof film>;
+export const ChapterFilm = S.Struct(film);
+export type ChapterFilm = typeof ChapterFilm.Type;
+
+export function currentChapterFilm(project: Project): ChapterFilm | undefined {
+  const output = project.output;
+  if (
+    !output?.receipt?.final.passed ||
+    project.proposal ||
+    project.run.status !== "succeeded" ||
+    project.edl?.revision !== project.revision ||
+    output.revision !== project.revision
+  )
+    return;
+  return {
+    projectId: project.id,
+    revision: output.revision,
+    movieId: output.id,
+    sha256: output.receipt.final.sha256,
+  };
+}
+
+export function sameChapterFilm(a: ChapterFilm | undefined, b: ChapterFilm) {
+  return (
+    a?.projectId === b.projectId &&
+    a.revision === b.revision &&
+    a.movieId === b.movieId &&
+    a.sha256 === b.sha256
+  );
+}
+
+export type ChapterDestination = {
+  projectId: string;
+  version: number;
+  opening?: ChapterFilm;
+};
+export type ReturnedChapter = {
+  source: ChapterFilm;
+  destination: ChapterDestination;
+};
+
 export const Chapter = S.Struct({
   ...film,
   title: text,

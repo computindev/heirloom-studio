@@ -1,4 +1,11 @@
-import { createReadStream, lstatSync, realpathSync } from "node:fs";
+import {
+  constants,
+  createReadStream,
+  lstatSync,
+  realpathSync,
+  type BigIntStats,
+  type ReadStream,
+} from "node:fs";
 import { pipeline } from "node:stream/promises";
 import {
   open,
@@ -29,11 +36,20 @@ export async function regular(root: string, relative: string) {
   );
   return path;
 }
-function stamp(path: string) {
+export async function recheckDirectory(selected: string, expected: string) {
+  requireArchive(
+    (await realpath(selected)) === expected,
+    "La carpeta de la copia cambió durante la comprobación.",
+  );
+}
+function fileIdentity(file: BigIntStats) {
+  return [file.dev, file.ino, file.size, file.ctimeNs, file.mtimeNs].join("-");
+}
+export function stamp(path: string) {
   const file = lstatSync(path, { bigint: true });
   if (!file.isFile() || !file.size || realpathSync(path) !== path)
     throw Error("Archivo no disponible.");
-  return [file.dev, file.ino, file.size, file.ctimeNs, file.mtimeNs].join("-");
+  return fileIdentity(file);
 }
 
 export function unchangedFile(path: string) {
@@ -44,10 +60,46 @@ export function unchangedFile(path: string) {
   };
 }
 
-export async function sha256(path: string, signal?: AbortSignal) {
+async function hashStream(stream: ReadStream) {
   const h = createHash("sha256");
-  for await (const data of createReadStream(path, { signal })) h.update(data);
+  for await (const data of stream) h.update(data);
   return h.digest("hex");
+}
+export async function sha256(path: string, signal?: AbortSignal) {
+  return hashStream(createReadStream(path, { signal }));
+}
+
+// Take the identity from the open file whose bytes feed the checksum. The
+// final pass checks the path asynchronously, even on a slow backup drive.
+export async function hashArchiveFile(dir: string, relative: string) {
+  const path = await regular(dir, relative);
+  const file = await open(
+    path,
+    constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+  );
+  try {
+    const before = await file.stat({ bigint: true });
+    requireArchive(before.isFile(), "Se requiere un archivo regular.");
+    const identity = fileIdentity(before);
+    const digest = await hashStream(
+      file.createReadStream({ autoClose: false }),
+    );
+    return {
+      digest,
+      size: before.size,
+      async recheck() {
+        const current = await lstat(path, { bigint: true });
+        requireArchive(
+          current.isFile() &&
+            fileIdentity(current) === identity &&
+            (await realpath(path)) === path,
+          "Un archivo de la copia cambió durante la comprobación.",
+        );
+      },
+    };
+  } finally {
+    await file.close();
+  }
 }
 export const textHash = (value: string) =>
   createHash("sha256").update(value).digest("hex");
@@ -80,10 +132,18 @@ export async function copy(
     throw e;
   }
 }
+export async function volumeSpace(dir: string) {
+  const { bsize, blocks, bavail } = await statfs(dir, { bigint: true });
+  return {
+    available: bsize * bavail,
+    known: bsize > 0n && blocks > 0n && bavail >= 0n,
+  };
+}
+
 export async function enoughSpace(root: string, bytes: number) {
-  const stats = await statfs(root, { bigint: true });
+  const { available } = await volumeSpace(root);
   requireArchive(
-    BigInt(bytes) <= stats.bavail * stats.bsize,
+    BigInt(bytes) <= available,
     "No hay espacio suficiente para la copia.",
   );
 }

@@ -1,3 +1,5 @@
+import fs, { type BigIntStatsFs } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { beforeAll, afterAll, afterEach, expect, test, vi } from "vitest";
 import { Effect } from "effect";
 import {
@@ -311,3 +313,163 @@ test("una foto usa una sola muestra, exige evidencia en ella y no inventa el cos
   expect((await analyze(p, clip)).errors).toEqual({});
   expect(fetch).toHaveBeenCalledTimes(2);
 });
+
+test("el mismo MOV con otra pista usa la transcripción de la grabación elegida", async () => {
+  const { p, clip } = fixture(wav(true));
+  const words = (text: string) =>
+    answer({ ...quiet, transcript: [{ inFrame: 6, outFrame: 9, text }] });
+  const fetch = vi
+    .fn()
+    .mockResolvedValueOnce(words("Primera"))
+    .mockResolvedValueOnce(answer(vision))
+    .mockResolvedValueOnce(words("Segunda"))
+    .mockResolvedValueOnce(answer(vision));
+  vi.stubGlobal("fetch", fetch);
+  const other = { ...clip, clipId: "second" };
+  const otherWav = wav(true);
+  otherWav.writeInt16LE(10, 44 + 6 * bytesPerFrame);
+  writeFileSync(db.artifact(p, "second.wav"), otherWav);
+  p.evidence!.clip.audioStream = 2;
+  p.evidence!.second = { ...p.evidence!.clip, audioStream: 1 };
+  for (const c of [clip, other, clip, other]) {
+    const result = await analyze(p, c);
+    expect(result.errors).toEqual({});
+    expect(result.clips[0].transcript?.[0].text).toBe(
+      c === clip ? "Primera" : "Segunda",
+    );
+  }
+  expect(fetch).toHaveBeenCalledTimes(4);
+});
+
+test("un 503 no repite el envío si la mezcla ya no cabe y un acierto de caché funciona sin espacio", async () => {
+  const { p, clip } = fixture();
+  const stats = (bavail: bigint) =>
+    ({
+      bsize: 4096n,
+      blocks: 10000n,
+      bavail,
+    }) as BigIntStatsFs;
+  const free = vi.spyOn(fs.promises, "statfs").mockResolvedValue(stats(1000n));
+  syncBuiltinESMExports();
+  const send = vi
+    .fn()
+    .mockImplementationOnce(() => {
+      free.mockResolvedValue(stats(1n));
+      return Response.json(
+        { error: { code: 503, message: "fixture" } },
+        { status: 503 },
+      );
+    })
+    .mockResolvedValueOnce(answer(vision));
+  vi.stubGlobal("fetch", send);
+  try {
+    await expect(analyze(p, clip)).rejects.toMatchObject({
+      _tag: "StorageError",
+      shortfall: { purpose: "mix", neededBytes: 1152000, availableBytes: 4096 },
+    });
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(db.get(p.id).usage).toEqual([]);
+    free.mockResolvedValue(stats(1000n));
+    expect((await analyze(p, clip)).errors).toEqual({});
+    free.mockResolvedValue(stats(0n));
+    expect((await analyze(p, clip)).errors).toEqual({});
+    expect(send).toHaveBeenCalledTimes(2);
+    expect(db.get(p.id).usage).toHaveLength(1);
+  } finally {
+    free.mockRestore();
+    syncBuiltinESMExports();
+  }
+});
+
+test("si el disco se llena al serializar la muestra se conserva el error local sin enviar ni reintentar", async () => {
+  const { p, clip } = fixture();
+  let available = 4096000n;
+  const free = vi.spyOn(fs.promises, "statfs").mockImplementation(
+    async () =>
+      ({
+        bsize: 1n,
+        blocks: 4096000n,
+        bavail: available,
+      }) as BigIntStatsFs,
+  );
+  syncBuiltinESMExports();
+  const send = vi.fn().mockResolvedValueOnce(answer(vision));
+  vi.stubGlobal("fetch", send);
+  let serializations = 0;
+  const stringify = JSON.stringify;
+  const serialization = vi
+    .spyOn(JSON, "stringify")
+    .mockImplementation((...args) => {
+      const json = stringify(...args);
+      if (
+        args[0]?.contents?.[0]?.parts?.some(
+          (part: { inlineData?: unknown }) => part.inlineData,
+        )
+      ) {
+        serializations++;
+        available = 4096n;
+      }
+      return json;
+    });
+  try {
+    await expect(analyze(p, clip)).rejects.toMatchObject({
+      _tag: "StorageError",
+      shortfall: { purpose: "mix", neededBytes: 1152000, availableBytes: 4096 },
+    });
+    expect(serializations).toBe(1);
+    expect(send).not.toHaveBeenCalled();
+    expect(db.get(p.id).usage).toEqual([]);
+  } finally {
+    serialization.mockRestore();
+    free.mockRestore();
+    syncBuiltinESMExports();
+  }
+});
+
+test.each(["otros pendientes", "metraje insuficiente"])(
+  "un reintento sin exportación solo necesita espacio para el resultado · %s",
+  async (caseName) => {
+    const { p, clip } = fixture();
+    const free = vi.spyOn(fs.promises, "statfs").mockResolvedValue({
+      bsize: 4096n,
+      blocks: 10000n,
+      bavail: 0n,
+    } as BigIntStatsFs);
+    syncBuiltinESMExports();
+    const send = vi.fn().mockResolvedValueOnce(answer(vision));
+    vi.stubGlobal("fetch", send);
+    p.indexErrors = { clip: "pendiente" };
+    if (caseName === "otros pendientes") p.indexErrors.other = "pendiente";
+    else {
+      p.targetFrames = frames + 1;
+      p.catalog = {
+        version: 1,
+        fps: 30,
+        projectId: p.id,
+        targetFrames: p.targetFrames,
+        clips: [clip],
+      };
+    }
+    p.run.retryClipId = "clip";
+    try {
+      await expect(analyze(p, clip, true)).rejects.toMatchObject({
+        _tag: "StorageError",
+        shortfall: { purpose: "result", availableBytes: 0 },
+      });
+      expect(send).not.toHaveBeenCalled();
+      free.mockResolvedValue({
+        bsize: 4096n,
+        blocks: 10000n,
+        bavail: 1n,
+      } as BigIntStatsFs);
+      const retried = await analyze(p, clip, true);
+      expect(retried.errors).toEqual(
+        caseName === "otros pendientes" ? { other: "pendiente" } : {},
+      );
+      expect(send).toHaveBeenCalledOnce();
+    } finally {
+      free.mockRestore();
+      syncBuiltinESMExports();
+    }
+  },
+);

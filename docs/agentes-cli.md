@@ -19,7 +19,7 @@ Sin opciones el agente solo consulta los proyectos. Una herramienta no puede amp
 | Opción | Acceso que concedes |
 | --- | --- |
 | `--propose-only` | Guardar exclusivamente una propuesta nueva mediante `propose` o `restoreVersion`. No puede reemplazar una pendiente, aceptar, descartar, arrancar trabajos ni exportar. |
-| `--write` | Crear, cambiar, aceptar o descartar propuestas, cancelar trabajos y exportar. Las órdenes se aplican a la biblioteca local. |
+| `--write` | Crear, cambiar, aceptar o descartar propuestas, cancelar trabajos y exportar. La aprobación de una propuesta con `reviewAnswerFor` queda en Studio. Las órdenes se aplican a la biblioteca local. |
 | `--write --allow-external` | Permitir también trabajos que puedan enviar material a Gemini y consumir cuota. El proyecto debe tener consentimiento. Al crearlo en modo automático hay que incluir `consent: true` y, para Google Fotos, confirmar además `limitedUse: true`. |
 | `--labels` | Incluir nombres de proyectos, carpetas y pistas, descripciones, títulos y créditos. |
 | `--transcripts` | Incluir conversaciones y habilitar la búsqueda de momentos y la extracción de subtítulos. Para gestos y descripciones en la búsqueda, añade `--labels`. |
@@ -68,6 +68,10 @@ Una ejecución terminada con `stories` espera tu elección. En `project` revisa 
 {"action":"chooseStory","projectId":"ID","expectedRevision":1,"commandId":"seleccion-01","storyId":"HISTORIA","runId":"EJECUCION"}
 ```
 
+Si una historia de ambiente devuelve `canReduceWind: true`, ofrece escuchar ambas mezclas en Studio. Solo si la persona quiere filtrar los graves, añade `"reduceWind":true` a `chooseStory`. Cuando la opción está desactivada se omite el campo. Una grabación puede contener palabras que el detector pasó por alto. Pide revisar el sonido antes de compartir. En una edición filtrada verás `finish.reduceWind`. Al recortar, quitar sonido o proteger parte de la toma, compara de nuevo la mezcla sin filtro.
+
+Si la persona ya comparó las imágenes y eligió otra foto para esa historia, añade `"photoChoices":[{"cutId":"0-0","clipId":"FOTO"}]` a la orden. Usa el `cutId` de la toma de la historia y consulta en `catalog` el identificador de la foto elegida (por ejemplo, `c2` para «Foto 2»). Cada sustitución requiere una foto parecida que no aparezca ya en la historia, tampoco sobre una voz. La duración y el sonido se mantienen. Sin una elección expresa, omite el campo.
+
 El comando requiere la ejecución que generó las historias. Una segunda elección con una ejecución antigua se rechaza. Si hay `frameProgress`, los campos `done` y `total` son fotogramas de la etapa actual. El valor puede reiniciarse al pasar de exportar a verificar. Antes de entregar el resultado confirma que `output.current` sea verdadero y que el estado sea `succeeded`.
 
 Una toma puede tener `cutawayPhotoId` cuando la foto aparece sobre la grabación. Conserva ese campo al proponer otros cambios. Para retirar la imagen puedes pedir «Quita la foto de la segunda escena». La voz sigue activa. La propuesta íntima también puede incluir `finish.softenAmbience`.
@@ -78,7 +82,18 @@ Consulta `project.keptMoment` y `project.proposal.keptMoment` si existen. El cam
 
 Una selección de 60 a 150 con `keepOriginalAudio: true` y `muteMusic: true` exige los 90 fotogramas seguidos con micrófono y sin música. Si propones empezar en 61, recibirás `kept_moment`. Conserva el pasaje y recorta una toma vecina. Una revisión con `versions[].protectedConflict: true` se puede ver, pero recuperarla como propuesta alteraría la selección.
 
-Solo se puede cambiar la protección al [guardar en Studio](director.md#proteger-una-toma) o mediante `save` con `--write` y permiso del propietario. Incluye `"keepShot": 2` para proteger la segunda toma de `draft.acts`, contando desde el primer acto. Usa `"keepShot": null` para liberarla. En ambos casos pasa también `expectedCatalogHash`, la revisión y el identificador de la orden. Si omites `keepShot`, se conserva la elección actual. Estos campos van fuera de `draft`. El servidor calcula la huella del original y la mezcla. Una propuesta por sí sola conserva la protección y deja la exportación pendiente.
+Solo se puede cambiar la protección al [guardar en Studio](director.md#proteger-una-toma) o mediante `save` con `--write` y permiso del propietario. Incluye `"keepShot": 2` para proteger la segunda toma de `draft.acts`, contando desde el primer acto. Usa `"keepShot": null` para liberarla. En ambos casos pasa también `expectedCatalogHash`, la revisión y el identificador de la orden. Si omites tanto `keepShot` como `keepAnswer`, se conserva la elección actual. Estos campos van fuera de `draft`. El servidor calcula la huella del original y la mezcla. Una propuesta por sí sola conserva la protección y deja la exportación pendiente.
+
+Cuando el propietario protege [la respuesta completa](director.md#proteger-la-respuesta-y-cambiar-la-imagen), `keptMoment.answer` contiene los límites de la conversación y `mixChanges` registra los cambios de nivel y de pausa musical. La protección exterior puede abarcar algo más de tiempo. Conserva todo el intervalo en orden, con sus cambios de mezcla. Puedes sustituir la foto sobre la voz. Si recibes `kept_moment`, deja intacto el sonido y vuelve a proponer los cambios visuales.
+
+La lectura de la protección elegida muestra tiempos de edición. Omite palabras y huellas de los originales. `keepAnswer` en una orden `save` requiere la selección completa vinculada a la fuente y al catálogo, y excluye `keepShot`. No deduzcas la huella a partir de los identificadores. Para elegir otra respuesta, usa la escucha local en Studio.
+
+### Pedir a la persona que elija la voz
+
+1. Lee `project` sin solicitar textos. Pide a `director` un solo cambio de foto sobre una toma con sonido original. Usa la misma revisión y huella del catálogo. Comprueba que la prueba cambia únicamente el campo `cutawayPhotoId` de la toma elegida y que no haya una protección anterior.
+2. Añade a la orden `propose` el campo `reviewAnswerFor` con el `cutId` de esa toma guardada, por ejemplo `"reviewAnswerFor": "0-14"`. Va fuera de `draft`. Omite `finish`. Envía la propuesta mediante `command --propose-only` o `heirloom_command` con el mismo permiso.
+3. Vuelve a leer `project`. Muestra a la persona la ruta relativa `proposal.ownerReview.href` para abrirla en su Studio. La presencia de la solicitud no confirma que haya una conversación. Un agente con `--write` que intenta aprobarla recibe `pending_proposal` y `recovery.ownerReview`. La persona debe [elegir la respuesta en Studio](director.md#elegir-la-respuesta-al-revisar-una-foto) o descartar la propuesta. Un descarte invalida el enlace aunque la revisión del proyecto siga igual.
+4. Tras la aprobación, lee `project.keptMoment` y la salida verificada. El momento guardado identifica el intervalo y su mezcla. No transmite una transcripción. Si el cliente solo debe proponer, concédele únicamente `--propose-only`. Un cliente con escritura conserva sus demás permisos.
 
 ## Buscar y subtitular
 
@@ -108,6 +123,18 @@ Pedir una voz o una risa en una escena requiere `--transcripts`. Para elegir un 
 Entrega el objeto `command` de la respuesta a `pnpm --silent agent command --propose-only` por la entrada estándar. En MCP, envíalo a `heirloom_command` dentro de `{"command":...}`. Esto deja una propuesta para revisar en el estudio. Aceptarla es un paso posterior.
 
 Para recuperar cortes y acabado de una edición anterior, elige una revisión de `project.versions`. Por ejemplo, la orden `{"action":"restoreVersion","projectId":"ID","commandId":"recuperar-1","expectedRevision":3,"revision":1}` crea una propuesta con `proposalSource: "history"`. Se mantiene la pista actual. Una versión sin acabado restaura los valores predeterminados, incluidos los títulos vacíos. Revisa la propuesta antes de aceptar o descartar.
+
+### Escuchar el paso a la última foto
+
+En `director`, pide «Mantener la música baja al pasar a las fotos» o «Keep the piano low over the last photo». La propuesta de cierre tranquilo conserva la grabación y los cortes. Comprueba `proposal.finish.quietEnding` y `proposal.finish.photoEnding`. Las versiones anteriores sin el segundo campo conservan su mezcla. «Recupera la música del final» quita el cierre tranquilo y mantiene las pausas.
+
+Se necesita una foto o una serie de fotos en el cierre con música, justo después de una toma de ambiente analizada y con micrófono activo. El ajuste se oye cuando esa toma tiene sonido y la salida no lleva ya una reducción de ambiente. Si la solicitud no encaja en el montaje, revisa las tomas antes de proponer otro ajuste. Usa la comparación de Studio para oír la transición antes de aprobar.
+
+### Elegir un tramo de la grabación
+
+En una película continua de un vídeo más largo sin pista de audio, fotos intercaladas ni toma protegida, `project.recordingWindow` muestra el inicio actual, la duración y el último inicio permitido en fotogramas a 30 fps. Si hay una propuesta pendiente o un trabajo en curso, revísalo antes de mover el tramo.
+
+Envía a `director` una petición independiente como «Empieza la grabación en 1:09,40» o «Start the recording at 69.4 seconds». La operación `passage` mueve las tomas juntas a partir del fotograma 2082 y conserva sus duraciones. Es un tiempo absoluto del original. Para desplazar una sola toma se mantiene `slip`. Compara la primera y la última imagen en Studio antes de aprobar el cambio.
 
 ## Revisar una propuesta desde la CLI
 
@@ -150,6 +177,7 @@ JSON
 - `discard` descarta la propuesta con su `proposalId`. `cancel` y `retry` requieren el `runId` visto por el cliente.
 - `catalog` devuelve hasta 50 clips por página. Usa `nextOffset` y `catalogHash` para continuar en el mismo catálogo. El alias `c1` identifica el primer clip de esa lista. Envía el `clipId` completo en las órdenes.
 - `create` emplea `folderId` y `musicId` de `sources`. Elige una duración con `targetFrames`. Para un montaje local usa `mode: "manual"`.
+- Si el material distinto o la pista no alcanzan para el primer montaje, `project` y `wait` pueden devolver `shorterTargetFrames`. Propón ese valor a la persona. Con su autorización, envía `shorterTarget` con ese número de fotogramas como `targetFrames`, una orden nueva y la revisión actual. Se conservan los permisos del proyecto. El modo automático puede iniciar análisis de pago.
 - `edit` y `save` crean una revisión y exportan. `qa` revisa fotogramas, `render` exporta de nuevo y `music` cambia de pista. Si aparece `canAssembleLocally: true`, `localAssembly` permite terminar el primer montaje con el análisis guardado.
 - El campo `commandSchema` de `capabilities` procede del mismo contrato Effect que valida las órdenes. Al enviar un borrador conserva solo los campos de corte admitidos. Omite `finish` para mantener los títulos y el acabado actuales.
 
@@ -175,6 +203,10 @@ La CLI devuelve `ok: false` y código de salida 1 si falla. MCP devuelve el mism
 | `requires_authorization`, `review_in_studio` | Detén el intento y pide a la persona que revise el permiso o el impedimento en Studio.                                                                                                                                                                                                |
 
 `recovery.effect: "unchanged"` indica que esta petición dejó intactos el montaje guardado, la propuesta, la exportación y la cola. Con `"unknown"`, comprueba el estado antes de volver a enviar una orden. `recovery.project` muestra lo que se pudo observar al responder. Puede reflejar cambios de otro cliente. Revisa `proposalId` y `output`, que pueden ser `null`. Una salida anterior puede seguir disponible con `current: false`, `filePresent: true` y `verified: true`. `filePresent` comprueba que existe el archivo gestionado con datos y `verified` refleja el resultado registrado al exportar. Para otras versiones disponibles, consulta `project.versions`.
+
+Cuando haya un destino `recovery.ownerReview`, muestra su `href` a la persona para que lo abra en su Studio local. `saved_edit` lleva al montaje guardado y `pending_proposal` a la propuesta exacta. Al consultar `project`, una propuesta vigente también ofrece `proposal.ownerReview`. Abrir el enlace no aprueba ni descarta cambios. Si caduca, consulta de nuevo el proyecto.
+
+Si al proponer un corte recibes `review_in_studio` por el audio, deja a la persona revisar el original en **Montaje**. Conserva la voz y los permisos actuales mientras esperas. La respuesta es la misma si el corte interrumpe una conversación o incluye audio que requiere revisión. Si el montaje excede la duración de una pista importada, `revise_request` te permite plantear una versión más breve dentro de lo autorizado. Usa un `commandId` nuevo para una orden distinta.
 
 Si llega otra propuesta con el mismo número de revisión, la CLI y MCP conservan la que ya está pendiente. El control se aplica al guardar, incluso con `--write` o con una orden directa como `scene`, `edit` o `music`. Para seguir, revisa el `proposalId` vigente con la persona y pide su decisión. Aceptar o descartar exige ese identificador. Una orden ya aplicada y repetida con su mismo `commandId` devuelve el recibo original. La cancelación de un trabajo sigue requiriendo su propio `runId`.
 

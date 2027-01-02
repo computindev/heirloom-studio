@@ -1,12 +1,17 @@
-import { setOriginalReduction } from "../../mix";
-import { creditLayout, creditTiming, finalImageFrames } from "../../credit";
+import { canCompareWind, canReduceWind, fieldMix, withWind } from "../../wind";
+import { archivalSilence, archivalSoundNotice } from "../../archival-silence";
+import {
+  creditLayout,
+  creditTiming,
+  finalImageFrames,
+  retitle,
+} from "../../credit";
 import { formats } from "../../schemas/formats";
 import { editableFrames } from "../../photo-time";
 import type { Project } from "../../schemas/commands";
 import { Finish } from "../../schemas/commands";
 import {
   clean,
-  alternateOrder,
   ideas,
   lengthOf,
   move,
@@ -16,7 +21,16 @@ import {
   type Piece,
   type Sequence,
 } from "../../arrange";
-import { handles, replaceAt, review, roll, slip } from "../../cutting";
+import { cueTime, previewClock, sourceTime } from "../../clip-search";
+import {
+  handles,
+  replaceAt,
+  review,
+  roll,
+  slip,
+  shiftRecording,
+  recordingWindow,
+} from "../../cutting";
 import {
   canUseOriginalAudio,
   exchanges,
@@ -24,12 +38,19 @@ import {
   hasCompleteLaughter,
   reading,
 } from "../../dialogue";
-import { photoRuns } from "../../music-bridge";
-import { musicPauses, hasScoredEnding, firstReturnShot } from "../../mix";
-import { momentAt } from "../../kept-moment";
+import { photoRuns, closingPhotos } from "../../music-bridge";
+import {
+  setOriginalReduction,
+  answerAudioCuts,
+  musicPauses,
+  hasScoredEnding,
+  firstReturnShot,
+} from "../../mix";
+import { momentAt, momentConflict } from "../../kept-moment";
+import { EditRequestError } from "../../edit-request-error";
 import { cutawayWindow } from "../../cutaway";
-import { scoreFor } from "../../scores";
-import { edgeRequest, localPlan, normalize, shotOps } from "./local";
+import { editFrameLimit } from "../../scores";
+import { edgeRequest, localPlan, normalize, shotOps, windScope } from "./local";
 import { edit } from "../editorial/bounds";
 import { suggestScene } from "../editorial/story";
 import {
@@ -37,11 +58,12 @@ import {
   type Plan,
   type AssistantReply,
   type Candidate,
-  type Look,
 } from "../../agent/types";
 import { addPhotographs, selectedImage } from "./photographs";
 import { tighterCut } from "./tighter-cut";
-import { proposedEdit } from "./proposal";
+import { editSnapshot, proposedEdit, savedEditNotice } from "./proposal";
+import { findOtherCut } from "../editorial/other-cut";
+import { reviewVersion, selectionChange } from "../../proposal-review";
 import { Schema as S } from "effect";
 
 function voicesOverPhoto(
@@ -88,35 +110,6 @@ function choice<T extends string>(input: string, choices: readonly T[]) {
   return selected;
 }
 
-// Optional mix and transition properties carry defaults. An explicit default
-// must not turn a repeated instruction into a new version of the film.
-function snapshot(acts: Sequence, finish: Look) {
-  return JSON.stringify([
-    acts.map((act) =>
-      act.map((c) => [
-        c.clipId,
-        c.inFrame,
-        c.outFrame,
-        c.keepOriginalAudio,
-        c.originalReduction ?? 0,
-        !!c.muteMusic,
-        c.cutawayPhotoId,
-      ]),
-    ),
-    finish.title,
-    finish.credit,
-    finish.color,
-    finish.dissolve,
-    !!finish.crossfade,
-    finish.duckDb ?? 14,
-    finish.sourceReduction ?? 0,
-    !!finish.softenAmbience,
-    !!finish.quietEnding,
-    !!finish.quietReturn,
-    !!finish.musicBridge,
-    !!finish.largeCards,
-  ]);
-}
 const sameWindow = (a: Piece, b: Piece) =>
   a.clipId === b.clipId && a.inFrame === b.inFrame && a.outFrame === b.outFrame;
 
@@ -292,6 +285,8 @@ export function report(p: Project) {
   const cuts = p.edl.acts.flat();
   const seconds = (f: number) => (f / 30).toFixed(1).replace(".", ",");
   const duration = seconds(p.edl.durationFrames);
+  if (p.musicId === archivalSilence)
+    return `${cuts.length} tomas en ${duration} s. Toda la película conserva el silencio original.`;
   const live = seconds(
     cuts.reduce((t, c) => t + (c.keepOriginalAudio ? lengthOf(c) : 0), 0),
   );
@@ -316,9 +311,11 @@ export function applyPlan(
   p: Project,
   plan: Plan,
   previous?: Candidate,
+  editorial = true,
 ): AssistantReply {
   if (!p.edl || !p.catalog) return { answer: report(p), changes: [] };
   const catalog = p.catalog;
+  const archival = p.musicId === archivalSilence;
   const tightening = plan.actions.filter(
     ({ op }) => op === "deduplicate" || op === "shorterFilm",
   );
@@ -366,7 +363,7 @@ export function applyPlan(
   let edl = previous ? proposedEdit(p, previous) : p.edl;
   let acts = clean(edl),
     finish = { ...(previous?.finish ?? p.finish ?? plainLook) };
-  const original = snapshot(acts, finish);
+  const original = editSnapshot(acts, finish);
   const saved = clean(p.edl).flat();
   const uncovered = [...(previous?.uncovered ?? [])];
   const changes: string[] = [];
@@ -406,13 +403,25 @@ export function applyPlan(
   const vacated = new Set<number>();
   // Film-wide score options depend on the resulting sequence.
   const deferred = (a: Plan["actions"][number]) =>
-    a.op === "quietReturn" || a.op === "musicBridge";
+    a.op === "quietReturn" || a.op === "musicBridge" || a.op === "ending";
   const ordered = [
     ...plan.actions.filter((a) => !deferred(a)),
     ...plan.actions.filter(deferred),
   ];
   for (const a of ordered) {
     const { op, text, amount, shot } = a;
+    if (
+      archival &&
+      [
+        "duck",
+        "gain",
+        "shotGain",
+        "ending",
+        "quietReturn",
+        "musicBridge",
+      ].includes(op)
+    )
+      fail(archivalSoundNotice);
     if (shotOps.includes(op) && vacated.has(shot))
       fail(
         "La toma " +
@@ -448,6 +457,7 @@ export function applyPlan(
       request = local[0]?.text ?? text;
       const mix = mixEdits.get(request);
       if (mix) {
+        if (archival) fail(archivalSoundNotice);
         if (cut.cutawayPhotoId && mix.keepOriginalAudio === false)
           fail(
             "Quita la foto de la toma " +
@@ -484,7 +494,7 @@ export function applyPlan(
       }
     }
     finishMix();
-    const before = snapshot(acts, finish);
+    const before = editSnapshot(acts, finish);
     const previousFinish = finish;
     const changeIndex = changes.length;
     const working: Project = { ...p, edl, finish };
@@ -508,7 +518,8 @@ export function applyPlan(
         const line = text.replace(/\s+/gu, " ").trim();
         if (line.length > 44)
           fail("Los títulos y créditos admiten hasta 44 caracteres.");
-        finish = { ...finish, [op]: line };
+        finish =
+          op === "title" ? retitle(finish, line) : { ...finish, [op]: line };
         changes.push(
           (op === "title" ? "Título" : "Crédito") +
             (line ? " · " + line : " eliminado"),
@@ -592,20 +603,20 @@ export function applyPlan(
           );
           continue;
         }
-        const next = alternateOrder(acts, saved[0]);
-        if (
-          !next ||
-          (edl.keptMoment && momentAt(next.flat(), edl.keptMoment) < 0)
-        ) {
+        const next = findOtherCut(p, acts, editorial);
+        if (!next) {
           unconfirmed = true;
           notices.push(
-            "No encontré un inicio y un cierre distintos sin partir un pasaje continuo o alterar una toma protegida.",
+            p.otherCuts?.revision === p.revision && p.otherCuts.seen.length
+              ? "Ya probaste los otros órdenes que encontré para estas tomas. Prueba con otros fragmentos."
+              : "No encontré otro orden sin partir un pasaje continuo o alterar una toma protegida.",
           );
           continue;
         }
-        acts = next;
+        const beforeOrder = reviewVersion(acts, catalog);
+        acts = clean(next);
         changes.push(
-          "Otro inicio y otro cierre con las tomas actuales. Conservé las grabaciones completas, sus fotos y ajustes de sonido, y la duración.",
+          selectionChange(beforeOrder, reviewVersion(acts, catalog)),
         );
         break;
       }
@@ -675,6 +686,22 @@ export function applyPlan(
         }
         break;
       }
+      case "reduceWind": {
+        if (plan.actions.length !== 1 || text || (amount !== 0 && amount !== 1))
+          fail(windScope, "clarify_request");
+        if (!canCompareWind(p, acts, finish, !!edl.keptMoment))
+          throw new EditRequestError(
+            "Para comparar el filtro necesitas la grabación continua elegida en «Escuchar el ambiente», con su sonido original disponible.",
+            "review_in_studio",
+          );
+        finish = withWind(finish, amount === 1);
+        changes.push(
+          amount === 1
+            ? "Filtro de viento en la misma grabación. Escucha si cambia algún otro sonido."
+            : "Sonido original sin filtro de viento en la misma grabación.",
+        );
+        break;
+      }
       case "musicBridge": {
         if (text || (amount !== 0 && amount !== 1))
           fail(
@@ -682,7 +709,9 @@ export function applyPlan(
           );
         if (
           amount === 1 &&
-          (!photoRuns(cuts, catalog.clips).length || finish.duckDb === 0)
+          (!photoRuns(answerAudioCuts(cuts, edl.keptMoment), catalog.clips)
+            .length ||
+            finish.duckDb === 0)
         ) {
           unconfirmed = true;
           notices.push(
@@ -717,7 +746,10 @@ export function applyPlan(
         break;
       }
       case "ending": {
-        if (text || (amount !== 1 && amount !== 0))
+        if (
+          (text && !(text === "foto" && amount === 1)) ||
+          (amount !== 1 && amount !== 0)
+        )
           fail(
             "Indica si prefieres un cierre tranquilo o recuperar la música del final.",
           );
@@ -731,10 +763,33 @@ export function applyPlan(
           notices.push("El final ya está sin música. Las pausas se mantienen.");
           break;
         }
-        finish = { ...finish, quietEnding: amount === 1 };
+        const hold =
+          amount === 1 &&
+          closingPhotos(
+            answerAudioCuts(cuts, edl.keptMoment),
+            catalog.clips,
+            finish.duckDb,
+          );
+        if (text === "foto" && !hold) {
+          notices.push(
+            "Para mantener la música baja, el cierre necesita una foto después de una toma con ambiente analizado y música.",
+          );
+          unconfirmed = true;
+          break;
+        }
+        finish = {
+          ...finish,
+          quietEnding: amount === 1,
+          photoEnding:
+            amount === 1 && (hold || !finish.quietEnding || finish.photoEnding)
+              ? true
+              : undefined,
+        };
         changes.push(
           amount === 1
-            ? "Bajo el volumen del último tramo con música si supera el nivel de acompañamiento. Conservo las grabaciones y las pausas."
+            ? hold
+              ? "Si se oye el ambiente sin un fundido, mantengo la música baja al pasar a las fotos del cierre. Conservo la grabación."
+              : "Bajo el volumen del último tramo con música si supera el nivel de acompañamiento. Conservo las grabaciones y las pausas."
             : "Recupero la música del final sin cambiar las pausas.",
         );
         break;
@@ -743,9 +798,7 @@ export function applyPlan(
         if (amount || text)
           fail("Pide la versión para los abuelos sin parámetros adicionales.");
         const mark = edl.keptMoment;
-        let room =
-          (scoreFor(p.musicId) ? 18000 : (p.musicFrames ?? 0)) -
-          edl.durationFrames;
+        let room = editFrameLimit(p) - edl.durationFrames;
         for (const [index, piece] of cuts.entries()) {
           const clip = catalog.clips.find((c) => c.clipId === piece.clipId)!;
           // A divided still can already span several shots. Keep deliberate
@@ -780,7 +833,10 @@ export function applyPlan(
             `Toma ${index + 1} · La foto permanece ${seconds} s en pantalla para verla con calma (+${extra} f).`,
           );
         }
-        const protectedMix = mark?.keepOriginalAudio && !mark.muteMusic;
+        const protectedMix =
+          mark?.keepOriginalAudio &&
+          (!mark.muteMusic ||
+            mark.answer?.mixChanges.some((change) => !change.muteMusic));
         const duck = finish.duckDb ?? 14;
         if (
           !protectedMix &&
@@ -834,6 +890,13 @@ export function applyPlan(
         break;
       }
       case "intimate": {
+        if (archival) {
+          finish = { ...finish, dissolve: false, crossfade: true };
+          changes.push(
+            "Encadenados suaves entre actos. Se conserva el silencio original.",
+          );
+          break;
+        }
         finish = {
           ...finish,
           duckDb: Math.max(18, finish.duckDb ?? 14),
@@ -869,6 +932,7 @@ export function applyPlan(
           }
           const mark = edl.keptMoment;
           const protectedCut =
+            !mark?.answer &&
             mark?.clipId === cut.clipId &&
             cut.inFrame < mark.outFrame &&
             mark.inFrame < cut.outFrame;
@@ -1064,7 +1128,7 @@ export function applyPlan(
             (result.keepOriginalAudio
               ? "sonido original"
               : "sin sonido original") +
-            (result.muteMusic ? " · sin música" : " · con música"),
+            (archival || result.muteMusic ? " · sin música" : " · con música"),
         );
         break;
       }
@@ -1107,9 +1171,7 @@ export function applyPlan(
         if (amount < 0) fail("Indica cuánto tiempo añadir a la toma.");
         const clip = catalog.clips.find((c) => c.clipId === cut.clipId)!;
         const room = handles(cuts, i, editableFrames(clip)).after;
-        const scoreRoom =
-          (scoreFor(p.musicId) ? 18000 : (p.musicFrames ?? 0)) -
-          edl.durationFrames;
+        const scoreRoom = editFrameLimit(p) - edl.durationFrames;
         const natural =
           reading(clip, cut)?.tail ??
           (i === cuts.length - 1 ? 30 : cut.keepOriginalAudio ? 24 : 18);
@@ -1191,6 +1253,34 @@ export function applyPlan(
         );
         break;
       }
+      case "passage": {
+        const source = catalog.clips.find((c) => c.clipId === cuts[0]?.clipId);
+        const start = sourceTime(text);
+        if (amount || start === undefined || plan.actions.length !== 1)
+          fail("Indica solo el inicio de la grabación, por ejemplo 1:09,40.");
+        if (edl.keptMoment) throw Error(momentConflict);
+        const range = source && recordingWindow(acts, source);
+        if (!source || !range)
+          throw new EditRequestError(
+            "Solo puedes mover un tramo continuo de un vídeo más largo sin sonido ni fotos intercaladas.",
+          );
+        if (start === range.startFrame) break;
+        const next = shiftRecording(acts, source, start, edl.keptMoment);
+        if (!next)
+          throw new EditRequestError(
+            "El último inicio posible es " +
+              cueTime(range.lastStartFrame) +
+              ".",
+            "read_project",
+            "El inicio deja parte del tramo fuera de la grabación. Consulta recordingWindow.lastStartFrame en project.",
+          );
+        acts = next;
+        changes.push(
+          "Grabación completa · " +
+            previewClock(start, start + range.durationFrames),
+        );
+        break;
+      }
       case "roll":
       case "slip": {
         const source = catalog.clips.find((c) => c.clipId === cut.clipId)!;
@@ -1218,7 +1308,7 @@ export function applyPlan(
         break;
       }
     }
-    if (before === snapshot(acts, finish)) {
+    if (before === editSnapshot(acts, finish)) {
       finish = previousFinish;
       changes.length = changeIndex;
       continue;
@@ -1251,8 +1341,14 @@ export function applyPlan(
     edl = proposedEdit(p, { acts });
   }
   finishMix();
+  if (finish.reduceWind && !canReduceWind(p, acts, finish, !!edl.keptMoment)) {
+    finish = withWind(finish, false);
+    changes.push(
+      "Quitar la reducción de viento al cambiar la grabación o la mezcla",
+    );
+  }
   const warning = unconfirmed ? { hasUnconfirmedRequests: true } : {};
-  if (!changes.length || original === snapshot(acts, finish))
+  if (!changes.length || original === editSnapshot(acts, finish))
     return {
       ...warning,
       answer:
@@ -1262,6 +1358,17 @@ export function applyPlan(
           ? "El montaje ya tiene esos ajustes."
           : "¿Qué quieres cambiar en la película?"),
       changes: [],
+    };
+  if (
+    previous &&
+    fieldMix(p) &&
+    editSnapshot(acts, finish) === editSnapshot(p.edl.acts, p.finish)
+  )
+    return {
+      ...warning,
+      answer: [savedEditNotice, ...notices].join("\n"),
+      changes: [],
+      restoredSaved: true,
     };
   const candidate = {
     acts,

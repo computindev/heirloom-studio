@@ -1,3 +1,10 @@
+.summary video::cue {
+  font:
+    500 clamp(15px, 2.05vw, 42px)/1.25 Arial,
+    sans-serif;
+  background: rgba(0, 0, 0, 0.86);
+  color: white;
+}
 .captions {
   min-width: 0;
 }
@@ -73,4 +80,58 @@
   .captions button {
     padding-inline: 10px;
   }
+}
+
+.localCaptions,
+.localCaptionBody,
+.localCaptionEditor,
+.localCaptionEditor form {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+.localCaptions details {
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+.localCaptionBody {
+  padding-top: 10px;
+}
+.localCaptionBody small,
+.localCaptionLines span {
+  color: #575957;
+}
+.localCaptionTimes {
+  display: grid;
+  gap: 8px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.localCaptionTimes > div {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+.localCaptionEditor input,
+.localCaptions select {
+  width: 100%;
+  min-width: 0;
+}
+.localCaptionLines {
+  list-style: none;
+  padding: 0;
+  overflow-y: auto;
+  max-height: min(38vh, 300px);
+}
+.localCaptionLines li {
+  border-top: 1px solid var(--line);
+  padding: 8px 0;
+}
+.localCaptionLines span {
+  font-size: 0.8rem;
+  font-variant-numeric: tabular-nums;
+}
+.localCaptionLines p {
+  margin: 4px 0;
+  overflow-wrap: anywhere;
 }

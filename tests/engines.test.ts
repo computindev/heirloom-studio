@@ -57,6 +57,65 @@ const plan: RenderPlan = {
     ]),
   },
 };
+test("both engines reject an archival audio policy mismatch before cache lookup", async () => {
+  const { archivalSilence } = await import("../src/archival-silence");
+  const { findRender } = await import("../src/server/render/cache");
+  const signal = new AbortController().signal;
+  const project = make();
+  await expect(
+    findRender(project, { ...plan, archivalSilence: true }, signal),
+  ).rejects.toThrow(/originales sin audio/);
+  await expect(
+    findRender({ ...project, musicId: archivalSilence }, plan, signal),
+  ).rejects.toThrow(/originales sin audio/);
+});
+
+test("a microphone edit checks room for the reference and edited mixes together", async () => {
+  const files = await import("../src/server/archive/files");
+  const { trackEncoder } = await import("../src/server/render/ffmpeg");
+  const volume = vi.spyOn(files, "volumeSpace").mockResolvedValue({
+    known: true,
+    available: 1152000n,
+  });
+  const ff = vi
+    .spyOn(media, "ff")
+    .mockResolvedValue({ out: "", err: "max_volume: -12 dB" });
+  const edl: RenderPlan["edl"] = {
+    ...plan.edl,
+    acts: [
+      [
+        {
+          ...plan.edl.acts[0][0],
+          keepOriginalAudio: true,
+          originalReduction: 6,
+        },
+      ],
+      ...plan.edl.acts.slice(1),
+    ],
+  };
+  try {
+    await expect(
+      trackEncoder(make(), tmpdir())(
+        { ...plan, edl },
+        join(tmpdir(), "unused.m4a"),
+        new AbortController().signal,
+      ),
+    ).rejects.toMatchObject({
+      shortfall: {
+        purpose: "mix",
+        neededBytes: 2304000,
+        availableBytes: 1152000,
+      },
+    });
+    // Only the source-level meter ran.
+    expect(ff).toHaveBeenCalledTimes(1);
+    expect(ff.mock.calls[0][0]).toContain("volumedetect");
+  } finally {
+    ff.mockRestore();
+    volume.mockRestore();
+  }
+});
+
 test.each(["still", "render"])(
   "repite muestras, limpia temporales y conserva el plan tras fallo en %s",
   async (phase) => {

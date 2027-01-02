@@ -2,7 +2,7 @@ import { fork, spawn } from "node:child_process";
 import { devNull } from "node:os";
 import { activeManager, type Manager } from "../../tv/ports";
 import { get, imports, mediaFile, root } from "../jobs/db";
-import { fingerprint } from "../media/ingest";
+import { delivery } from "../media/delivery";
 import { local } from "./local.server";
 
 type Selection = {
@@ -12,7 +12,10 @@ type Selection = {
   seconds: number;
 };
 
-export async function verifiedFilm(data: Selection) {
+export async function verifiedFilm(
+  data: Selection,
+  signal = new AbortController().signal,
+) {
   const p = get(data.projectId),
     output = p.output;
   if (
@@ -26,20 +29,20 @@ export async function verifiedFilm(data: Selection) {
   )
     throw Error("Versión no disponible.");
   const file = mediaFile(p, output.id);
-  if (!file || (await fingerprint(file)) !== output.receipt.final.sha256)
-    throw Error("Comprueba la exportación.");
+  if (!file) throw Error("Comprueba la exportación.");
+  const ready = await delivery(file, output.receipt.final.sha256, signal);
   const current = get(data.projectId);
   if (
     current.revision !== data.revision ||
     current.output?.id !== data.artifactId
   )
     throw Error("La versión cambió.");
-  return file;
+  return ready;
 }
 export async function present(request: Request, data: Selection) {
   local(request);
   try {
-    const file = await verifiedFilm(data);
+    const file = await verifiedFilm(data, request.signal);
     if (process.platform !== "darwin") return "browser" as const;
     const helper = process.env.HEIRLOOM_TV_PLAYER;
     const app = helper || "/usr/bin/open";

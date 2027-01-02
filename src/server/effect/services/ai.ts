@@ -1,3 +1,4 @@
+import { checkSpace, firstFilmMix } from "../../media/space";
 import { readFileSync, existsSync } from "node:fs";
 import { Effect, Layer, Schema as S } from "effect";
 import {
@@ -74,6 +75,7 @@ export function AiServiceLive(
   onAudio?: (id: string, result: AudioResult) => void,
 ) {
   const simulate = project.mode === "fixture";
+  const minimumMix = firstFilmMix(project);
   // Once a model's quota is exhausted, keep using validated cache entries
   // and leave its remaining clips pending for a new user-initiated attempt.
   const limited = new Set<string>();
@@ -81,7 +83,12 @@ export function AiServiceLive(
     return Effect.tryPromise({
       try: op,
       catch: (e) => {
-        if (e instanceof AiRateLimitError || e instanceof AiError) return e;
+        if (
+          e instanceof AiRateLimitError ||
+          e instanceof AiError ||
+          e instanceof StorageError
+        )
+          return e;
         if (isStorageFailure(e))
           return new StorageError({
             reason: "Error de almacenamiento durante el análisis.",
@@ -180,22 +187,52 @@ export function AiServiceLive(
           " · Se alcanzó el límite de Gemini. Inténtalo de nuevo más tarde.",
       });
     if (limited.has(model)) throw quota();
-    const payload = typeof content === "function" ? content() : content;
+    const checkRequestSpace = () =>
+      checkSpace(
+        artifact(project, ""),
+        minimumMix || 1,
+        minimumMix ? "mix" : "result",
+      );
+    let payload: UserContent | undefined;
     let response;
     for (let attempt = 0; ; attempt++) {
       signal.throwIfAborted();
+      await checkRequestSpace();
+      payload ??= typeof content === "function" ? content() : content;
+      signal.throwIfAborted();
       if (!canSendAi(project)) throw failure("El trabajo ya no está activo.");
       if (limited.has(model)) throw quota();
+      const attemptSignal = AbortSignal.any([
+        signal,
+        AbortSignal.timeout(limits.timeout),
+      ]);
       try {
         response = await requestObject(
           apiKey,
           model,
           schema,
           payload,
-          AbortSignal.any([signal, AbortSignal.timeout(limits.timeout)]),
+          attemptSignal,
+          "edit",
+          async (input, init) => {
+            // The SDK has serialized the sample or catalog by this point.
+            await checkRequestSpace();
+            attemptSignal.throwIfAborted();
+            if (!canSendAi(project))
+              throw failure("El trabajo ya no está activo.");
+            if (limited.has(model)) throw quota();
+            return fetch(input, init);
+          },
         );
         break;
       } catch (e) {
+        if (
+          e instanceof StorageError ||
+          isStorageFailure(e) ||
+          e instanceof AiError ||
+          e instanceof AiRateLimitError
+        )
+          throw e;
         if (NoObjectGeneratedError.isInstance(e) && e.usage) record(e.usage);
         const api = APICallError.isInstance(e) ? e : null;
         const status = api?.statusCode;
@@ -253,7 +290,13 @@ export function AiServiceLive(
             ? await generate(
                 Audio,
                 transcription,
-                ["audio", a.sourceHash, !!project.interpretDialogue],
+                [
+                  "audio",
+                  a.sourceHash,
+                  a.clipId,
+                  a.audioStream ?? project.evidence?.[a.clipId]?.audioStream,
+                  !!project.interpretDialogue,
+                ],
                 () => [
                   {
                     type: "text",

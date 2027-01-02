@@ -1,4 +1,5 @@
 import { Schema as S } from "effect";
+import type { OwnerCaptionTrack } from "../owner-caption-track";
 
 export const uuid = S.String.check(
   S.isPattern(/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/),
@@ -16,6 +17,8 @@ const selection = {
 
 export const chapter = S.Struct({ title: label, start: S.Natural });
 export const quality = S.Literals(["original", "light"]);
+const voiceReplay = S.Struct({ start: S.Natural, end: S.Natural });
+export type VoiceReplay = typeof voiceReplay.Type;
 const film = S.Struct({
   id: uuid,
   title: label,
@@ -27,6 +30,7 @@ const film = S.Struct({
   captionLanguage: S.optionalKey(S.Literals(["en", "es"])),
   expires: S.Natural,
   position: S.Natural,
+  voiceReplay: S.optionalKey(voiceReplay),
   order: S.optional(S.Natural),
 });
 const publication = S.Struct({
@@ -34,6 +38,7 @@ const publication = S.Struct({
   // Grants issued before artifact-specific selection still own their copied bytes.
   artifactId: S.optionalKey(artifactId),
   captionSha256: S.optionalKey(digest),
+  replayRevision: S.optionalKey(S.Natural),
   rendition: S.optionalKey(
     S.Struct({ kind: S.Literal("light"), sha256: digest }),
   ),
@@ -65,6 +70,7 @@ const days = S.Literals([1, 7, 30]);
 export const ownerAction = S.Union([
   S.Struct({ action: S.Literal("list") }),
   S.Struct({ action: S.Literal("preview"), ...selection }),
+  S.Struct({ action: S.Literal("review-captions"), ...selection }),
   S.Struct({
     action: S.Literal("approve"),
     code,
@@ -74,9 +80,17 @@ export const ownerAction = S.Union([
   S.Struct({ action: S.Literal("revoke"), screen: uuid }),
   S.Struct({ action: S.Literal("withdraw"), screen: uuid, film: uuid }),
   S.Struct({
+    action: S.Literal("voice-replay"),
+    screen: uuid,
+    film: uuid,
+    replay: S.NullOr(voiceReplay),
+    replayRevision: S.Natural,
+  }),
+  S.Struct({
     action: S.Literal("publish"),
     screen: uuid,
     ...edition,
+    ownerCaptionGeneration: S.optionalKey(S.Natural.check(S.isGreaterThan(0))),
     days,
   }),
   S.Struct({
@@ -116,7 +130,18 @@ export type Publication = typeof publication.Type;
 export type Candidate = Pick<
   Publish,
   "project" | "artifactId" | "revision" | "sha256" | "title" | "captionSha256"
-> & { frames: number; playbackOnly: boolean };
+> & {
+  frames: number;
+  playbackOnly: boolean;
+  ownerCaptionGeneration?: number;
+  voiceReplay?: VoiceReplay;
+};
+export class CaptionReviewChanged extends Error {}
+export type ReviewedCaptions = {
+  generation: number;
+  captionSha256: string;
+  track: OwnerCaptionTrack;
+};
 export type Arrival = {
   id: string;
   manifest: string;

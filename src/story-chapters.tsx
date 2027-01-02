@@ -1,33 +1,55 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type FormEvent,
+  type ReactNode,
+} from "react";
 import { flushSync } from "react-dom";
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useMutation, useQuery } from "@tanstack/react-query";
 import { Bookmark, Download, Play } from "lucide-react";
 import type {
   ChapterProposal,
   ChapterWorkspace,
 } from "./server/functions/chapters.server";
-import type { DecideChapter } from "./chapters";
+import {
+  currentChapterFilm,
+  sameChapterFilm,
+  type ChapterFilm,
+  type DecideChapter,
+  type ReturnedChapter,
+} from "./chapters";
+import { ReturnedChapterPicker, takeReturnedChapter } from "./returned-chapter";
+import type { Project } from "./schemas/commands";
 import {
   openChapters,
   prepareChapter,
   reviewChapter,
 } from "./server/functions/chapters";
+import { ViewingCopyPanel } from "./story-viewing";
 import { CopyApprovedStory } from "./portable";
+import { useNotebookChanges } from "./notebook-notifications";
+import { useProjectUpdates } from "./use-project-updates";
 import "./story-chapters.css";
 
 type Story = ChapterWorkspace["story"];
 type Entry = Story["chapters"][number];
-type Props = { projectId: string; title: string };
+type Props = { projectId: string; title: string; projects: readonly Project[] };
 
 export function StoryChapters(props: Props) {
   const [open, show] = useState(false);
+  const [incoming, setIncoming] = useState<ReturnedChapter>();
+  const project = props.projects.find((p) => p.id === props.projectId);
+  const source = project?.familyLocal && currentChapterFilm(project);
   const container = useRef<HTMLElement>(null);
   useEffect(() => {
-    if (location.hash === "#historia-aprobada") {
+    const choice = takeReturnedChapter(props.projectId);
+    if (choice) setIncoming(choice);
+    if (choice || location.hash === "#historia-aprobada") {
       show(true);
       container.current?.scrollIntoView({ block: "start" });
     }
-  }, []);
+  }, [props.projectId]);
   return (
     <section
       className="chapters"
@@ -43,27 +65,72 @@ export function StoryChapters(props: Props) {
             conserva la versión que elijas.
           </p>
         </div>
-        <button type="button" aria-expanded={open} onClick={() => show(!open)}>
+        <button
+          type="button"
+          aria-expanded={open}
+          onClick={() => {
+            if (open) setIncoming(undefined);
+            show(!open);
+          }}
+        >
           <Bookmark aria-hidden="true" />
           {open ? "Cerrar capítulos" : "Abrir capítulos"}
         </button>
       </div>
-      {open && <ChapterWorkspacePanel {...props} />}
+      {source && !incoming && (
+        <ReturnedChapterPicker
+          key={source.revision + source.movieId + source.sha256}
+          source={source}
+        />
+      )}
+      {open && (
+        <ChapterWorkspacePanel
+          {...props}
+          incoming={incoming}
+          clearIncoming={() => setIncoming(undefined)}
+        />
+      )}
     </section>
   );
 }
 
-function ChapterWorkspacePanel({ projectId, title }: Props) {
+function ChapterWorkspacePanel({
+  projectId,
+  title,
+  projects,
+  incoming,
+  clearIncoming,
+}: Props & {
+  incoming?: ReturnedChapter;
+  clearIncoming: () => void;
+}) {
+  // Studio already refreshes its library as renders finish. An export can
+  // change bytes without a revision bump or reuse an MP4 in a new revision.
+  const publications = projects.map((p) => [
+    p.id,
+    p.output?.revision,
+    p.output?.id,
+    p.output?.receipt?.final.sha256,
+    !!currentChapterFilm(p),
+  ]);
   const query = useQuery({
-    queryKey: ["chapter-workspace", projectId],
+    queryKey: ["chapter-workspace", projectId, publications],
+    // Preserve the reviewed player's position and unfinished form fields
+    // until the refreshed inventory arrives. Actions wait for that response.
+    placeholderData: keepPreviousData,
     queryFn: () => openChapters({ data: projectId }),
     gcTime: 0,
     retry: false,
+    refetchInterval: (q) =>
+      q.state.data?.ok && q.state.data.value.notebook === "active"
+        ? 5000
+        : false,
     refetchOnWindowFocus: false,
     refetchOnReconnect: false,
   });
   const workspace = query.data?.ok ? query.data.value : null;
-  const [note, notify] = useState("");
+  useNotebookChanges(() => query.refetch(), !!workspace?.notebook);
+  const [note, notify] = useState<ReactNode>("");
   const [opened, expand] = useState(
     () =>
       typeof window !== "undefined" &&
@@ -82,10 +149,34 @@ function ChapterWorkspacePanel({ projectId, title }: Props) {
       if (!reply.ok) return;
       if ("decision" in request) {
         const approved = request.decision === "approve";
+        // A replay of the old approval must not open next to the proposal
+        // during a slow inventory read. Wait for the committed story.
+        const refreshed = await query.refetch();
+        if (refreshed.isError || !refreshed.data?.ok) return;
         expand(approved);
-        notify(approved ? "Capítulo aprobado." : "Propuesta descartada.");
-      } else expand(false);
-      await query.refetch();
+        const expired =
+          !approved &&
+          workspace?.notebook === "expired" &&
+          workspace.story.proposal;
+        notify(
+          expired ? (
+            <>
+              Vista previa caducada descartada.{" "}
+              <a href={`/projects/${expired.next.projectId}/catalog#recuerdos`}>
+                Volver al cuaderno de fotos
+              </a>
+            </>
+          ) : approved ? (
+            "Capítulo aprobado."
+          ) : (
+            "Propuesta descartada."
+          ),
+        );
+      } else {
+        expand(false);
+        clearIncoming();
+        await query.refetch();
+      }
     },
   });
   const busy = query.isFetching || save.isPending;
@@ -98,6 +189,23 @@ function ChapterWorkspacePanel({ projectId, title }: Props) {
           ? save.data.error
           : null;
   const story = workspace?.story;
+  const stale =
+    incoming &&
+    workspace &&
+    (workspace.story.projectId !== incoming.destination.projectId ||
+      workspace.story.version !== incoming.destination.version ||
+      !!workspace.story.proposal ||
+      (incoming.destination.opening &&
+        !workspace.opening.some(
+          (f) => f.current && sameChapterFilm(incoming.destination.opening, f),
+        )) ||
+      !workspace.available
+        .find((p) => p.projectId === incoming.source.projectId)
+        ?.choices.some((f) => sameChapterFilm(incoming.source, f)));
+  const staleNotice = useRef<HTMLParagraphElement>(null);
+  useEffect(() => {
+    if (stale) staleNotice.current?.focus();
+  }, [stale]);
   const draft = story?.proposal;
   // The hash target first mounts with a loading indicator. Wait for the
   // approved entry to exist before positioning a newly restored story.
@@ -153,33 +261,57 @@ function ChapterWorkspacePanel({ projectId, title }: Props) {
       )}
       {query.isPending && <p role="status">Cargando capítulos…</p>}
       {save.isPending && <p role="status">Comprobando las películas…</p>}
-      {workspace && story && (
+      {stale && incoming && (
+        <div className="chapterHelp">
+          <p role="alert" ref={staleNotice} tabIndex={-1}>
+            La historia o la exportación cambió. Vuelve al aporte y elige la
+            historia de nuevo.
+          </p>
+          <a href={`/projects/${incoming.source.projectId}/preview`}>
+            Volver a la película del aporte
+          </a>
+          <button onClick={clearIncoming}>
+            Ver los capítulos de esta historia
+          </button>
+        </div>
+      )}
+      {workspace && story && !stale && (
         <>
           {draft && (
             <div className="chapterReview" key={draft.id}>
               <ReviewHeading />
-              <p>
-                Escucha la continuación junto a las películas anteriores. Solo
-                tú puedes verla aquí. Aprobarla fija estas versiones y sus
-                créditos en la historia.
-              </p>
-              <ChapterPlayer
-                projectId={projectId}
-                proposalId={draft.id}
-                entries={[
-                  ...story.chapters,
-                  ...(draft.first ? [draft.first] : []),
-                  draft.next,
-                ]}
-              />
+              {workspace.notebook === "expired" ||
+              (workspace.notebook && query.isError) ? (
+                <p role="alert">
+                  Cambiaron las notas o los permisos de los cuadernos. Descarta
+                  esta propuesta y vuelve a revisar las fotos.
+                </p>
+              ) : (
+                <>
+                  <p>
+                    Escucha la continuación junto a las películas anteriores.
+                    Solo tú puedes verla aquí. Aprobarla fija estas versiones y
+                    sus créditos en la historia.
+                  </p>
+                  <ChapterPlayer
+                    projectId={projectId}
+                    proposalId={draft.id}
+                    entries={[
+                      ...story.chapters,
+                      ...(draft.first ? [draft.first] : []),
+                      draft.next,
+                    ]}
+                  />
+                  <button
+                    className="primary"
+                    disabled={busy}
+                    onClick={() => review("approve")}
+                  >
+                    Aprobar capítulo
+                  </button>
+                </>
+              )}
               <div className="actions">
-                <button
-                  className="primary"
-                  disabled={busy}
-                  onClick={() => review("approve")}
-                >
-                  Aprobar capítulo
-                </button>
                 <button disabled={busy} onClick={() => review("dismiss")}>
                   Descartar propuesta
                 </button>
@@ -214,20 +346,23 @@ function ChapterWorkspacePanel({ projectId, title }: Props) {
             </div>
           )}
           {!draft &&
-            (workspace.canPropose && workspace.available.length ? (
+            (workspace.available.length ? (
               <ChapterForm
                 key={story.version}
                 workspace={workspace}
+                incoming={incoming}
+                projects={projects}
                 title={title}
                 disabled={busy}
                 submit={(proposal) => save.mutate(proposal)}
+                refresh={() => void query.refetch()}
               />
             ) : (
               <div className="chapterHelp">
                 <p>
-                  {workspace.canPropose
+                  {workspace.opening.length
                     ? "Exporta otra película en un proyecto distinto para añadirla como capítulo."
-                    : "Termina de exportar la versión actual de este proyecto para añadir capítulos."}
+                    : "Exporta una película en este proyecto para añadir capítulos."}
                 </p>
                 <a href="/">Mis proyectos</a>
                 <button disabled={busy} onClick={() => void query.refetch()}>
@@ -255,22 +390,54 @@ function ReviewHeading() {
 
 function ChapterForm({
   workspace,
+  incoming,
+  projects,
   title,
   disabled,
   submit,
+  refresh,
 }: {
   workspace: ChapterWorkspace;
+  incoming?: ReturnedChapter;
+  projects: readonly Project[];
   title: string;
   disabled: boolean;
   submit: (v: ChapterProposal) => void;
+  refresh: () => void;
 }) {
   const { story, opening, available } = workspace;
   // Exporting an unchanged edit can reuse a movie from a different revision.
-  const keyOf = (film: ChapterWorkspace["opening"][number]) =>
-    film.revision + "-" + film.movieId;
-  const current = opening.find((film) => film.current);
+  const keyOf = (film: ChapterFilm) => film.revision + "-" + film.movieId;
+  const initial =
+    opening.find((film) => film.current) ??
+    (opening.length === 1 ? opening[0] : undefined);
+  const [pickedOpening, setOpening] = useState(
+    incoming?.destination.opening && keyOf(incoming.destination.opening),
+  );
+  const first =
+    pickedOpening === undefined
+      ? initial
+      : opening.find((x) => keyOf(x) === pickedOpening);
+  const openingKey = first ? keyOf(first) : "";
   const fresh = story.chapters.length === 0;
-  const [next, change] = useState("");
+  const [next, change] = useState(incoming?.source.projectId ?? "");
+  // The opening may be idle while this continuation publishes in another tab.
+  useProjectUpdates(projects.find((project) => project.id === next));
+  const [pickedEdition, choose] = useState(incoming && keyOf(incoming.source));
+  const item = available.find((x) => x.projectId === next);
+  const sole = item?.choices.length === 1 ? item.choices[0] : undefined;
+  const selected =
+    pickedEdition === undefined
+      ? sole
+      : item?.choices.find((f) => keyOf(f) === pickedEdition);
+  const landing = useRef(!!incoming);
+  const formHeading = useRef<HTMLLegendElement>(null);
+  useEffect(() => {
+    if (!landing.current || !formHeading.current) return;
+    landing.current = false;
+    formHeading.current.focus({ preventScroll: true });
+    formHeading.current.scrollIntoView({ block: "center" });
+  }, []);
   const [error, say] = useState("");
   const read = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -280,9 +447,12 @@ function ChapterForm({
       title: field(k),
       ...(field(k + "-credit") ? { credit: field(k + "-credit") } : {}),
     });
-    const first = opening.find((x) => keyOf(x) === field("first"));
-    const item = available.find((x) => x.projectId === next);
-    if ((fresh && (!first || !field("start"))) || !item || !field("next")) {
+    if (
+      (fresh && (!first || !field("start"))) ||
+      !item ||
+      !selected ||
+      !field("next")
+    ) {
       say("Elige las exportaciones y completa los títulos de los capítulos.");
       return;
     }
@@ -296,14 +466,16 @@ function ChapterForm({
               projectId: story.projectId,
               revision: first.revision,
               movieId: first.movieId,
+              expectedSha256: first.sha256,
               ...edited("start"),
             },
           }
         : {}),
       next: {
         projectId: item.projectId,
-        revision: item.revision,
-        movieId: item.movieId,
+        revision: selected.revision,
+        movieId: selected.movieId,
+        expectedSha256: selected.sha256,
         ...edited("next"),
       },
     });
@@ -317,9 +489,11 @@ function ChapterForm({
             Exportación de apertura
             <select
               name="first"
-              defaultValue={current && keyOf(current)}
+              value={openingKey}
+              onChange={(e) => setOpening(e.target.value)}
               required
             >
+              {!first && <option value="">Elige una exportación</option>}
               {opening.map((x) => (
                 <option key={keyOf(x)} value={keyOf(x)}>
                   {x.label}
@@ -343,45 +517,76 @@ function ChapterForm({
         </fieldset>
       )}
       <fieldset disabled={disabled}>
-        <legend>Nuevo capítulo</legend>
+        <legend ref={formHeading} tabIndex={-1}>
+          Nuevo capítulo
+        </legend>
         <label>
           Película de otro proyecto
           <select
-            value={next}
+            value={item ? next : ""}
             required
-            onChange={(e) => change(e.target.value)}
+            onChange={(e) => {
+              change(e.target.value);
+              choose(undefined);
+            }}
           >
             <option value="">Elige una película</option>
             {available.map((x, i) => (
               <option key={x.projectId} value={x.projectId}>
-                {x.name} · Versión {x.revision}
-                {available.some(
-                  (y) =>
-                    y !== x && y.name === x.name && y.revision === x.revision,
-                )
+                {x.name}
+                {available.some((y) => y !== x && y.name === x.name)
                   ? " · Proyecto " + (i + 1)
                   : ""}
               </option>
             ))}
           </select>
         </label>
+        {item && (
+          <label>
+            Exportación del capítulo
+            <select
+              value={selected ? keyOf(selected) : ""}
+              required
+              onChange={(e) => choose(e.target.value)}
+            >
+              <option value="">Elige una exportación</option>
+              {item.choices.map((film) => (
+                <option key={keyOf(film)} value={keyOf(film)}>
+                  {film.label}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
         <label>
           Título del capítulo
           <input
             key={next}
             name="next"
-            defaultValue={
-              available.find((x) => x.projectId === next)?.name.slice(0, 120) ??
-              ""
-            }
+            defaultValue={item?.name.slice(0, 120) ?? ""}
             maxLength={120}
             required
           />
         </label>
         <label>
           Atribución (opcional)
-          <input key={next} name="next-credit" maxLength={120} />
+          <input
+            key={next}
+            name="next-credit"
+            maxLength={120}
+            aria-describedby={
+              incoming?.source.projectId === next
+                ? "chapter-return-credit"
+                : undefined
+            }
+          />
         </label>
+        {incoming?.source.projectId === next && (
+          <small id="chapter-return-credit">
+            El crédito de la ficha queda en tu cuaderno. El nombre que escribas
+            aquí aparecerá en las copias de la historia.
+          </small>
+        )}
       </fieldset>
       <div className="chapterSubmit">
         <small>
@@ -389,6 +594,9 @@ function ChapterForm({
           da acceso a otras pantallas.
         </small>
         {error && <p role="alert">{error}</p>}
+        <button type="button" disabled={disabled} onClick={refresh}>
+          Actualizar películas
+        </button>
         <button className="primary" type="submit" disabled={disabled}>
           Preparar vista previa
         </button>
@@ -417,6 +625,11 @@ function ApprovedVersions({ story }: { story: Story }) {
         key={count}
         projectId={story.projectId}
         entries={story.chapters.slice(0, count)}
+      />
+      <ViewingCopyPanel
+        key={story.version + "-" + count}
+        story={story}
+        count={count}
       />
     </>
   );
@@ -508,7 +721,7 @@ function ChapterPlayer({
               <span>
                 {entry.title}
                 <small>
-                  Versión {entry.revision}
+                  {entry.edition}
                   {entry.credit && " · Aporte de " + entry.credit}
                 </small>
               </span>

@@ -1,3 +1,4 @@
+import { archivalSilence } from "./archival-silence";
 import { useMemo, useRef, useState } from "react";
 import { ArrowRight, Headphones } from "lucide-react";
 import { clean } from "./arrange";
@@ -5,10 +6,13 @@ import { CompareEdits, type InspectMoment } from "./compare";
 import type { ReviewSide } from "./comparison";
 import {
   reviewVersion,
+  recordingDb,
+  reviewRecordingLevels,
   finishChanges,
   reviewStops,
   selectionChange,
 } from "./proposal-review";
+import type { KeptMoment } from "./schemas/contracts";
 import type { Project } from "./schemas/commands";
 import { timecode } from "./trim";
 import "./proposal-brief.css";
@@ -23,10 +27,12 @@ const nameOf = (version: Version, id: string) =>
   version.clips.get(id)?.description || "Clip";
 
 function VersionTable({
+  archival,
   saved,
   proposal,
   revision,
 }: {
+  archival: boolean;
   saved: Version;
   proposal: Version;
   revision: number;
@@ -46,16 +52,20 @@ function VersionTable({
           count(v.shots - v.photos, "vídeo", "vídeos"),
         ].join(" · "),
     ],
-    [
-      "Sonido original",
-      (v) => shots(v.audioShots) + " · " + seconds(v.audioFrames),
-    ],
-    [
-      "Música en pausa",
-      (v) =>
-        count(v.pauses, "pausa", "pausas") + " · " + seconds(v.pausedFrames),
-    ],
   ];
+  if (archival) rows.push(["Sonido", () => "Silencio original"]);
+  else
+    rows.push(
+      [
+        "Sonido original",
+        (v) => shots(v.audioShots) + " · " + seconds(v.audioFrames),
+      ],
+      [
+        "Música en pausa",
+        (v) =>
+          count(v.pauses, "pausa", "pausas") + " · " + seconds(v.pausedFrames),
+      ],
+    );
   if (saved.overlays || proposal.overlays)
     rows.push(["Fotos sobre vídeo", (v) => String(v.overlays)]);
   return (
@@ -83,10 +93,12 @@ function VersionTable({
 }
 
 function ActDetails({
+  archival,
   display,
   side,
   inspect,
 }: {
+  archival: boolean;
   display: Version;
   side: "saved" | "proposal";
   inspect: InspectMoment;
@@ -135,9 +147,13 @@ function ActDetails({
                             {cut.keepOriginalAudio
                               ? "Audio original"
                               : "Sin audio original"}
-                            {cut.originalReduction &&
+                            {cut.keepOriginalAudio &&
+                              cut.originalReduction &&
                               " −" + cut.originalReduction + " dB"}{" "}
-                            · {cut.muteMusic ? "Sin música" : "Con música"}
+                            ·{" "}
+                            {archival || cut.muteMusic
+                              ? "Sin música"
+                              : "Con música"}
                             {shot.overlay &&
                               " · Foto superpuesta: " +
                                 nameOf(display, cut.cutawayPhotoId!)}
@@ -164,15 +180,64 @@ function ActDetails({
   );
 }
 
+function RequestedPhoto({
+  p,
+  saved,
+  proposal,
+}: {
+  p: Project;
+  saved: Version;
+  proposal: Version;
+}) {
+  const at = p
+    .edl!.acts.flat()
+    .findIndex((cut) => cut.cutId === p.proposalReviewAnswerFor);
+  const next = proposal.timeline.shots[at];
+  const showing = !!next?.cut.cutawayPhotoId;
+  const shot = showing ? next : saved.timeline.shots[at];
+  const photo = p.catalog!.clips.findIndex(
+    (c) => c.clipId === shot?.cut.cutawayPhotoId && c.photo,
+  );
+  if (photo < 0 || !shot?.overlay) return null;
+  const source = p.catalog!.clips[photo];
+  const title =
+    (showing ? "Foto propuesta c" : "Foto que se retira c") + (photo + 1);
+  return (
+    <figure className="requestedPhoto">
+      <img
+        src={"/api/media/" + p.id + "/" + source.keyframeIds[1]}
+        alt={title}
+      />
+      <figcaption>
+        <strong>{title}</strong>
+        <p>
+          Toma {at + 1} ·{" "}
+          {showing ? (
+            <>
+              La foto cubre {seconds(shot.overlay.end - shot.overlay.start)} de
+              la grabación. Comprueba que la imagen y la voz cuentan la misma
+              historia.
+            </>
+          ) : (
+            "Volverás a ver el vídeo durante toda la toma."
+          )}
+        </p>
+      </figcaption>
+    </figure>
+  );
+}
+
 export function ProposalBrief({
   p,
   onReview,
+  proposedAnswer,
 }: {
   p: Project;
+  proposedAnswer?: KeptMoment;
   onReview: (side: ReviewSide) => void;
 }) {
   const saved = useMemo(
-    () => reviewVersion(clean(p.edl!), p.catalog!, p.finish),
+    () => reviewVersion(clean(p.edl!), p.catalog!, p.finish, p.edl!.keptMoment),
     [p.edl, p.catalog, p.finish],
   );
   const finish =
@@ -180,11 +245,25 @@ export function ProposalBrief({
       ? p.proposalFinish
       : (p.proposalFinish ?? p.finish);
   const proposal = useMemo(
-    () => reviewVersion(clean(p.proposal!), p.catalog!, finish),
-    [p.proposal, p.catalog, finish],
+    () =>
+      reviewVersion(
+        clean(p.proposal!),
+        p.catalog!,
+        finish,
+        proposedAnswer ?? p.edl!.keptMoment,
+      ),
+    [p.proposal, p.catalog, finish, p.edl, proposedAnswer],
   );
   const changes = finishChanges(saved, proposal);
-  const stops = useMemo(() => reviewStops(saved, proposal), [saved, proposal]);
+  const { recordingLevelChanges: levels, separateRecordingLevels: separate } =
+    useMemo(
+      () => reviewRecordingLevels(saved.timeline, proposal.timeline),
+      [saved, proposal],
+    );
+  const stops = useMemo(
+    () => reviewStops(saved, proposal, levels),
+    [saved, proposal, levels],
+  );
   const inspect = useRef<InspectMoment>(null);
   const [audition, setAudition] = useState<ReviewSide>("closed");
   const showSaved = audition !== "closed" && audition !== "proposal";
@@ -192,10 +271,15 @@ export function ProposalBrief({
   const stop = stops.find((s) => s.kind === choice) ?? stops[0];
   return (
     <>
-      <p className="reviewLead">{selectionChange(saved, proposal)}</p>
+      {p.proposalReviewAnswerFor ? (
+        <RequestedPhoto p={p} saved={saved} proposal={proposal} />
+      ) : (
+        <p className="reviewLead">{selectionChange(saved, proposal)}</p>
+      )}
       <div className="reviewColumns">
         <div>
           <VersionTable
+            archival={p.musicId === archivalSilence}
             saved={saved}
             proposal={proposal}
             revision={p.revision}
@@ -217,6 +301,72 @@ export function ProposalBrief({
           )}
         </div>
         <div className="reviewGuide">
+          {!!levels.length && (
+            <div className="recordingLevels">
+              <h4>Nivel del original por toma</h4>
+              <p className="reviewNote">
+                Cada botón indica el ajuste de esa toma. Escucharás la mezcla de
+                cada versión.
+              </p>
+              {levels.map((level) => (
+                <fieldset key={level.proposal.frame}>
+                  <legend>
+                    Toma {level.proposal.shot} ·{" "}
+                    {nameOf(proposal, level.clipId)} ·{" "}
+                    {timecode(level.proposal.frame)}
+                  </legend>
+                  <div className="actions">
+                    {(["saved", "proposal"] as const).map((side) => {
+                      const position = level[side];
+                      return (
+                        <button
+                          type="button"
+                          key={side}
+                          onClick={() =>
+                            inspect.current?.(side, position.frame, {
+                              level,
+                              play: true,
+                            })
+                          }
+                        >
+                          Escuchar {side === "saved" ? "guardada" : "propuesta"}
+                          {side === "saved" &&
+                            position.shot !== level.proposal.shot &&
+                            ` · toma ${position.shot}`}
+                          {" · "}
+                          {recordingDb(position.reduction)}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </fieldset>
+              ))}
+            </div>
+          )}
+          {!!separate.length && (
+            <div className="recordingLevels">
+              <h4>Niveles en fragmentos distintos</h4>
+              <p className="reviewNote">
+                Estos fragmentos no comparten un mismo instante de audio. Abre
+                cada uno por separado.
+              </p>
+              {separate.map(({ side, frame, shot, clipId, reduction }) => (
+                <fieldset key={side + frame}>
+                  <legend>
+                    {side === "saved" ? "Guardada" : "Propuesta"} · Toma {shot}{" "}
+                    · {nameOf(side === "saved" ? saved : proposal, clipId)} ·{" "}
+                    {timecode(frame)}
+                  </legend>
+                  <button
+                    type="button"
+                    onClick={() => inspect.current?.(side, frame)}
+                  >
+                    Ver fragmento · {recordingDb(reduction)}
+                  </button>
+                </fieldset>
+              ))}
+            </div>
+          )}
           {!!changes.length && (
             <div>
               <h4>Acabado que cambia</h4>
@@ -252,7 +402,13 @@ export function ProposalBrief({
               <button
                 type="button"
                 className="reviewJump"
-                onClick={() => inspect.current?.(stop.side, stop.frame)}
+                onClick={() =>
+                  inspect.current?.(
+                    stop.side,
+                    stop.frame,
+                    stop.level ? { level: stop.level } : undefined,
+                  )
+                }
               >
                 <Headphones aria-hidden="true" /> Ir al momento{" "}
                 <span>{timecode(stop.frame)}</span>
@@ -264,6 +420,7 @@ export function ProposalBrief({
       <CompareEdits
         p={p}
         acts={proposal.acts}
+        proposedAnswer={proposedAnswer}
         finish={finish}
         onReview={(side) => {
           setAudition(side);
@@ -272,6 +429,7 @@ export function ProposalBrief({
         inspectRef={inspect}
       />
       <ActDetails
+        archival={p.musicId === archivalSilence}
         display={showSaved ? saved : proposal}
         side={showSaved ? "saved" : "proposal"}
         inspect={(side, frame) => inspect.current?.(side, frame)}

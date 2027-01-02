@@ -479,11 +479,18 @@ test("a short piano phrase survives AAC delivery at the original sample position
   const dir = mkdtempSync(join(tmpdir(), "short-aac-"));
   const signal = new AbortController().signal;
   try {
-    for (const frames of [65, 73, 135]) {
+    // The eight-second Nostalgia phrase on FFmpeg 6 and 7 reaches a
+    // correctable level only on the third loudness profile.
+    for (const [frames, mood] of [
+      [65, scores[0]],
+      [73, scores[0]],
+      [135, scores[0]],
+      [240, scores[2]],
+    ] as const) {
       const original = join(dir, frames + ".wav");
       const mix = join(dir, "mix.wav");
       const output = join(dir, "short.m4a");
-      await writeScore(scores[0], frames, original, signal);
+      await writeScore(mood, frames, original, signal);
       execFileSync("ffmpeg", [
         "-y",
         "-v",
@@ -491,7 +498,10 @@ test("a short piano phrase survives AAC delivery at the original sample position
         "-i",
         original,
         "-af",
-        "afade=t=in:ss=0:ns=960,afade=t=out:ss=" +
+        // Match the editor's floating-point bed before the fades. Applying
+        // afade to the score's integer samples changes AAC reconstruction.
+        (frames === 240 ? "aformat=sample_fmts=fltp," : "") +
+          "afade=t=in:ss=0:ns=960,afade=t=out:ss=" +
           (frames * 1600 - 9600) +
           ":ns=9600",
         "-c:a",
@@ -500,23 +510,48 @@ test("a short piano phrase survives AAC delivery at the original sample position
       ]);
       await encodeMix(mix, output, frames, signal);
       const source = (path: string) => {
-        const b = execFileSync("ffmpeg", [
-          "-v",
-          "error",
-          "-i",
-          path,
-          "-f",
-          "f32le",
-          "-ac",
-          "1",
-          "-ar",
-          "48000",
-          "-",
-        ]);
+        const b = execFileSync(
+          "ffmpeg",
+          [
+            "-v",
+            "error",
+            "-i",
+            path,
+            "-f",
+            "f32le",
+            "-ac",
+            "1",
+            "-ar",
+            "48000",
+            "-",
+          ],
+          { maxBuffer: (frames * 1600 + 2048) * 4 },
+        );
         return new Float32Array(b.buffer, b.byteOffset, b.length / 4);
       };
       const a = source(mix),
         b = source(output);
+      if (frames === 240) {
+        const { ff } = await import("../src/server/media/process");
+        const { err } = await ff(
+          [
+            "-i",
+            output,
+            "-af",
+            "loudnorm=I=-14:TP=-2.1:LRA=11:print_format=json",
+            "-f",
+            "null",
+            "-",
+          ],
+          signal,
+        );
+        const level = Number(err.match(/"input_i"\s*:\s*"([^"]+)"/)?.[1]);
+        const peak = Number(err.match(/"input_tp"\s*:\s*"([^"]+)"/)?.[1]);
+        expect(level).toBeGreaterThanOrEqual(-15);
+        expect(level).toBeLessThanOrEqual(-13);
+        expect(Number.isFinite(peak)).toBe(true);
+        expect(peak).toBeLessThanOrEqual(-1);
+      }
       expect(b.length).toBeGreaterThanOrEqual(frames * 1600 - 1);
       expect(b.length).toBeLessThan(frames * 1600 + 1024);
       // The limiter uses lookahead. Its delay must be compensated at both ends.
@@ -1040,3 +1075,289 @@ test("music bridge reaches the photo in PCM and AAC while the recordings stay al
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("archival silence checks both decoded channels and keeps the ordinary loudness gate", async () => {
+  const { verify } = await import("../src/server/render/ffmpeg");
+  const dir = mkdtempSync(join(tmpdir(), "archival-delivery-"));
+  const ff = (...args: string[]) =>
+    execFileSync("ffmpeg", ["-y", "-v", "error", "-threads", "1", ...args]);
+  const size = { width: 96, height: 64 };
+  const silent = { ...size, archivalSilence: true as const };
+  const picture = join(dir, "picture.mp4");
+  const movie = join(dir, "film.mp4");
+  const frames = 59; // Exercises both a fractional second and AAC padding.
+  const samples = frames * 1600;
+  try {
+    ff(
+      "-f",
+      "lavfi",
+      "-i",
+      "testsrc2=s=96x64:r=30",
+      "-frames:v",
+      String(frames),
+      "-c:v",
+      "libx264",
+      "-threads",
+      "1",
+      picture,
+    );
+    function mux(input: string, extra: string[] = [], length = samples) {
+      ff(
+        "-i",
+        picture,
+        "-f",
+        "lavfi",
+        "-i",
+        input,
+        "-map",
+        "0:v",
+        "-map",
+        "1:a",
+        ...extra,
+        "-c:v",
+        "copy",
+        "-af",
+        "atrim=end_sample=" + length,
+        "-c:a",
+        "aac",
+        "-b:a",
+        "192k",
+        "-movie_timescale",
+        "48000",
+        movie,
+      );
+    }
+    const zero = "anullsrc=r=48000:cl=stereo";
+    mux(zero);
+    expect(await verify(movie, frames, undefined, silent)).toMatchObject({
+      passed: true,
+      frames,
+      hasAudio: true,
+      lufs: null,
+      peakDbtp: null,
+      archivalSilence: { digitalZero: true },
+    });
+    expect((await verify(movie, frames, undefined, size)).passed).toBe(false);
+    expect((await verify(movie, frames + 1, undefined, silent)).passed).toBe(
+      false,
+    );
+    // An isolated, very quiet second-channel signal can disappear in a
+    // 16-bit thumbnail or a loudness gate. Verify this AAC really contains it.
+    mux("aevalsrc=0|0.0000001*sin(2*PI*991*t):s=48000");
+    const decoded = ff("-i", movie, "-map", "0:a", "-f", "f32le", "-");
+    expect(
+      Array.from(
+        new Float32Array(
+          decoded.buffer,
+          decoded.byteOffset,
+          decoded.length / 4,
+        ),
+      ).some((v, i) => i % 2 === 1 && v !== 0),
+    ).toBe(true);
+    expect((await verify(movie, frames, undefined, silent)).passed).toBe(false);
+    mux(zero);
+    const { readFileSync, writeFileSync } = await import("node:fs");
+    const { packets } = JSON.parse(
+      execFileSync(
+        "ffprobe",
+        [
+          "-v",
+          "error",
+          "-select_streams",
+          "a",
+          "-show_packets",
+          "-show_entries",
+          "packet=pos,size",
+          "-of",
+          "json",
+          movie,
+        ],
+        { encoding: "utf8" },
+      ),
+    ) as {
+      packets: { pos: string; size: string }[];
+    };
+    const damaged = readFileSync(movie);
+    const packet = packets[Math.floor(packets.length / 2)];
+    damaged.fill(
+      255,
+      Number(packet.pos),
+      Number(packet.pos) + Number(packet.size),
+    );
+    writeFileSync(movie, damaged);
+    // FFmpeg 6 can return success from the process with only the first
+    // half decoded. Versions 7 and 8 abort the process. Neither outcome
+    // may authorize this film. An unrelated exception still fails the test.
+    const [check] = await Promise.allSettled([
+      verify(movie, frames, undefined, silent),
+    ]);
+    if (check.status === "fulfilled") {
+      expect(check.value.passed).toBe(false);
+      expect(check.value.archivalSilence?.samplesPerChannel).toBeLessThan(
+        samples,
+      );
+    } else {
+      expect(check.reason).toMatchObject({
+        message: "Error de procesamiento multimedia.",
+      });
+    }
+    mux(zero, ["-map", "1:a"]);
+    expect((await verify(movie, frames, undefined, silent)).passed).toBe(false);
+    mux(zero, [], samples - 1600);
+    expect((await verify(movie, frames, undefined, silent)).passed).toBe(false);
+    expect((await verify(picture, frames, undefined, silent)).passed).toBe(
+      false,
+    );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a closing photograph keeps a restrained chord after a quiet field recording through AAC mastering", async () => {
+  const { Effect } = await import("effect");
+  const { mkdirSync } = await import("node:fs");
+  const { captionProject } = await import("./caption-project");
+  const { artifact } = await import("../src/server/jobs/db");
+  const { RenderEngine } = await import("../src/server/effect/services");
+  const { FfmpegEngineLive, verify } =
+    await import("../src/server/render/ffmpeg");
+  const { findRender } = await import("../src/server/render/cache");
+  const { writeScore } = await import("../src/server/media/score");
+  const { scores } = await import("../src/scores");
+  const p = captionProject(null, { voice: [] });
+  const [mic, still] = p.catalog!.clips;
+  Object.assign(still, { photo: true, hasAudio: false });
+  const [first, middle, last] = p.edl!.acts.flat();
+  const photo = { clipId: still.clipId, inFrame: 0, keepOriginalAudio: false };
+  const plan: RenderPlan = {
+    edl: {
+      ...p.edl!,
+      durationFrames: 300,
+      acts: [
+        [{ ...first, ...photo, outFrame: 100 }],
+        [{ ...middle, clipId: mic.clipId, inFrame: 0, outFrame: 81 }],
+        [{ ...last, ...photo, outFrame: 119 }],
+      ],
+    },
+    musicId: "music.wav",
+    mixId: "end",
+    width: 1920,
+    height: 1080,
+    sources: [mic, still].map((c) => ({
+      clipId: c.clipId,
+      sourceId: "slate.mp4",
+    })),
+  };
+  p.run.effective = "ffmpeg";
+  p.finish = {
+    title: "",
+    credit: "",
+    color: "natural",
+    dissolve: false,
+    duckDb: 18,
+    quietEnding: true,
+    musicBridge: true,
+  };
+  const dir = artifact(p, ""),
+    slate = join(dir, "slate.mp4");
+  const ff = (...args: string[]) =>
+    execFileSync("ffmpeg", ["-v", "error", "-filter_threads", "1", ...args], {
+      maxBuffer: 5000000,
+    });
+  const sig = new AbortController().signal;
+  mkdirSync(dir, { recursive: true });
+  try {
+    await writeScore(scores[0], 300, join(dir, plan.musicId), sig);
+    ff(
+      "-f",
+      "lavfi",
+      "-i",
+      "color=s=64x48:r=30:d=10",
+      "-c:v",
+      "libx264",
+      "-threads",
+      "1",
+      slate,
+    );
+    ff(
+      "-f",
+      "lavfi",
+      "-i",
+      "sine=f=416:r=48000:d=2.7",
+      "-af",
+      "volume=-26dB",
+      "-ac",
+      "2",
+      join(dir, mic.clipId + ".wav"),
+    );
+    async function run(name: string) {
+      const tmp = join(dir, name);
+      mkdirSync(tmp);
+      await findRender(p, plan, sig);
+      const id = await Effect.runPromise(
+        Effect.gen(function* () {
+          return yield* (yield* RenderEngine).render(plan);
+        }).pipe(Effect.provide(FfmpegEngineLive(p, tmp, slate))),
+      );
+      const path = join(dir, id);
+      expect(
+        (await verify(path, 300, sig, { width: 64, height: 48 })).passed,
+      ).toBe(true);
+      const decode = (file: string) =>
+        ff("-i", file, "-vn", "-f", "f32le", "-");
+      return {
+        key: p.run.renderKey,
+        pcm: decode(join(tmp, "mix.wav")),
+        aac: decode(path),
+      };
+    }
+    const old = await run("original");
+    p.finish = { ...p.finish, photoEnding: true };
+    const next = await run("quiet");
+    expect(next.key).not.toEqual(old.key);
+    const diff = (format: "pcm" | "aac", from: number, to: number) => {
+      const power = (bytes: Buffer) => {
+        let sum = 0;
+        for (let i = from * 12800; i < to * 12800; i += 4)
+          sum += bytes.readFloatLE(i) ** 2;
+        return sum;
+      };
+      return 10 * Math.log10(power(next[format]) / power(old[format]));
+    };
+    expect(
+      next.pcm
+        .subarray(0, 181 * 12800)
+        .equals(old.pcm.subarray(0, 181 * 12800)),
+    ).toBe(true);
+    expect(diff("pcm", 183, 190)).toBeLessThan(-9);
+    expect(diff("aac", 183, 190)).toBeLessThan(-8);
+    expect(diff("aac", 201, 207)).toBeLessThan(-4);
+    expect(Math.abs(diff("aac", 101, 179))).toBeLessThan(0.8);
+    expect(Math.abs(diff("aac", 10, 96))).toBeLessThan(0.8);
+    // A per-shot trim still compares against the untrimmed source. Keep
+    // the usual final chord on its reference channel too, so the piano
+    // cannot be boosted by a fresh pass over the edited gain curve.
+    Object.assign(plan.edl.acts[1][0], { originalReduction: 6 });
+    const trimmed = await run("trimmed");
+    const reference = ff(
+      "-i",
+      join(dir, "trimmed", "reference.wav"),
+      "-vn",
+      "-f",
+      "f32le",
+      "-",
+    );
+    expect(reference.equals(old.pcm)).toBe(true);
+    expect(
+      trimmed.pcm.subarray(181 * 12800).equals(next.pcm.subarray(181 * 12800)),
+    ).toBe(true);
+    Object.assign(mic, { voice: null });
+    await findRender(p, plan, sig);
+    const unmeasured = p.run.renderKey;
+    p.finish = { ...p.finish, photoEnding: undefined };
+    await findRender(p, plan, sig);
+    expect(p.run.renderKey).toEqual(unmeasured);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}, 60000);

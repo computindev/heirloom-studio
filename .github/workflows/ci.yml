@@ -13,24 +13,28 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  verify:
+  contracts:
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
-      - uses: actions/checkout@v6
+      - &source
+        uses: actions/checkout@v6
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v6
+      - &node
+        uses: actions/setup-node@v6
         with:
           node-version: 24
-      - name: Install dependencies
+      - &dependencies
+        name: Install dependencies
         run: |
           npm install --global pnpm@11.25.0
           pnpm install --frozen-lockfile
-      - name: Install FFmpeg and check Chrome
+      - &media
+        name: Install FFmpeg and check Chrome
         run: |
           sudo apt-get update
-          sudo apt-get install -y ffmpeg
+          sudo apt-get install -y --no-install-recommends ffmpeg
           # Use the hosted runner's Chrome for H.264/AAC playback.
           google-chrome --version
           echo "PLAYWRIGHT_CHROME_PATH=$(command -v google-chrome)" >> "$GITHUB_ENV"
@@ -40,8 +44,34 @@ jobs:
       - run: pnpm typecheck
       - run: pnpm test
       - run: pnpm test:integration
-      - run: pnpm test:e2e
+
+  browser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - *source
+      - *node
+      - *dependencies
+      - *media
+      # Name failures as they occur, including when a later test times out.
+      - run: pnpm test:e2e --reporter=list,github
       - run: pnpm build
+
+  # Keep the original Linux verdict. Require both suites to report success
+  # even when a dependency fails or is skipped.
+  verify:
+    if: always()
+    needs: [contracts, browser]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - name: Require both complete suites
+        env:
+          CONTRACTS: ${{ needs.contracts.result }}
+          BROWSER: ${{ needs.browser.result }}
+        run: |
+          printf 'contracts=%s browser=%s\n' "$CONTRACTS" "$BROWSER"
+          test "$CONTRACTS" = success && test "$BROWSER" = success
 
   mac-launcher:
     runs-on: macos-15

@@ -9,6 +9,12 @@ For a project made from relatives’ contributions, the independent private-copy
 3. Para volver a editar en este Mac o en otro, abre **Mis proyectos → Recuperar una copia**. Copia la carpeta completa del respaldo dentro de la ubicación que indica el estudio. Pulsa **Actualizar lista**, elige la copia y comprueba el nombre, el número de versión y cuántas notas privadas incluye.
 4. Pulsa **Recuperar como proyecto nuevo** y luego **Ver película recuperada**. La copia se verifica de nuevo antes de añadir la película a tu biblioteca. Los cambios se guardan en un proyecto independiente. En **Comparar con otra exportación** puedes ver y descargar una película anterior y los subtítulos guardados. La recuperación inicia en modo local y no concede acceso a otras personas ni pantallas.
 
+### Si cambia una toma o una grabación
+
+Si Heirloom indica que cambió la huella de una toma, conserva los originales y la última copia verificada. Recupera esa copia como un proyecto nuevo y revisa el sonido y las imágenes antes de volver a editar. Una película que todavía se puede reproducir puede tener una grabación dañada en los archivos de edición.
+
+Los proyectos anteriores a este control pueden carecer de huellas de edición. Al recuperar una copia verificada, Heirloom toma como referencia los archivos de esa copia. [Alcance y pruebas](validation/original-checks.md).
+
 ### Conservar las notas de Recuerdos entre años
 
 Marca **Incluir … notas privadas** para llevar contigo las fechas, eventos, temas y fuentes que anotaste, incluso las fechas aproximadas y las notas que excluiste de las sugerencias. Las notas se guardan sin cifrar en `project.json`. Cualquier persona con la carpeta podrá leerlas. Puedes incluirlas aunque no copies los originales ni las transcripciones. Si cambian mientras eliges qué incluir, cierra y vuelve a abrir **Guardar una copia privada** para revisar la selección.
@@ -22,6 +28,8 @@ Las notas que no correspondan a ninguna versión de la copia quedan en el proyec
 La ubicación habitual es `~/Heirloom/Copias`. Para usar otra, define `HEIRLOOM_BACKUP_ROOT` en el archivo `.env` y reinicia el estudio. Usa una carpeta privada que ya exista, con ruta absoluta, fuera del código, la biblioteca y las importaciones. Si está en un disco externo, conéctalo antes de empezar. La aplicación no crea una carpeta alternativa si falta ese disco.
 
 Las copias contienen material privado sin cifrar. Pueden incluir voces que no se oyen en la película, tomas descartadas, títulos, créditos y metadatos. Quien reciba la carpeta podrá consultarlos. Para compartir solo el resultado, usa **Descargar MP4**. Las imágenes que Fotos convierte de HEIC a JPEG se guardan tal como llegaron al estudio. Conserva también los archivos de cámara.
+
+**Antes de compartir.** Los MP4 descargados con versiones anteriores y las copias privadas de edición pueden conservar la ubicación de la cámara, incluso si excluiste los originales. Para compartir una película antigua, vuelve a descargarla en **Vista previa** o usa **Crear una copia para ver en familia**. El estudio comprueba los datos de cámara y los capítulos internos del contenedor y prepara una copia sin esas etiquetas si hace falta. Mantiene intacta la edición guardada. El lugar puede seguir siendo reconocible en las imágenes, las voces, los nombres de archivo y los textos. Revisa el resultado y acompáñalo con los créditos necesarios.
 
 ### Biblioteca independiente desde la Terminal
 
@@ -61,7 +69,7 @@ Si falla la verificación, conserva la copia y busca los archivos dañados en ot
 
 ## Una historia en capítulos
 
-1. Exporta las películas en proyectos distintos. En el proyecto de apertura entra en **Vista previa → Abrir capítulos**. Elige la versión inicial, aunque ya exista otra más reciente. Para el siguiente capítulo selecciona una película terminada de otro proyecto. Revisa los títulos y escribe los créditos que quieras conservar.
+1. Exporta las películas en proyectos distintos. En el proyecto de apertura entra en **Vista previa → Abrir capítulos**. Elige la exportación de apertura. Para el siguiente capítulo selecciona el proyecto y su exportación. Puedes elegir una versión anterior en ambos casos. El código de copia distingue dos exportaciones de una misma versión y aparece también en la vista previa. Revisa los títulos y escribe los créditos que quieras conservar.
 2. Pulsa **Preparar vista previa**. Mira y escucha la propuesta. **Descartar propuesta** conserva el orden aprobado. **Aprobar capítulo** añade lo que acabas de revisar. Si la historia cambia en otra ventana, actualízala antes de decidir. La aprobación no autoriza ninguna pantalla.
 3. En **Ver historia aprobada**, usa **Versión de la historia** para volver al principio o ver los capítulos que ya has aceptado. Puedes descargar cada película por separado. Una copia descargada queda bajo el control de quien la recibe.
 4. En **Guardar historia aprobada**, guarda todos los capítulos, incluso si estás viendo una versión más corta. Guarda la carpeta completa en un disco privado. Puedes abrir `HISTORIA.m3u` con un reproductor de listas o consultar `RECUPERAR.txt` para ver los MP4 en orden. Para mostrar solo una película, comparte exclusivamente su MP4.
@@ -70,6 +78,14 @@ Si falla la verificación, conserva la copia y busca los archivos dañados en ot
 **La carpeta es privada y no está cifrada.** Cada proyecto conserva sus ediciones terminadas, la música y el material de montaje, incluso tomas descartadas y voces sin usar. La historia sigue reproduciendo exactamente la versión aprobada. La última edición del proyecto puede ser distinta. Si la última edición se canceló o falló, se conserva la última terminada disponible.
 
 No se incluyen los archivos de cámara, las notas privadas, los subtítulos, las transcripciones, las propuestas pendientes ni los permisos de acceso. Conserva tus originales. Usa además **Guardar una copia privada** por proyecto para conservar sus elementos opcionales.
+
+### Compartir una historia para ver en familia
+
+En **Vista previa → Abrir capítulos**, abre la historia aprobada y elige la versión. En **Crear una copia para ver en familia** comprueba los títulos y créditos. Si quieres compartir una traducción local, pulsa **Revisar subtítulos** y marca las pistas después de leerlas. Las voces y cualquier texto ya grabado en la imagen siguen en las películas.
+
+Confirma que quieres entregar una copia permanente sin cifrar. Se guarda en **Historias para otra casa**. Comparte solo la carpeta indicada. La persona que la reciba debe conservarla completa y abrir `Ver.html`. Si el navegador bloquea los archivos locales, puede abrir `film.mp4` en cada carpeta numerada y elegir `captions.vtt` cuando exista. El archivo `LEEME.txt` explica cómo comprobar la copia y autorizar las películas en su propio Heirloom TV.
+
+La copia para ver en familia no sirve para seguir editando. Quien la reciba puede conservarla y volver a compartirla. Si quieres poder retirar el acceso, elige un permiso de **Ver en TV**. [Comprobaciones del reproductor](validation/chapter-viewing.md).
 
 ### Recuperar una historia desde la Terminal
 

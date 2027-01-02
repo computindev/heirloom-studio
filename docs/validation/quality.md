@@ -103,6 +103,54 @@ Emotional relevance and willingness to recommend remain unscored. A screen grant
 | Creative control | 8 | 8 | M · high in this rehearsal. Spanish and English requests, numeric override, undo, approved edit and 12 revisions recovered. Check if listeners would choose the result without prompting. |
 | Emotional relevance | — | — | H · pending. Neither the export nor a simulated living room provides a family's reaction. |
 
+## Two visits and a second household · 1 January
+
+This is a new assessment of all 18 definitions above, using the last reported score for each dimension. The 1–10 scale and evidence rules above still apply. Test numbers are measurements. Ratings and creative choices remain judgments. The [complete trial](distinct-album.md) is the main source unless a row names a separate check. Follow the [checkpoint](../autonomous/checkpoint.md) for integration status.
+
+| Dimension | Previous | Now | Evidence and confidence | Limit and next observation |
+| --- | ---: | ---: | --- | --- |
+| Narrative coherence | 6 | 7 | A · medium. In the short edit, the time given, the laugh, the wait and the eruption have a cause and a payoff. In A a voice starts too late. | A three-minute park tour has a weaker middle. Ask which passage a viewer would shorten. |
+| Emotional relevance | — | — | H · pending. The visitors in these recordings have no confirmed relationship. | A family must decide which reaction they would miss. |
+| Authenticity | 7 | 8 | M+A · high for the selected moments. Check the source files and compare the protected exchange in G and H, then the 586 continuous frames of original sound in the follow-up. | The two visits are an editorial comparison. Nothing establishes a single family trip. Test misleading combinations independently. |
+| Photo integration | 7 | 7 | M+A · medium. [The revised order](photo-choice.md) gives three photographs their own time and keeps the camera reaction visible. | B shows how an unrelated photograph can hide a gesture. Check the owner’s preferred photo against both neighbors. |
+| Audio preservation | 8 | 8 | M+A · high on the measured windows. Two microphone checks had zero lag in the short E. [The piano](music-bridge.md) came down 12.90 dB between recordings in F. | A voice and crowd on the same microphone get quieter together. Compare on small speakers. |
+| Editing quality | 7 | 7 | A · medium. [The quieter entrance](quiet-return.md) and a longer hold in the short version let the laugh resolve. | The first proposal still needed intervention. Compare an unprompted cut with the selected cut on a different collection. |
+| Visual quality | 7 | 7 | M+A · medium. Eight films decoded completely. Review a frame on either side of the reaction and the short cutaway to raised phones. | Technical frame checks cannot see poor composition. Review portrait and archival stills at TV distance. |
+| Ease of use | 6 | 6 | M+A · medium. A narrow browser completed selection, direction, restoration and subtitle review. | The first import remains long and technical. Observe a first-time owner without instructions. |
+| Creative control | 8 | 8 | M+A · high. The same request produced B and H in separate sessions. A later color decision was undone separately. [A recording audition](recording-levels.md) matched the requested source frames. | A good first suggestion and understandable alternatives still need human assessment. |
+| Discovery relevance | 6 | 6 | M+A · medium. Three usable choices and [a recovered reply](outdoor-voice.md) emerged from the larger library. | A transcript can miss context and the first cut missed part of the exchange. Repeat with owner-selected ground truth. |
+| Performance | 5 | 5 | M · high for this Linux host. About nine minutes to three options with an interruption, then about four minutes to first export. Decoding was complete, but playback dropped frames under load. | The cold experience exceeded a five-minute visit. Measure a short playable preview before a full export. |
+| Reliability | 7 | 8 | M · high for the exercised failures. A new attempt recognized 42 prepared items. A job starting in another tab preserved an [unsubmitted caption line](owner-captions.md). | An in-memory draft can still be lost on tab loss. Test full-disk and abrupt device removal in isolation. |
+| Accessibility | 7 | 7 | M+A · medium. Native playback, independent subtitle files and [one TV’s chosen translation](caption-grant.md) carried the checked words. The offline room played all 36 cues. | Screen-reader, hearing and distance trials need willing users. Check overlapping speakers and reading speed. |
+| Privacy | 8 | 8 | M · high within the local tests. Separate permissions delivered 14 and zero captions for the same MP4. The text-free viewing copy omitted local words. | Film audio and pictures still identify people. A delivered copy cannot be recalled. Test how well owners understand that distinction. |
+| Data ownership | 9 | 9 | M · high in the declared export formats. Unpack the independent [viewing copy](chapter-viewing.md) and compare picture, audio, credits and captions. Separately restore the editable archive. | Some managed browsers limit local HTML. Keep the plain MP4s and sidecars. Recheck on another operating system. |
+| Television usability | 6 | 6 | M+A · medium, browser only. Verified pairing, independent withdrawal and continued playback. Smaller 720p delivery retained the AAC. | The browser still dropped 134 of 5,400 frames in the quieter 720p trial. Try a native remote and real home connection. |
+| Recovery | 8 | 8 | M · high for current format. A [new library](chapter-progress.md) opened the earlier approved chapter and the continuation after restoring both. | Beyond the same-build recovery, test a saved older archive with a newer release. |
+| Long-term durability | — | — | M · pending. Human-readable instructions, digests and distinct playback files are prerequisites. | A round trip today cannot establish future compatibility. Keep a versioned migration fixture and schedule a future human recheck. |
+
+## Update · [See the smile and read the title](read-the-title.md)
+
+1 January 2027. Compare editions 6 and 7 of the park films. The scale and all other estimates above carry forward. Assess with a family before interpreting these scores as preferences.
+
+| Dimension | Previous | Now | Evidence, method and confidence | Next check |
+| --- | ---: | ---: | --- | --- |
+| Visual quality | 7 | 8 | M+A · medium. The smile stays visible in a 384 px preview. Two openings and all 45 joins were inspected against the saved edit. | A low subject or a very short hold can still compete with the card. |
+| Audio preservation | 8 | 8 | M · high. Identical decoded audio after each title change. Seven and two recording windows remain aligned. | Listen on living-room speakers. |
+| Accessibility | 7 | 7 | M+A · medium. Both titles cleared the TV caption line during playback. Tab brings the controls back. | Check paused readability with native controls, zoom and an actual remote. |
+| Television usability | 6 | 6 | M+A · medium in Chromium. Opening overlays concealed the new title in both films. Rechecking after the fix showed no obstruction at four times on each. | Screen size, physical input and family use remain open. |
+| Performance | 5 | 5 | M · high for this host. Both standalone films finished. A 38 ms wait and 109 dropped frames in the longer one warrant another trial under less load. | Compare on the intended viewing device. |
+
+## Update · [The picture over an answer](whole-answer.md)
+
+| Dimension | Before | Now | Evidence and confidence | Next check |
+| --- | ---: | ---: | --- | --- |
+| Authenticity | 8 | 8 | M+A · medium. The whole reply survives. The silhouette from another visit could imply the wrong speaker. I prefer the uninterrupted view. | Ask who a viewer thinks is speaking before giving any context. |
+| Photo integration | 7 | 7 | M+A · medium. All 65 intended frames matched. The photo has scale and light but competes with the exclamation. | Try the photo earlier in the wait. |
+| Audio preservation | 8 | 8 | M+A · high on this excerpt. Matched the whole AAC and heard the same two phrases. The independently measured trim loss is corrected. | Test precise edges on domestic speech with a changing score. |
+| Creative control | 8 | 8 | M+A · high for the tested choices. Reversible mark, two photographs, optional context, one blocked reduction and recovery in a new library. | Try several alternatives without first committing a mark. |
+| Recovery | 8 | 8 | M · high for the current format. Five editions rebuilt and every file verified. | Move between hardware and software versions. |
+| Emotional relevance | — | — | H · pending. Public footage cannot tell us which response a family would choose. | Obtain an unprompted preference from willing viewers. |
+
 ## What to ask a family
 
 With consent, let the family choose a scene and a viewer. Have them try the controls without prompts. Ask what felt missing, what they would take out, whether the voice sounded right and what should stay private. Invite them to keep a copy. Record voluntary replay or a request for another chapter only if they choose to tell us. No background analytics or automatic messages.

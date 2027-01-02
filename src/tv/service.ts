@@ -10,8 +10,20 @@ import { join, resolve, sep } from "node:path";
 import { once } from "node:events";
 import { Schema as S } from "effect";
 import { bundle } from "./assets";
-import { ownerAction, remoteAction, type Dashboard } from "./contract";
-import { day, guestSetupSeconds, House, secret } from "./house";
+import {
+  CaptionReviewChanged,
+  ownerAction,
+  remoteAction,
+  type Dashboard,
+} from "./contract";
+import {
+  day,
+  guestSetupSeconds,
+  House,
+  ReplayRevisionChanged,
+  replayGrant,
+  secret,
+} from "./house";
 import { localDirectory, receivingShelf, receive } from "./viewing-copy";
 import { libraryProof, ownerAddress, port, studioPath } from "./ports";
 import { Streams } from "./stream";
@@ -106,7 +118,7 @@ export async function start(
   const house =
       relay?.openHouse() ??
       new House(join(home, receiving ? ".pantallas" : ".television")),
-    streams = new Streams(house, relay);
+    streams = new Streams(house, studio?.delivery, relay);
   let publishing:
     | {
         controller: AbortController;
@@ -147,6 +159,9 @@ export async function start(
         };
         return json(res, data);
       }
+      case "review-captions":
+        if (!studio) throw Error();
+        return json(res, await studio.reviewCaptions(input));
       case "approve":
         return json(res, {
           id: house.approve(input.code, input.name, input.guest),
@@ -157,6 +172,27 @@ export async function start(
       case "withdraw":
         house.withdraw(input.screen, input.film);
         break;
+      case "voice-replay": {
+        if (!studio) throw Error();
+        let replay = null;
+        if (input.replay) {
+          const grant = replayGrant(
+            house.screen(input.screen),
+            input.film,
+            input.replayRevision,
+          );
+          const check = await studio.verifyVoiceReplay(grant, input.replay);
+          replay = check();
+        }
+        // The exact grant and its owner revision must still match after hashing.
+        house.voiceReplay(
+          input.screen,
+          input.film,
+          replay,
+          input.replayRevision,
+        );
+        break;
+      }
       case "entrust":
       case "admit":
       case "preview":
@@ -371,9 +407,18 @@ export async function start(
           await manage(req, res);
         else if (!local && req.url.startsWith("/watch/")) await watch(req, res);
         else throw Error();
-      } catch {
+      } catch (error) {
         if (res.headersSent) res.destroy();
-        else res.writeHead(404).end();
+        else
+          res
+            .writeHead(
+              local &&
+                (error instanceof CaptionReviewChanged ||
+                  error instanceof ReplayRevisionChanged)
+                ? 409
+                : 404,
+            )
+            .end();
       }
     };
   }

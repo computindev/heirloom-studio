@@ -237,7 +237,17 @@ test("entrust one edition, shut Studio down, restart the receiving house and add
     await button(owner, "Añadir una película recibida").click();
     await button(owner, "Mostrar en Salón familiar").click();
     await expect(button(tv, "Ver juntos")).toBeFocused();
-    const firstId = (await manager(owner)).screens[0].grants[0].film.id;
+    const firstGrant = (await manager(owner)).screens[0].grants[0].film;
+    const firstId = firstGrant.id;
+    const available = owner
+      .locator(".arrival")
+      .filter({ hasText: "De paseo" })
+      .locator("time");
+    await expect(available).toHaveAttribute(
+      "datetime",
+      new Date(firstGrant.expires).toISOString(),
+    );
+    await expect(available).toHaveText(/\d\d:\d\d/);
     const media = receiver + "/watch/" + firstId + "/film.mp4";
     expect((await request.get(media)).status()).toBe(404);
     await tv.keyboard.press("Enter");
@@ -274,6 +284,12 @@ test("entrust one edition, shut Studio down, restart the receiving house and add
     const arrived = join(usb, "Otra carpeta");
     await cp(second, arrived, { recursive: true });
     const arrival = owner.locator(".arrival").filter({ hasText: "Atardecer" });
+    const duration = owner.getByLabel("Duración al añadir una película");
+    await duration.selectOption("1");
+    await expect(available).toHaveAttribute(
+      "datetime",
+      new Date(firstGrant.expires).toISOString(),
+    );
     await arrival
       .getByRole("button", { name: "Mostrar en Salón familiar" })
       .click();
@@ -283,6 +299,15 @@ test("entrust one edition, shut Studio down, restart the receiving house and add
       grants.find((g) => g.film.id === firstId)!.film.position,
     ).toBeGreaterThanOrEqual(180);
     const other = grants.find((g) => g.film.id !== firstId)!.film;
+    await expect(arrival.locator("time")).toHaveAttribute(
+      "datetime",
+      new Date(other.expires).toISOString(),
+    );
+    await expect(available).toHaveAttribute(
+      "datetime",
+      new Date(firstGrant.expires).toISOString(),
+    );
+    expect(firstGrant.expires - other.expires).toBeGreaterThan(5 * 86400_000);
     expect(
       (
         await tv.request.get(receiver + "/watch/" + other.id + "/captions.vtt")

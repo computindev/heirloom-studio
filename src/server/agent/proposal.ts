@@ -1,8 +1,10 @@
+import { plainLook, type Look } from "../../agent/types";
 import type { Project } from "../../schemas/commands";
 import type { Draft } from "../../schemas/contracts";
 import { completeAudioAt, exchanges, sensitiveAudio } from "../../dialogue";
 import type { Piece } from "../../arrange";
-import { scoreFor } from "../../scores";
+import { EditRequestError } from "../../edit-request-error";
+import { editFrameLimit } from "../../scores";
 import { compile, withMoment } from "../editorial/bounds";
 
 // The local planner, BYOK providers, CLI and MCP all have the same boundaries.
@@ -14,8 +16,12 @@ export function proposedEdit(p: Project, draft: typeof Draft.Type) {
     p.catalog,
     p.edl.keptMoment,
   );
-  if (edl.durationFrames > (scoreFor(p.musicId) ? 18000 : (p.musicFrames ?? 0)))
-    throw Error("La propuesta supera la duración de la pista.");
+  if (edl.durationFrames > editFrameLimit(p))
+    throw new EditRequestError(
+      "La propuesta supera la duración de la pista.",
+      "revise_request",
+      "Acorta el montaje para que quepa en la pista y vuelve a proponerlo.",
+    );
   const before = p.edl.acts.flat(),
     after = edl.acts.flat();
   // A continuous exchange may cross several cuts, including act boundaries.
@@ -52,10 +58,51 @@ export function proposedEdit(p: Project, draft: typeof Draft.Type) {
           JSON.stringify(spans(before)) === JSON.stringify(next))
       )
         continue;
-      throw Error(
+      throw new EditRequestError(
         "Hay una conversación delicada o incompleta. Revisa el sonido en Montaje.",
+        "review_in_studio",
+        "Pide a la persona que revise el audio original en Montaje antes de proponer otro corte.",
       );
     }
   }
   return { ...edl, beatsHash: p.edl.beatsHash };
+}
+
+export const savedEditNotice =
+  "La prueba coincide con la versión guardada. No quedan cambios por revisar.";
+
+// Optional mix and transition properties carry defaults. An explicit default
+// must not turn a repeated instruction into a new version of the film.
+export function editSnapshot(
+  acts: (typeof Draft.Type)["acts"],
+  finish: Look = plainLook,
+) {
+  return JSON.stringify([
+    acts.map((act) =>
+      act.map((c) => [
+        c.clipId,
+        c.inFrame,
+        c.outFrame,
+        c.keepOriginalAudio,
+        c.originalReduction ?? 0,
+        !!c.muteMusic,
+        c.cutawayPhotoId,
+      ]),
+    ),
+    finish.title,
+    finish.credit,
+    finish.color,
+    finish.dissolve,
+    !!finish.crossfade,
+    finish.duckDb ?? 14,
+    finish.sourceReduction ?? 0,
+    !!finish.softenAmbience,
+    !!finish.reduceWind,
+    !!finish.quietEnding,
+    !!finish.quietEnding && !!finish.photoEnding,
+    !!finish.quietReturn,
+    !!finish.musicBridge,
+    !!finish.largeCards,
+    !!finish.title && !!finish.lowerTitle,
+  ]);
 }

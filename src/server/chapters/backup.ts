@@ -4,6 +4,7 @@ import { lstat, mkdir, realpath } from "node:fs/promises";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { Schema as S } from "effect";
+import type { ArchiveProgress, ChapterStage } from "../../backup-progress";
 import { Chapter } from "../../chapters";
 import { exportProject } from "../archive/export";
 import { reclaimRecoveries } from "../archive/recovery-journal";
@@ -11,6 +12,7 @@ import {
   newDirectory,
   outside,
   readIndex,
+  recheckDirectory,
   seal,
   sha256,
 } from "../archive/files";
@@ -37,7 +39,7 @@ const Story = S.Struct({
   chapters: S.Array(Chapter).check(S.isMinLength(2)),
 });
 type Chapters = typeof Story.Type.chapters;
-type Progress = (stage: string, position: number, total: number) => void;
+type Progress = (stage: ChapterStage, position: number, total: number) => void;
 const project = (c: Chapter) => "projects/" + c.projectId;
 const index = (c: Chapter) => project(c) + "/SHA256SUMS";
 const movie = (c: Chapter) =>
@@ -149,7 +151,7 @@ async function openStory(path: string, expectedDigest?: string) {
 // edition, including a film-only publication of a historical edit.
 async function* projects(
   { dir, chapters, sums }: Awaited<ReturnType<typeof openStory>>,
-  stage: string,
+  stage: ChapterStage,
   progress?: Progress,
 ) {
   for (const [i, chapter] of chapters.entries()) {
@@ -233,15 +235,17 @@ export function verifyStory(
   path: string,
   progress?: Progress,
   expectedDigest?: string,
+  itemProgress?: ArchiveProgress,
 ) {
   return ownerRecovery(async () => {
     const story = await openStory(path, expectedDigest);
-    const checks = [story.recheck];
-    for await (const { copy } of projects(story, "Verificando", progress)) {
-      await copy.verify();
-      checks.push(copy.recheck);
-    }
-    for (const check of checks) check();
+    const checks = [];
+    for await (const { copy } of projects(story, "Verificando", progress))
+      checks.push(await copy.verifyPayload(itemProgress));
+    // An earlier chapter can change while a later chapter is being read.
+    for (const check of checks) await check();
+    story.recheck();
+    await recheckDirectory(path, story.dir);
     return story.chapters.length;
   });
 }
@@ -251,7 +255,10 @@ export async function exportStory(
   destination: string,
   roots: { work: string; inputs: string },
   progress?: Progress,
-  { expectedVersion }: { expectedVersion?: number } = {},
+  {
+    expectedVersion,
+    itemProgress,
+  }: { expectedVersion?: number; itemProgress?: ArchiveProgress } = {},
 ) {
   const work = await realpath(roots.work);
   const approved = () =>
@@ -263,10 +270,12 @@ export async function exportStory(
         "La historia cambió. Vuelve a revisarla antes de guardar la copia.",
       );
       ensure(chapters.length >= 2, "Elige una historia aprobada.");
-      for (const chapter of chapters) published(db, chapter);
-      return chapters;
+      return {
+        chapters,
+        outputs: chapters.map((chapter) => published(db, chapter)),
+      };
     });
-  const chapters = approved();
+  const { chapters, outputs } = approved();
   const target = await outside(destination, work, roots.inputs);
   return newDirectory(target, async (dir) => {
     await mkdir(join(dir, "projects"), { mode: 0o700 });
@@ -278,13 +287,14 @@ export async function exportStory(
         inputs: roots.inputs,
         originals: false,
         transcripts: false,
-        chapterRevision: c.revision,
+        chapterOutput: outputs[i],
+        progress: itemProgress,
       });
       sums.set(index(c), await sha256(join(dir, index(c))));
     }
     await seal(dir, documents(chapters), sums);
-    const count = await verifyStory(dir, progress);
-    ensure(isDeepStrictEqual(chapters, approved()));
+    const count = await verifyStory(dir, progress, undefined, itemProgress);
+    ensure(isDeepStrictEqual(chapters, approved().chapters));
     return count;
   });
 }

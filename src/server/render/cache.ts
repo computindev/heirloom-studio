@@ -1,13 +1,32 @@
-import { photoRuns } from "../../music-bridge";
-import { firstReturnShot, hasScoredEnding, musicPauses } from "../../mix";
-import { movieId, matchesMovie } from "./identity";
+import { closingMix, photoRuns } from "../../music-bridge";
+import {
+  answerAudioCuts,
+  firstReturnShot,
+  hasScoredEnding,
+  musicPauses,
+} from "../../mix";
+import {
+  movieId,
+  matchesMovie,
+  mixIdentity,
+  validateAudioPlan,
+} from "./identity";
 import { existsSync, readFileSync, linkSync } from "node:fs";
 import type { Project } from "../../schemas/commands";
 import type { RenderPlan } from "../../schemas/contracts";
 import { artifact, atomic, lastPublishedEdit, mediaFile } from "../jobs/db";
 import { fingerprint } from "../media/ingest";
-import { ff } from "../media/process";
+import { ff, probe } from "../media/process";
+import { viewingTags } from "../media/metadata";
 import { hash } from "../editorial/bounds";
+import { stamp } from "../archive/files";
+
+// A rejected attempt may have left frames or blur scores from a changed
+// movie. Use the current local file identity for these disposable samples.
+export function sampleInput(p: Project, clipId: string, source: string) {
+  const pin = p.editingDigests?.[clipId];
+  return pin ? [pin, stamp(artifact(p, source))] : [];
+}
 
 export function sampleHit(p: Project, cached: boolean) {
   p.run.stillCount = (p.run.stillCount ?? 0) + 1;
@@ -18,20 +37,34 @@ export function sampleHit(p: Project, cached: boolean) {
 function renderKey(p: Project, plan: RenderPlan, version: string) {
   // Keep approved render receipts reusable, including after turning the
   // option back off or when the final pause runs through the credits.
-  const { quietReturn, musicBridge, ...look } = p.finish ?? {};
-  const cuts = plan.edl.acts.flat();
+  const { quietReturn, musicBridge, lowerTitle, photoEnding, ...look } =
+    p.finish ?? {};
+  const mark = plan.edl.keptMoment;
+  const cuts = answerAudioCuts(plan.edl.acts.flat(), mark);
+  // Older renders could use a replaced microphone and still pass final
+  // container checks. Rebuild once when the selected sources carry pins.
+  const receipts = plan.sources.map((x) => p.editingDigests?.[x.clipId]);
   const reducedMic = cuts.some(
     (c) => c.originalReduction && c.keepOriginalAudio,
   );
   const returnChangesMix = quietReturn && firstReturnShot(cuts) >= 0;
   return hash([
     "export-9",
+    ...(mark?.answer
+      ? [["answer-audio-1", mark.clipId, mark.inFrame, mark.outFrame]]
+      : []),
+    ...(receipts.some(Boolean) ? [["checked-media-1", receipts]] : []),
+    ...(plan.archivalSilence ? ["archival-silence-1"] : []),
     ...(reducedMic ? ["relative-mic-1"] : []),
     ...(p.finish ? ["finish-4", look] : []),
+    ...(lowerTitle && p.finish?.title.trim() ? ["lower-title-1"] : []),
     ...(musicBridge &&
     p.finish?.duckDb !== 0 &&
     photoRuns(cuts, p.catalog?.clips ?? []).length
       ? ["music-bridge-1", plan.edl.catalogHash]
+      : []),
+    ...(photoEnding && closingMix(p.finish, cuts, p.catalog?.clips ?? [])
+      ? ["closing-photos-1", plan.edl.catalogHash]
       : []),
     ...(returnChangesMix
       ? [reducedMic ? "quiet-return-1" : "quiet-return-2"]
@@ -62,7 +95,9 @@ function renderKeys(p: Project, plan: RenderPlan, version: string) {
   // its first manual edit. Try its old receipt only after an explicit switch off.
   if (
     !f ||
-    (f.quietReturn !== false && f.musicBridge !== false) ||
+    (f.quietReturn !== false &&
+      f.musicBridge !== false &&
+      f.lowerTitle === undefined) ||
     f.quietReturn ||
     f.musicBridge ||
     f.title !== "" ||
@@ -78,6 +113,7 @@ function renderKeys(p: Project, plan: RenderPlan, version: string) {
           "dissolve",
           "quietReturn",
           "musicBridge",
+          "lowerTitle",
         ].includes(k),
     )
   )
@@ -92,6 +128,7 @@ export async function findRender(
   plan: RenderPlan,
   signal: AbortSignal,
 ) {
+  validateAudioPlan(p, plan);
   const version = (await ff(["-version"], signal)).out.match(
     /^ffmpeg version (\S+)/,
   )?.[1];
@@ -123,6 +160,9 @@ export async function findRender(
       (await fingerprint(file, signal)) !== cached.sha256
     )
       continue;
+    // A legacy hit may include the first phone's GPS even with a valid
+    // digest. Keep the old publication intact and remux on the next export.
+    if (!viewingTags(await probe(file, signal))) continue;
     p.run.renderKey = key;
     p.run.reuse = true;
     p.run.backend = cached.backend;
@@ -149,6 +189,7 @@ export function pictureKey(edl: RenderPlan["edl"], finish: Project["finish"]) {
     !!finish?.crossfade,
     finish?.title ?? "",
     finish?.credit ?? "",
+    ...(finish?.lowerTitle && finish.title.trim() ? ["lower-title-1"] : []),
     ...(finish?.largeCards && (finish.title.trim() || finish.credit.trim())
       ? ["large-cards-1"]
       : []),
@@ -184,7 +225,7 @@ export async function previousPicture(
   // Rebuild the old key with today's renderer, sources and encoder choices.
   // This keeps an older implementation or a differently prepared asset from
   // being mistaken for the current finish.
-  const mixId = hash([saved.musicId, saved.edl.acts]);
+  const mixId = mixIdentity(saved.score, saved.musicId, saved.edl.acts);
   if (
     mixId !== r.mixId ||
     !renderKeys(
