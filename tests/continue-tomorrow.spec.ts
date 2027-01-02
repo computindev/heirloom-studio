@@ -209,11 +209,15 @@ test("reopen the same browser profile on a phone, review a private copy and undo
       page.getByRole("button", { name: "Deshacer", exact: true }),
     ).toBeDisabled();
     await showFile(page);
+    await choose(page).focus();
     await choose(page).setInputFiles(file);
     const review = panel(page).getByRole("region", {
       name: "Revisión del borrador",
     });
     await expect(review).toContainText(durableTitle);
+    await expect(
+      review.getByRole("heading", { name: /^Revisar el borrador/ }),
+    ).toBeFocused();
     await expect(
       page.getByRole("button", { name: "Aceptar y exportar" }),
     ).toBeDisabled();
@@ -356,27 +360,31 @@ test("withdraw review, protect a later tab edit and reject unreadable, stale and
     const inspect = async (value: string) =>
       choose(page).setInputFiles(file(value));
     const use = panel(page).getByRole("button", { name: "Usar como borrador" });
+    const delayRead = () =>
+      page.evaluate(() => {
+        const read = File.prototype.text;
+        File.prototype.text = async function () {
+          File.prototype.text = read;
+          const waiting = new Promise((resolve) =>
+            window.addEventListener("release-local-read", resolve, {
+              once: true,
+            }),
+          );
+          const text = await read.call(this);
+          await waiting;
+          return text;
+        };
+      });
+    const releaseRead = () =>
+      page.evaluate(() =>
+        window.dispatchEvent(new Event("release-local-read")),
+      );
     // Closing the review while the browser is reading a local file withdraws it.
-    await page.evaluate(() => {
-      const read = File.prototype.text;
-      File.prototype.text = async function () {
-        File.prototype.text = read;
-        const waiting = new Promise((resolve) =>
-          window.addEventListener("release-local-read", resolve, {
-            once: true,
-          }),
-        );
-        const text = await read.call(this);
-        await waiting;
-        return text;
-      };
-    });
+    await delayRead();
     await inspect(raw);
     await expect(panel(page).getByRole("status")).toContainText("Comprobando");
     await showFile(page);
-    await page.evaluate(() =>
-      window.dispatchEvent(new Event("release-local-read")),
-    );
+    await releaseRead();
     await showFile(page);
     await expect(use).toHaveCount(0);
     await inspect(raw);
@@ -389,9 +397,31 @@ test("withdraw review, protect a later tab edit and reject unreadable, stale and
     await expect(title(page)).toHaveValue(durableTitle);
     await page.getByRole("button", { name: "Deshacer", exact: true }).click();
     await expect(title(page)).toHaveValue("Un cambio de esta pestaña");
+    // If the owner has already moved on, opening the review must not take
+    // focus or the text selection away from the title.
+    await delayRead();
+    await choose(page).focus();
+    await inspect(raw);
+    await expect(panel(page).getByRole("status")).toContainText("Comprobando");
+    await title(page).selectText();
+    await releaseRead();
+    await expect(use).toBeEnabled();
+    await page.evaluate(
+      () =>
+        new Promise<void>((resolve) =>
+          requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+        ),
+    );
+    await expect(title(page)).toBeFocused({ timeout: 1500 });
+    await page.keyboard.insertText("Una segunda decisión");
+    await expect(title(page)).toHaveValue("Una segunda decisión");
+    await expect(use).toHaveCount(0);
+    // Keep the original immediate replace path too, including the 44-character limit.
+    await title(page).fill("Un cambio de esta pestaña");
     await inspect(raw);
     await expect(use).toBeEnabled();
     await title(page).fill("Una decisión posterior");
+    await expect(title(page)).toHaveValue("Una decisión posterior");
     await expect(use).toHaveCount(0);
     for (const bad of [
       "{",

@@ -85,7 +85,14 @@ export async function returnedMarks(page: Page, p: Project, frame: number) {
   const delivered = panel.locator("video");
   await expect(delivered).toHaveJSProperty("paused", true);
   await expect(trial).toHaveCount(0);
+  const checking = page.waitForResponse(
+    async (r) =>
+      r.request().method() === "POST" &&
+      !!r.request().postData()?.includes(p.id) &&
+      (await r.text().catch(() => "")).includes("masterSha256"),
+  );
   await keep.click();
+  const inspect = (await checking).url();
   await expect(trial).toBeEnabled();
   await expect(delivered).toHaveJSProperty("paused", true);
   await expect
@@ -95,7 +102,34 @@ export async function returnedMarks(page: Page, p: Project, frame: number) {
       ),
     )
     .toBe(frame);
+  // The owner asks to try the camera, but opens the withdrawal before
+  // the copy check completes. A late successful reply cannot apply the edit.
+  let unblock!: () => void, checked!: () => void, done!: () => void;
+  const held = new Promise<void>((resolve) => (unblock = resolve));
+  const ready = new Promise<void>((resolve) => (checked = resolve));
+  const released = new Promise<void>((resolve) => (done = resolve));
+  await page.route(
+    inspect,
+    async (route) => {
+      const response = await route.fetch();
+      expect(response.ok()).toBe(true);
+      checked();
+      await held;
+      try {
+        await route.fulfill({ response });
+      } finally {
+        done();
+      }
+    },
+    { times: 1 },
+  );
+  await trial.click();
+  await ready;
+  await expect(trial).toBeDisabled();
   await load(JSON.stringify({ ...data, preference: null, marks: [] }));
+  await expect(panel).toContainText("Respuesta retirada");
+  unblock();
+  await released;
   await expect(panel).toContainText("Respuesta retirada");
   await expect(keep).toHaveCount(0);
   await expect(delivered).toHaveCount(0);
