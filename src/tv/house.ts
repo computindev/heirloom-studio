@@ -10,8 +10,16 @@ import {
   type Publication,
   type Screen,
   type Session,
+  type VoiceReplay,
 } from "./contract";
-import { sameExport } from "./selection";
+import {
+  defaultPairTitle,
+  matchName,
+  sameExport,
+  uniqueScreen,
+  validPairTitle,
+} from "./selection";
+import type { StudioPairs } from "./studio-pairs";
 
 export const day = 86400000;
 const minute = 60000;
@@ -27,6 +35,20 @@ type Challenge = {
   requested: boolean;
 };
 
+export class ReplayRevisionChanged extends Error {}
+
+export function replayGrant(screen: Screen, film: string, revision: number) {
+  const grant = screen.grants.find((g) => g.film.id === film);
+  if (!grant?.artifactId) throw Error();
+  // Unversioned grants begin at zero, including grants with a saved shortcut.
+  if (
+    (grant.replayRevision ?? 0) !== revision ||
+    !Number.isSafeInteger(revision + 1)
+  )
+    throw new ReplayRevisionChanged();
+  return { ...grant, artifactId: grant.artifactId };
+}
+
 // One local authority per workspace. The exclusive SQLite lock prevents a
 // second service with a stale in-memory permission list from serving copies.
 export class House {
@@ -38,29 +60,40 @@ export class House {
   constructor(
     readonly root: string,
     private now = Date.now,
+    state?: "initialize" | "resume",
+    readonly pairs?: StudioPairs,
   ) {
-    mkdirSync(root, { recursive: true, mode: 0o700 });
+    if (state !== "resume")
+      mkdirSync(root, { recursive: state !== "initialize", mode: 0o700 });
     if (!lstatSync(root).isDirectory()) throw Error();
-    this.db = new DatabaseSync(join(root, "access.sqlite"));
-    this.db.exec(`
-      PRAGMA locking_mode=EXCLUSIVE;
-      PRAGMA secure_delete=ON;
-      CREATE TABLE IF NOT EXISTS access(id INTEGER PRIMARY KEY, data TEXT NOT NULL);
-      BEGIN EXCLUSIVE;
-      COMMIT;
-    `);
-    const row = this.db.prepare("SELECT data FROM access WHERE id=1").get();
-    this.screens = row
-      ? S.decodeUnknownSync(household, { onExcessProperty: "error" })(
-          JSON.parse(String(row.data)),
-        ).screens
-      : [];
-    this.cleanup();
-    const retained = new Set(
-      this.screens.flatMap((s) => s.grants.map((g) => g.film.id)),
-    );
-    for (const dir of readdirSync(root)) {
-      if (S.is(uuid)(dir) && !retained.has(dir)) this.remove(dir);
+    const file = join(root, "access.sqlite");
+    if (state === "resume" && !lstatSync(file).isFile()) throw Error();
+    this.db = new DatabaseSync(file);
+    try {
+      this.db.exec("PRAGMA locking_mode=EXCLUSIVE; PRAGMA secure_delete=ON;");
+      if (state !== "resume")
+        this.db.exec(
+          "CREATE TABLE IF NOT EXISTS access(id INTEGER PRIMARY KEY, data TEXT NOT NULL)",
+        );
+      this.db.exec("BEGIN EXCLUSIVE; COMMIT;");
+      const row = this.db.prepare("SELECT data FROM access WHERE id=1").get();
+      if (state === "resume" && !row) throw Error();
+      this.screens = row
+        ? S.decodeUnknownSync(household, { onExcessProperty: "error" })(
+            JSON.parse(String(row.data)),
+          ).screens
+        : [];
+      if (state === "initialize" && !row) this.save([]);
+      this.cleanup();
+      const retained = new Set(
+        this.screens.flatMap((s) => s.grants.map((g) => g.film.id)),
+      );
+      for (const dir of readdirSync(root)) {
+        if (S.is(uuid)(dir) && !retained.has(dir)) this.remove(dir);
+      }
+    } catch (error) {
+      this.db.close();
+      throw error;
     }
   }
 
@@ -94,10 +127,15 @@ export class House {
     );
   }
 
-  private available(screen: Screen) {
+  private available(screen: Screen, keepBusy = false) {
     return {
       ...screen,
-      grants: screen.grants.filter((g) => g.film.expires > this.now()),
+      grants: screen.grants.filter((g) => {
+        if (g.film.expires <= this.now()) return false;
+        if (!g.privatePair) return true;
+        const checked = !screen.guest && this.pairs?.available(g);
+        return checked === true || (keepBusy && checked === "busy");
+      }),
     };
   }
 
@@ -108,7 +146,7 @@ export class House {
       if (until <= this.now()) this.guests.delete(id);
     const clean = this.screens
       .filter((s) => this.active(s))
-      .map((s) => this.available(s));
+      .map((s) => this.available(s, true));
     if (
       clean.length !== this.screens.length ||
       clean.some((s, i) => s.grants.length !== this.screens[i].grants.length)
@@ -116,16 +154,29 @@ export class House {
       this.save(clean);
   }
 
-  dashboard(): Pick<Dashboard, "screens" | "requests"> {
+  protected displayName(screen: Pick<Screen, "name" | "id">) {
+    return screen.name;
+  }
+
+  dashboard(): Pick<Dashboard, "screens" | "requests" | "pairs"> {
     this.cleanup();
     return {
-      screens: this.screens.map(({ digest: _, ...s }) =>
-        this.guests.get(s.id)?.awaiting ? { ...s, awaitingGuest: true } : s,
-      ),
+      ...(this.pairs ? { pairs: this.pairs.list(this.screens) } : {}),
+      screens: this.screens.map(({ digest: _, ...s }) => ({
+        ...s,
+        name: this.displayName(s),
+        ...(this.guests.get(s.id)?.awaiting ? { awaitingGuest: true } : {}),
+      })),
       requests: [...this.pending.values()]
         .filter((c) => c.requested)
         .map((c) => c.code),
     };
+  }
+
+  private grantsForEdit(id: string) {
+    const s = this.screens.find((s) => s.id === id);
+    if (!s || !this.active(s)) throw Error();
+    return this.available(s, true).grants;
   }
 
   screen(id: string) {
@@ -161,7 +212,7 @@ export class House {
         });
       return {
         state: "ready",
-        name: screen.name,
+        name: this.displayName(screen),
         guest: screen.guest,
         films: screen.grants.map((g) => g.film),
       };
@@ -251,19 +302,77 @@ export class House {
   publish(id: string, grant: Publication) {
     try {
       // Preparing an MP4 can take minutes. Merge only into the current grants.
-      const screen = this.canPublish(id, grant);
+      this.canPublish(id, grant);
       if (grant.film.expires <= this.now()) throw Error();
-      this.update(id, [grant, ...screen.grants]);
+      const retained = this.grantsForEdit(id);
+      if (
+        grant.privatePair &&
+        retained.some((g) => matchName(g.film.title, grant.film.title))
+      )
+        throw Error();
+      this.update(id, [grant, ...retained]);
     } catch (error) {
       this.remove(grant.film.id);
       throw error;
     }
   }
 
+  showPair(id: string, choice: string, title = defaultPairTitle) {
+    this.cleanup();
+    const screen = this.screen(id);
+    if (!this.pairs || screen.guest || !uniqueScreen(this.screens, screen.name))
+      throw Error();
+    if (
+      !validPairTitle(title) ||
+      this.grantsForEdit(id).some((g) => matchName(g.film.title, title))
+    )
+      throw Error();
+    const grant = this.pairs.grant(
+      choice,
+      Math.min(this.now() + day, screen.expires),
+      title,
+    );
+    if (
+      this.screens.some((s) =>
+        s.grants.some((g) => g.privatePair && g.project === grant.project),
+      )
+    )
+      throw Error();
+    this.publish(id, grant);
+  }
+
   withdraw(id: string, film: string) {
     this.update(
       id,
-      this.screen(id).grants.filter((g) => g.film.id !== film),
+      this.grantsForEdit(id).filter((g) => g.film.id !== film),
+    );
+  }
+
+  voiceReplay(
+    id: string,
+    film: string,
+    replay: VoiceReplay | null,
+    revision: number,
+  ) {
+    const screen = this.screen(id);
+    const grant = replayGrant(screen, film, revision);
+    if (
+      replay &&
+      (replay.start >= replay.end || replay.end > grant.film.frames)
+    )
+      throw Error();
+    const { voiceReplay: _, ...info } = grant.film;
+    this.update(
+      id,
+      this.grantsForEdit(id).map((g) =>
+        g.film.id === film
+          ? {
+              ...g,
+              replayRevision: revision + 1,
+              film: replay ? { ...info, voiceReplay: replay } : info,
+            }
+          : g,
+      ),
     );
   }
 
@@ -275,7 +384,7 @@ export class House {
     if (order <= (current.order ?? 0)) return;
     this.update(
       id,
-      grants.map((g) =>
+      this.grantsForEdit(id).map((g) =>
         g.film.id === film ? { ...g, film: { ...g.film, position, order } } : g,
       ),
     );

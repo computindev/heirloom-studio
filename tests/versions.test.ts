@@ -417,7 +417,7 @@ test("only an owner save may replace or release protection, and approval checks 
   publish(db.claim(current.id)!);
   const marked = read();
   const kept = marked.edl!.keptMoment;
-  expect(kept).toEqual({ ...acts[1][0], sourceHash: "source" });
+  expect(kept).toEqual({ ...acts[1][0], sourceHash: "source", scoreEdges: {} });
   const info = await invoke("project", { projectId: current.id }, readOnly);
   expect(info).toMatchObject({
     ok: true,
@@ -589,4 +589,391 @@ test("solo una exportación terminada de la edición visible puede anunciarse co
   expect(exportStatus(p, false)).toBe("Última exportación");
   delete p.output;
   expect(exportStatus(p, false)).toBeUndefined();
+});
+
+test("an owner's answer range survives an agent photo edit and approval checks the actual pending sound", async () => {
+  const { current, base, publish, db, read, sql } = await setup();
+  const { answerChoices } = await import("../src/kept-moment");
+  const { invoke } = await import("../src/server/agent/headless");
+  const original = current.catalog!.clips[0];
+  const source = {
+    ...original,
+    frames: 210,
+    voice: [{ inFrame: 35, outFrame: 68 }],
+    transcript: [{ inFrame: 40, outFrame: 65, text: "Una mañana de lluvia." }],
+  };
+  const photo = {
+    ...original,
+    clipId: "foto",
+    hasAudio: false,
+    photo: true,
+    sourceHash: "foto",
+  };
+  current.catalog = { ...current.catalog!, clips: [source, photo] };
+  const audible = {
+    clipId: source.clipId,
+    keepOriginalAudio: true,
+    muteMusic: true,
+  };
+  const acts = [
+    [{ ...audible, inFrame: 20, outFrame: 55 }],
+    [{ ...audible, inFrame: 55, outFrame: 125 }],
+    [{ clipId: "foto", inFrame: 0, outFrame: 30, keepOriginalAudio: false }],
+  ];
+  current.edl = compile({ acts }, current.catalog, 2);
+  current.musicFrames = 200;
+  publish(current);
+  const [mark] = answerChoices(acts.flat(), 0, source);
+  const save = {
+    ...base,
+    action: "save",
+    commandId: "guardar-respuesta",
+    draft: { acts },
+    expectedCatalogHash: current.edl.catalogHash,
+    keepAnswer: mark,
+  };
+  for (const invalid of [
+    { ...save, keepShot: 1 },
+    { ...save, expectedCatalogHash: "other" },
+    { ...save, keepAnswer: { ...mark, sourceHash: "different" } },
+    {
+      ...save,
+      keepAnswer: { ...mark, answer: { ...mark.answer!, inFrame: 40 } },
+    },
+  ])
+    expect(() => db.command(invalid)).toThrow();
+  db.command(save);
+  publish(db.claim(current.id)!);
+  const readOnly = {
+    write: false,
+    allowExternal: false,
+    labels: false,
+    transcripts: false,
+  };
+  const meta = await invoke("project", { projectId: current.id }, readOnly);
+  expect(meta).toMatchObject({
+    keptMoment: {
+      shot: 1,
+      movieInFrame: 15,
+      movieOutFrame: 48,
+      answer: { inFrame: 35, outFrame: 68 },
+    },
+  });
+  expect(JSON.stringify(meta)).not.toMatch(/Una mañana|sourceHash/);
+  const candidate = [
+    [acts[0][0]],
+    [{ ...acts[1][0], cutawayPhotoId: "foto", outFrame: 118 }],
+    acts[2],
+  ];
+  const propose = {
+    ...base,
+    expectedRevision: 3,
+    action: "propose",
+    expectedCatalogHash: current.edl.catalogHash,
+    commandId: "poner-foto",
+    draft: { acts: candidate },
+  };
+  const proposeOnly = { ...readOnly, proposeOnly: true };
+  expect(
+    await invoke(
+      "command",
+      { command: { ...propose, keepAnswer: mark } },
+      proposeOnly,
+    ),
+  ).toMatchObject({ ok: false, error: { code: "proposal_only" } });
+  expect(
+    await invoke(
+      "command",
+      {
+        command: {
+          ...propose,
+          draft: {
+            acts: [
+              [{ ...acts[0][0], keepOriginalAudio: false }],
+              ...candidate.slice(1),
+            ],
+          },
+        },
+      },
+      proposeOnly,
+    ),
+  ).toMatchObject({ ok: false, error: { code: "kept_moment" } });
+  expect(
+    await invoke("command", { command: propose }, proposeOnly),
+  ).toMatchObject({ ok: true });
+  const pending = read();
+  expect(pending.proposal?.keptMoment).toEqual(mark);
+  const accept = {
+    ...base,
+    expectedRevision: 3,
+    action: "accept",
+    commandId: "aprobar",
+    proposalId: pending.proposalId,
+  };
+  const write = sql.prepare("UPDATE projects SET data=? WHERE id=?");
+  write.run(
+    JSON.stringify({
+      ...pending,
+      proposal: {
+        ...pending.proposal!,
+        keptMoment: undefined,
+        acts: [
+          [{ ...pending.proposal!.acts[0][0], keepOriginalAudio: false }],
+          ...pending.proposal!.acts.slice(1),
+        ],
+      },
+    }),
+    current.id,
+  );
+  expect(() => db.command(accept)).toThrow(
+    expect.objectContaining({
+      reason: expect.stringContaining("respuesta protegida"),
+    }),
+  );
+  expect(read().output?.revision).toBe(3);
+  write.run(JSON.stringify(pending), current.id);
+  db.command(accept);
+  expect(read().edl?.keptMoment).toEqual(mark);
+  expect(read().edl?.acts[1][0].cutawayPhotoId).toBe("foto");
+});
+
+test("a photo request carries only a saved cut ID until the owner chooses an answer", async () => {
+  const { current, base, publish, db, read, sql } = await setup();
+  const { proposalAnswerChoices, acceptProposalAnswer } =
+    await import("../src/proposal-answer");
+  const { answerChoices, keepShot } = await import("../src/kept-moment");
+  const original = current.catalog!.clips[0];
+  const clip = {
+    ...original,
+    frames: 220,
+    voice: [
+      { inFrame: 34, outFrame: 78 },
+      { inFrame: 141, outFrame: 152 },
+    ],
+  };
+  const photo = {
+    ...original,
+    clipId: "foto",
+    sourceHash: "foto",
+    photo: true,
+    hasAudio: false,
+  };
+  current.catalog = {
+    ...current.catalog!,
+    clips: [clip, photo, { ...photo, clipId: "otra" }],
+  };
+  const sound = { clipId: clip.clipId, keepOriginalAudio: true };
+  const acts = [
+    [{ ...sound, inFrame: 0, outFrame: 60 }],
+    [
+      {
+        ...sound,
+        inFrame: 60,
+        outFrame: 165,
+        muteMusic: true,
+        originalReduction: 6 as const,
+      },
+    ],
+    [{ ...sound, inFrame: 165, outFrame: 190 }],
+  ];
+  current.edl = compile({ acts }, current.catalog, current.revision, false);
+  publish(current);
+  const selected = "1-0";
+  const illustrated = [
+    acts[0],
+    [{ ...acts[1][0], cutawayPhotoId: "foto" }],
+    acts[2],
+  ];
+  const propose = {
+    ...base,
+    action: "propose",
+    commandId: "photo",
+    draft: { acts: illustrated },
+    expectedCatalogHash: current.edl.catalogHash,
+    reviewAnswerFor: selected,
+  };
+  const write = sql.prepare("UPDATE projects SET data=? WHERE id=?");
+  const replace = (p: Project) => write.run(JSON.stringify(p), current.id);
+  const saved = read();
+  for (const invalid of [
+    { ...propose, draft: { acts } },
+    { ...propose, reviewAnswerFor: "0-0" },
+    { ...propose, finish: current.finish },
+    {
+      ...propose,
+      draft: {
+        acts: [acts[0], [{ ...illustrated[1][0], outFrame: 164 }], acts[2]],
+      },
+    },
+    {
+      ...propose,
+      draft: {
+        acts: [acts[0], [{ ...illustrated[1][0], muteMusic: false }], acts[2]],
+      },
+    },
+    {
+      ...propose,
+      draft: {
+        acts: [
+          [{ ...acts[0][0], keepOriginalAudio: false }],
+          ...illustrated.slice(1),
+        ],
+      },
+    },
+  ]) {
+    expect(() => db.agentCommand(invalid)).toThrow();
+    expect(read()).toEqual(saved);
+  }
+  replace({
+    ...saved,
+    edl: { ...saved.edl!, keptMoment: keepShot(acts[0][0], saved.catalog!) },
+  });
+  expect(() => db.agentCommand(propose)).toThrow();
+  replace(saved);
+  db.agentCommand(propose);
+  const pending = read();
+  expect(pending.proposalReviewAnswerFor).toBe(selected);
+  expect(pending.proposal?.acts[1][0].locked).toBe(false);
+  expect(pending.edl).toEqual(saved.edl);
+  expect(pending.proposal?.keptMoment).toBeUndefined();
+  const choices = proposalAnswerChoices(pending);
+  expect(choices).toEqual(answerChoices(acts.flat(), 1, clip));
+  expect(choices).toHaveLength(2);
+  const [context] = proposalAnswerChoices(pending, true);
+  expect(context.inFrame).toBe(4);
+  expect(context.answer?.mixChanges).toEqual([
+    { at: 60, muteMusic: true, originalReduction: 6 },
+  ]);
+  const accept = acceptProposalAnswer(pending, context, "approve-photo");
+  const decline = {
+    ...base,
+    action: "discard",
+    commandId: "drop-photo",
+    proposalId: pending.proposalId,
+  };
+  const plain = { ...decline, action: "accept", commandId: "plain" };
+  for (const order of [
+    plain,
+    { ...accept, expectedRevision: 1 },
+    { ...accept, expectedCatalogHash: "old" },
+    { ...accept, proposalId: "old" },
+    { ...accept, keepAnswer: { ...context, inFrame: 5 } },
+    { ...accept, keepAnswer: choices[0], extra: true },
+  ]) {
+    expect(() => db.command(order)).toThrow();
+    expect(read()).toEqual(pending);
+  }
+  expect(() => db.agentCommand(accept)).toThrow();
+  for (const changed of [
+    { ...pending, mode: "fixture" as const },
+    { ...pending, indexErrors: { [clip.clipId]: "no disponible" } },
+    {
+      ...pending,
+      evidence: {
+        [clip.clipId]: {
+          provider: "fixture" as const,
+          sampling: "",
+          sampleFrames: [],
+          audioOffsetSamples: 0,
+        },
+      },
+    },
+    { ...pending, proposalSource: "history" as const },
+    { ...pending, run: { ...pending.run, status: "queued" as const } },
+    { ...pending, proposalFinish: { ...pending.finish!, duckDb: 0 } },
+    {
+      ...pending,
+      proposal: {
+        ...pending.proposal!,
+        acts: [
+          [{ ...pending.proposal!.acts[0][0], outFrame: 59 }],
+          ...pending.proposal!.acts.slice(1),
+        ],
+      },
+    },
+  ] satisfies Project[]) {
+    replace(changed);
+    expect(proposalAnswerChoices(read(), true)).toEqual([]);
+    expect(() => db.command(accept)).toThrow();
+    expect(read().proposalId).toBe(pending.proposalId);
+  }
+  for (const evidence of [
+    { voice: [], transcript: null },
+    {
+      voice: null,
+      transcript: [{ inFrame: 55, outFrame: 85, text: "No me grabes." }],
+    },
+    { voice: [{ inFrame: 50, outFrame: 203 }], transcript: null },
+  ]) {
+    const catalog: NonNullable<Project["catalog"]> = {
+      ...saved.catalog!,
+      clips: [{ ...clip, ...evidence }, photo],
+    };
+    const edl = compile({ acts }, catalog, saved.revision);
+    replace({ ...saved, catalog, edl });
+    db.agentCommand({
+      ...propose,
+      expectedCatalogHash: edl.catalogHash,
+      commandId: "photo-" + edl.catalogHash,
+    });
+    const unavailable = read();
+    expect(proposalAnswerChoices(unavailable)).toEqual([]);
+    expect(() =>
+      db.command({
+        ...accept,
+        proposalId: unavailable.proposalId,
+        expectedCatalogHash: edl.catalogHash,
+      }),
+    ).toThrow();
+    expect(read()).toEqual(unavailable);
+  }
+  const displayed = {
+    ...saved,
+    edl: compile({ acts: illustrated }, saved.catalog!, saved.revision),
+  };
+  for (const [id, target] of [
+    ["remove", acts],
+    [
+      "replace",
+      [acts[0], [{ ...acts[1][0], cutawayPhotoId: "otra" }], acts[2]],
+    ],
+  ] as const) {
+    replace(displayed);
+    db.agentCommand({ ...propose, commandId: id, draft: { acts: target } });
+    expect(proposalAnswerChoices(read())).toEqual(choices);
+  }
+  replace(saved);
+  const { reviewAnswerFor, ...ordinary } = propose;
+  db.agentCommand({ ...ordinary, commandId: "ordinary-photo" });
+  expect(() =>
+    db.command({ ...accept, proposalId: read().proposalId }),
+  ).toThrow();
+  replace(pending);
+  db.command(decline);
+  expect(read().proposalReviewAnswerFor).toBeUndefined();
+  db.agentCommand({ ...propose, commandId: "second-photo" });
+  const second = read();
+  expect(() => db.command(accept)).toThrow();
+  expect(read()).toEqual(second);
+  const selectedWithContext = proposalAnswerChoices(second, true)[1];
+  expect(selectedWithContext.answer).toMatchObject({
+    inFrame: 141,
+    outFrame: 152,
+  });
+  expect(selectedWithContext.outFrame).toBeGreaterThan(choices[1].outFrame);
+  const confirmed = acceptProposalAnswer(
+    second,
+    selectedWithContext,
+    "selected-photo",
+  );
+  const receipt = db.command(confirmed);
+  expect(db.command(confirmed)).toEqual(receipt);
+  expect(() => db.agentCommand(confirmed)).toThrow();
+  const approved = read();
+  expect(approved.edl?.keptMoment).toEqual(selectedWithContext);
+  expect(approved.edl?.acts[1][0].cutawayPhotoId).toBe("foto");
+  expect(approved.proposalReviewAnswerFor).toBeUndefined();
+  expect(approved.revision).toBe(saved.revision + 1);
+  expect(approved.run).toMatchObject({ status: "queued", operation: "save" });
+  expect(approved.output).toEqual(saved.output);
 });

@@ -1,8 +1,10 @@
+import type { WorkspaceShortfall } from "../workspace-space";
 import type { PhotoDetail } from "../voice-note";
 import { familyLimit } from "../family-contribution";
 import { Schema as S } from "effect";
 import {
   Draft,
+  KeptMoment,
   type BeatGrid,
   type Catalog,
   type Edl,
@@ -36,6 +38,7 @@ const restoreVersion = S.Struct({
 const propose = S.Struct({
   ...base,
   action: S.Literal("propose"),
+  reviewAnswerFor: S.optionalKey(Id),
   draft: Draft,
   finish: S.optional(Finish),
   expectedCatalogHash: Id,
@@ -109,7 +112,9 @@ export const AgentCommand = S.Union([
     ...base,
     action: S.Literal("save"),
     expectedCatalogHash: S.optionalKey(Id),
-    // One-based in the submitted draft. Omission preserves the current choice.
+    // A source-anchored answer can span several shots in the submitted draft.
+    keepAnswer: S.optionalKey(KeptMoment),
+    // One-based in the submitted draft. Omit both fields to retain the choice.
     keepShot: S.optionalKey(S.NullOr(S.Int.check(S.isGreaterThan(0)))),
     draft: Draft,
     finish: S.optional(Finish),
@@ -151,9 +156,16 @@ export const AgentCommand = S.Union([
   }),
 ]);
 export type AgentCommand = typeof AgentCommand.Type;
-// The permanent project privacy choice belongs to the owner in Studio.
+// These decisions belong to the project owner in Studio.
 export const Command = S.Union([
   ...AgentCommand.members,
+  S.Struct({
+    ...base,
+    action: S.Literal("accept"),
+    proposalId: Id,
+    expectedCatalogHash: Id,
+    keepAnswer: KeptMoment,
+  }),
   S.Struct({ ...base, action: S.Literal("finishHere"), runId: Id }),
 ]);
 export type Command = typeof Command.Type;
@@ -170,6 +182,7 @@ export type Run = {
   operation?: string;
   retryClipId?: string;
   availableFrames?: number;
+  space?: WorkspaceShortfall;
   completedClips?: number;
   totalClips?: number;
   fallback?: string;
@@ -236,6 +249,8 @@ export type Project = {
   format?: import("./formats").Format;
   history?: NonNullable<Project["output"]>[];
   archive?: {
+    // Local provenance of a Studio recovery. Portable archives omit this field.
+    sourceProjectHash?: string;
     originals: boolean;
     originalHashes?: string[];
     films: NonNullable<Project["output"]>[];
@@ -269,6 +284,7 @@ export type Project = {
   proposalSource?: "scene" | "director" | "agent" | "history";
   proposalFinish?: typeof Finish.Type;
   proposalFromRevision?: number;
+  proposalReviewAnswerFor?: string;
   engine?: "bloodshot" | "ffmpeg";
   mode?: "manual" | "automatic" | "fixture";
   consent?: boolean;

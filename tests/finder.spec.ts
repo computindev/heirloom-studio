@@ -3,6 +3,8 @@ import { execFileSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import {
   copyFileSync,
+  writeFileSync,
+  rmSync,
   mkdirSync,
   readFileSync,
   readdirSync,
@@ -14,8 +16,11 @@ import { DatabaseSync } from "node:sqlite";
 import type { Project } from "../src/schemas/commands";
 import { momentUrl } from "../src/clip-search";
 import { capturePassage } from "./passage-capture";
-import { hash } from "../src/server/editorial/bounds";
+import { compile, hash } from "../src/server/editorial/bounds";
+import { captionProject } from "./caption-project";
+import { mixIdentity } from "../src/server/render/identity";
 import { readStore, writeStore } from "../src/server/editorial/year-store";
+import { editingDigest } from "../src/server/media/editing-files";
 import { emptyNotes } from "../src/server/editorial/years";
 
 const privateWords =
@@ -1357,6 +1362,34 @@ test("solo devuelve imágenes para una foto de 1 fps o un clip sin pista declara
   }
 });
 
+function pinFinderRecording(root: string, project: Project) {
+  const clip = project.catalog!.clips[0];
+  const file = (id: string) => join(root, project.id, "artifacts", id);
+  const picture = file(clip.clipId + ".mov");
+  const sound = file(clip.clipId + ".wav");
+  copyFileSync(file(clip.proxyId), picture);
+  execFileSync("ffmpeg", [
+    "-v",
+    "error",
+    "-i",
+    file(clip.proxyId),
+    "-vn",
+    "-ar",
+    "48000",
+    "-ac",
+    "2",
+    sound,
+  ]);
+  project.editingDigests = {
+    [clip.clipId]: editingDigest(clip, (id) =>
+      createHash("sha256")
+        .update(readFileSync(file(id)))
+        .digest("hex"),
+    ),
+  };
+  return [picture, sound];
+}
+
 test("la misma frase en distintos años se escucha por separado y caduca al cambiar el cuaderno", async ({
   page,
 }) => {
@@ -1382,6 +1415,7 @@ test("la misma frase en distintos años se escucha por separado y caduca al camb
   const second: Project = JSON.parse(previous);
   const clip = second.catalog!.clips[0];
   const notebook = JSON.parse(String(savedNote.data));
+  const pinned = pinFinderRecording(root, second);
   try {
     // Give the synthetic second original a separate, safe occurrence and a
     // different documented year. The ordinary protected fixtures stay intact.
@@ -1565,6 +1599,612 @@ test("la misma frase en distintos años se escucha por separado y caduca al camb
   } finally {
     setProject.run(previous, id);
     setYear(String(savedNote.data));
+    for (const file of pinned) unlinkSync(file);
     db.close();
+  }
+});
+
+test("dos grabaciones marcadas salen con una pausa y dejan de ofrecerse tras retirar una frase", async ({
+  page,
+}) => {
+  const { WORKSPACE_ROOT: root } = JSON.parse(process.env.HS_TEST_ENV!);
+  const db = new DatabaseSync(join(root, "jobs.sqlite"), { timeout: 5000 });
+  const ids = [1, 2].map((n) => "20200000-0000-4000-8000-00000000000" + n);
+  const read = db.prepare("SELECT data FROM projects WHERE id=?");
+  const save = db.prepare("UPDATE projects SET data=? WHERE id=?");
+  const before = ids.map((id) => String(read.get(id)!.data));
+  const background = randomUUID();
+  const notes = ids.map(
+    (id) =>
+      readStore(root, (n) =>
+        n!.prepare("SELECT data FROM memories WHERE project=?").get(id)!,
+      ).data,
+  );
+  const update = (i: number, contents: string) =>
+    writeStore(root, (n) =>
+      n
+        .prepare("UPDATE memories SET data=? WHERE project=?")
+        .run(contents, ids[i]),
+    );
+  const tmp: string[] = [];
+  try {
+    for (const [i, id] of ids.entries()) {
+      const p: Project = JSON.parse(before[i]);
+      const c = { ...p.catalog!.clips[0], reservedVoice: null };
+      p.catalog = { ...p.catalog!, clips: [c] };
+      tmp.push(...pinFinderRecording(root, p));
+      save.run(JSON.stringify(p), id);
+      const notebook = JSON.parse(String(notes[i]));
+      notebook.entries[0].year = i ? 2007 : 1998;
+      notebook.voiceMarks = [
+        {
+          sourceHash: c.sourceHash,
+          words: "Ya llegó el tren",
+          inFrame: i ? 12 : 32,
+          outFrame: i ? 42 : 68,
+        },
+      ];
+      update(i, JSON.stringify(notebook));
+    }
+    await page.setViewportSize({ width: 320, height: 710 });
+    await page.goto("/");
+    await page
+      .getByRole("button", { name: "Buscar recuerdos en mis proyectos" })
+      .click();
+    const form = page.getByRole("search", {
+      name: "Buscar en la biblioteca local",
+    });
+    const box = form.getByRole("searchbox");
+    await box.fill("llegó el tren");
+    await form.getByLabel(/Escuchar la misma frase/).check();
+    await box.press("Enter");
+    const screen = page.getByRole("region", {
+      name: "Dos grabaciones, dos años",
+    });
+    const start = screen.getByRole("button", { name: /Ver juntos/ });
+    const player = screen.locator("video");
+    const saveMovie = screen.getByRole("button", {
+      name: /Descargar estos fragmentos/,
+    });
+    const keep = screen.getByRole("button", {
+      name: "Guardar estos fragmentos en este Mac",
+    });
+    const shelf = page.getByRole("region", {
+      name: "Películas privadas en este Mac",
+    });
+    await expect(keep).toHaveCount(0);
+    await expect(shelf).toHaveCount(0);
+    await expect(start).toBeVisible();
+    await expect(player).toHaveCount(0);
+    const marked = String(read.get(ids[0])!.data);
+    const older = JSON.parse(marked);
+    delete older.editingDigests;
+    save.run(JSON.stringify(older), ids[0]);
+    await box.press("Enter");
+    await expect(
+      page.getByText(/Falta la verificación de origen/),
+    ).toBeVisible();
+    await expect(start).toHaveCount(0);
+    await expect(
+      page.getByText("Frase marcada por ti", { exact: true }),
+    ).toHaveCount(2);
+    save.run(marked, ids[0]);
+    await box.press("Enter");
+    await expect(start).toBeVisible();
+    // A different import finishes while the owner considers the two years.
+    const another: Project = JSON.parse(before[0]);
+    another.id = background;
+    another.updated = Date.now();
+    another.catalog = {
+      ...another.catalog!,
+      projectId: background,
+      clips: [
+        {
+          ...another.catalog!.clips[0],
+          clipId: hash(background),
+          sourceHash: hash(background),
+        },
+      ],
+    };
+    db.prepare("INSERT INTO projects(id,data) VALUES (?,?)").run(
+      background,
+      JSON.stringify(another),
+    );
+    const waiting = page.waitForResponse(
+      (r) => r.request().postData()?.includes('"first"') ?? false,
+    );
+    await start.focus();
+    await page.keyboard.press("Enter");
+    const reviewed = await waiting;
+    expect(reviewed.status()).toBe(200);
+    expect(reviewed.headers()["cache-control"]).toContain("no-store");
+    await expect(player).toHaveAttribute(
+      "controlslist",
+      "nodownload noremoteplayback",
+    );
+    await expect(player).toHaveJSProperty("disablePictureInPicture", true);
+    await expect(player).toHaveJSProperty("disableRemotePlayback", true);
+    expect(reviewed.url()).not.toMatch(/tren|1998|2007/);
+    await expect
+      .poll(() => player.evaluate((v: HTMLVideoElement) => v.readyState))
+      .toBeGreaterThan(0);
+    await player.evaluate((v: HTMLVideoElement) => {
+      v.currentTime = v.duration - 0.4;
+      return v.play();
+    });
+    await expect(screen.getByText(/Quedó una parte sin ver/)).toBeVisible();
+    await expect(keep).toHaveCount(0);
+    await expect(saveMovie).toHaveCount(0);
+    await screen
+      .getByRole("button", { name: "Volver a ver desde el principio" })
+      .click();
+    await expect(screen.getByText("Pausa · Otra grabación")).toBeVisible();
+    await page.evaluate(() => window.dispatchEvent(new Event("pagehide")));
+    await expect(player).toHaveJSProperty("paused", true);
+    await expect(saveMovie).toHaveCount(0);
+    await player.evaluate((v: HTMLVideoElement) => v.play());
+    await expect(saveMovie).toHaveCount(0);
+    await expect(saveMovie).toBeVisible();
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth),
+    ).toBe(320);
+    const event = page.waitForEvent("download");
+    await saveMovie.click();
+    const download = await event;
+    expect(download.suggestedFilename()).toBe("Dos-grabaciones.mp4");
+    const bytes = readFileSync(await download.path());
+    expect(bytes.equals(await reviewed.body())).toBe(true);
+    expect(streamFrames(bytes)).toContainEqual({
+      codec_type: "video",
+      nb_read_frames: "111",
+    });
+    await keep.click();
+    await expect(screen.getByRole("status")).toContainText("Guardada en");
+    await expect(shelf).toContainText("Dos grabaciones · Copia");
+    await shelf.getByRole("button", { name: "Ver película privada" }).click();
+    const stored = shelf.getByLabel("Película privada guardada");
+    await stored.evaluate((v: HTMLVideoElement) => v.play());
+    await player.evaluate((v: HTMLVideoElement) => v.play());
+    await expect(stored).toHaveJSProperty("paused", true, { timeout: 2000 });
+    await expect(player).toHaveJSProperty("paused", false);
+    await stored.evaluate((v: HTMLVideoElement) => v.play());
+    await expect(player).toHaveJSProperty("paused", true, { timeout: 2000 });
+    await page.evaluate(() => window.dispatchEvent(new Event("pagehide")));
+    await expect(stored).toHaveJSProperty("paused", true);
+    await stored.evaluate(async (v: HTMLVideoElement) => {
+      Object.defineProperty(document, "hidden", {
+        configurable: true,
+        get: () => true,
+      });
+      try {
+        await v.play().catch(() => {});
+      } finally {
+        Reflect.deleteProperty(document, "hidden");
+      }
+    });
+    await expect(stored).toHaveJSProperty("paused", true, { timeout: 2000 });
+    update(1, String(notes[1]));
+    const blocked = page.waitForResponse(
+      (r) => r.request().postData()?.includes("prepared") ?? false,
+    );
+    await saveMovie.click();
+    expect((await blocked).status()).toBe(409);
+    await expect(screen).toHaveCount(0);
+    await expect(page.getByText(/Vuelve a buscar la frase/)).toBeVisible();
+    await page.reload();
+    await expect(form).toHaveCount(0);
+    await expect(shelf).not.toContainText(/1998|2007|tren|Álbum|Índigo/);
+    const hidden = await page.request.get(
+      "/@fs" + join(root, "private-pairs.sqlite"),
+    );
+    expect([403, 404]).toContain(hidden.status());
+    const savedResponse = page.waitForResponse(
+      (r) =>
+        r.headers()["content-type"] === "video/mp4" &&
+        r.request().method() === "POST",
+    );
+    await shelf.getByRole("button", { name: "Ver película privada" }).click();
+    const response = await savedResponse;
+    expect(response.headers()["cache-control"]).toContain("no-store");
+    expect(await response.body()).toEqual(bytes);
+    const savedPlayer = shelf.getByLabel("Película privada guardada");
+    await expect(savedPlayer).toHaveJSProperty("paused", true);
+    await savedPlayer.evaluate((v: HTMLVideoElement) => v.play());
+    await expect(savedPlayer).toHaveJSProperty("ended", true);
+    await shelf.getByRole("button", { name: "Quitar copia" }).click();
+    await shelf.getByRole("button", { name: "Conservar copia" }).click();
+    await expect(savedPlayer).toHaveCount(1);
+    // Keep one live player in front while another owner tab removes that copy.
+    const other = await page.context().newPage();
+    try {
+      await other.goto("/");
+      await other.getByRole("button", { name: "Ver película privada" }).click();
+      const active = other.getByLabel("Película privada guardada");
+      await other.bringToFront();
+      await active.evaluate((v: HTMLVideoElement) => v.play());
+      const handle = await active.elementHandle();
+      await shelf
+        .getByRole("button", { name: "Quitar copia" })
+        .evaluate((b: HTMLButtonElement) => b.click());
+      await shelf
+        .getByRole("button", { name: "Sí, quitar esta copia" })
+        .evaluate((b: HTMLButtonElement) => b.click());
+      await expect(shelf).toHaveCount(0);
+      await expect(active).toHaveCount(0, { timeout: 4500 });
+      expect(
+        await handle!.evaluate((v) => (v as HTMLVideoElement).paused),
+      ).toBe(true);
+    } finally {
+      await other.close();
+    }
+    await page.reload();
+    await expect(
+      page.getByRole("heading", { name: "Mis proyectos" }),
+    ).toBeVisible();
+    await expect(shelf).toHaveCount(0);
+  } finally {
+    db.prepare("DELETE FROM projects WHERE id=?").run(background);
+    ids.forEach((id, i) => {
+      save.run(before[i], id);
+      update(i, String(notes[i]));
+    });
+    for (const path of tmp) unlinkSync(path);
+    db.close();
+  }
+});
+
+test("una frase marcada abre el original y la película actual en su fotograma", async ({
+  page,
+  request,
+}) => {
+  const { WORKSPACE_ROOT: root } = JSON.parse(process.env.HS_TEST_ENV!);
+  const db = new DatabaseSync(join(root, "jobs.sqlite"), { timeout: 5000 });
+  const seed: Project = JSON.parse(
+    String(
+      db.prepare("SELECT data FROM projects WHERE id=?").get(lakeId)!.data,
+    ),
+  );
+  const id = randomUUID();
+  const words = "Siempre vuelve el colibrí";
+  const clip = {
+    ...seed.catalog!.clips[0],
+    sourceHash: hash(id),
+    transcript: null,
+  };
+  const p = {
+    ...seed,
+    id,
+    name: "Prueba de la frase",
+    catalog: {
+      ...seed.catalog!,
+      projectId: id,
+      clips: [clip] as [typeof clip],
+    },
+  };
+  const dir = join(root, id, "artifacts");
+  mkdirSync(dir, { recursive: true });
+  const source = join(root, lakeId, "artifacts", clip.proxyId);
+  copyFileSync(source, join(dir, clip.proxyId));
+  for (const frame of new Set(clip.keyframeIds))
+    copyFileSync(join(root, lakeId, "artifacts", frame), join(dir, frame));
+  const [, wav] = pinFinderRecording(root, p);
+  const otherWav = join(dir, "other.wav");
+  execFileSync("ffmpeg", [
+    "-v",
+    "error",
+    "-f",
+    "lavfi",
+    "-i",
+    "sine=frequency=330:r=48000:d=4",
+    "-ac",
+    "2",
+    otherWav,
+  ]);
+  const movieId = hash(id + "film") + ".mp4";
+  const movieFile = join(dir, movieId);
+  // Remove the first 15 source frames from the picture and matching sound.
+  execFileSync("ffmpeg", [
+    "-loglevel",
+    "error",
+    "-i",
+    source,
+    "-vf",
+    "trim=start_frame=15,setpts=PTS-STARTPTS",
+    "-af",
+    "atrim=start_sample=24000,asetpts=PTS-STARTPTS",
+    "-threads",
+    "1",
+    "-c:v",
+    "libx264",
+    "-c:a",
+    "aac",
+    "-movflags",
+    "+faststart",
+    movieFile,
+  ]);
+  const movieBytes = readFileSync(movieFile);
+  const digest = createHash("sha256").update(movieBytes).digest("hex");
+  p.grid = {
+    method: "none",
+    musicHash: hash("synthetic score"),
+    confidence: null,
+    beats: [],
+    onsets: [],
+  };
+  p.edl = compile(
+    {
+      acts: [
+        [15, 40],
+        [40, 80],
+        [80, 120],
+      ].map(([inFrame, outFrame]) => [
+        {
+          clipId: clip.clipId,
+          inFrame,
+          outFrame,
+          keepOriginalAudio: true,
+        },
+      ]),
+    },
+    p.catalog,
+    p.revision,
+  );
+  const receipt = captionProject().output!.receipt!;
+  p.output = {
+    id: movieId,
+    revision: p.revision,
+    frames: 105,
+    receipt: {
+      ...receipt,
+      mixId: mixIdentity(p.musicId, p.grid.musicHash, p.edl.acts),
+      final: {
+        ...receipt.final,
+        width: 160,
+        height: 90,
+        frames: 105,
+        sha256: digest,
+      },
+    },
+  };
+  db.prepare("INSERT INTO projects VALUES(?,?)").run(id, JSON.stringify(p));
+  db.prepare("INSERT INTO revisions(project,rev,data) VALUES(?,?,?)").run(
+    id,
+    p.revision,
+    JSON.stringify(p),
+  );
+  db.prepare(
+    "INSERT INTO published_films(project,rev,movie,data) VALUES(?,?,?,?)",
+  ).run(id, p.revision, p.output.id, JSON.stringify(p.output));
+  const mark = (inFrame: number) =>
+    writeStore(root, (notebook) =>
+      notebook.prepare("INSERT OR REPLACE INTO memories VALUES(?,?,?)").run(
+        id,
+        1,
+        JSON.stringify({
+          ...emptyNotes,
+          entries: [
+            {
+              sourceHash: clip.sourceHash,
+              year: 1998,
+              subject: "Jardín",
+              evidence: "Ficha privada del colibrí",
+            },
+          ],
+          voiceMarks: [
+            { sourceHash: clip.sourceHash, inFrame, outFrame: 65, words },
+          ],
+        }),
+      ),
+    );
+  try {
+    mark(32);
+    await page.setViewportSize({ width: 375, height: 812 });
+    const list = await searchFor(page, "vuelve el colibrí");
+    await expect(page.getByText(/No encontramos coincidencias/)).toBeVisible();
+    const consent = page.getByRole("checkbox", {
+      name: "Buscar en mis frases marcadas",
+    });
+    await expect(consent).not.toBeChecked();
+    await consent.focus();
+    await page.keyboard.press("Space");
+    const query = page.getByRole("searchbox");
+    await query.press("Enter");
+    await expect(list.getByRole("listitem")).toHaveCount(1);
+    await expect(list).toContainText(words);
+    await expect(page.getByText("Ficha privada del colibrí")).toHaveCount(0);
+    await expect(page.locator("video")).toHaveCount(0);
+    const listening = page.waitForRequest((r) =>
+      new URL(r.url()).searchParams.has("yearReview"),
+    );
+    await list.getByRole("button", { name: "Escuchar el original" }).click();
+    const played = await listening;
+    const again = () =>
+      request.get(played.url(), {
+        headers: {
+          "X-Heirloom-Selection": played.headers()["x-heirloom-selection"],
+        },
+      });
+    const video = list.locator("video");
+    await expect(video).toHaveAttribute("src", /^blob:/);
+    const oldVideo = await video.elementHandle();
+    const savedWav = readFileSync(wav);
+    copyFileSync(otherWav, wav);
+    expect.soft((await again()).status()).toBe(404);
+    writeFileSync(wav, savedWav);
+    // A different, fully playable proxy must also fail.
+    copyFileSync(movieFile, join(dir, clip.proxyId));
+    expect.soft((await again()).status()).toBe(404);
+    copyFileSync(source, join(dir, clip.proxyId));
+    expect((await again()).status()).toBe(200);
+    const movie = list.getByRole("button", { name: "Ver en la película" });
+    await movie.focus();
+    await page.keyboard.press("Enter");
+    await expect
+      .poll(() =>
+        video.evaluate((v) =>
+          v instanceof HTMLVideoElement && v.readyState >= 2 && v.paused
+            ? v.currentTime
+            : -1,
+        ),
+      )
+      .toBeCloseTo(17 / 30, 3);
+    expect(
+      await oldVideo!.evaluate(
+        (v) => v instanceof HTMLVideoElement && v.paused && !v.isConnected,
+      ),
+    ).toBe(true);
+    const url = await video.getAttribute("src");
+    expect(url).toBeTruthy();
+    expect(decodeURIComponent(url!)).not.toMatch(/colibr|siempre|vuelve/i);
+    expect(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth <= innerWidth,
+      ),
+    ).toBe(true);
+    const range = () => request.get(url!, { headers: { Range: "bytes=0-63" } });
+    const partial = await range();
+    expect(partial.status()).toBe(206);
+    expect(partial.headers()["cache-control"]).toContain("no-store");
+    const live = db.prepare("UPDATE projects SET data=? WHERE id=?");
+    const checkpoint = db.prepare(
+      "UPDATE revisions SET data=? WHERE project=? AND rev=?",
+    );
+    // A proposed cut mutes the line. Only the already published edition is open here.
+    const proposal = {
+      ...p.edl!,
+      revision: p.revision + 1,
+      acts: p.edl!.acts.map((act) =>
+        act.map((cut) => ({ ...cut, keepOriginalAudio: false })),
+      ),
+    };
+    live.run(JSON.stringify({ ...p, proposal, proposalId: "pending" }), id);
+    expect.soft((await range()).status()).toBe(206);
+    const failed = { ...p, run: { ...p.run, status: "failed" } };
+    live.run(JSON.stringify(failed), id);
+    expect.soft((await range()).status()).toBe(206);
+    // A matching file name alone cannot repair a failed checkpoint or a changed edit.
+    checkpoint.run(JSON.stringify(failed), id, p.revision);
+    expect((await range()).status()).toBe(404);
+    checkpoint.run(JSON.stringify(p), id, p.revision);
+    live.run(
+      JSON.stringify({ ...failed, edl: { ...proposal, revision: p.revision } }),
+      id,
+    );
+    expect((await range()).status()).toBe(404);
+    live.run(JSON.stringify(p), id);
+    // A cached delivery, an old checkpoint, or a replacement mark cannot authorize this link.
+    await list.getByRole("button", { name: "Cerrar película" }).click();
+    writeFileSync(movieFile, "damaged synthetic film");
+    expect((await range()).status()).toBe(404);
+    const fallback = page.waitForResponse(
+      (r) =>
+        r.request().method() === "POST" &&
+        !!r.request().postData()?.includes("clipNumber"),
+    );
+    await movie.click();
+    const checked = await fallback;
+    expect(checked.headers()["cache-control"]).toContain("no-store");
+    expect(checked.request().postData()).not.toMatch(
+      /siempre|vuelve|colibr|Ficha|query/i,
+    );
+    expect(await checked.text()).not.toMatch(/siempre|vuelve|colibr|Ficha/i);
+    await expect(
+      list.getByText(
+        "No se pudo abrir esta película. Puedes escuchar el original.",
+      ),
+    ).toBeVisible({ timeout: 5000 });
+    await expect(movie).toBeDisabled();
+    await expect(query).toHaveValue("vuelve el colibrí");
+    await expect(list).toContainText(words);
+    await list.getByRole("button", { name: "Escuchar el original" }).click();
+    await expect(video).toHaveAttribute("src", /^blob:/);
+    await query.press("Enter");
+    await expect(movie).toBeEnabled();
+    copyFileSync(otherWav, wav);
+    await movie.click();
+    await expect(list).toHaveCount(0, { timeout: 5000 });
+    await expect(query).toHaveValue("");
+    writeFileSync(wav, savedWav);
+    await query.fill("vuelve el colibrí");
+    await query.press("Enter");
+    await expect(list).toContainText(words);
+    writeFileSync(movieFile, movieBytes);
+    live.run(
+      JSON.stringify({ ...p, revision: p.revision + 1, history: [p.output] }),
+      id,
+    );
+    expect((await range()).status()).toBe(404);
+    live.run(JSON.stringify(p), id);
+    db.prepare("DELETE FROM revisions WHERE project=?").run(id);
+    expect((await range()).status()).toBe(404);
+    db.prepare("INSERT INTO revisions(project,rev,data) VALUES(?,?,?)").run(
+      id,
+      p.revision,
+      JSON.stringify(p),
+    );
+    // Hold the browser's film request until another profile has moved the mark.
+    await query.press("Enter");
+    await expect(movie).toBeEnabled();
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const pending = page.waitForRequest((req) =>
+      new URL(req.url()).searchParams.has("markedFilm"),
+    );
+    await page.route(
+      "**/*markedFilm=*",
+      async (route) => {
+        await held;
+        await route.continue();
+      },
+      { times: 1 },
+    );
+    await movie.click();
+    await pending;
+    mark(36);
+    release();
+    expect((await range()).status()).toBe(404);
+    await expect(list).toHaveCount(0);
+    await expect(query).toHaveValue("");
+    await expect(video).toHaveCount(0);
+    await query.fill("vuelve el colibrí");
+    await query.press("Enter");
+    await expect(list).toContainText(words);
+    const legacy = { ...p };
+    delete legacy.editingDigests;
+    live.run(JSON.stringify(legacy), id);
+    checkpoint.run(JSON.stringify(legacy), id, p.revision);
+    await query.press("Enter");
+    await expect(
+      list.getByRole("button", { name: "Escuchar el original" }),
+    ).toBeDisabled();
+    await expect(movie).toBeEnabled();
+    await movie.click();
+    await expect
+      .poll(() =>
+        video.evaluate((v) =>
+          v instanceof HTMLVideoElement && v.paused ? v.currentTime : -1,
+        ),
+      )
+      .toBeCloseTo(21 / 30, 3);
+    await consent.uncheck();
+    await expect(list).toHaveCount(0);
+    await expect(query).toHaveValue("");
+    // A hidden owner view releases its permission and clears a newly entered clue.
+    await consent.check();
+    await query.fill("vuelve el colibrí");
+    await page.evaluate(() => window.dispatchEvent(new Event("pagehide")));
+    await expect(consent).not.toBeChecked();
+    await expect(query).toHaveValue("");
+  } finally {
+    writeStore(root, (notebook) =>
+      notebook.prepare("DELETE FROM memories WHERE project=?").run(id),
+    );
+    db.prepare("DELETE FROM revisions WHERE project=?").run(id);
+    db.prepare("DELETE FROM published_films WHERE project=?").run(id);
+    db.prepare("DELETE FROM projects WHERE id=?").run(id);
+    db.close();
+    rmSync(dir, { recursive: true, force: true });
   }
 });

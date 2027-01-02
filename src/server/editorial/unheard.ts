@@ -1,14 +1,24 @@
-import { canUseOriginalAudio, exchanges } from "../../dialogue";
+import {
+  canUseOriginalAudio,
+  exchangeContext,
+  exchanges,
+} from "../../dialogue";
 import type { Catalog, Edl } from "../../schemas/contracts";
 import { eligibleExchanges } from "./discovery";
 
 type Clip = Catalog["clips"][number];
 type Cut = Edl["acts"][number][number];
+export type DismissedPassage = {
+  sourceHash: string;
+  inFrame: number;
+  outFrame: number;
+};
 export function unheard(
   clips: readonly Clip[],
   cuts: readonly Cut[],
   excluded: ReadonlySet<string> = new Set(),
   playable: (clip: Clip) => boolean = () => true,
+  dismissed: readonly DismissedPassage[] = [],
 ) {
   const blocked = new Set(excluded);
   const seen = new Set<string>();
@@ -36,6 +46,10 @@ export function unheard(
       continue;
     const parts = used.get(clip.clipId) ?? [];
     if (parts.length && !parts.some((part) => part.keepOriginalAudio)) continue;
+    const unavailable = [
+      ...parts,
+      ...dismissed.filter((s) => s.sourceHash === clip.sourceHash),
+    ];
     const cues = exchanges(clip);
     const eligible = eligibleExchanges(clip, cues);
     if (!eligible) continue;
@@ -52,9 +66,9 @@ export function unheard(
       // A detector often starts at the loudest word, especially in wind.
       // Keep the whole reply. Never re-open a section seen in the film,
       // including a deliberately muted take or its cutaway.
-      const inFrame = Math.max(0, cue.inFrame - 30),
-        outFrame = Math.min(clip.frames, cue.outFrame + 27);
-      if (parts.some((p) => p.inFrame < outFrame && p.outFrame > inFrame))
+      const inFrame = Math.max(0, cue.inFrame - exchangeContext.lead),
+        outFrame = Math.min(clip.frames, cue.outFrame + exchangeContext.tail);
+      if (unavailable.some((p) => p.inFrame < outFrame && p.outFrame > inFrame))
         continue;
       const score = (parts.length ? 1000 : 0) + Math.min(length, 240);
       if (score <= rank || !canUseOriginalAudio(clip, { inFrame, outFrame }))

@@ -1,4 +1,5 @@
 import type { PhotoAccountRecord } from "../../photo-accounts";
+import { canUseOriginalAudio } from "../../dialogue";
 import {
   compatibleFinish,
   checkWind,
@@ -24,7 +25,18 @@ import {
 } from "../family/source";
 import { storyPhotoGroups, storyWithPhotos } from "../../story-photos";
 import { choosingFirstFilm } from "../../year-film";
-import { keepShot, momentConflict } from "../../kept-moment";
+import {
+  answerConflict,
+  keepShot,
+  momentConflict,
+  sameMoment,
+} from "../../kept-moment";
+import {
+  changedAnswerPhoto,
+  ownerAnswerRequired,
+  proposalAnswerChoices,
+} from "../../proposal-answer";
+import { EditRequestError } from "../../edit-request-error";
 import {
   withRecoveryNotes,
   readStore,
@@ -396,7 +408,7 @@ function previousEdit(
   p: Project,
   revision: number,
   data: unknown,
-  current = false,
+  current: false | "current" | "completed" = false,
 ) {
   if (
     !p.catalog ||
@@ -408,6 +420,16 @@ function previousEdit(
   try {
     const saved = JSON.parse(String(data)) as Project;
     const { output, edl } = saved;
+    if (
+      current === "completed" &&
+      (saved.run?.status !== "succeeded" ||
+        saved.musicId !== p.musicId ||
+        saved.format !== p.format ||
+        saved.fieldRecording !== p.fieldRecording ||
+        hash([saved.voiceNote, saved.editingDigests]) !==
+          hash([p.voiceNote, p.editingDigests]))
+    )
+      return;
     if (
       (current &&
         hash([output, edl, saved.finish, saved.grid]) !==
@@ -474,11 +496,14 @@ function previousEdit(
 }
 // A live EDL can coexist with an older export. A source supports a published
 // film only when the completed checkpoint and the live edition agree.
-export function matchesCurrentPublishedEdit(p: Project) {
+export function matchesCurrentPublishedEdit(
+  p: Project,
+  checkpoint: "current" | "completed" = "current",
+) {
   const row = db
     .prepare("SELECT data FROM revisions WHERE project=? AND rev=?")
     .get(p.id, p.revision);
-  return !!row && !!previousEdit(p, p.revision, row.data, true);
+  return !!row && !!previousEdit(p, p.revision, row.data, checkpoint);
 }
 
 export function editVersions(projectId: string, expectedRevision: number) {
@@ -536,6 +561,66 @@ function versionForProposal(p: Project, revision: number) {
     edl: withMoment(previous.edl, p.catalog!, p.edl!.keptMoment),
   };
 }
+function requestedPhotoEdit(
+  p: Project,
+  order: Extract<Command, { action: "propose" }>,
+  cutId: string,
+) {
+  const saved = p.edl;
+  if (!saved || !p.catalog) throw Error("Falta el montaje.");
+  if (saved.revision !== p.revision)
+    throw Error("La edición cambió. Recarga el proyecto.");
+  const change = changedAnswerPhoto(saved, order.draft, cutId);
+  if (
+    !change ||
+    saved.durationFrames > editFrameLimit(p) ||
+    order.finish !== undefined
+  )
+    throw new EditRequestError(
+      "Para pedir una escucha, cambia solo la foto de esa toma y omite el acabado. Conserva el montaje y su sonido.",
+    );
+  // Retain the saved cut IDs and locks. Removing the photo also validates
+  // the old centered window, which no longer occurs in the proposed EDL.
+  validate(saved, p.catalog);
+  const acts = saved.acts.map((act) =>
+    act.map((cut) => {
+      if (cut.cutId !== cutId) return cut;
+      const { cutawayPhotoId, ...recording } = cut;
+      return change.cutawayPhotoId
+        ? { ...recording, cutawayPhotoId: change.cutawayPhotoId }
+        : recording;
+    }),
+  );
+  return validate(
+    S.decodeUnknownSync(Edl)({ ...saved, revision: p.revision + 1, acts }),
+    p.catalog,
+  );
+}
+
+function approvedAnswer(
+  p: Project,
+  order: Extract<Command, { action: "accept"; keepAnswer: unknown }>,
+) {
+  const { edl, catalog } = p;
+  if (!p.proposalReviewAnswerFor || !edl || !catalog)
+    throw Error("La propuesta cambió. Recarga el proyecto.");
+  if (
+    order.expectedCatalogHash !== edl.catalogHash ||
+    hash(catalog) !== edl.catalogHash
+  )
+    throw Error("El catálogo cambió. Vuelve a revisar el montaje.");
+  const choice = order.keepAnswer;
+  const context =
+    choice.inFrame !== choice.answer?.inFrame ||
+    choice.outFrame !== choice.answer?.outFrame;
+  const match = proposalAnswerChoices(p, context).find((mark) =>
+    sameMoment(mark, choice),
+  );
+  if (!match) throw Error(answerConflict);
+  withMoment(edl, catalog, match);
+  return match;
+}
+
 function tx<T>(fn: () => T) {
   db.exec("BEGIN IMMEDIATE");
   try {
@@ -580,6 +665,7 @@ function save(p: Project, checkpoint = false) {
     p.proposalSource = undefined;
     p.proposalChanges = undefined;
   }
+  if (p.proposalSource !== "agent") p.proposalReviewAnswerFor = undefined;
   if (p.proposalSource !== "history") {
     p.proposalFromRevision = undefined;
     // A scene or local recut inherits the existing look. Recompute the
@@ -1087,18 +1173,35 @@ function runCommand(
           else {
             let mark = p.edl?.keptMoment;
             if (
-              (a.keepShot !== undefined ||
+              (a.keepAnswer !== undefined ||
+                a.keepShot !== undefined ||
                 a.expectedCatalogHash !== undefined) &&
               (!a.expectedCatalogHash ||
                 a.expectedCatalogHash !== p.edl?.catalogHash)
             )
               throw Error("El catálogo cambió. Vuelve a revisar el montaje.");
-            if (a.keepShot === null) mark = undefined;
+            if (a.keepAnswer) {
+              const clip = p.catalog.clips.find(
+                (c) => c.clipId === a.keepAnswer!.clipId,
+              );
+              if (
+                a.keepShot !== undefined ||
+                !a.keepAnswer.answer ||
+                p.mode === "fixture" ||
+                !clip ||
+                p.evidence?.[clip.clipId]?.provider === "fixture" ||
+                !!p.indexErrors?.[clip.clipId] ||
+                !canUseOriginalAudio(clip, a.keepAnswer)
+              )
+                throw Error(answerConflict);
+              mark = a.keepAnswer;
+            } else if (a.keepShot === null) mark = undefined;
             else if (a.keepShot !== undefined) {
-              const shot = a.draft.acts.flat()[a.keepShot - 1];
+              const pieces = a.draft.acts.flat();
+              const shot = pieces[a.keepShot - 1];
               if (!shot)
                 throw Error("Elige una toma del montaje para protegerla.");
-              mark = keepShot(shot, p.catalog);
+              mark = keepShot(shot, p.catalog, pieces);
             }
             p.edl = withMoment(
               compile(a.draft, p.catalog, revision),
@@ -1201,24 +1304,30 @@ function runCommand(
             throw Error("Revisa o descarta la propuesta pendiente.");
           if (p.edl?.catalogHash !== a.expectedCatalogHash)
             throw Error("El catálogo cambió. Vuelve a revisar el montaje.");
-          p.proposal = proposedEdit(p, a.draft);
-          // Comparing the same microphone must preserve the saved cut locks.
-          if (
-            p.edl &&
-            fieldMix(p) &&
-            hash(clean(p.edl)) === hash(clean(p.proposal))
-          ) {
+          if (a.reviewAnswerFor) {
+            p.proposal = requestedPhotoEdit(p, a, a.reviewAnswerFor);
+            p.proposalFinish = p.finish;
+          } else {
+            p.proposal = proposedEdit(p, a.draft);
+            // Comparing the same microphone must preserve the saved cut locks.
             if (
-              editSnapshot(p.proposal.acts, a.finish ?? p.finish) ===
-              editSnapshot(p.edl.acts, p.finish)
-            )
-              throw Error(savedEditNotice);
-            p.proposal = { ...p.proposal, acts: p.edl.acts };
+              p.edl &&
+              fieldMix(p) &&
+              hash(clean(p.edl)) === hash(clean(p.proposal))
+            ) {
+              if (
+                editSnapshot(p.proposal.acts, a.finish ?? p.finish) ===
+                editSnapshot(p.edl.acts, p.finish)
+              )
+                throw Error(savedEditNotice);
+              p.proposal = { ...p.proposal, acts: p.edl.acts };
+            }
+            if (p.edl && reorderedShots(p, p.proposal))
+              rememberOtherCut(p, p.proposal);
+            p.proposalFinish = a.finish ?? compatibleFinish(p, p.proposal);
+            checkWind(p, p.proposal, p.proposalFinish);
           }
-          if (p.edl && reorderedShots(p, p.proposal))
-            rememberOtherCut(p, p.proposal);
-          p.proposalFinish = a.finish ?? compatibleFinish(p, p.proposal);
-          checkWind(p, p.proposal, p.proposalFinish);
+          p.proposalReviewAnswerFor = a.reviewAnswerFor;
           p.proposalId = randomUUID();
           p.proposalSource = "agent";
           p.proposalChanges = undefined;
@@ -1342,6 +1451,10 @@ function runCommand(
         if (a.action === "accept") {
           if (!p.proposal || p.proposal.revision !== p.revision + 1)
             throw Error("No hay propuesta vigente.");
+          if (p.proposalReviewAnswerFor && !("keepAnswer" in a))
+            throw Error(ownerAnswerRequired);
+          const mark =
+            "keepAnswer" in a ? approvedAnswer(p, a) : p.edl?.keptMoment;
           if (p.proposalSource === "history") {
             const previous = versionForProposal(p, p.proposalFromRevision ?? 0);
             if (
@@ -1360,7 +1473,7 @@ function runCommand(
           const comparing =
             p.proposalSource === "director" ||
             (p.proposalSource === "agent" && reorderedShots(p, p.proposal));
-          p.edl = withMoment(p.proposal, p.catalog, p.edl.keptMoment);
+          p.edl = withMoment(p.proposal, p.catalog, mark);
           p.changes = p.proposalChanges;
           // A request after accepting an alternate continues this comparison.
           // A separate manual edit starts a new revision with new choices.
@@ -1389,6 +1502,9 @@ function runCommand(
           // historical frames without doing the automatic adjustment on accept.
           if (a.action === "accept" && p.proposalSource === "history")
             operation = "restoreVersion";
+          // A photo and answer reviewed together are a manual edit. Keep
+          // unrelated unlocked cuts in place during automatic-project QA.
+          if (a.action === "accept" && "keepAnswer" in a) operation = "save";
           // Only an explicit alternative may skip the cached director and
           // return a proposal. A first cut can already exist on disk when a
           // worker resumes after a checkpoint or the user retries the export.

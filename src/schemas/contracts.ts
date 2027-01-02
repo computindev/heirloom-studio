@@ -83,13 +83,37 @@ const Pick = S.Struct({
   cutawayPhotoId: S.optionalKey(Id),
   originalReduction: S.optionalKey(S.Literals([6, 9])),
   muteMusic: S.optionalKey(S.Boolean),
+  musicPause: S.optionalKey(S.Struct({ inFrame: Frame, outFrame: Length })),
   clipId: Id,
   inFrame: Frame,
   outFrame: Length,
   keepOriginalAudio: S.Boolean,
 });
 // A decision about source frames, independent of act, position and cut ID.
-export const KeptMoment = S.Struct({ ...Pick.fields, sourceHash: Id });
+const Answer = S.Struct({
+  // The detected exchange inside the owner's chosen listening interval.
+  inFrame: Frame,
+  outFrame: Length,
+  mixChanges: S.Array(
+    S.Struct({
+      at: Frame,
+      muteMusic: S.Boolean,
+      originalReduction: Pick.fields.originalReduction,
+    }),
+  ),
+});
+export const KeptMoment = S.Struct({
+  ...Pick.fields,
+  sourceHash: Id,
+  // Gaps between the protection and nearby score fades. Absent on older pins.
+  scoreEdges: S.optionalKey(
+    S.Struct({
+      previous: S.optionalKey(Frame),
+      next: S.optionalKey(Frame),
+    }),
+  ),
+  answer: S.optionalKey(Answer),
+});
 export type KeptMoment = typeof KeptMoment.Type;
 const Cut = S.Struct({ ...Pick.fields, cutId: Id, locked: S.Boolean });
 const DraftAct = S.Array(Pick).check(S.isMinLength(1));

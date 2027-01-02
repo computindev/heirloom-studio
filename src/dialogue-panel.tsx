@@ -2,6 +2,7 @@ import { useMemo } from "react";
 import { MessageCircle, ArrowUpRight } from "lucide-react";
 import type { Project } from "./schemas/commands";
 import type { Piece, Sequence } from "./arrange";
+import { pausedSource } from "./mix";
 import { scoreFor } from "./scores";
 import { completeAudioAt, highlights } from "./dialogue";
 
@@ -30,7 +31,20 @@ export function DialoguePanel({
           const interrupted =
             completeAudioAt(cuts, clip.clipId, cue) < 0 &&
             cuts.some((c) => c.keepOriginalAudio && includes(c));
-          return [{ ...cue, at: i, cut: cuts[i], interrupted }];
+          // Look across the complete conversation, including a pause that
+          // spans a technical split or covers just one side of the reply.
+          let scored = false,
+            quiet = false;
+          for (const cut of cuts.filter(includes)) {
+            const pause = pausedSource(cut);
+            const start = Math.max(cue.inFrame, cut.inFrame);
+            const end = Math.min(cue.outFrame, cut.outFrame);
+            if (pause && pause.inFrame < end && pause.outFrame > start)
+              quiet = true;
+            if (!pause || pause.inFrame > start || pause.outFrame < end)
+              scored = true;
+          }
+          return [{ ...cue, at: i, cut: cuts[i], interrupted, scored, quiet }];
         }),
       )
       .sort((a, b) => b.weight - a.weight || a.at - b.at);
@@ -48,12 +62,16 @@ export function DialoguePanel({
           {note.interrupted
             ? "Voz interrumpida"
             : note.cut.keepOriginalAudio
-              ? note.cut.muteMusic
+              ? !note.scored
                 ? "Solo voz y ambiente"
-                : "Voz + " + track
-              : note.cut.muteMusic
+                : note.quiet
+                  ? "Voz con pausa musical"
+                  : "Voz + " + track
+              : !note.scored
                 ? "Silencio"
-                : track + " · voz apagada"}
+                : note.quiet
+                  ? "Música con pausa · voz apagada"
+                  : track + " · voz apagada"}
         </span>
       </div>
       {note.tone !== "delicate" && (

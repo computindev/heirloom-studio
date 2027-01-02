@@ -1,3 +1,4 @@
+import { chatAnswerCut } from "../proposal-answer";
 import { canCompareWind } from "../wind";
 import { archivalSilence } from "../archival-silence";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -21,7 +22,7 @@ import { CompareEdits } from "../compare";
 import { albumPhotos, canIllustrate } from "../cutaway";
 import { clean } from "../arrange";
 import { closingPhotos, photoRuns } from "../music-bridge";
-import { firstReturnShot } from "../mix";
+import { answerAudioCuts, firstReturnShot, pausedSource } from "../mix";
 import { review } from "../cutting";
 import type { Project } from "../schemas/commands";
 import { configured } from "../schemas/google";
@@ -45,7 +46,7 @@ type ChatProps = {
   hasGemini: boolean;
   listening?: ListeningSuggestion;
   serverError: string;
-  stage: (draft: Candidate) => Promise<boolean>;
+  stage: (draft: Candidate, reviewAnswerFor?: string) => Promise<boolean>;
 };
 const providerName = { local: "Local", gemini: "Gemini", openai: "OpenAI" };
 const remoteData =
@@ -65,6 +66,14 @@ export function DirectorChat({
   const bottom = useRef<HTMLDivElement>(null);
   const active = useRef<AbortController | null>(null);
   const [open, show] = useState(false);
+  const focusReview = useRef(false);
+  useEffect(() => {
+    // Closing the native dialog and refreshing the project are separate commits.
+    if (!open && focusReview.current && p.proposalId) {
+      focusReview.current = false;
+      document.getElementById("pendingProposal")?.focus();
+    }
+  }, [open, p.proposalId]);
   const [selectedProvider, choose] = useState<Provider>("local");
   const localOnly = p.familyLocal || p.localOnly;
   const provider = localOnly ? "local" : selectedProvider;
@@ -100,6 +109,7 @@ export function DirectorChat({
   const candidate = outdated ? undefined : log[candidateIndex]?.candidate;
   const mix = candidate?.finish ?? p.finish;
   const cuts = (candidate?.acts ?? p.edl!.acts).flat();
+  const recordings = answerAudioCuts(cuts, p.edl!.keptMoment);
   const selected = Math.min(shot, cuts.length);
   const clip = p.catalog!.clips.find(
     (c) => c.clipId === cuts[selected - 1].clipId,
@@ -290,16 +300,20 @@ export function DirectorChat({
       }
     }
   }
-  async function present() {
+  const answerFor = useMemo(
+    () => candidate && chatAnswerCut(p, candidate),
+    [p, candidate],
+  );
+  async function present(reviewAnswerFor?: string) {
     if (!candidate || blocked || viewingSaved || active.current) return;
     setStaging(true);
     inform("");
     try {
-      if (await stage(candidate)) {
+      if (await stage(candidate, reviewAnswerFor)) {
         startOver();
         modal.current?.close();
+        focusReview.current = true;
         show(false);
-        document.getElementById("pendingProposal")?.focus();
       } else inform("No se pudo guardar la propuesta.");
     } finally {
       setStaging(false);
@@ -422,7 +436,7 @@ export function DirectorChat({
                             ? [
                                 ...(!mix.photoEnding &&
                                 closingPhotos(
-                                  cuts,
+                                  recordings,
                                   p.catalog!.clips,
                                   mix.duckDb,
                                 )
@@ -441,7 +455,7 @@ export function DirectorChat({
                           ...(mix?.musicBridge
                             ? ["Recupera la música habitual entre las tomas"]
                             : mix?.duckDb !== 0 &&
-                                photoRuns(cuts, p.catalog!.clips).length
+                                photoRuns(recordings, p.catalog!.clips).length
                               ? ["Suaviza la música entre las tomas"]
                               : []),
                         ]),
@@ -548,13 +562,23 @@ export function DirectorChat({
                       type="button"
                       disabled={blocked || viewingSaved}
                       className="primary"
-                      onClick={present}
+                      onClick={() => void present()}
                     >
                       <Check />
                       {staging ? "Preparando…" : "Pasar a revisión"}
                     </button>
                   )}
                 </div>
+                {answerFor && (
+                  <button
+                    className="chooseAnswer"
+                    type="button"
+                    disabled={blocked || viewingSaved}
+                    onClick={() => void present(answerFor)}
+                  >
+                    Elegir la respuesta al revisar
+                  </button>
+                )}
                 {log[candidateIndex].boundary && (
                   <small>
                     Has llegado al inicio del historial disponible. Empezar de
@@ -566,7 +590,9 @@ export function DirectorChat({
                   <small>
                     {viewingSaved
                       ? "Vuelve a Propuesta para pasarla a revisión."
-                      : "Podrás aceptar o descartar la propuesta antes de exportar."}
+                      : answerFor
+                        ? "Puedes revisar solo el cambio de foto o elegir también qué parte de la conversación quieres proteger."
+                        : "Podrás aceptar o descartar la propuesta antes de exportar."}
                   </small>
                 )}
               </div>
@@ -635,7 +661,11 @@ export function DirectorChat({
                       s
                       {cut.originalReduction &&
                         ` · Original −${cut.originalReduction} dB`}
-                      {cut.muteMusic ? " · Sin música" : ""}
+                      {cut.muteMusic
+                        ? " · Sin música"
+                        : pausedSource(cut)
+                          ? " · Música con pausa"
+                          : ""}
                     </option>
                   ))}
                 </select>

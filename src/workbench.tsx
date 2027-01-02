@@ -1,3 +1,8 @@
+import { firstRecording } from "./first-recording";
+import { voiceScope } from "./first-voice";
+import { RecordingTrial } from "./recording-trial";
+import { MusicPassage } from "./music-passage";
+import { ClipPreview } from "./clip-explorer";
 import { VoiceReplyReview } from "./voice-reply-review";
 import { insertReply } from "./keep-reply";
 import { canCompareWind, canReduceWind, windQuery, withWind } from "./wind";
@@ -36,7 +41,17 @@ import {
   type EditStep,
 } from "./draft";
 import { PrivateDraftFile } from "./private-draft-file";
-import { keepShot, momentAt, momentConflict, sameMoment } from "./kept-moment";
+import { ReturnedMarks } from "./returned-marks";
+import { projectSignal } from "./agent/project-signal";
+import { exportStatus } from "./export-state";
+import {
+  answerChoices,
+  answerConflict,
+  keepShot,
+  momentAt,
+  momentConflict,
+  sameMoment,
+} from "./kept-moment";
 import { useAudition } from "./music/audition";
 import { usePassageMedia, type LevelPassage } from "./passage-media";
 import { scoreFor } from "./scores";
@@ -44,9 +59,12 @@ import { cutawayWindow } from "./cutaway";
 import { clippedSpeech } from "./phrasing";
 import { replaceAt } from "./cutting";
 import {
+  answerAudioCuts,
   attenuation,
+  overlapsAnswer,
   endingGain,
-  firstReturnShot,
+  pausedSource,
+  passageRun,
   bedVolume,
   musicPauses,
   quietReturnGain,
@@ -143,6 +161,7 @@ export function Preview({
   at,
   jump,
   auditionRef,
+  transportRef,
   initialOffset = 0,
   initialPassage,
   onPosition,
@@ -154,7 +173,8 @@ export function Preview({
   onWindReady?: (ready: boolean) => void;
   at: number;
   jump: (to: number) => void;
-  auditionRef?: Ref<(shot: number, offset?: number) => void>;
+  auditionRef?: Ref<(shot: number, offset?: number, resume?: boolean) => void>;
+  transportRef?: Ref<HTMLButtonElement>;
   initialOffset?: number;
   initialPassage?: LevelPassage;
   onPosition?: (frame: number) => void;
@@ -177,7 +197,7 @@ export function Preview({
     document.addEventListener("heirloom:pause", pause);
     return () => document.removeEventListener("heirloom:pause", pause);
   }, []);
-  const cuts = draft.acts.flat(),
+  const cuts = useMemo(() => draft.acts.flat(), [draft.acts]),
     cut = cuts[at],
     clip = p.catalog!.clips.find((c) => c.clipId === cut.clipId)!;
   // Metadata can arrive after a seek or a comparison switch. Keep the
@@ -272,20 +292,31 @@ export function Preview({
     reportPosition(pos);
   }, [memory, pos, mute, loop]);
   const finish = draft.finish;
-  const pauses = useMemo(() => musicPauses(draft.acts.flat()), [draft.acts]);
+  // The picture stays on its own shot. The score follows the full microphone
+  // interval used by the exporter, including pauses across picture edits.
+  const recordings = useMemo(
+    () => answerAudioCuts(cuts, draft.keptMoment),
+    [cuts, draft.keptMoment],
+  );
+  const clock = useMemo(
+    () => (recordings === cuts ? undefined : indexTimeline(recordings)),
+    [recordings, cuts],
+  );
+  const recording = clock?.locate(start).index ?? at;
+  const recordingStart = clock?.shots[recording].start ?? start;
+  const pauses = useMemo(() => musicPauses(cuts), [cuts]);
   // A kept microphone can contain silence. Check the same stereo interval
   // as export on both sides of an audition before starting its score.
   const runs = useMemo(
-    () =>
-      finish.duckDb !== 0 ? photoRuns(draft.acts.flat(), p.catalog!.clips) : [],
-    [finish.duckDb, draft.acts, p.catalog],
+    () => (finish.duckDb !== 0 ? photoRuns(recordings, p.catalog!.clips) : []),
+    [finish.duckDb, recordings, p.catalog],
   );
   const run = finish.musicBridge
-    ? runs.find((r) => r.first <= at && at < r.after)
+    ? runs.find((r) => r.first <= recording && recording < r.after)
     : undefined;
   function meterFor(index: number | undefined, ordinaryEdge = false) {
     if (index === undefined) return;
-    const anchor = cuts[index];
+    const anchor = recordings[index];
     const source = p.catalog!.clips.find((c) => c.clipId === anchor.clipId)!;
     return (
       media(p, source.proxyId) +
@@ -293,19 +324,23 @@ export function Preview({
       anchor.inFrame +
       "&micOut=" +
       anchor.outFrame +
-      (ordinaryEdge && finish.softenAmbience && !connectedRecording(cuts, index)
+      (ordinaryEdge &&
+      finish.softenAmbience &&
+      !overlapsAnswer(anchor, draft.keptMoment) &&
+      !connectedRecording(recordings, index)
         ? "&ordinaryAmbience=1"
         : "")
     );
   }
   const probeRun = finish.musicBridge
-    ? (run ?? runs.find((r) => r.first === at + 1))
+    ? (run ?? runs.find((r) => r.first === recording + 1))
     : undefined;
   const closing = useMemo(
-    () => closingMix(finish, draft.acts.flat(), p.catalog!.clips),
-    [finish, draft.acts, p.catalog],
+    () => closingMix(finish, recordings, p.catalog!.clips),
+    [finish, recordings, p.catalog],
   );
-  const closingStill = closing && at > closing.before ? closing : undefined;
+  const closingStill =
+    closing && recording > closing.before ? closing : undefined;
   const leftMic = useMicReading(
     meterFor(closingStill?.before ?? probeRun?.before, true),
   );
@@ -313,10 +348,15 @@ export function Preview({
   const meterUrl =
     cut.keepOriginalAudio &&
     !cut.muteMusic &&
-    (quietReturnGain(pauses, start) < 1 ||
-      closing?.before === at ||
-      runs.some((r) => r.before === at || r.after === at))
-      ? meterFor(at)
+    (quietReturnGain(pauses, recordingStart) < 1 ||
+      pauses.some(
+        (w) =>
+          recordingStart < w.end &&
+          w.end < recordingStart + lengthOf(recordings[recording]),
+      ) ||
+      closing?.before === recording ||
+      runs.some((r) => r.before === recording || r.after === recording))
+      ? meterFor(recording)
       : undefined;
   const currentMic = useMicReading(meterUrl);
   const curves = useMemo(
@@ -558,14 +598,14 @@ export function Preview({
     else if (!passage && video.current!.readyState)
       video.current!.currentTime = proxyTime(n);
   }
-  useImperativeHandle(auditionRef, () => (shot, offset = 0) => {
+  useImperativeHandle(auditionRef, () => (shot, offset = 0, resume = true) => {
     document.dispatchEvent(new Event("heirloom:pause"));
-    if (audition.failed) audition.retry();
+    if (resume && audition.failed) audition.retry();
     // Audition the transition even if the owner was looping one shot.
     repeat(false);
     locate(
       cuts.slice(0, shot).reduce((n, c) => n + lengthOf(c), offset),
-      true,
+      resume,
     );
   });
   return (
@@ -716,6 +756,7 @@ export function Preview({
       )}
       <div className="transport">
         <button
+          ref={transportRef}
           aria-label={playing ? "Pausar montaje" : "Reproducir montaje"}
           onClick={() => {
             if (playing) return play(false);
@@ -773,13 +814,68 @@ export function Preview({
     </div>
   );
 }
+export function HearAnswer({
+  p,
+  answer,
+  original,
+}: {
+  p: Project;
+  answer: NonNullable<Revision["keptMoment"]>;
+  original: NonNullable<Project["catalog"]>["clips"][number];
+}) {
+  const [open, listen] = useState(false);
+  useEffect(() => {
+    if (!open) return;
+    const close = () => listen(false);
+    const hide = () => {
+      if (document.hidden) close();
+    };
+    document.addEventListener("heirloom:pause", close);
+    document.addEventListener("visibilitychange", hide);
+    return () => {
+      document.removeEventListener("heirloom:pause", close);
+      document.removeEventListener("visibilitychange", hide);
+    };
+  }, [open]);
+  return (
+    <>
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={() => {
+          if (!open) document.dispatchEvent(new Event("heirloom:pause"));
+          listen(!open);
+        }}
+      >
+        <Play size={16} aria-hidden />
+        {open ? "Cerrar fragmento" : "Oír original"} ·{" "}
+        {timecode(answer.inFrame)} – {timecode(answer.outFrame)}
+      </button>
+      {open && (
+        <div className="answerPreview">
+          <ClipPreview
+            clip={original}
+            src={media(p, original.proxyId)}
+            frame={answer.inFrame}
+            outFrame={answer.outFrame}
+            captions
+            excerptOnly
+          />
+        </div>
+      )}
+    </>
+  );
+}
+
 export function Workbench({
   p,
   save,
   disabled,
   dirty,
   listening,
+  voiceOrigin,
 }: {
+  voiceOrigin?: string;
   listening?: ListeningSuggestion;
   p: Project;
   save: (draft: Revision) => void;
@@ -800,20 +896,30 @@ export function Workbench({
     [text, type] = useState(""),
     [request, ask] = useState("");
   const active = stack[cursor].edit,
-    cuts = active.acts.flat(),
+    cuts = useMemo(() => active.acts.flat(), [active.acts]),
     finish = active.finish;
   const [windReady, setWindReady] = useState(false);
   const fine = useRef<HTMLDetailsElement>(null);
   const level = useRef<HTMLSelectElement>(null);
-  const entrance = firstReturnShot(cuts);
-  const closing = closingPhotos(cuts, p.catalog!.clips, finish.duckDb);
+  const pauses = useMemo(() => musicPauses(cuts), [cuts]);
+  const cursorFrame = useRef(0);
+  const run = passageRun(cuts, at);
+  const recordings = useMemo(
+    () => answerAudioCuts(cuts, active.keptMoment),
+    [cuts, active.keptMoment],
+  );
+  const closing = closingPhotos(recordings, p.catalog!.clips, finish.duckDb);
+  function auditionFrame(frame: number) {
+    const shot = indexTimeline(cuts).locate(frame);
+    audition.current?.(shot.index, shot.offset);
+  }
   const bridgeRun =
     finish.duckDb === 0
       ? undefined
-      : bridgeAudition(cuts, photoRuns(cuts, p.catalog!.clips));
-  const audition = useRef<((shot: number, offset?: number) => void) | null>(
-    null,
-  );
+      : bridgeAudition(recordings, photoRuns(recordings, p.catalog!.clips));
+  const audition = useRef<
+    ((shot: number, offset?: number, resume?: boolean) => void) | null
+  >(null);
   const mark = active.keptMoment;
   const options = useMemo(
     () => ideas(p, request, active),
@@ -823,14 +929,39 @@ export function Workbench({
   const conflict =
     !!mark &&
     (protectedAt < 0 ||
-      (!sameMoment(mark, original.keptMoment) &&
+      (!mark.answer &&
+        !sameMoment(mark, original.keptMoment) &&
         cuts[protectedAt].outFrame !== mark.outFrame));
-  const conflictNotice = archival
-    ? "Este cambio altera los fotogramas de la toma protegida. Conserva sus límites o cambia la protección en Montaje."
-    : momentConflict;
+  const conflictNotice = mark?.answer
+    ? answerConflict
+    : archival
+      ? "Este cambio altera los fotogramas de la toma protegida. Conserva sus límites o cambia la protección en Montaje."
+      : momentConflict;
   const clips = p.catalog!.clips;
   const byId = new Map(clips.map((c) => [c.clipId, c]));
   const selected = byId.get(cuts[at].clipId)!;
+  const [answerContext, setAnswerContext] = useState(false);
+  const answers = useMemo(
+    () =>
+      archival ||
+      p.mode === "fixture" ||
+      p.evidence?.[selected.clipId]?.provider === "fixture" ||
+      p.indexErrors?.[selected.clipId]
+        ? []
+        : answerChoices(cuts, at, selected, answerContext),
+    [
+      archival,
+      p.mode,
+      p.evidence,
+      p.indexErrors,
+      selected,
+      cuts,
+      at,
+      answerContext,
+    ],
+  );
+  const protectedOffset =
+    mark && protectedAt >= 0 ? mark.inFrame - cuts[protectedAt].inFrame : 0;
   const missed = clips.filter(
     (c) => c.moments?.length && !cuts.some((x) => x.clipId === c.clipId),
   ).length;
@@ -867,18 +998,27 @@ export function Workbench({
     () => clippedSpeech(active.acts, p.catalog!),
     [active.acts, p.catalog],
   );
-  const silent = cuts.every((c) => c.muteMusic && !c.keepOriginalAudio);
-  const unscored = cuts
-    .filter((c) => c.muteMusic)
-    .reduce((n, c) => n + lengthOf(c), 0);
+  const recording = useMemo(
+    () =>
+      voiceOrigin && voiceOrigin === voiceScope(p, 1)
+        ? firstRecording(p)
+        : undefined,
+    [voiceOrigin, p],
+  );
+  const [checked, finishCheck] = useState(false);
+  const entrance = pauses.find((w) => w.end < total);
+  const unscored = pauses.reduce((n, w) => n + w.end - w.start, 0);
+  const silent = unscored === total && cuts.every((c) => !c.keepOriginalAudio);
   const [saved, offer] = useState<Revision>();
   const [older, setOlder] = useState<string>();
   const [reviewingFile, setReviewingFile] = useState(false);
+  const transport = useRef<HTMLButtonElement>(null);
   const [storageError, setStorageError] = useState(false);
   const key = recoveryKey(p);
   const edited = useRef(false);
   useEffect(() => {
     try {
+      finishCheck(true);
       const raw = sessionStorage.getItem(key);
       if (raw) {
         const found = recover(p, raw);
@@ -973,6 +1113,43 @@ export function Workbench({
     index = 0;
   return (
     <section className="bench">
+      {voiceOrigin &&
+        checked &&
+        !changed &&
+        !saved &&
+        !older &&
+        !reviewingFile &&
+        !storageError &&
+        !disabled && (
+          <div id="sonido-original">
+            {recording ? (
+              <RecordingTrial
+                key={projectSignal(p)}
+                p={p}
+                plan={recording}
+                origin={voiceOrigin}
+                focusOnOpen={stack.length === 1}
+                apply={() => {
+                  audition.current?.(recording.first, 0, false);
+                  commit(
+                    {
+                      ...active,
+                      name: "Sonido original",
+                      acts: recording.acts,
+                    },
+                    recording.first,
+                  );
+                  transport.current?.focus();
+                }}
+              />
+            ) : (
+              <p role="status">
+                La prueba ya no está disponible para esta versión. Vuelve al
+                resumen para ver las opciones actuales.
+              </p>
+            )}
+          </div>
+        )}
       <VoiceReplyReview
         p={p}
         blocked={
@@ -1036,7 +1213,11 @@ export function Workbench({
         <Preview
           p={p}
           draft={active}
+          transportRef={transport}
           onWindReady={setWindReady}
+          onPosition={(frame) => {
+            cursorFrame.current = frame;
+          }}
           at={at}
           jump={jump}
           auditionRef={audition}
@@ -1053,15 +1234,29 @@ export function Workbench({
               ) : (
                 <>
                   <button
-                    title="Ir a la toma protegida en la película"
-                    onClick={() => jump(protectedAt)}
+                    title={
+                      mark.answer
+                        ? "Ir al inicio de la respuesta protegida"
+                        : "Ir a la toma protegida en la película"
+                    }
+                    onClick={() =>
+                      mark.answer
+                        ? audition.current?.(
+                            protectedAt,
+                            protectedOffset,
+                            false,
+                          )
+                        : jump(protectedAt)
+                    }
                   >
                     <Pin size={15} />
-                    Toma protegida ·{" "}
+                    {mark.answer
+                      ? "Respuesta protegida"
+                      : "Toma protegida"} ·{" "}
                     {timecode(
                       cuts
                         .slice(0, protectedAt)
-                        .reduce((n, c) => n + lengthOf(c), 0),
+                        .reduce((n, c) => n + lengthOf(c), protectedOffset),
                     )}
                   </button>
                   <small>
@@ -1076,7 +1271,16 @@ export function Workbench({
                           : "sin sonido original"}{" "}
                         {mark.originalReduction &&
                           `−${mark.originalReduction} dB `}
-                        · {mark.muteMusic ? "sin música" : "con música"}
+                        ·{" "}
+                        {mark.answer?.mixChanges.length
+                          ? "con cambios de mezcla"
+                          : mark.muteMusic ||
+                              (pausedSource(mark)?.inFrame === mark.inFrame &&
+                                pausedSource(mark)?.outFrame === mark.outFrame)
+                            ? "sin música"
+                            : pausedSource(mark)
+                              ? "pausa parcial de música"
+                              : "con música"}
                       </>
                     )}
                   </small>
@@ -1249,10 +1453,34 @@ export function Workbench({
           else append(previous ? [previous, current] : [current]);
         }}
       />
+      {p.catalog &&
+        !disabled &&
+        !reviewingFile &&
+        !saved &&
+        !older &&
+        !storageError &&
+        !p.stories?.length &&
+        !p.proposal &&
+        !p.proposalId &&
+        !changed &&
+        exportStatus(p, false) === "Lista para ver" && (
+          <ReturnedMarks
+            key={projectSignal(p)}
+            p={p}
+            apply={(point, trial) => {
+              audition.current?.(point.index, point.offset, false);
+              commit(
+                { ...active, name: "Sin la foto", acts: trial.acts },
+                point.index,
+              );
+              transport.current?.focus();
+            }}
+          />
+        )}
       {total > p.edl!.durationFrames && (
         <small className="draftStatus">
           Versión ampliada · {seconds(total)}
-          {scoreFor(p.musicId)
+          {unscored !== total && scoreFor(p.musicId)
             ? " · Walzer adapta la música a la nueva duración en la prueba y al exportar."
             : ""}
         </small>
@@ -1271,13 +1499,24 @@ export function Workbench({
                   n = index++,
                   start = offset;
                 offset += lengthOf(c);
+                const pinned =
+                  protectedAt === n ||
+                  (protectedAt >= 0 &&
+                    mark?.answer &&
+                    c.clipId === mark.clipId &&
+                    c.inFrame < mark.outFrame &&
+                    mark.inFrame < c.outFrame);
                 const label =
                   labels[i] +
                   " · " +
                   seconds(start) +
                   " · " +
                   clip.description +
-                  (protectedAt === n ? " · Toma protegida" : "");
+                  (pinned
+                    ? mark?.answer
+                      ? " · Respuesta protegida"
+                      : " · Toma protegida"
+                    : "");
                 return (
                   <a
                     draggable
@@ -1313,7 +1552,7 @@ export function Workbench({
                       src={media(p, clip.keyframeIds[1])}
                     />
                     <span>
-                      {protectedAt === n && <Pin size={12} />}
+                      {pinned && <Pin size={12} />}
                       {i + 1}.{j + 1}
                     </span>
                     {p.grid?.beats
@@ -1343,9 +1582,11 @@ export function Workbench({
                   ? c.keepOriginalAudio
                     ? "Solo original"
                     : "Silencio"
-                  : c.keepOriginalAudio
-                    ? "Mezcla"
-                    : "Música";
+                  : pausedSource(c)
+                    ? "Pausa parcial"
+                    : c.keepOriginalAudio
+                      ? "Mezcla"
+                      : "Música";
                 return (
                   <button
                     key={i}
@@ -1428,14 +1669,64 @@ export function Workbench({
         </div>
       </div>
       <div className="momentActions">
-        {at !== protectedAt && (
+        {!!answers.length && (
+          <>
+            <label>
+              <input
+                type="checkbox"
+                checked={answerContext}
+                onChange={(e) => setAnswerContext(e.currentTarget.checked)}
+              />{" "}
+              Incluir el contexto audible antes y después
+            </label>
+            {answers.map((answer) => (
+              <div
+                className="answerChoice"
+                role="group"
+                aria-label={
+                  "Respuesta del original · " + timecode(answer.inFrame)
+                }
+                key={[
+                  at,
+                  answer.clipId,
+                  answer.inFrame,
+                  answer.outFrame,
+                  cursor,
+                ].join("/")}
+              >
+                <HearAnswer p={p} original={selected} answer={answer} />
+                <button
+                  disabled={sameMoment(answer, mark)}
+                  onClick={() =>
+                    commit(
+                      { ...active, name: "Mi versión", keptMoment: answer },
+                      at,
+                    )
+                  }
+                >
+                  <Pin size={16} />
+                  {mark && !sameMoment(answer, mark)
+                    ? "Proteger esta respuesta en su lugar"
+                    : "Proteger respuesta completa"}{" "}
+                  ·{" "}
+                  {((answer.outFrame - answer.inFrame) / 30).toLocaleString(
+                    "es-CL",
+                    { maximumFractionDigits: 2 },
+                  )}{" "}
+                  s
+                </button>
+              </div>
+            ))}
+          </>
+        )}
+        {(at !== protectedAt || mark?.answer) && (
           <button
             onClick={() =>
               commit(
                 {
                   ...active,
                   name: "Mi versión",
-                  keptMoment: keepShot(cuts[at], p.catalog!),
+                  keptMoment: keepShot(cuts[at], p.catalog!, cuts),
                 },
                 at,
               )
@@ -1460,15 +1751,17 @@ export function Workbench({
         <small role={conflict ? "alert" : undefined}>
           {conflict
             ? conflictNotice
-            : archival
-              ? mark
-                ? `La toma ${protectedAt + 1} conserva sus fotogramas en otros montajes.`
-                : "Conserva los fotogramas de esta toma al probar otros montajes."
-              : mark
-                ? "La toma " +
-                  (protectedAt + 1) +
-                  " y su sonido se conservan en otros montajes."
-                : "Conserva este fragmento y su sonido al probar otros montajes."}
+            : mark?.answer
+              ? "Puedes cambiar la foto y recortar fuera de la respuesta. Se mantienen los niveles de cada toma y las pausas de la música. Los ajustes generales siguen disponibles."
+              : archival
+                ? mark
+                  ? `La toma ${protectedAt + 1} conserva sus fotogramas en otros montajes.`
+                  : "Conserva los fotogramas de esta toma al probar otros montajes."
+                : mark
+                  ? "La toma " +
+                    (protectedAt + 1) +
+                    " y su sonido se conservan en otros montajes."
+                  : "Conserva este fragmento y su sonido al probar otros montajes."}
         </small>
       </div>
       <details ref={fine}>
@@ -1484,6 +1777,21 @@ export function Workbench({
           apply={adjust}
           levelRef={level}
         />
+        {!archival && selected.hasAudio && !selected.photo && (
+          <MusicPassage
+            key={[
+              selected.clipId,
+              run.first,
+              cuts[run.first].inFrame,
+              cuts[run.last].outFrame,
+            ].join("/")}
+            acts={active.acts}
+            at={at}
+            cursor={() => cursorFrame.current}
+            apply={adjust}
+            audition={auditionFrame}
+          />
+        )}
         {clips.some((c) => c.hasAudio) && (
           <div className="mixControl">
             <label>
@@ -1599,9 +1907,9 @@ export function Workbench({
                 <button
                   type="button"
                   onClick={() =>
-                    audition.current?.(
-                      closing.before,
-                      Math.max(0, lengthOf(cuts[closing.before]) - 45),
+                    auditionFrame(
+                      closing.start -
+                        Math.min(45, lengthOf(recordings[closing.before])),
                     )
                   }
                 >
@@ -1617,7 +1925,7 @@ export function Workbench({
               <input
                 type="checkbox"
                 checked={!!finish.quietReturn}
-                disabled={entrance < 0 && !finish.quietReturn}
+                disabled={!entrance && !finish.quietReturn}
                 onChange={(e) =>
                   finishWith({ quietReturn: e.currentTarget.checked })
                 }
@@ -1626,15 +1934,12 @@ export function Workbench({
               Suavizar la vuelta de la música
             </label>
             <small id="quietReturnHelp">
-              {entrance < 0
-                ? "Para oír este ajuste, deja una toma sin música seguida de otra con música."
+              {!entrance
+                ? "Para oír este ajuste, deja una pausa seguida de música."
                 : "Después de cada pausa, la pista vuelve como máximo al 40 % durante 1,5 segundos y recupera su nivel en los seis siguientes. Se conserva el sonido de la grabación."}
             </small>
-            {entrance >= 0 && (
-              <button
-                type="button"
-                onClick={() => audition.current?.(entrance)}
-              >
+            {entrance && (
+              <button type="button" onClick={() => auditionFrame(entrance.end)}>
                 Escuchar la primera vuelta
               </button>
             )}
@@ -1658,9 +1963,7 @@ export function Workbench({
             {bridgeRun && (
               <button
                 type="button"
-                onClick={() =>
-                  audition.current?.(bridgeRun.shot, bridgeRun.offset)
-                }
+                onClick={() => auditionFrame(bridgeRun.frame)}
               >
                 Escuchar el paso al ambiente
               </button>

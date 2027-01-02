@@ -1,3 +1,5 @@
+import { mixBytes } from "../../workspace-space";
+import { checkSpace } from "../media/space";
 import { privateTags, viewingTags } from "../media/metadata";
 import { completeSilentSamples } from "../../archival-silence";
 import {
@@ -10,8 +12,9 @@ import {
 } from "../../music-bridge";
 import {
   attenuation,
+  answerAudioCuts,
+  overlapsAnswer,
   endingRamp,
-  firstReturnShot,
   quietReturn,
   musicPauses,
   downFrames,
@@ -31,7 +34,7 @@ import { Layer, Effect } from "effect";
 import { renameSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import type { Project } from "../../schemas/commands";
-import type { RenderPlan, Edl } from "../../schemas/contracts";
+import type { RenderPlan, Edl, KeptMoment } from "../../schemas/contracts";
 import {
   RenderEngine,
   FfmpegRenderError,
@@ -41,6 +44,8 @@ import { artifact } from "../jobs/db";
 import { ff, probe, isStorageFailure, frameProgress } from "../media/process";
 import { fingerprint } from "../media/ingest";
 import { hash } from "../editorial/bounds";
+
+type Cut = Edl["acts"][number][number];
 
 export const gain = attenuation();
 
@@ -118,9 +123,10 @@ export function ambienceFilter(log: string, samples: number, last: boolean) {
 // Ramps are sample-based so a half-second cut still keeps its full duration.
 // Preserve a continuous recording across two adjacent editorial regions.
 export function edgeFades(
-  cuts: ReadonlyArray<Edl["acts"][number][number]>,
+  cuts: readonly Cut[],
   i: number,
   ambient = false,
+  mark?: KeptMoment,
 ) {
   const c = cuts[i],
     before = cuts[i - 1],
@@ -135,13 +141,17 @@ export function edgeFades(
     after.clipId === c.clipId &&
     after.inFrame === c.outFrame;
   const samples = (c.outFrame - c.inFrame) * 1600;
-  const attack = ambient ? Math.min(9600, Math.floor(samples / 4)) : 576;
-  const release = ambient
+  let attack = ambient ? Math.min(9600, Math.floor(samples / 4)) : 576;
+  let release = ambient
     ? Math.min(i === cuts.length - 1 ? 28800 : 14400, Math.floor(samples / 3))
     : 1200;
+  if (mark && overlapsAnswer(c, mark)) {
+    attack = Math.min(attack, Math.max(0, mark.inFrame - c.inFrame) * 1600);
+    release = Math.min(release, Math.max(0, c.outFrame - mark.outFrame) * 1600);
+  }
   return (
-    (open ? "" : ",afade=t=in:ss=0:ns=" + attack + ":curve=qsin") +
-    (close
+    (open || !attack ? "" : ",afade=t=in:ss=0:ns=" + attack + ":curve=qsin") +
+    (close || !release
       ? ""
       : ",afade=t=out:ss=" +
         (samples - release) +
@@ -151,14 +161,16 @@ export function edgeFades(
   );
 }
 // Contiguous pieces of the same recording have no silence at their seam.
-// Bridge a gain step over 5 ms on the quieter side, never in its neighbour.
+// Bridge a gain step over 5 ms on the quieter side. At either boundary
+// of the protected answer, put the transition in the exterior handle.
 export function recordingLevel(
-  cuts: ReadonlyArray<Edl["acts"][number][number]>,
+  cuts: readonly Cut[],
   i: number,
+  mark?: KeptMoment,
 ) {
   const cut = cuts[i];
-  if (!cut.keepOriginalAudio || !cut.originalReduction) return "";
-  const gain = attenuation(cut.originalReduction);
+  if (!cut.keepOriginalAudio) return "";
+  const gain = attenuation(cut.originalReduction ?? 0);
   const adjacent = (n: number) => {
     const other = cuts[n];
     if (
@@ -167,11 +179,17 @@ export function recordingLevel(
       (n < i ? other.outFrame !== cut.inFrame : other.inFrame !== cut.outFrame)
     )
       return 0;
-    return Math.max(0, attenuation(other.originalReduction ?? 0) - gain);
+    const delta = attenuation(other.originalReduction ?? 0) - gain;
+    if (mark?.answer && mark.clipId === cut.clipId) {
+      const boundary = n < i ? cut.inFrame : cut.outFrame;
+      if (boundary === mark.inFrame) return n < i ? 0 : delta;
+      if (boundary === mark.outFrame) return n < i ? delta : 0;
+    }
+    return Math.max(0, delta);
   };
   const left = adjacent(i - 1),
     right = adjacent(i + 1);
-  if (!left && !right) return ",volume=" + gain;
+  if (!left && !right) return cut.originalReduction ? ",volume=" + gain : "";
   const last = (cut.outFrame - cut.inFrame) * 1600 - 1;
   return (
     ",aeval=exprs='val(ch)*(" +
@@ -185,11 +203,16 @@ export function recordingLevel(
     "-n)/240))':c=same"
   );
 }
-export function ducking(e: Edl, audible: boolean[], softened: boolean[] = []) {
+export function ducking(
+  timeline: Edl | readonly Cut[],
+  audible: boolean[],
+  softened: boolean[] = [],
+) {
   let t = 0;
   const windows: { start: number; end: number; down?: number; up?: number }[] =
     [];
-  e.acts.flat().forEach((x, i) => {
+  const cuts = "acts" in timeline ? timeline.acts.flat() : timeline;
+  cuts.forEach((x, i) => {
     const end = t + x.outFrame - x.inFrame;
     if (x.keepOriginalAudio && audible[i]) {
       const last = windows.at(-1);
@@ -492,8 +515,10 @@ export function trackEncoder(p: Project, tmp: string) {
     track: string,
     signal: AbortSignal,
   ) {
-    const cuts = plan.edl.acts.flat(),
+    const shots = plan.edl.acts.flat(),
       total = plan.edl.durationFrames;
+    const mark = plan.edl.keptMoment;
+    const cuts = answerAudioCuts(shots, mark);
     if (plan.archivalSilence) {
       // Only the checked private PCM bed can enter this delivery. Keep its
       // exact sample endpoint in the MP4 edit list, including fractional seconds.
@@ -525,6 +550,7 @@ export function trackEncoder(p: Project, tmp: string) {
       const length = c.outFrame - c.inFrame;
       const ambient =
         !!p.finish?.softenAmbience &&
+        !overlapsAnswer(c, mark) &&
         !connectedRecording(cuts, i) &&
         ambientEdge(
           c,
@@ -543,7 +569,7 @@ export function trackEncoder(p: Project, tmp: string) {
         if (c.originalReduction && !audible[i])
           throw Error(
             "No detecté sonido suficiente en la toma " +
-              (i + 1) +
+              (shots.findIndex((shot) => shot.cutId === c.cutId) + 1) +
               ". Vuelve a 0 dB en Montaje o elige otra grabación.",
           );
         if (ambient)
@@ -570,6 +596,7 @@ export function trackEncoder(p: Project, tmp: string) {
               cuts,
               i,
               ambient || (p.finish?.duckDb === 7 && !c.muteMusic),
+              mark,
             )) +
           (reducedMic
             ? ",asplit=2[r" +
@@ -579,15 +606,15 @@ export function trackEncoder(p: Project, tmp: string) {
               "];[level" +
               i +
               "]anull" +
-              recordingLevel(cuts, i)
+              recordingLevel(cuts, i, mark)
             : "") +
           "[a" +
           i +
           "]",
       );
     }
-    const pauses = musicPauses(cuts);
-    const windows = ducking(plan.edl, audible, softened);
+    const pauses = musicPauses(shots);
+    const windows = ducking(cuts, audible, softened);
     const ramps = windows.map(
       ({ start, end, down = 0.05, up = 0.15 }) =>
         `max(0,min(1,min((t-${start / 30}+0.05)/${down},(${end / 30}+0.15-t)/${up})))`,
@@ -653,7 +680,7 @@ export function trackEncoder(p: Project, tmp: string) {
       !reducedMic &&
       (tail ||
         curves.length > 0 ||
-        (p.finish?.quietReturn && firstReturnShot(cuts) >= 0));
+        (p.finish?.quietReturn && pauses.some((w) => w.end < total)));
     const reference =
       reducedMic || anchorBed ? join(tmp, "reference.wav") : undefined;
     const original =
@@ -716,6 +743,8 @@ export function trackEncoder(p: Project, tmp: string) {
       "2",
       path,
     ];
+    // The mastering reference, when present, is written with the mix.
+    await checkSpace(tmp, mixBytes(total) * (reference ? 2 : 1), "mix");
     await ff(
       [
         ...audio,
@@ -959,11 +988,13 @@ export function FfmpegEngineLive(p: Project, tmp: string, picture?: string) {
     Effect.tryPromise({
       try: task,
       catch: (e) =>
-        isStorageFailure(e)
-          ? new StorageError({ reason: "Error de almacenamiento." })
-          : new FfmpegRenderError({
-              reason: e instanceof Error ? e.message : "Error al exportar.",
-            }),
+        e instanceof StorageError
+          ? e
+          : isStorageFailure(e)
+            ? new StorageError({ reason: "Error de almacenamiento." })
+            : new FfmpegRenderError({
+                reason: e instanceof Error ? e.message : "Error al exportar.",
+              }),
     });
   return Layer.succeed(RenderEngine)({
     render: (plan) => wrap((s) => render(plan, s)),

@@ -10,13 +10,28 @@ import type {
 
 export type Admit = Extract<OwnerAction, { action: "admit" }>;
 
-export function PermissionDays({ received = false }: { received?: boolean }) {
+export function PermissionDays({
+  explicit = false,
+  received = false,
+}: {
+  explicit?: boolean;
+  received?: boolean;
+}) {
   return (
     <label>
       {received
         ? "Duración al añadir una película"
         : "Permiso para esta versión"}
-      <select name="days" defaultValue="7">
+      <select
+        name="days"
+        defaultValue={explicit ? "" : "7"}
+        required={explicit}
+      >
+        {explicit && (
+          <option disabled value="">
+            Elige una duración
+          </option>
+        )}
         <option value="1">24 horas</option>
         <option value="7">7 días</option>
         <option value="30">30 días</option>
@@ -60,13 +75,15 @@ export function Arrivals({
   const screen = screens.find((s) => s.id === selected);
   return (
     <>
-      <h2>Películas recibidas</h2>
+      <h2>{shelf.relay ? "Edición autorizada" : "Películas recibidas"}</h2>
       <p>
-        {shelf.external
-          ? "Las carpetas de este disco contienen tus películas. Déjalo conectado mientras das permiso a una TV. Después podrás desconectarlo y seguir viendo esa película."
-          : "Copia aquí la carpeta completa que te entregaron. Puedes cambiarle el nombre. Cada película aparecerá al terminar de copiarse."}
+        {shelf.relay
+          ? "Elige cuánto tiempo podrá ver la película cada TV. Se guarda una sola copia en este equipo. Para retirar un permiso, elige el nombre de la TV."
+          : shelf.external
+            ? "Las carpetas de este disco contienen tus películas. Déjalo conectado mientras das permiso a una TV. Después podrás desconectarlo y seguir viendo esa película."
+            : "Copia aquí la carpeta completa que te entregaron. Puedes cambiarle el nombre. Cada película aparecerá al terminar de copiarse."}
       </p>
-      <Folder path={shelf.folder} />
+      {!shelf.relay && <Folder path={shelf.folder} />}
       {shelf.offline && (
         <p role="alert">
           La carpeta de películas está desconectada. Vuelve a conectar el disco
@@ -113,9 +130,9 @@ export function Arrivals({
               (c) => c.manifest === button?.value,
             );
             if (!edition) return;
-            const days = Number(
-              new FormData(e.currentTarget).get("days") ?? 1,
-            ) as Publish["days"];
+            const selectedDays = new FormData(e.currentTarget).get("days");
+            if (shelf.relay && !selectedDays) return;
+            const days = Number(selectedDays ?? 1) as Publish["days"];
             admit(
               {
                 action: "admit",
@@ -146,7 +163,15 @@ export function Arrivals({
                   ))}
                 </select>
               </label>
-              {screen && !screen.guest && <PermissionDays received />}
+              {screen &&
+                !screen.guest &&
+                !(shelf.relay && screen.grants.length) && (
+                  <PermissionDays
+                    key={shelf.relay ? screen.id : undefined}
+                    explicit={shelf.relay}
+                    received={!shelf.relay}
+                  />
+                )}
             </fieldset>
           )}
           <div className="arrivals">
@@ -204,7 +229,7 @@ export function Arrivals({
           </div>
         </form>
       )}
-      {screen && (
+      {screen && !shelf.relay && (
         <small>
           Al dar permiso se comprueban los archivos y se guarda una copia para
           esa pantalla. Puedes retirarla desde el nombre de la TV. La carpeta

@@ -476,9 +476,43 @@ test("comparar las voces de una grabación y exportar la conversación elegida",
   await settings.click();
   await expect(from).toHaveValue(id);
   await expect(home).toHaveCount(0);
-  await page.getByRole("button", { name: "Recuperar sugerencia" }).click();
-  await expect(home).toBeVisible();
+  const next = page.getByRole("button", { name: "Buscar otro fragmento" });
+  const restoreVoice = page.getByRole("button", {
+    name: "Recuperar sugerencia",
+  });
+  await expect(next).toBeVisible({ timeout: 5000 });
+  const priorRequests = passages.length;
   await page.setViewportSize({ width: 320, height: 730 });
+  await next.focus();
+  await page.keyboard.press("Enter");
+  await expect(home.getByText("¿Reconoces este momento?")).toBeFocused();
+  await expect(missed).toHaveCount(0);
+  await expect(tryReply).toHaveCount(0);
+  expect(passages).toHaveLength(priorRequests);
+  expect((await replay()).status()).toBe(404);
+  await home.getByRole("button", { name: "Escuchar el fragmento" }).click();
+  await expect(tryReply).toBeVisible();
+  const alternative = new URL(passages.at(-1)!).searchParams;
+  expect(alternative.get("moment")).toBe(params.get("moment"));
+  expect(
+    Number(alternative.get("to")) <= Number(params.get("from")) ||
+      Number(alternative.get("from")) >= Number(params.get("to")),
+  ).toBe(true);
+  const hide = home.getByRole("button", { name: "Descartar esta sugerencia" });
+  await hide.click();
+  await expect(home).toHaveCount(0);
+  await expect(next).toHaveCount(0);
+  await expect(page.getByText(/Por ahora no hay otro fragmento/)).toBeVisible();
+  await restoreVoice.click();
+  await expect(home.getByText("¿Reconoces este momento?")).toBeFocused();
+  await expect(missed).toHaveCount(0);
+  await expect(tryReply).toHaveCount(0);
+  await from.selectOption("");
+  await expect(from).toHaveValue("");
+  await expect(home).toHaveCount(0);
+  await from.selectOption(id);
+  await expect(home).toBeVisible();
+  expect((await replay()).status()).toBe(404);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(
     320,
   );
@@ -495,10 +529,56 @@ test("comparar las voces de una grabación y exportar la conversación elegida",
     name: "Una voz para el montaje",
   });
   await expect(secondOffer).toContainText("Después de la toma 3");
-  await from.selectOption("");
+  await page
+    .getByRole("button", { name: "Buscar recuerdos en mis proyectos" })
+    .click();
+  const form = page.getByRole("search", {
+    name: "Buscar en la biblioteca local",
+  });
+  await form
+    .getByRole("checkbox", {
+      name: "Escuchar la misma frase en distintos años",
+    })
+    .check();
+  const phrase = form.getByRole("searchbox");
+  await phrase.fill("que empiece el viaje");
+  await phrase.press("Enter");
+  const privateResult = page.getByText(
+    /No encontramos la frase en grabaciones distintas/,
+  );
+  await expect(privateResult).toBeVisible();
+  // Even if the owner's Home refetch stalls, tell the other tab promptly.
+  let paused = false;
+  let unlock!: () => void;
+  const waiting = new Promise<void>((resolve) => {
+    unlock = resolve;
+  });
+  const freeze = async (route: import("@playwright/test").Route) => {
+    const request = route.request();
+    if (
+      request.method() === "POST" &&
+      !request.postData()?.includes("choose")
+    ) {
+      paused = true;
+      await waiting;
+    }
+    await route.continue().catch(() => {});
+  };
+  await page.route("**/*", freeze);
+  try {
+    await from.selectOption("");
+    await expect.poll(() => paused).toBe(true);
+    await expect(secondOffer).toContainText("ya no están disponibles", {
+      timeout: 4500,
+    });
+  } finally {
+    unlock();
+    await page.unroute("**/*", freeze);
+  }
   await expect(home).toHaveCount(0);
   await expect(from).toHaveValue("");
-  await expect(secondOffer).toContainText("ya no están disponibles");
+  await expect(privateResult).toBeVisible();
+  await expect(page.getByText(/Han cambiado las notas de año/)).toHaveCount(0);
   await expect(
     secondOffer.getByRole("button", { name: "Añadir al borrador" }),
   ).toHaveCount(0);

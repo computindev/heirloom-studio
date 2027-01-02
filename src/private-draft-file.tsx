@@ -30,8 +30,18 @@ function Changes({
   open: EditStep;
   file: EditStep;
 }) {
-  const before = reviewVersion(open.edit.acts, p.catalog!, open.edit.finish);
-  const after = reviewVersion(file.edit.acts, p.catalog!, file.edit.finish);
+  const before = reviewVersion(
+    open.edit.acts,
+    p.catalog!,
+    open.edit.finish,
+    open.edit.keptMoment,
+  );
+  const after = reviewVersion(
+    file.edit.acts,
+    p.catalog!,
+    file.edit.finish,
+    file.edit.keptMoment,
+  );
   const changes: { label: string; saved: string; proposal: string }[] =
     finishChanges(before, after);
   function protection(step: EditStep) {
@@ -39,6 +49,7 @@ function Changes({
     if (!mark) return "Sin toma protegida";
     const source = p.catalog!.clips.find((c) => c.clipId === mark.clipId);
     return (
+      (mark.answer ? "Respuesta protegida · " : "") +
       (source?.description || "Toma protegida") +
       " · " +
       timecode(mark.inFrame) +
@@ -107,6 +118,12 @@ export function PrivateDraftFile({
   const request = useRef(0);
   const opener = useRef<HTMLInputElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
+  // Do this in the same commit that mounts the review. A later frame can
+  // otherwise interrupt a selection or paste in a field the owner has moved to.
+  useLayoutEffect(() => {
+    if (copy && document.activeElement === opener.current)
+      heading.current?.focus();
+  }, [copy]);
   const signal = projectSignal(p);
   const blocked = pendingRecovery || disabled;
   // Clear private review data on a different local decision, changed subject,
@@ -178,7 +195,6 @@ export function PrivateDraftFile({
       if (latest !== signal) throw new DraftFileError(staleDraftFile);
       if (file) {
         offer(next);
-        requestAnimationFrame(() => heading.current?.focus());
       } else {
         offer(undefined);
         restore(next);

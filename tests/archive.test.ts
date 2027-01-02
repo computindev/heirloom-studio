@@ -30,7 +30,7 @@ import {
   readManifest,
   recovered,
 } from "../src/server/archive/format";
-import { keepShot } from "../src/kept-moment";
+import { answerChoices, keepShot, momentAt } from "../src/kept-moment";
 import { Catalog } from "../src/schemas/contracts";
 import { Schema } from "effect";
 import type { Project } from "../src/schemas/commands";
@@ -324,6 +324,48 @@ test("redaction preserves protection without carrying the words or accepting a d
         revisions: [{ ...revision, edl: { ...revision.edl, keptMoment } }],
       }),
     ).toThrow();
+});
+
+test("a protected answer survives a word-free archive and still requires its original audible range", () => {
+  const edl = approved.edl!;
+  const cuts = edl.acts.flat();
+  const at = cuts.findIndex((cut) => cut.keepOriginalAudio);
+  const source = approved.catalog!.clips.find(
+    (clip) => clip.clipId === cuts[at].clipId,
+  )!;
+  const [mark] = answerChoices(cuts, at, source);
+  expect(mark.answer).toBeDefined();
+  const revision = captureRevision(
+    { ...approved, edl: { ...edl, keptMoment: mark } },
+    new Set(),
+  );
+  const copy = readManifest({
+    ...read(bundle),
+    includeTranscripts: false,
+    captionRevisions: [],
+    revisions: [revision],
+  });
+  expect(JSON.stringify(copy)).not.toContain(privateLine);
+  const restored = recovered(copy, copy.revisions[0]);
+  expect(restored.edl?.keptMoment).toEqual(mark);
+  expect(momentAt(restored.edl!.acts.flat(), mark)).toBe(at);
+  expect(() =>
+    readManifest({
+      ...copy,
+      revisions: [
+        {
+          ...revision,
+          edl: {
+            ...revision.edl,
+            keptMoment: {
+              ...mark,
+              answer: { ...mark.answer!, outFrame: mark.answer!.outFrame - 1 },
+            },
+          },
+        },
+      ],
+    }),
+  ).toThrow();
 });
 
 test.each([
@@ -1383,6 +1425,39 @@ test("private notes require separate consent, matching project and bytes, and re
   expect(db.get(id)).toEqual(old);
   expect(JSON.stringify(db.get(copy.projectId))).not.toContain("PRIVATE-NOTE");
   expect(db.get(copy.projectId).consent).toBe(false);
+
+  const { transferPhrases } =
+    await import("../src/server/functions/phrase-transfer.server");
+  const selection = { projectId: id, selection: [entries[0].sourceHash] };
+  const outbound = await transferPhrases(selection);
+  const { file } = await transferPhrases({
+    ...selection,
+    approval: { review: outbound.review, consent: true },
+  });
+  const request = { projectId: copy.projectId, json: file };
+  const review = await transferPhrases(request);
+  expect(review.projectName).toBe(db.get(copy.projectId).name);
+  expect(review.rows[0].exists).toBe(false);
+  expect(years.getYearNotes(copy.projectId).voiceMarks).toEqual([]);
+  const applied = await transferPhrases({
+    ...request,
+    approval: { review: review.review, consent: true },
+  });
+  expect(applied.added).toBe(1);
+  expect(years.getYearNotes(copy.projectId).voiceMarks).toEqual(
+    localState.voiceMarks,
+  );
+  expect(readStore(work, (sql) => readRow(id, sql)).state).toEqual(localState);
+  const savedAgain = join(tmp, "new-copy-notes");
+  await exportProject(copy.projectId, savedAgain, {
+    ...opts,
+    originals: false,
+    transcripts: false,
+    notes: true,
+  });
+  const exported = readFileSync(join(savedAgain, "project.json"), "utf8");
+  expect(exported).not.toContain(hash(id));
+  expect(exported).not.toContain("PRIVATE-PHRASE");
 });
 
 test("invalid notebook fields, foreign sources and duplicate notes invalidate even a rechecksummed v1 index", async () => {

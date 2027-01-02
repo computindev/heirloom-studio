@@ -1,7 +1,15 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import {
+  useEffect,
+  useEffectEvent,
+  useMemo,
+  useRef,
+  useState,
+  type FormEvent,
+} from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
-  announceNotebookChange,
+  announceVoiceChange,
+  useVoiceChanges,
   useNotebookChanges,
 } from "./notebook-notifications";
 import { useNavigate } from "@tanstack/react-router";
@@ -26,12 +34,14 @@ import {
 } from "./library-finder-handoff";
 import {
   searchLibrary,
+  checkMarkedSource,
   voiceIdea,
   changeVoiceIdea,
 } from "./server/functions/finder";
 import { ClipPreview } from "./clip-explorer";
 import { cueTime, previewNeedsReview } from "./clip-search";
 import type { Project } from "./schemas/commands";
+import { TwoRecordings } from "./two-recordings";
 import "./library-finder.css";
 
 const reasons: Record<MemoryReason, string> = {
@@ -44,6 +54,10 @@ const reasons: Record<MemoryReason, string> = {
   abrazo: "Abrazo señalado",
   note: "Nota privada de año",
 };
+
+function pauseOnDetach(video: HTMLVideoElement | null) {
+  if (video) return () => video.pause();
+}
 
 const scopeUnavailable =
   "Este proyecto ya no tiene clips disponibles para la búsqueda. Elige otro.";
@@ -120,14 +134,23 @@ export function LibraryFinder({ projects }: LibraryProps) {
 type ListenProps = LibraryProps & { active: boolean; onListen: () => void };
 function FinderForm({ projects, active, onListen }: ListenProps) {
   const [preview, setPreview] = useState<MemoryMatch | YearPhraseMatch>();
+  const [film, setFilm] = useState<YearPhraseMatch>();
+  const [failedFilms, setFailedFilms] = useState<string[]>([]);
   useEffect(() => {
-    if (!active) setPreview(undefined);
+    if (!active) {
+      setPreview(undefined);
+      setFilm(undefined);
+    }
   }, [active]);
   const [query, setQuery] = useState("");
   const [projectId, setProjectId] = useState("");
   const [searchedCatalog, setSearchedCatalog] = useState<Project["catalog"]>();
-  const [compareYears, setCompareYears] = useState(false);
-  const [includeYearNotes, setIncludeYearNotes] = useState(false);
+  const [mode, setMode] = useState<"clips" | "notes" | "marks" | "years">(
+    "clips",
+  );
+  const markedPhrases = mode === "marks";
+  const compareYears = mode === "years";
+  const includeYearNotes = mode === "notes";
   const [searchResult, setResult] = useState<FinderResult>();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -142,6 +165,7 @@ function FinderForm({ projects, active, onListen }: ListenProps) {
     : finderInput({
         query,
         includeYearNotes,
+        ...(markedPhrases && { markedPhrases: true }),
         ...(compareYears && { compareYears: true }),
         ...(projectId && { projectId }),
       });
@@ -153,17 +177,54 @@ function FinderForm({ projects, active, onListen }: ListenProps) {
     if (!current) resetResult();
   }, [catalog, current]);
 
+  useEffect(() => {
+    if (!markedPhrases) return;
+    function leave() {
+      resetResult();
+      setQuery("");
+      setMode("clips");
+    }
+    const hide = () => {
+      if (document.hidden) leave();
+    };
+    document.addEventListener("visibilitychange", hide);
+    window.addEventListener("pagehide", leave);
+    return () => {
+      document.removeEventListener("visibilitychange", hide);
+      window.removeEventListener("pagehide", leave);
+    };
+  }, [markedPhrases]);
+
   useNotebookChanges(() => {
+    if (markedPhrases) setQuery("");
     if (searchResult || request.current) {
       resetResult();
       setError("Han cambiado las notas de año. Vuelve a buscar la frase.");
     }
-  }, compareYears);
+  }, compareYears || markedPhrases);
+
+  function unavailable() {
+    resetResult();
+    if (markedPhrases) setQuery("");
+    setError(
+      markedPhrases
+        ? "Este momento ha cambiado o ya no está disponible. Vuelve a buscar la frase."
+        : "La comparación ya no está disponible. Vuelve a buscar la frase.",
+    );
+  }
+
+  function changeMode(next: typeof mode) {
+    if (markedPhrases) setQuery("");
+    setMode(next);
+    resetResult();
+  }
 
   function resetResult() {
     request.current?.abort();
     request.current = null;
     setPreview(undefined);
+    setFilm(undefined);
+    setFailedFilms([]);
     setResult(undefined);
     setError("");
     setBusy(false);
@@ -235,7 +296,7 @@ function FinderForm({ projects, active, onListen }: ListenProps) {
         onSubmit={(event) => void submit(event)}
       >
         <p id="memory-finder-hint">
-          {compareYears
+          {compareYears || markedPhrases
             ? "Escribe las palabras que recuerdas, por ejemplo, «te quiero»."
             : "Busca en los clips guardados, por ejemplo, «risas en el lago»."}
         </p>
@@ -245,7 +306,7 @@ function FinderForm({ projects, active, onListen }: ListenProps) {
             aria-label="Pista del recuerdo"
             aria-describedby="memory-finder-hint"
             placeholder={
-              compareYears
+              compareYears || markedPhrases
                 ? "Las palabras de la frase"
                 : "Una frase, un lugar o un momento"
             }
@@ -270,6 +331,7 @@ function FinderForm({ projects, active, onListen }: ListenProps) {
               value={projectId}
               onChange={(event) => {
                 setProjectId(event.currentTarget.value);
+                if (markedPhrases) setQuery("");
                 resetResult();
               }}
             >
@@ -287,14 +349,13 @@ function FinderForm({ projects, active, onListen }: ListenProps) {
             </select>
           </label>
         )}
-        {!compareYears && (
+        {!compareYears && !markedPhrases && (
           <label className="memoryFinderOptIn">
             <input
               type="checkbox"
               checked={includeYearNotes}
               onChange={(event) => {
-                setIncludeYearNotes(event.currentTarget.checked);
-                resetResult();
+                changeMode(event.currentTarget.checked ? "notes" : "clips");
               }}
             />
             Incluir notas privadas de año en esta búsqueda
@@ -303,12 +364,27 @@ function FinderForm({ projects, active, onListen }: ListenProps) {
         <label className="memoryFinderOptIn">
           <input
             type="checkbox"
+            checked={markedPhrases}
+            aria-describedby={markedPhrases ? "memory-finder-marks" : undefined}
+            onChange={(event) => {
+              changeMode(event.currentTarget.checked ? "marks" : "clips");
+            }}
+          />
+          Buscar en mis frases marcadas
+        </label>
+        {markedPhrases && (
+          <p id="memory-finder-marks">
+            Esta búsqueda muestra las palabras y el fragmento que guardaste en
+            tus notas privadas.
+          </p>
+        )}
+        <label className="memoryFinderOptIn">
+          <input
+            type="checkbox"
             checked={compareYears}
             aria-describedby="memory-finder-years"
             onChange={(event) => {
-              setCompareYears(event.currentTarget.checked);
-              setIncludeYearNotes(false);
-              resetResult();
+              changeMode(event.currentTarget.checked ? "years" : "clips");
             }}
           />
           Escuchar la misma frase en distintos años
@@ -333,11 +409,15 @@ function FinderForm({ projects, active, onListen }: ListenProps) {
                 ? result.matches.length
                   ? `La frase aparece en ${result.matches.length} años${result.resultLimit ? " mostrados" : ""}. Elige un año para escucharla.`
                   : "No encontramos la frase en grabaciones distintas de al menos dos años confirmados."
-                : result.suggestionsNeeded
-                  ? "Prueba con un lugar, una palabra de la frase o un momento, como «risas»."
-                  : result.matches.length
-                    ? `${result.matches.length} ${result.matches.length === 1 ? "coincidencia" : "coincidencias"}${result.resultLimit ? " mostradas" : ""}`
-                    : "No encontramos coincidencias en los clips consultados. Prueba con otra palabra."}
+                : markedPhrases
+                  ? result.matches.length
+                    ? `${result.matches.length} ${result.matches.length === 1 ? "frase marcada" : "frases marcadas"}`
+                    : "No encontramos esas palabras en tus frases marcadas."
+                  : result.suggestionsNeeded
+                    ? "Prueba con un lugar, una palabra de la frase o un momento, como «risas»."
+                    : result.matches.length
+                      ? `${result.matches.length} ${result.matches.length === 1 ? "coincidencia" : "coincidencias"}${result.resultLimit ? " mostradas" : ""}`
+                      : "No encontramos coincidencias en los clips consultados. Prueba con otra palabra."}
             </p>
             {compareYears && !result.matches.length && (
               <p>
@@ -382,6 +462,11 @@ function FinderForm({ projects, active, onListen }: ListenProps) {
                 ?.label ?? hit.projectName;
             const year =
               "documentedYear" in hit ? hit.documentedYear : undefined;
+            const marked =
+              "documentedYear" in hit && hit.markedWords ? hit : undefined;
+            const failedFilm =
+              !!marked?.savedFilm &&
+              failedFilms.includes(marked.savedFilm.review);
             const source = `${hit.photo ? "Foto" : "Clip"} ${hit.clipNumber}`;
             const cue =
               hit.outFrame === undefined ? "" : ` · ${cueTime(hit.inFrame)}`;
@@ -401,10 +486,15 @@ function FinderForm({ projects, active, onListen }: ListenProps) {
                   <p>
                     {source}
                     {cue}
+                    {marked && ` – ${cueTime(marked.outFrame)}`}
                   </p>
                   <p>
                     {hit.reasons.map((reason) => reasons[reason]).join(" · ")}
                   </p>
+                  {marked && <p>«{marked.markedWords}»</p>}
+                  {"documentedYear" in hit && hit.unverifiedSource && (
+                    <p>Esta copia no conserva la verificación del original.</p>
+                  )}
                   {hit.reviewAudio && (
                     <small>
                       Audio reservado o delicado. Tú decides si reproducirlo en
@@ -413,20 +503,41 @@ function FinderForm({ projects, active, onListen }: ListenProps) {
                   )}
                 </div>
                 <div className="actions">
-                  {result.matches.length > 1 && !hit.reviewAudio && (
+                  {(marked || result.matches.length > 1) &&
+                    !hit.reviewAudio && (
+                      <button
+                        type="button"
+                        aria-expanded={preview === hit}
+                        disabled={
+                          "documentedYear" in hit && hit.unverifiedSource
+                        }
+                        onClick={() => {
+                          onListen();
+                          setFilm(undefined);
+                          setPreview(hit);
+                        }}
+                      >
+                        {marked
+                          ? "Escuchar el original"
+                          : year
+                            ? `Escuchar ${year}`
+                            : hit.hasAudio
+                              ? "Escuchar aquí"
+                              : "Ver aquí"}
+                      </button>
+                    )}
+                  {marked?.savedFilm && (
                     <button
                       type="button"
-                      aria-expanded={preview === hit}
+                      aria-expanded={film === hit}
+                      disabled={failedFilm}
                       onClick={() => {
                         onListen();
-                        setPreview(hit);
+                        setPreview(undefined);
+                        setFilm(marked);
                       }}
                     >
-                      {year
-                        ? `Escuchar ${year}`
-                        : hit.hasAudio
-                          ? "Escuchar aquí"
-                          : "Ver aquí"}
+                      Ver en la película
                     </button>
                   )}
                   {!("documentedYear" in hit) && (
@@ -439,6 +550,36 @@ function FinderForm({ projects, active, onListen }: ListenProps) {
                     </button>
                   )}
                 </div>
+                {failedFilm && (
+                  <p role="status">
+                    No se pudo abrir esta película. Puedes escuchar el original.
+                  </p>
+                )}
+                {active && film === hit && marked?.savedFilm && (
+                  <section
+                    className="memoryPreview"
+                    aria-label="Frase en la película"
+                  >
+                    <strong>
+                      {projectLabel} · {cueTime(marked.savedFilm.frame)}
+                    </strong>
+                    <MarkedFilmPlayer
+                      hit={marked}
+                      edition={marked.savedFilm}
+                      onChecked={(available) => {
+                        if (!available) return unavailable();
+                        setFailedFilms((failed) => [
+                          ...failed,
+                          marked.savedFilm!.review,
+                        ]);
+                        setFilm(undefined);
+                      }}
+                    />
+                    <button type="button" onClick={() => setFilm(undefined)}>
+                      Cerrar película
+                    </button>
+                  </section>
+                )}
                 {active && preview === hit && (
                   <section
                     className="memoryPreview"
@@ -451,16 +592,7 @@ function FinderForm({ projects, active, onListen }: ListenProps) {
                     <InlinePreview
                       project={projects.find((p) => p.id === hit.projectId)}
                       hit={hit}
-                      onUnavailable={
-                        year
-                          ? () => {
-                              resetResult();
-                              setError(
-                                "La comparación ya no está disponible. Vuelve a buscar la frase.",
-                              );
-                            }
-                          : undefined
-                      }
+                      onUnavailable={year ? unavailable : undefined}
                     />
                     <button type="button" onClick={() => setPreview(undefined)}>
                       Cerrar vista previa
@@ -472,7 +604,67 @@ function FinderForm({ projects, active, onListen }: ListenProps) {
           })}
         </ul>
       )}
+      {input?.compareYears && result && result.matches.length > 1 && (
+        <TwoRecordings
+          input={input}
+          result={result}
+          active={active && !preview}
+          onReview={() => {
+            onListen();
+            setPreview(undefined);
+          }}
+          onUnavailable={unavailable}
+        />
+      )}
     </div>
+  );
+}
+
+function MarkedFilmPlayer({
+  hit,
+  edition,
+  onChecked,
+}: {
+  hit: YearPhraseMatch;
+  edition: NonNullable<YearPhraseMatch["savedFilm"]>;
+  onChecked: (sourceAvailable: boolean) => void;
+}) {
+  const [failed, setFailed] = useState(false);
+  const checked = useEffectEvent(onChecked);
+  useEffect(() => {
+    if (!failed || !hit.yearReview) return;
+    const controller = new AbortController();
+    void checkMarkedSource({
+      data: {
+        projectId: hit.projectId,
+        clipNumber: hit.clipNumber,
+        review: hit.yearReview,
+      },
+      signal: controller.signal,
+    })
+      .catch(() => false)
+      .then((available) => {
+        if (!controller.signal.aborted) checked(available);
+      });
+    return () => controller.abort();
+  }, [failed, hit]);
+  if (failed) return <p role="status">Comprobando el original…</p>;
+  return (
+    <video
+      controls
+      controlsList="nodownload noremoteplayback"
+      disableRemotePlayback
+      disablePictureInPicture
+      playsInline
+      preload="auto"
+      aria-label="Película en la frase marcada"
+      src={`/api/media/${hit.projectId}/${edition.movieId}?markedFilm=${edition.review}&source=${hit.clipNumber}`}
+      ref={pauseOnDetach}
+      onLoadedMetadata={(e) => {
+        e.currentTarget.currentTime = edition.frame / 30;
+      }}
+      onError={() => setFailed(true)}
+    />
   );
 }
 
@@ -520,6 +712,10 @@ function InlinePreview({
 function VoiceSuggestion({ projects, active, onListen }: ListenProps) {
   const [open, setOpen] = useState(false);
   const settings = useRef<HTMLButtonElement>(null);
+  const prompt = useRef<HTMLElement>(null);
+  const requested = useRef<{ token: string; opener: Element | null } | null>(
+    null,
+  );
   const navigate = useNavigate();
   const [heard, setHeard] = useState<string>();
   const audibleFrom = useRef<number | undefined>(undefined);
@@ -557,9 +753,20 @@ function VoiceSuggestion({ projects, active, onListen }: ListenProps) {
       : null;
   const token = current?.playback;
   const visible = active && !!token && playing === token;
-  useNotebookChanges(() => {
+  useEffect(() => {
+    if (busy || !requested.current) return;
+    const { token: next, opener } = requested.current;
+    requested.current = null;
+    if (
+      next === token &&
+      (document.activeElement === document.body ||
+        document.activeElement === opener)
+    )
+      prompt.current?.focus();
+  }, [busy, token]);
+  useVoiceChanges(() => {
     setPlaying(undefined);
-    void query.refetch();
+    void query.refetch({ cancelRefetch: !request.current });
   });
   useEffect(() => () => request.current?.abort(), []);
   useEffect(() => {
@@ -575,6 +782,7 @@ function VoiceSuggestion({ projects, active, onListen }: ListenProps) {
     if (request.current) return;
     const controller = new AbortController();
     request.current = controller;
+    const opener = document.activeElement;
     setPlaying(undefined);
     setError("");
     setBusy(true);
@@ -594,9 +802,18 @@ function VoiceSuggestion({ projects, active, onListen }: ListenProps) {
       } else {
         if (change.kind === "dismiss") {
           setOpen(true);
-          settings.current?.focus({ preventScroll: true });
+          if (
+            document.activeElement === document.body ||
+            document.activeElement === opener
+          )
+            settings.current?.focus({ preventScroll: true });
         }
-        announceNotebookChange();
+        if (
+          (change.kind === "another" || change.kind === "restore") &&
+          saved.suggestion
+        )
+          requested.current = { token: saved.suggestion.playback, opener };
+        announceVoiceChange();
         await query.refetch();
       }
     } catch {
@@ -634,7 +851,9 @@ function VoiceSuggestion({ projects, active, onListen }: ListenProps) {
           aria-label="Una voz fuera del montaje"
           className="voiceIdea memoryFinderBody"
         >
-          <strong>¿Reconoces este momento?</strong>
+          <strong tabIndex={-1} ref={prompt}>
+            ¿Reconoces este momento?
+          </strong>
           <p>
             {selected.label} · Clip {current.clipNumber}
           </p>
@@ -777,27 +996,52 @@ function VoiceSuggestion({ projects, active, onListen }: ListenProps) {
             </label>
             <p>
               Elige una película terminada para ver en Inicio un fragmento que
-              quedó fuera. Tú decides cuándo escuchar. Desactiva esta opción
-              para olvidar la selección en este equipo.
+              quedó fuera. Tú decides cuándo escuchar. Si cambias de película o
+              desactivas esta opción, se olvidarán los descartes.
             </p>
-            {data.hidden && selected ? (
+            {data.paused && selected ? (
               <>
                 <p role="status">
-                  Ocultamos este fragmento. Puedes recuperarlo aquí.
+                  {!data.hidden
+                    ? data.another
+                      ? "Ya no se puede recuperar ese fragmento. Puedes buscar otro sin reproducirlo."
+                      : "Ya no se puede recuperar ese fragmento. Para borrar los descartes, elige Desactivado."
+                    : data.another
+                      ? "Ocultamos este fragmento. Puedes recuperar la última sugerencia o buscar otra sin reproducirla."
+                      : "Por ahora no hay otro fragmento disponible. Puedes recuperar la última sugerencia."}
                 </p>
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={() =>
-                    void act({
-                      kind: "restore",
-                      version: data.version,
-                      key: data.hidden!,
-                    })
-                  }
-                >
-                  Recuperar sugerencia
-                </button>
+                <div className="actions">
+                  {data.another && (
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() =>
+                        void act({
+                          kind: "another",
+                          version: data.version,
+                          key: data.another!,
+                        })
+                      }
+                    >
+                      Buscar otro fragmento
+                    </button>
+                  )}
+                  {data.hidden && (
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() =>
+                        void act({
+                          kind: "restore",
+                          version: data.version,
+                          key: data.hidden!,
+                        })
+                      }
+                    >
+                      Recuperar sugerencia
+                    </button>
+                  )}
+                </div>
               </>
             ) : (
               data.project &&

@@ -1,3 +1,4 @@
+import { validMusicPause } from "./mix";
 import { canReduceWind, fieldMix } from "./wind";
 import { editableFrames } from "./photo-time";
 import { cutawayWindow } from "./cutaway";
@@ -61,12 +62,9 @@ export function checkedDraft(
   const acts: Sequence = value.acts.map((a) => [...a]);
   const cuts = acts.flat();
   const duration = value.durationFrames ?? p.edl.durationFrames;
-  if (
-    duration !== p.edl.durationFrames &&
-    ((!reviewOlder && duration < p.edl.durationFrames) ||
-      duration > editFrameLimit(p))
-  )
-    return;
+  // A trim can shorten the current cut without changing project revision.
+  // Apply the same score limit and structural checks to both recovery paths.
+  if (duration !== p.edl.durationFrames && duration > editFrameLimit(p)) return;
   if (
     cuts.length > duration / 15 ||
     cuts.reduce((t, c) => t + lengthOf(c), 0) !== duration
@@ -87,6 +85,7 @@ export function checkedDraft(
     }
     if (
       !source ||
+      !validMusicPause(c, source) ||
       lengthOf(c) < 15 ||
       c.outFrame > editableFrames(source) ||
       (c.keepOriginalAudio && !source.hasAudio)

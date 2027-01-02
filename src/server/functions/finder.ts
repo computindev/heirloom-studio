@@ -8,6 +8,30 @@ export const searchLibrary = createServerFn({ method: "POST" })
     const api = await import("./finder.server");
     return api.searchOwnerLibrary(data);
   });
+export const checkMarkedSource = createServerFn({ method: "POST" })
+  .validator(
+    (input: { projectId: string; clipNumber: number; review: string }) => input,
+  )
+  .handler(async ({ data }) => {
+    const api = await import("./finder.server");
+    return api.checkOwnerMarkedSource(data);
+  });
+
+export const screenTwoRecordings = createServerFn({ method: "POST" })
+  .validator(
+    (input: {
+      clue: FinderInput;
+      first: string;
+      second: string;
+      prepared?: string;
+      keep?: string;
+    }) => input,
+  )
+  .handler(async ({ data }) => {
+    const { readTwoRecordings } = await import("./two-recordings.server");
+    return readTwoRecordings(data);
+  });
+
 export const voiceIdea = createServerFn({ method: "POST" }).handler(
   async () => {
     const api = await import("./unheard.server");
@@ -26,4 +50,14 @@ export const voiceReply = createServerFn({ method: "POST" })
   .handler(async ({ data }) => {
     const api = await import("./unheard.server");
     return api.reviewVoiceReply(data);
+  });
+
+export const privatePairs = createServerFn({ method: "POST" })
+  .validator(
+    (input: { action: "list" } | { action: "watch" | "remove"; id: string }) =>
+      input,
+  )
+  .handler(async ({ data }) => {
+    const { ownerPairs } = await import("./two-recordings.server");
+    return ownerPairs(data);
   });

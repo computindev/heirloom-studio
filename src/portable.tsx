@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Archive, Check, Copy } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   backupFilm,
   backupStory,
@@ -56,6 +56,31 @@ export function Portable({ p }: { p: Project }) {
       : undefined;
   const edition = p.output && editionLabel(p.output.revision, p.output.id);
   const [opened, setOpened] = useState(false);
+  const panel = useRef<HTMLDetailsElement>(null);
+  // When the preview stacks, keep the action the owner is using in view.
+  // Ignore height-only changes (browser bars and software keyboards).
+  useEffect(() => {
+    const box = panel.current;
+    if (!opened || !box) return;
+    // At the bottom of a preview the disclosure can be the last visible row.
+    // Reveal the first choice without moving keyboard focus or scrolling
+    // again when an optional backup status arrives.
+    const option = box.querySelector("section input, section button");
+    if (option && option.getBoundingClientRect().bottom > window.innerHeight)
+      box.querySelector("summary")?.scrollIntoView({ block: "start" });
+    let width = window.innerWidth;
+    function followFocus() {
+      if (width === window.innerWidth) return;
+      width = window.innerWidth;
+      const target = document.activeElement;
+      if (!box?.open || !target || !box.contains(target)) return;
+      target.scrollIntoView({
+        block: target.tagName === "SUMMARY" ? "start" : "nearest",
+      });
+    }
+    window.addEventListener("resize", followFocus);
+    return () => window.removeEventListener("resize", followFocus);
+  }, [opened]);
   const [approvedRevision, includeNotes] = useState<number>();
   const [accountsRevision, includeAccounts] = useState<number>();
   const [familyRevision, includeFamily] = useState<number>();
@@ -109,6 +134,7 @@ export function Portable({ p }: { p: Project }) {
     isPending && status.data?.kind === "project" && status.data.items;
   return (
     <details
+      ref={panel}
       className="portable"
       onToggle={(e) => {
         setOpened(e.currentTarget.open);

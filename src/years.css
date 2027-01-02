@@ -555,3 +555,31 @@
 .threeYearStill img[aria-hidden="true"] {
   visibility: hidden;
 }
+
+.phraseFiles {
+  display: grid;
+  gap: 12px;
+  margin-top: 12px;
+  max-width: 38rem;
+}
+.phraseFiles fieldset,
+.phraseFiles ul {
+  display: grid;
+  gap: 8px;
+  max-height: 20rem;
+  overflow: auto;
+}
+.phraseFiles small {
+  display: block;
+}
+.phraseFiles strong {
+  overflow-wrap: anywhere;
+}
+.phraseFiles > button,
+.phraseFiles > .btn {
+  justify-self: start;
+}
+.phraseFiles button,
+.phraseFiles p {
+  margin: 0;
+}

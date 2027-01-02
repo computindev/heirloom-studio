@@ -1,4 +1,5 @@
 import type { Piece, Sequence } from "./arrange";
+import { answerAudioCuts } from "./mix";
 import { indexTimeline } from "./comparison";
 import { bridgeCurves, closingMix, photoRuns } from "./music-bridge";
 import { creditTiming, finalImageFrames, openingTiming } from "./credit";
@@ -40,13 +41,14 @@ export function placeReply(
     muteMusic: true,
   };
   const finish = p.finish;
-  const photoEnding = closingMix(finish, cuts, catalog.clips);
+  const recordings = answerAudioCuts(cuts, edl.keptMoment);
+  const photoEnding = closingMix(finish, recordings, catalog.clips);
   const bridgeEdges = new Set<number>();
   if (finish?.musicBridge && finish.duckDb !== 0) {
-    for (const run of photoRuns(cuts, catalog.clips)) {
-      bridgeEdges.add(run.after);
+    for (const run of photoRuns(recordings, catalog.clips)) {
+      bridgeEdges.add(run.end);
       if (bridgeCurves([run], () => true).some((curve) => curve.symmetric))
-        bridgeEdges.add(run.first);
+        bridgeEdges.add(run.start);
     }
   }
   const closing = cuts.at(-1)!;
@@ -59,7 +61,9 @@ export function placeReply(
   );
 
   let anchor = 0,
-    nearest = Infinity;
+    nearest = Infinity,
+    earliest = 1,
+    latest = cuts.length;
   for (const [i, c] of cuts.entries()) {
     if (c.clipId !== passage.clipId) continue;
     const gap = Math.max(
@@ -67,6 +71,8 @@ export function placeReply(
       c.inFrame - passage.outFrame,
     );
     if (gap < 0) return { error: "Este fragmento ya aparece en la película." };
+    if (c.outFrame <= passage.inFrame) earliest = i + 1;
+    else latest = Math.min(latest, i);
     if (gap < nearest) {
       nearest = gap;
       anchor = i + 1;
@@ -75,16 +81,21 @@ export function placeReply(
   // For a new source, try the end of the development, before the closing act.
   const preferred = anchor || cuts.length - edl.acts[2].length;
   const { shots } = indexTimeline(cuts);
-  // Finish the related take first; use the nearest earlier cut if the
-  // closing picture or another finishing decision rules out later ones.
-  const boundaries = [
+  // Keep the opening. Try the same recording in order before allowing
+  // a flashback around an existing title, protected exchange or mix.
+  const inOrder = (after: number) => earliest <= after && after <= latest;
+  const nearby = [
     ...shots.slice(preferred - 1),
     ...shots.slice(0, preferred - 1).reverse(),
+  ];
+  const boundaries = [
+    ...nearby.filter((s) => inOrder(s.index + 1)),
+    ...nearby.filter((s) => !inOrder(s.index + 1)),
   ];
   for (const { index, cut: before, end: frame } of boundaries) {
     const after = index + 1,
       next = cuts[after];
-    if ((!next && keepEnding) || bridgeEdges.has(after)) continue;
+    if ((!next && keepEnding) || bridgeEdges.has(frame)) continue;
     if (next && before.clipId === next.clipId) {
       // A technical split, or two trims within the same exchange, remains
       // one passage even across act and microphone boundaries.
@@ -121,7 +132,15 @@ export function placeReply(
           creditTiming(total, finalImageFrames(draft, frames)).start
       )
         continue;
-      if (photoEnding && !closingMix(finish, draft, catalog.clips)) continue;
+      if (
+        photoEnding &&
+        !closingMix(
+          finish,
+          answerAudioCuts(draft, edl.keptMoment),
+          catalog.clips,
+        )
+      )
+        continue;
     }
     return {
       after,
@@ -129,9 +148,13 @@ export function placeReply(
       shot,
       reason: !anchor
         ? "Este clip aún no aparece en la película."
-        : after === anchor
-          ? "Junto a otra toma del mismo clip."
-          : "Aquí la voz queda fuera de los títulos y conserva las tomas y su mezcla.",
+        : !inOrder(after)
+          ? "Habrá un salto atrás en la grabación. Comprueba cómo se siente antes de guardar."
+          : next?.clipId === shot.clipId
+            ? "Antes de la toma siguiente, en el orden en que se grabaron."
+            : after === anchor
+              ? "Junto a otra toma del mismo clip."
+              : "Aquí la voz queda fuera de los títulos y conserva las tomas y su mezcla.",
     };
   }
   return {

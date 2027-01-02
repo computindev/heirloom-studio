@@ -1,3 +1,4 @@
+import { pausedSource } from "./mix";
 import { archivalSilence } from "./archival-silence";
 import { useMemo, useRef, useState } from "react";
 import { ArrowRight, Headphones } from "lucide-react";
@@ -12,6 +13,7 @@ import {
   reviewStops,
   selectionChange,
 } from "./proposal-review";
+import type { KeptMoment } from "./schemas/contracts";
 import type { Project } from "./schemas/commands";
 import { timecode } from "./trim";
 import "./proposal-brief.css";
@@ -152,7 +154,9 @@ function ActDetails({
                             ·{" "}
                             {archival || cut.muteMusic
                               ? "Sin música"
-                              : "Con música"}
+                              : pausedSource(cut)
+                                ? "Música con pausa"
+                                : "Con música"}
                             {shot.overlay &&
                               " · Foto superpuesta: " +
                                 nameOf(display, cut.cutawayPhotoId!)}
@@ -179,15 +183,64 @@ function ActDetails({
   );
 }
 
+function RequestedPhoto({
+  p,
+  saved,
+  proposal,
+}: {
+  p: Project;
+  saved: Version;
+  proposal: Version;
+}) {
+  const at = p
+    .edl!.acts.flat()
+    .findIndex((cut) => cut.cutId === p.proposalReviewAnswerFor);
+  const next = proposal.timeline.shots[at];
+  const showing = !!next?.cut.cutawayPhotoId;
+  const shot = showing ? next : saved.timeline.shots[at];
+  const photo = p.catalog!.clips.findIndex(
+    (c) => c.clipId === shot?.cut.cutawayPhotoId && c.photo,
+  );
+  if (photo < 0 || !shot?.overlay) return null;
+  const source = p.catalog!.clips[photo];
+  const title =
+    (showing ? "Foto propuesta c" : "Foto que se retira c") + (photo + 1);
+  return (
+    <figure className="requestedPhoto">
+      <img
+        src={"/api/media/" + p.id + "/" + source.keyframeIds[1]}
+        alt={title}
+      />
+      <figcaption>
+        <strong>{title}</strong>
+        <p>
+          Toma {at + 1} ·{" "}
+          {showing ? (
+            <>
+              La foto cubre {seconds(shot.overlay.end - shot.overlay.start)} de
+              la grabación. Comprueba que la imagen y la voz cuentan la misma
+              historia.
+            </>
+          ) : (
+            "Volverás a ver el vídeo durante toda la toma."
+          )}
+        </p>
+      </figcaption>
+    </figure>
+  );
+}
+
 export function ProposalBrief({
   p,
   onReview,
+  proposedAnswer,
 }: {
   p: Project;
+  proposedAnswer?: KeptMoment;
   onReview: (side: ReviewSide) => void;
 }) {
   const saved = useMemo(
-    () => reviewVersion(clean(p.edl!), p.catalog!, p.finish),
+    () => reviewVersion(clean(p.edl!), p.catalog!, p.finish, p.edl!.keptMoment),
     [p.edl, p.catalog, p.finish],
   );
   const finish =
@@ -195,8 +248,14 @@ export function ProposalBrief({
       ? p.proposalFinish
       : (p.proposalFinish ?? p.finish);
   const proposal = useMemo(
-    () => reviewVersion(clean(p.proposal!), p.catalog!, finish),
-    [p.proposal, p.catalog, finish],
+    () =>
+      reviewVersion(
+        clean(p.proposal!),
+        p.catalog!,
+        finish,
+        proposedAnswer ?? p.edl!.keptMoment,
+      ),
+    [p.proposal, p.catalog, finish, p.edl, proposedAnswer],
   );
   const changes = finishChanges(saved, proposal);
   const { recordingLevelChanges: levels, separateRecordingLevels: separate } =
@@ -215,7 +274,11 @@ export function ProposalBrief({
   const stop = stops.find((s) => s.kind === choice) ?? stops[0];
   return (
     <>
-      <p className="reviewLead">{selectionChange(saved, proposal)}</p>
+      {p.proposalReviewAnswerFor ? (
+        <RequestedPhoto p={p} saved={saved} proposal={proposal} />
+      ) : (
+        <p className="reviewLead">{selectionChange(saved, proposal)}</p>
+      )}
       <div className="reviewColumns">
         <div>
           <VersionTable
@@ -360,6 +423,7 @@ export function ProposalBrief({
       <CompareEdits
         p={p}
         acts={proposal.acts}
+        proposedAnswer={proposedAnswer}
         finish={finish}
         onReview={(side) => {
           setAudition(side);

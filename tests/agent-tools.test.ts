@@ -8,6 +8,7 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 import { ResourceUpdatedNotificationSchema } from "@modelcontextprotocol/sdk/types.js";
 import { assemble, compile, hash } from "../src/server/editorial/bounds";
 import type { Project } from "../src/schemas/commands";
+import { ownerDestination, readOwnerReview } from "../src/agent/owner-review";
 import { keepShot } from "../src/kept-moment";
 import { captionProject } from "./caption-project";
 
@@ -153,6 +154,54 @@ function cli(env: Record<string, string>, args: string[], input: unknown = {}) {
 const rejected = (code: string) => ({ ok: false, error: { code } });
 const privateData = /privad|directorio|huella|proxy|api_key/i;
 
+test("review destinations only carry Studio identifiers, including older proposal hashes", () => {
+  const p = captionProject();
+  p.id = "12345678-abcd-4321-9876-123456789abc";
+  p.proposal = p.edl;
+  p.proposalId = "a".repeat(64);
+  const proposal = ownerDestination(p, "pending_proposal");
+  expect(proposal?.href).toBe(
+    `/projects/${p.id}/director?review=proposal&revision=${p.revision}&proposal=${p.proposalId}`,
+  );
+  expect(ownerDestination(p, "saved_edit")).toBeUndefined();
+  expect(
+    readOwnerReview({
+      review: "proposal",
+      revision: p.revision,
+      proposal: p.proposalId,
+    }),
+  ).toEqual({
+    kind: "pending_proposal",
+    revision: p.revision,
+    proposalId: p.proposalId,
+  });
+  for (const id of [
+    "../privado",
+    "https://example.invalid",
+    "token=privado",
+    "frase privada",
+  ]) {
+    expect(ownerDestination({ ...p, id }, "pending_proposal")).toBeUndefined();
+    expect(
+      ownerDestination({ ...p, proposalId: id }, "pending_proposal"),
+    ).toBeUndefined();
+  }
+  expect(readOwnerReview({ review: "proposal", revision: p.revision })).toBe(
+    "invalid",
+  );
+  expect(
+    readOwnerReview({
+      review: "edit",
+      revision: p.revision,
+      proposal: p.proposalId,
+    }),
+  ).toBe("invalid");
+  expect(readOwnerReview({ review: "edit", revision: -1 })).toBe("invalid");
+  expect(readOwnerReview({})).toBeUndefined();
+  p.run.status = "running";
+  expect(ownerDestination(p, "pending_proposal")).toBeUndefined();
+});
+
 test("the agent can recover from a blocked recording without receiving its contents", async () => {
   const { db, p, projectId, env, publish } = await workspace();
   p.musicId = "recorded-score";
@@ -201,6 +250,10 @@ test("the agent can recover from a blocked recording without receiving its conte
     recovery: {
       effect: "unchanged",
       next: { kind: "review_in_studio", readProject: false, askHuman: true },
+      ownerReview: {
+        kind: "saved_edit",
+        href: `/projects/${projectId}/director?review=edit&revision=${p.revision}`,
+      },
       project: { revision: p.revision, proposalId: null },
     },
   });
@@ -212,6 +265,7 @@ test("the agent can recover from a blocked recording without receiving its conte
   );
   const tooLong = order("too-long", "alpha", 46);
   const excess = await send(tooLong);
+  expect(excess).not.toHaveProperty("recovery.ownerReview");
   expect(excess).toEqual(cli(env, ["command", "--write"], tooLong));
   expect(excess).toMatchObject({
     error: { code: "rejected", message: expect.stringContaining("pista") },
@@ -1380,6 +1434,10 @@ test("a concurrent proposal remains available and stale orders require a fresh r
     recovery: {
       effect: "unchanged",
       next: { kind: "review_proposal", readProject: true, askHuman: true },
+      ownerReview: {
+        kind: "pending_proposal",
+        href: `/projects/${projectId}/director?review=proposal&revision=${p.revision}&proposal=${before.proposalId}`,
+      },
       project: {
         revision: p.revision,
         proposalId: before.proposalId,
@@ -1387,6 +1445,11 @@ test("a concurrent proposal remains available and stale orders require a fresh r
       },
     },
   });
+  const project = await proposer.call("project", { projectId });
+  expect(project).toHaveProperty(
+    "proposal.ownerReview",
+    (conflict.recovery as { ownerReview: unknown }).ownerReview,
+  );
   expect(await proposer.call("director", request)).toMatchObject({
     recovery: (conflict as { recovery: unknown }).recovery,
   });
@@ -1430,6 +1493,8 @@ test("a concurrent proposal remains available and stale orders require a fresh r
       },
     },
   );
+  const stale = await reviewer.send({ ...review, proposalId: "replaced" });
+  expect(stale).not.toHaveProperty("recovery.ownerReview");
   expect(db.get(projectId)).toEqual(before);
   expect(await reviewer.send(review)).toMatchObject({ ok: true });
   expect(await proposer.send(different)).toMatchObject({
@@ -2139,4 +2204,134 @@ test("CLI and MCP prepare wind changes without altering a saved version", async 
     command: { action: "propose", finish: { color: "natural" } },
   });
   expect(db.get(projectId)).toEqual(filtered);
+});
+
+test("one photo proposal can invite a private owner review from CLI or MCP", async () => {
+  const { db, p, env, projectId, publish } = await workspace();
+  const source = {
+    ...clip("alpha"),
+    moments: [],
+    transcript: [{ inFrame: 22, outFrame: 34, text: "Palabras privadas" }],
+  };
+  const photo = { ...clip("foto"), hasAudio: false, photo: true };
+  p.catalog = { ...p.catalog!, clips: [source, photo] };
+  const shot = (
+    clipId: string,
+    inFrame: number,
+    outFrame: number,
+    keepOriginalAudio: boolean,
+  ) => ({ clipId, inFrame, outFrame, keepOriginalAudio });
+  const acts = [
+    [shot("alpha", 0, 60, true)],
+    [shot("alpha", 60, 75, false)],
+    [shot("foto", 0, 15, false)],
+  ];
+  p.edl = compile({ acts }, p.catalog, p.revision);
+  publish();
+  const reviewer = await connect(env, "--write");
+  const proposer = await connect(env, "--propose-only");
+  const base = { projectId, expectedRevision: p.revision };
+  const result = await proposer.call("director", {
+    ...base,
+    expectedCatalogHash: p.edl.catalogHash,
+    message: "Pon la foto c2 en la toma 1",
+  });
+  expect(result.ok).toBe(true);
+  const request = { ...(result.command as object), reviewAnswerFor: "0-0" };
+  expect(cli(env, ["command", "--propose-only"], request).ok).toBe(true);
+  expect(await reviewer.send(request)).toEqual(await proposer.send(request));
+  const pending = db.get(projectId);
+  const ownerReview = ownerDestination(pending, "pending_proposal");
+  expect(ownerReview).toBeDefined();
+  for (const tool of [proposer, reviewer]) {
+    const result = await tool.call("project", { projectId });
+    expect(result.proposal).toEqual({ reviewAnswerFor: "0-0", ownerReview });
+    expect(JSON.stringify(result.proposal)).not.toMatch(
+      /inFrame|sourceHash|huella|privad|voice|transcript/i,
+    );
+  }
+  const accept = {
+    ...base,
+    action: "accept",
+    proposalId: pending.proposalId,
+    commandId: "accept-photo",
+  };
+  const blocked = await reviewer.send(accept);
+  expect(blocked).toEqual(cli(env, ["command", "--write"], accept));
+  expect(blocked).toMatchObject({
+    ok: false,
+    recovery: {
+      effect: "unchanged",
+      ownerReview,
+      next: { kind: "review_proposal", askHuman: true },
+    },
+  });
+  const forged = {
+    ...accept,
+    expectedCatalogHash: p.edl.catalogHash,
+    keepAnswer: { ...acts[0][0], sourceHash: source.sourceHash },
+  };
+  expect(await reviewer.send(forged)).toMatchObject(rejected("invalid_input"));
+  expect(await proposer.send(forged)).toMatchObject(rejected("proposal_only"));
+  expect(db.get(projectId)).toEqual(pending);
+  expect(
+    (
+      await reviewer.send({
+        ...accept,
+        action: "discard",
+        commandId: "discard-photo",
+      })
+    ).ok,
+  ).toBe(true);
+  expect((await reviewer.send({ ...request, commandId: "new-photo" })).ok).toBe(
+    true,
+  );
+  expect(await reviewer.send(accept)).toMatchObject(rejected("stale_proposal"));
+}, 30000);
+
+test("CLI proposes a pause inside a shot and exposes it only in the approved revision after acceptance", async () => {
+  const { db, p, env, projectId, publish } = await workspace();
+  const acts = ["alpha", "beta", "alpha"].map((clipId, i) => [
+    {
+      clipId,
+      inFrame: i === 2 ? 30 : 0,
+      outFrame: i === 2 ? 60 : 30,
+      keepOriginalAudio: true,
+    },
+  ]);
+  p.edl = compile({ acts }, p.catalog!, p.revision);
+  publish();
+  const musicPause = { inFrame: 16, outFrame: 22 };
+  const draft = { acts: [[{ ...acts[0][0], musicPause }], acts[1], acts[2]] };
+  const base = {
+    projectId,
+    expectedRevision: p.revision,
+    expectedCatalogHash: p.edl.catalogHash,
+  };
+  const propose = {
+    ...base,
+    action: "propose",
+    commandId: "music-passage",
+    draft,
+  };
+  expect(cli(env, ["command", "--propose-only"], propose)).toMatchObject({
+    ok: true,
+  });
+  const pending = db.get(projectId);
+  expect(pending.edl).toEqual(p.edl);
+  const read = cli(env, ["project"], { projectId });
+  expect(read.proposal.acts[0][0].musicPause).toEqual(musicPause);
+  expect(read.acts[0][0].musicPause).toBeUndefined();
+  const accept = {
+    projectId,
+    expectedRevision: p.revision,
+    action: "accept",
+    commandId: "approve-pause",
+    proposalId: pending.proposalId,
+  };
+  expect(cli(env, ["command", "--propose-only"], accept)).toMatchObject(
+    rejected("proposal_only"),
+  );
+  expect(cli(env, ["command", "--write"], accept)).toMatchObject({ ok: true });
+  expect(db.get(projectId).edl?.acts[0][0].musicPause).toEqual(musicPause);
 });

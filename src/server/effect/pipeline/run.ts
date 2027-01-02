@@ -1,3 +1,8 @@
+import {
+  checkSpace,
+  firstFilmMix,
+  WorkspaceSpaceError,
+} from "../../media/space";
 import { checkWind } from "../../../wind";
 import { checkStill, motionPhotoNotice } from "../../media/motion-photo";
 import { archivalSilence } from "../../../archival-silence";
@@ -20,7 +25,7 @@ import { deliveryInputs } from "../../media/delivery-inputs";
 import { preparePhoto, photoMovie } from "../../media/photo";
 import { formats } from "../../../schemas/formats";
 import { publishRender } from "../../render/cache";
-import { copyFileSync, renameSync, existsSync, mkdirSync } from "node:fs";
+import { renameSync, existsSync, mkdirSync } from "node:fs";
 import { join, extname } from "node:path";
 import { randomUUID } from "node:crypto";
 import { Effect, Schema as S } from "effect";
@@ -39,6 +44,7 @@ import {
 import {
   MediaProbeLive,
   fingerprint,
+  snapshotOriginal,
   WorkspaceStorageLive,
 } from "../../media/ingest";
 import {
@@ -133,9 +139,15 @@ export async function processJob(p: Project, stop = new AbortController()) {
       (scratch) => Effect.sync(() => scratch.release()),
     );
     mkdirSync(artifact(p, ""), { recursive: true });
+    const minimumMix = firstFilmMix(p);
+    if (!p.catalog && minimumMix) {
+      stage("Comprobando espacio", 1);
+      yield* Effect.promise(() => checkSpace(tmp, minimumMix, "mix"));
+    }
     const mood = scoreFor(p.musicId);
     const length = p.edl?.durationFrames ?? p.targetFrames;
-    let music = join(tmp, "score.wav");
+    const scratchScore = join(tmp, "score.wav");
+    let music = scratchScore;
     let tempo = p.tempo;
     const saved = p.grid?.musicHash;
     const privateBed = archival || p.musicId === voiceSilence;
@@ -199,24 +211,23 @@ export async function processJob(p: Project, stop = new AbortController()) {
       // the import with a file of the same name must not change the mix.
       music = pinned && existsSync(pinned) ? pinned : sourceTrack(p.musicId)!;
     }
-    let musicId =
-      (yield* Effect.promise((s) => fingerprint(music, s))) +
-      extname(music).toLowerCase();
+    const musicHash = yield* Effect.promise((s) => fingerprint(music, s));
+    let musicId = musicHash + extname(music).toLowerCase();
     if (!mood && !extendSilence && saved && saved !== musicId)
       throw Error(
         archival
           ? "La pista silenciosa guardada cambió. Recupera una copia del proyecto."
           : "La pista guardada cambió. Restaura el original o elige otra pista para una versión nueva.",
       );
-    if (music !== artifact(p, musicId)) {
-      copyFileSync(music, join(tmp, musicId));
-      if (
-        !mood &&
-        (yield* Effect.promise((s) => fingerprint(join(tmp, musicId), s))) !==
-          musicId.split(".")[0]
-      )
-        throw Error("La pista cambió durante la copia. Vuelve a intentarlo.");
-      renameSync(join(tmp, musicId), artifact(p, musicId));
+    if (music === scratchScore) {
+      // Finished private scores are already on the project volume.
+      renameSync(music, artifact(p, musicId));
+    } else if (music !== artifact(p, musicId)) {
+      const staged = join(tmp, musicId);
+      yield* Effect.promise((s) =>
+        snapshotOriginal(music, staged, musicHash, s, "score"),
+      );
+      renameSync(staged, artifact(p, musicId));
     }
     const track = yield* Effect.promise((s) => probe(artifact(p, musicId), s));
     if (!track.audio || !Number.isFinite(track.seconds))
@@ -1093,6 +1104,7 @@ export async function processJob(p: Project, stop = new AbortController()) {
         : e instanceof Error
           ? e.message
           : "";
+    if (e instanceof WorkspaceSpaceError) p.run.space = e.shortfall;
     p.run.error =
       reason.length < 180 && !reason.includes("/")
         ? reason

@@ -1,5 +1,11 @@
+import { musicPauses, validMusicPause } from "../../mix";
 import { editableFrames } from "../../photo-time";
-import { momentAt, momentConflict, validMoment } from "../../kept-moment";
+import {
+  answerConflict,
+  momentAt,
+  momentConflict,
+  validMoment,
+} from "../../kept-moment";
 import { Schema as S } from "effect";
 import { Edl, Draft, type Catalog } from "../../schemas/contracts";
 import type { Command } from "../../schemas/commands";
@@ -28,8 +34,12 @@ export function validate(e: Edl, c: Catalog) {
     hash(c) !== e.catalogHash
   )
     fail("El catálogo cambió.");
-  if (!respectsMoment(cuts, c, e.keptMoment)) fail(momentConflict);
-  if (cuts.every((c) => c.muteMusic && !c.keepOriginalAudio))
+  if (!respectsMoment(cuts, c, e.keptMoment))
+    fail(e.keptMoment?.answer ? answerConflict : momentConflict);
+  if (
+    cuts.every((c) => !c.keepOriginalAudio) &&
+    musicPauses(cuts).some((w) => w.start === 0 && w.end === e.durationFrames)
+  )
     fail("Activa la música o el sonido original en al menos una toma.");
   let total = 0;
   for (const cut of cuts) {
@@ -43,6 +53,8 @@ export function validate(e: Edl, c: Catalog) {
       cut.outFrame > editableFrames(clip)
     )
       fail("El corte debe durar al menos 0,5 s y caber en el clip.");
+    if (!validMusicPause(cut, clip))
+      fail("La pausa debe caber en la grabación original.");
     if (cut.cutawayPhotoId !== undefined) {
       const photo = c.clips.find((x) => x.clipId === cut.cutawayPhotoId);
       if (!photo?.photo || photo.hasAudio)
@@ -118,6 +130,8 @@ export function edit(
         if (x.cutawayPhotoId)
           fail("Quita la foto de la toma antes de sustituir la grabación.");
         if (next.clipId !== a.clipId) delete next.originalReduction;
+        if (x.clipId !== a.clipId || x.inFrame !== a.start)
+          delete next.musicPause;
         next.clipId = a.clipId;
         next.inFrame = a.start;
         next.outFrame = a.start + x.outFrame - x.inFrame;

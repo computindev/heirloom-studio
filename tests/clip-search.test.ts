@@ -7,6 +7,8 @@ import {
   previewRange,
   type ClipFilters,
 } from "../src/clip-search";
+import { earlierVoice, firstVoiceCue } from "../src/first-voice";
+import { captionProject } from "./caption-project";
 import { clipCaptions } from "../src/captions";
 import type { Catalog, Edl } from "../src/schemas/contracts";
 
@@ -378,4 +380,145 @@ test("desplazar por el reloj no cambia un fotograma al pasar del minuto", () => 
   expect(sourceTime("1:09,40")).toBe(2082);
   expect(sourceTime("69.4")).toBe(2082);
   expect(sourceTime("1.15")).toBe(35);
+});
+
+test("el primer montaje sin micrófono lleva al borde del salto sin copiar texto", () => {
+  const p = captionProject();
+  p.protectVoices = true;
+  p.edl = { ...edl, revision: p.revision };
+  const line = { inFrame: 60, outFrame: 85, text: "Solo para esta prueba" };
+  for (const [edge, at] of [
+    ["omissionBefore", 60],
+    ["omissionAfter", 85],
+  ] as const) {
+    p.edl = {
+      ...p.edl!,
+      acts: [take("a", 0), take(last.clipId, 50), take("a", 15)],
+    };
+    p.catalog = {
+      ...catalog,
+      clips: [base, { ...last, transcript: [{ ...line, [edge]: true }] }],
+    };
+    expect(firstVoiceCue(p)).toEqual({
+      clipNumber: 2,
+      at,
+      inFrame: at - 60,
+      outFrame: last.frames,
+      evidence: "omission",
+    });
+  }
+  p.catalog = { ...catalog, clips: [photo, base] };
+  expect(firstVoiceCue(p)).toEqual({
+    clipNumber: 2,
+    at: 11,
+    inFrame: 0,
+    outFrame: 70,
+    evidence: "voice",
+  });
+  p.catalog = { ...catalog, clips: [last] };
+  expect(firstVoiceCue(p)?.evidence).toBe("transcript");
+  // The notice describes the whole mix. Even a partially audible source or
+  // sound from another moment of the recording rules out that description.
+  for (const [start, end] of [
+    [12, 14],
+    [50, 65],
+  ]) {
+    p.edl = {
+      ...p.edl!,
+      acts: [
+        take("b", 0),
+        [
+          {
+            ...take(last.clipId, start)[0],
+            inFrame: start,
+            outFrame: end,
+            keepOriginalAudio: true,
+          },
+        ],
+        take("b", 15),
+      ],
+    };
+    expect(firstVoiceCue(p)).toBeUndefined();
+  }
+});
+
+test("una pista sin análisis, un archivo excluido o una simulación no ofrecen voz", () => {
+  const p = captionProject();
+  p.protectVoices = true;
+  p.edl = { ...edl, revision: p.revision };
+  for (const clip of [
+    photo,
+    short,
+    { ...short, voice: [] },
+    { ...short, transcript: [{ inFrame: 2, outFrame: 9, text: "[risas]" }] },
+    { ...short, voice: [{ inFrame: 88, outFrame: 92 }] },
+    { ...short, reservedVoice: [{ inFrame: 10, outFrame: 30, bounded: true }] },
+  ]) {
+    p.catalog = { ...catalog, clips: [clip] };
+    expect(firstVoiceCue(p)).toBeUndefined();
+  }
+  p.catalog = { ...catalog, clips: [base] };
+  const simulated = {
+    provider: "fixture" as const,
+    sampling: "",
+    sampleFrames: [],
+    audioOffsetSamples: 0,
+  };
+  expect(firstVoiceCue({ ...p, mode: "fixture" })).toBeUndefined();
+  expect(firstVoiceCue({ ...p, protectVoices: false })).toBeUndefined();
+  expect(
+    firstVoiceCue({ ...p, indexErrors: { a: "pendiente" } }),
+  ).toBeUndefined();
+  expect(firstVoiceCue({ ...p, evidence: { a: simulated } })).toBeUndefined();
+  expect(firstVoiceCue({ ...p, output: undefined })).toBeUndefined();
+  expect(firstVoiceCue({ ...p, revision: p.revision + 1 })).toBeUndefined();
+  expect(firstVoiceCue({ ...p, history: [p.output!] })).toBeUndefined();
+});
+
+test("el aviso prefiere una grabación que sí aparece en la película", () => {
+  const p = captionProject();
+  p.protectVoices = true;
+  p.edl = { ...edl, revision: p.revision };
+  p.catalog = {
+    ...catalog,
+    clips: [
+      {
+        ...last,
+        transcript: [
+          {
+            inFrame: 48,
+            outFrame: 76,
+            text: "Otras palabras",
+            omissionBefore: true,
+          },
+        ],
+      },
+      base,
+    ],
+  };
+  expect(firstVoiceCue(p)?.clipNumber).toBe(2);
+  p.catalog = { ...p.catalog!, clips: [p.catalog!.clips[0], short] };
+  expect(firstVoiceCue(p)).toMatchObject({ clipNumber: 1, outside: true });
+});
+
+test("el comienzo de una voz larga puede estar muy lejos de las palabras que sobrevivieron", () => {
+  const gap = {
+    clipNumber: 1,
+    at: 495,
+    inFrame: 435,
+    outFrame: 555,
+    evidence: "omission" as const,
+  };
+  const clip = {
+    ...base,
+    frames: 600,
+    voice: [{ inFrame: 200, outFrame: 540 }],
+  };
+  expect(earlierVoice(clip, gap)).toEqual({ inFrame: 170, outFrame: 435 });
+  expect(
+    earlierVoice({ ...clip, voice: [{ inFrame: 434, outFrame: 440 }] }, gap),
+  ).toBeUndefined();
+  expect(
+    earlierVoice({ ...clip, voice: [{ inFrame: 445, outFrame: 490 }] }, gap),
+  ).toBeUndefined();
 });

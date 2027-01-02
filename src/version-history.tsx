@@ -98,7 +98,9 @@ export function VersionHistory({
             </small>
             {selected.protectedConflict ? (
               <small role="status">
-                Esta versión cambia la toma protegida o su sonido.{" "}
+                {p.edl?.keptMoment?.answer
+                  ? "Esta versión cambia la respuesta protegida o su mezcla."
+                  : "Esta versión cambia la toma protegida o su sonido."}{" "}
                 {canWatch && "Puedes verla en Vista previa. "}
                 Para proponerla, quita la protección en Montaje y guarda la
                 edición.

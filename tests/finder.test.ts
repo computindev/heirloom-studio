@@ -680,6 +680,21 @@ test("only the owner comparison can find a privately marked phrase and it respec
     },
   ];
   const got = findMemories([a, b], compare, notes);
+  // When the page is limited to one recording per year, a deliberate owner
+  // mark takes priority over a transcript-only hit from the same year.
+  const auto = datedRecording("other");
+  const ordered = findMemories([auto, a, b], compare, (id) =>
+    id === "other" ? [datedNote(id, 1990)] : notes(id),
+  );
+  expect(ordered.matches.map((m) => m.projectId)).toEqual(["a", "b"]);
+  const pinned = { ...b, editingDigests: { "original-b": "private-digest" } };
+  const verified = findMemories([auto, a, pinned], compare, notes);
+  expect(verified.matches).toMatchObject([
+    { projectId: "a" },
+    { projectId: "b", canJoinMovie: true },
+  ]);
+  expect(verified.matches[0]).not.toHaveProperty("canJoinMovie");
+  expect(JSON.stringify(verified)).not.toContain("private-digest");
   expect(got.matches).toMatchObject(
     [1970, 1990].map((documentedYear) => ({
       documentedYear,
@@ -725,4 +740,97 @@ test("only the owner comparison can find a privately marked phrase and it respec
       id === "a" ? notes(id) : [datedNote(id, 1990)],
     ).matches,
   ).toMatchObject([{ reasons: ["ownerVoice"] }, { reasons: ["transcript"] }]);
+});
+
+test("an explicit marked-phrase search finds a single missed recording at its exact interval", () => {
+  const album = datedRecording("a", { transcript: null });
+  const note = {
+    ...datedNote("a", 1982),
+    voiceMark: {
+      sourceHash: "original-a",
+      words: "¡Mira el colibrí, mamá!",
+      inFrame: 34,
+      outFrame: 79,
+    },
+  };
+  const clue = { ...input("el colibri"), markedPhrases: true as const };
+  expect(finderInput(clue)).toEqual(clue);
+  const marks = vi.fn(() => [note]);
+  expect(findMemories([album], input(clue.query), marks).matches).toEqual([]);
+  expect(marks).not.toHaveBeenCalled();
+  const single = findMemories([album], clue, marks);
+  expect(single.matches).toMatchObject([
+    {
+      projectId: "a",
+      clipNumber: 1,
+      inFrame: 34,
+      outFrame: 79,
+      reasons: ["ownerVoice"],
+      markedWords: note.voiceMark.words,
+    },
+  ]);
+  expect(JSON.stringify(single)).not.toMatch(
+    /original-a|Carta privada|clipId|canJoinMovie/,
+  );
+  for (const options of [
+    { includeYearNotes: true },
+    { compareYears: true },
+    { markedPhrases: false },
+  ])
+    expect(finderInput({ ...clue, ...options })).toBeUndefined();
+  for (const query of ["colibr", "mira mamá", "carta privada", "te quiero"])
+    expect(findMemories([album], { ...clue, query }, marks).matches).toEqual(
+      [],
+    );
+  expect(
+    findMemories([album], clue, () => [{ ...note, exclude: true }]).matches,
+  ).toEqual([]);
+  expect(findMemories([album], clue, marks, () => false).matches).toEqual([]);
+  expect(
+    findMemories(
+      [datedRecording("a", { reservedVoice: [{ inFrame: 35, outFrame: 45 }] })],
+      clue,
+      marks,
+    ).matches,
+  ).toEqual([]);
+  expect(
+    findMemories([album, { ...album, name: "Copia" }], clue, marks).matches,
+  ).toEqual([]);
+  for (const options of [
+    input(clue.query, true),
+    { ...compare, query: clue.query },
+  ])
+    expect(JSON.stringify(findMemories([album], options, marks))).not.toContain(
+      note.voiceMark.words,
+    );
+});
+
+test("locates just one complete audible mark in movie time across cuts and a photo", async () => {
+  const { markedMovieFrame } = await import("../src/server/editorial/finder");
+  const cut = (
+    from: number,
+    to: number,
+    clipId = "voice",
+    keepOriginalAudio = true,
+  ) => ({ clipId, inFrame: from, outFrame: to, keepOriginalAudio });
+  const first = cut(12, 50),
+    last = { ...cut(50, 115), cutawayPhotoId: "photo" };
+  const frame = (cuts: (typeof first)[]) =>
+    markedMovieFrame(cuts, "voice", 24, 91);
+  expect(frame([cut(22, 53, "other"), first, last])).toBe(43);
+  expect(frame([cut(24, 91)])).toBe(0);
+  expect(frame([cut(24, 40), cut(0, 20, "other"), cut(24, 91)])).toBe(36);
+  for (const cuts of [
+    [first],
+    [last],
+    [first, cut(50, 90)],
+    [first, cut(51, 115)],
+    [first, cut(49, 115)],
+    [first, cut(50, 115, "other")],
+    [first, cut(50, 115, "voice", false)],
+    [cut(12, 50, "voice", false), last],
+    [first, cut(0, 15, "other"), last],
+    [first, last, cut(24, 100)],
+  ])
+    expect(frame(cuts)).toBeUndefined();
 });
