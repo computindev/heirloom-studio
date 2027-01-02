@@ -78,6 +78,24 @@ export function firstVoiceCue(p: Project, story = 1): VoiceCue | undefined {
   return first;
 }
 
+// A transcript may survive only at the end of a recording. When the
+// highlighted gap and the earliest other voice are disjoint, offer both.
+// Never infer that a detector located the missing words or a new speaker.
+export function earlierVoice(
+  clip: NonNullable<Project["catalog"]>["clips"][number],
+  gap: VoiceCue,
+) {
+  if (gap.evidence !== "omission") return;
+  const voice = clip.voice
+    ?.filter((v) => validClipRange(clip, v) && v.outFrame <= gap.inFrame)
+    .sort((a, b) => a.inFrame - b.inFrame)[0];
+  if (!voice) return;
+  return {
+    inFrame: Math.max(0, voice.inFrame - 30),
+    outFrame: Math.min(voice.outFrame + 27, voice.inFrame + 300, gap.inFrame),
+  };
+}
+
 export function voiceEvidence(cue: VoiceCue) {
   const evidence = {
     omission: "La transcripción tiene un salto",

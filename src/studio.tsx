@@ -29,7 +29,12 @@ import { scoreFor } from "./scores";
 import { OneDayReview } from "./one-day-review";
 import { FollowupCard, FollowupBookmark } from "./notebook-followup";
 import { FamilyCredits, ProjectYears, ReturnIdea } from "./years";
-import { firstVoiceCue, FirstVoiceNotice, voiceEvidence } from "./first-voice";
+import {
+  earlierVoice,
+  firstVoiceCue,
+  FirstVoiceNotice,
+  voiceEvidence,
+} from "./first-voice";
 import { previewClock } from "./clip-search";
 import { StoryPicker } from "./story-picker";
 import { StoryChapters } from "./story-chapters";
@@ -2216,12 +2221,17 @@ export function ProjectView({
 type Clip = Catalog["clips"][number];
 function OriginalVoiceReview({ p, story }: { p: Project; story: number }) {
   const cue = firstVoiceCue(p, story);
-  const [selected, select] = useState<Clip>();
+  const [selected, select] = useState<{
+    clip: Clip;
+    inFrame: number;
+    outFrame: number;
+  }>();
   const play = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => {
     play.current?.focus();
   }, []);
   const clip = cue && p.catalog?.clips[cue.clipNumber - 1];
+  const earlier = cue && clip && earlierVoice(clip, cue);
   return (
     <section
       className="act stack"
@@ -2238,10 +2248,29 @@ function OriginalVoiceReview({ p, story }: { p: Project; story: number }) {
           <small>
             Fragmento del original · {previewClock(cue.inFrame, cue.outFrame)}
           </small>
-          <button ref={play} type="button" onClick={() => select(clip)}>
+          <button
+            ref={play}
+            type="button"
+            onClick={() => select({ clip, ...cue })}
+          >
             <Play aria-hidden /> Escuchar el clip {cue.clipNumber}
           </button>
-          {selected === clip && (
+          {earlier && (
+            <>
+              <small>
+                También hay indicios de voz antes del salto ·{" "}
+                {previewClock(earlier.inFrame, earlier.outFrame)}
+              </small>
+              <button
+                type="button"
+                onClick={() => select({ clip, ...earlier })}
+              >
+                <Play aria-hidden />
+                Escuchar otra posible voz
+              </button>
+            </>
+          )}
+          {selected?.clip === clip && (
             <Modal
               label={"Grabación original · Clip " + cue.clipNumber}
               close={() => select(undefined)}
@@ -2250,8 +2279,8 @@ function OriginalVoiceReview({ p, story }: { p: Project; story: number }) {
               <ClipPreview
                 src={media(p, clip.proxyId)}
                 clip={clip}
-                frame={cue.inFrame}
-                outFrame={cue.outFrame}
+                frame={selected.inFrame}
+                outFrame={selected.outFrame}
               />
             </Modal>
           )}

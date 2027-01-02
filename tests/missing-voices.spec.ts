@@ -24,7 +24,10 @@ test("revisar en Clips el salto de una historia sin micrófono, sin autorizarlo 
       frames: 240,
       proxyId: "b.mp4",
       keyframeIds: ["c.jpg", "c.jpg", "c.jpg"],
-      voice: [{ inFrame: 8, outFrame: 28 }, { inFrame: 112, outFrame: 145 }],
+      voice: [
+        { inFrame: 8, outFrame: 28 },
+        { inFrame: 112, outFrame: 145 },
+      ],
       reservedVoice: [{ inFrame: 100, outFrame: 111, bounded: true }],
     },
   );
@@ -152,13 +155,17 @@ test("revisar en Clips el salto de una historia sin micrófono, sin autorizarlo 
     await play.press("Enter");
     await expect(approve).toBeEnabled();
     await page.keyboard.press("Escape");
-    const other=section.getByRole("button",{name:"Escuchar otra posible voz"});
-    await expect(other).toBeVisible({timeout:3000});
-    const count=moments.length;
+    const other = section.getByRole("button", {
+      name: "Escuchar otra posible voz",
+    });
+    await expect(other).toBeVisible({ timeout: 3000 });
+    const count = moments.length;
     await other.focus();
     expect(moments).toHaveLength(count);
     await page.keyboard.press("Enter");
-    await expect(dialog.getByRole("status")).toContainText("Fin del momento",{timeout:10000});
+    await expect(dialog.getByRole("status")).toContainText("Fin del momento", {
+      timeout: 10000,
+    });
     await expect(approve).toHaveCount(0);
     expect(moments.at(-1)?.searchParams.get("from")).toBe("0");
     expect(moments.at(-1)?.searchParams.get("to")).toBe("55");
@@ -196,7 +203,7 @@ test("revisar en Clips el salto de una historia sin micrófono, sin autorizarlo 
     ).toBeVisible();
     expect(
       moments.filter((url) => !url.searchParams.has("still")),
-    ).toHaveLength(1);
+    ).toHaveLength(2);
     expect(row()).toBe(publishedRow);
   } finally {
     db.prepare("DELETE FROM projects WHERE id=?").run(p.id);
