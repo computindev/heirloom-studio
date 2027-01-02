@@ -2,6 +2,7 @@ import { expect, test } from "vitest";
 import { captionProject } from "./caption-project";
 import { answerChoices, keepShot } from "../src/kept-moment";
 import { clean } from "../src/arrange";
+import { pictureWindow } from "../src/picture-window";
 import {
   readScreeningResponse,
   screeningPoint,
@@ -256,4 +257,32 @@ test("a photo remains when the mark is in the surrounding breath, or outside the
   expect(keep(81).trial?.range).toEqual({ start: 75, end: 105 });
   expect(keep(104).trial).toBeDefined();
   expect(keep(105).trial).toBeUndefined();
+});
+
+test("picture comparison includes the entire answer, centers the camera on the same frames and stops at a cut", () => {
+  const p = film();
+  expect(pictureWindow(p, 1)).toEqual({
+    from: 30,
+    to: 150,
+    start: 60,
+    end: 120,
+    source: 40,
+    clipId: "voice",
+  });
+  for (const index of [-1, 0, 1.5, 2, 3, NaN])
+    expect(pictureWindow(p, index)).toBeUndefined();
+  expect(pictureWindow({ ...p, edl: undefined }, 1)).toBeUndefined();
+  const e = p.edl!;
+  expect(
+    pictureWindow({ ...p, edl: { ...e, keptMoment: undefined } }, 1),
+  ).toBeUndefined();
+  const again = {
+    ...p,
+    edl: {
+      ...e,
+      durationFrames: 300,
+      acts: [e.acts[0], e.acts[1], [...e.acts[1], ...e.acts[2]]],
+    },
+  };
+  expect(pictureWindow(again, 2)).toBeUndefined();
 });
