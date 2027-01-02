@@ -1,8 +1,10 @@
+import { mixBytes } from "./workspace-space";
 import { archivalSilence } from "./archival-silence";
 import { voiceSilence } from "./voice-note";
 import { VoiceNoteForm } from "./voice-note-form";
 import { GoogleConnections } from "./google-connections";
 import { DirectorChat } from "./agent/director-chat";
+import { currentReview, type OwnerReview } from "./agent/owner-review";
 import { useProjectUpdates } from "./use-project-updates";
 import { frameClock as time, exportStatus } from "./export-state";
 import {
@@ -37,7 +39,8 @@ import { recordingCheck } from "./recording-check";
 import type { ListeningSuggestion } from "./recording-suggestion";
 import { Workbench } from "./workbench";
 import { VersionHistory } from "./version-history";
-import { ProposalBrief } from "./proposal-brief";
+import { ProposalDecision } from "./proposal-decision";
+import { acceptProposalAnswer } from "./proposal-answer";
 import { clean } from "./arrange";
 import { laughterEvents } from "./dialogue";
 import { ImportPanel } from "./import-panel";
@@ -1099,6 +1102,16 @@ function Create({
               generar costes. El análisis visual se solicita por clip distinto y
               el audio puede requerir otra solicitud por vídeo. Un álbum grande
               puede consumir más cuota. La música permanece local.
+              {seconds > 0 && Number.isFinite(seconds) && (
+                <small>
+                  Solo la mezcla final necesita{" "}
+                  {(
+                    mixBytes(Math.round(seconds * 30)) / 1_000_000
+                  ).toLocaleString("es-CL", { maximumFractionDigits: 3 })}{" "}
+                  MB en el disco del proyecto. Las copias temporales y el vídeo
+                  ocupan espacio adicional.
+                </small>
+              )}
               <small>
                 El nivel gratuito puede usar tus datos para mejorar modelos.
                 Para contenido privado, revisa las condiciones de tu cuenta o
@@ -1479,17 +1492,18 @@ export function ProjectView({
   id,
   view,
   listen = false,
+  ownerReview,
 }: {
   id: string;
   view: string;
   listen?: boolean;
+  ownerReview?: OwnerReview;
 }) {
   const { data, isError, refetch, isFetching } = useLibrary();
   const p = data?.projects.find((x) => x.id === id);
   useProjectUpdates(p);
   const { submit, error, busy } = useCommand();
   const [drafting, setDrafting] = useState(false);
-  const [reviewingSaved, setReviewingSaved] = useState(false);
   const [dismissed, dismiss] = useState("");
   const cue = useMemo(() => p && recordingCheck(p), [p]);
   const cut = cue && p?.edl?.acts.flat()[cue.shot - 1];
@@ -1509,8 +1523,27 @@ export function ProjectView({
       /* The editor also reports in-memory changes. */
     }
   }, [id, p?.revision]);
+  const reviewHeading =
+    p && ownerReview && currentReview(p, ownerReview)
+      ? ownerReview.kind === "pending_proposal"
+        ? "pendingProposal"
+        : "savedEditReview"
+      : undefined;
+  useEffect(() => {
+    if (reviewHeading) document.getElementById(reviewHeading)?.focus();
+  }, [id, reviewHeading]);
   if (!data || !p)
     return <p>{data || isError ? "Proyecto no disponible." : "Cargando…"}</p>;
+  if (ownerReview && !reviewHeading)
+    return (
+      <section className="stack">
+        <h1>Esta revisión ya no está disponible</h1>
+        <p>Abre el proyecto para consultar su estado actual.</p>
+        <a className="btn" href={url(p)}>
+          Ver proyecto
+        </a>
+      </section>
+    );
   const choosing = hasStoryChoice(p);
   const receipt = p.output?.receipt;
   const sameRevision = p.output && p.output.revision === p.revision;
@@ -1566,7 +1599,7 @@ export function ProjectView({
             busy={busy}
             drafting={drafting}
             serverError={error}
-            stage={async (draft) =>
+            stage={async (draft, reviewAnswerFor) =>
               !!(await submit({
                 action: "propose",
                 projectId: p.id,
@@ -1574,7 +1607,9 @@ export function ProjectView({
                 expectedCatalogHash: p.edl!.catalogHash,
                 commandId: crypto.randomUUID(),
                 draft: { acts: draft.acts },
-                finish: draft.finish,
+                ...(reviewAnswerFor
+                  ? { reviewAnswerFor }
+                  : { finish: draft.finish }),
               }))
             }
           />
@@ -2016,41 +2051,35 @@ export function ProjectView({
               </small>
             )}
           </div>
-          {p.catalog && p.edl && (
-            <ProposalBrief
-              key={p.proposalId}
-              p={p}
-              onReview={(side) =>
-                setReviewingSaved(side !== "closed" && side !== "proposal")
-              }
-            />
-          )}
-          {reviewingSaved && (
-            <small role="status">
-              Vuelve a Propuesta para aprobar los cambios.
-            </small>
-          )}
-          {drafting && (
-            <small>
-              Guarda o descarta el borrador antes de aceptar otra versión.
-            </small>
-          )}
-          <div className="actions">
-            <button
-              className="primary"
-              disabled={busy || drafting || reviewingSaved}
-              onClick={() => run("accept")}
-            >
-              Aceptar y exportar
-            </button>
-            <button disabled={busy} onClick={() => run("discard")}>
-              Descartar
-            </button>
-          </div>
+          <ProposalDecision
+            key={p.proposalId}
+            p={p}
+            busy={busy}
+            drafting={drafting}
+            onAccept={async (mark) => {
+              const result = mark
+                ? await submit(
+                    acceptProposalAnswer(p, mark, crypto.randomUUID()),
+                  )
+                : await run("accept");
+              if (result && ownerReview) location.replace(url(p));
+            }}
+            onDiscard={() => void run("discard")}
+          />
         </section>
       )}
       {view === "catalog" && p.catalog && (
         <ClipTable key={id + String(listen)} p={p} listen={listen} />
+      )}
+      {reviewHeading === "savedEditReview" && (
+        <section>
+          <h2 id="savedEditReview" tabIndex={-1}>
+            Revisar el montaje guardado
+          </h2>
+          <p>
+            Escucha el audio original antes de decidir si quieres otro corte.
+          </p>
+        </section>
       )}
       {view === "director" && p.edl && p.catalog && (
         <div

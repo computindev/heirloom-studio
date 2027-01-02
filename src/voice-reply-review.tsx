@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { recoveryKey } from "./draft";
 import { takeVoiceReply } from "./library-finder-handoff";
 import type { ReplyPlacement } from "./keep-reply";
-import { useNotebookChanges } from "./notebook-notifications";
+import { useVoiceChanges } from "./notebook-notifications";
 import type { Project } from "./schemas/commands";
 import { voiceReply } from "./server/functions/finder";
 import { previewClock } from "./clip-search";
@@ -94,7 +94,7 @@ export function VoiceReplyReview({
     if (token && !blocked) void check();
     return cancel;
   }, [token, blocked, p.revision, movie, sha, p.edl?.catalogHash]);
-  useNotebookChanges(() => {
+  useVoiceChanges(() => {
     setReview(undefined);
     void check();
   }, !!token && !blocked);

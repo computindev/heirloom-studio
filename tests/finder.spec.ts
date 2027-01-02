@@ -1579,6 +1579,7 @@ test("dos grabaciones marcadas salen con una pausa y dejan de ofrecerse tras ret
   const read = db.prepare("SELECT data FROM projects WHERE id=?");
   const save = db.prepare("UPDATE projects SET data=? WHERE id=?");
   const before = ids.map((id) => String(read.get(id)!.data));
+  const background = randomUUID();
   const notes = ids.map(
     (id) =>
       readStore(root, (n) =>
@@ -1673,6 +1674,25 @@ test("dos grabaciones marcadas salen con una pausa y dejan de ofrecerse tras ret
     save.run(marked, ids[0]);
     await box.press("Enter");
     await expect(start).toBeVisible();
+    // A different import finishes while the owner considers the two years.
+    const another: Project = JSON.parse(before[0]);
+    another.id = background;
+    another.updated = Date.now();
+    another.catalog = {
+      ...another.catalog!,
+      projectId: background,
+      clips: [
+        {
+          ...another.catalog!.clips[0],
+          clipId: hash(background),
+          sourceHash: hash(background),
+        },
+      ],
+    };
+    db.prepare("INSERT INTO projects(id,data) VALUES (?,?)").run(
+      background,
+      JSON.stringify(another),
+    );
     const waiting = page.waitForResponse(
       (r) => r.request().postData()?.includes('"first"') ?? false,
     );
@@ -1729,6 +1749,7 @@ test("dos grabaciones marcadas salen con una pausa y dejan de ofrecerse tras ret
     await expect(screen).toHaveCount(0);
     await expect(page.getByText(/Vuelve a buscar la frase/)).toBeVisible();
   } finally {
+    db.prepare("DELETE FROM projects WHERE id=?").run(background);
     ids.forEach((id, i) => {
       save.run(before[i], id);
       update(i, String(notes[i]));
