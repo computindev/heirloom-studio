@@ -10,7 +10,7 @@ import {
 import { flushSync } from "react-dom";
 import { clock, subtitles } from "./client";
 import { captionLabel } from "../caption-language";
-import type { Film } from "./contract";
+import type { Film, VoiceReplay } from "./contract";
 import { ok, progress } from "./remote";
 
 const stallMs = 8000;
@@ -26,6 +26,7 @@ export function Player({
   film,
   video,
   programPosition,
+  replay,
   start,
   playing,
   interrupted,
@@ -38,6 +39,7 @@ export function Player({
   film: Film;
   video: RefObject<HTMLVideoElement | null>;
   programPosition?: string;
+  replay?: VoiceReplay;
   start: number;
   playing: boolean;
   interrupted: (frame: number, playing: boolean) => void;
@@ -57,6 +59,8 @@ export function Player({
   const [caption, setCaption] = useState<{ text: string; above: boolean }>();
   const [hint, setHint] = useState("");
   const duration = film.frames / 30;
+  const from = (replay?.start ?? 0) / 30;
+  const until = (replay?.end ?? film.frames) / 30;
   const hide = useRef<number>(undefined);
   function reveal() {
     clearTimeout(hide.current);
@@ -67,7 +71,7 @@ export function Player({
   }
   function jump(by: number) {
     const v = video.current!;
-    v.currentTime = Math.max(0, Math.min(v.currentTime + by, duration - 0.1));
+    v.currentTime = Math.max(from, Math.min(v.currentTime + by, until - 0.1));
     reveal();
   }
   function play(shouldPlay = video.current!.paused) {
@@ -150,7 +154,7 @@ export function Player({
     function interrupt() {
       if (finished) return;
       if (v.readyState && !v.error) record(true);
-      else progress.record(film.id, last, true);
+      else if (!replay) progress.record(film.id, last, true);
       finished = true;
       interrupted(last, wantsPlay.current);
     }
@@ -158,20 +162,28 @@ export function Player({
       if (finished) return;
       const frame = playbackFrame(v, film);
       if (frame === undefined) return;
-      last = frame;
-      progress.record(film.id, frame, flush);
+      last = replay
+        ? Math.max(replay.start, Math.min(replay.end - 1, frame))
+        : frame;
+      if (!replay) progress.record(film.id, frame, flush);
     }
     const checkpoint = () => record(true);
     function stopped() {
+      if (replay && v.currentTime >= until) return done();
       checkpoint();
       arm();
     }
     function sought() {
+      if (replay && v.currentTime < from - 0.001) {
+        v.currentTime = from;
+        return;
+      }
       record();
       arm();
     }
     let previous = start / 30;
     function time() {
+      if (replay && v.currentTime >= until) return done();
       if (previous !== v.currentTime) arm();
       previous = v.currentTime;
       seek(v.currentTime);
@@ -181,7 +193,26 @@ export function Player({
       if (finished) return;
       checkpoint();
       finished = true;
+      if (replay) v.pause();
       end();
+    }
+    // A TV can throttle animation frames even while audio is playing. Arm a
+    // deadline on the media clock and remeasure after a seek, rate change or stall.
+    let boundaryTimer: number;
+    function boundary() {
+      clearTimeout(boundaryTimer);
+      if (finished || v.paused || v.seeking || v.playbackRate <= 0) return;
+      const remaining = until - v.currentTime;
+      if (remaining <= 0) return done();
+      boundaryTimer = window.setTimeout(
+        boundary,
+        Math.max(4, (remaining * 1000) / v.playbackRate),
+      );
+    }
+    if (replay) {
+      v.addEventListener("playing", boundary);
+      v.addEventListener("seeked", boundary);
+      v.addEventListener("ratechange", boundary);
     }
     v.addEventListener("pause", stopped);
     v.addEventListener("play", arm);
@@ -198,6 +229,10 @@ export function Player({
     if (v.error) interrupt();
     return () => {
       clearTimeout(deadline);
+      clearTimeout(boundaryTimer);
+      v.removeEventListener("playing", boundary);
+      v.removeEventListener("seeked", boundary);
+      v.removeEventListener("ratechange", boundary);
       clearTimeout(hide.current);
       checkpoint();
       v.removeEventListener("pause", stopped);
@@ -263,7 +298,12 @@ export function Player({
         playsInline
         disablePictureInPicture
         preload="auto"
-        src={"/watch/" + film.id + "/film.mp4"}
+        src={
+          "/watch/" +
+          film.id +
+          "/film.mp4" +
+          (replay ? "#t=" + start / 30 + "," + until : "")
+        }
         onLoadedData={confirmCaptionPlayback}
         onWaiting={() => buffer(true)}
         onSeeking={() => buffer(true)}
@@ -303,11 +343,15 @@ export function Player({
           )}
           <div className="transport">
             {programPosition && <small>{programPosition}</small>}
+            {replay && <small>Volver a la voz</small>}
             <strong>{film.title}</strong>
             <div>
-              <span>{clock(position)}</span>
-              <progress max={duration} value={position} />
-              <span>{clock(duration)}</span>
+              <span>{clock(position - from)}</span>
+              <progress
+                max={until - from}
+                value={Math.max(0, position - from)}
+              />
+              <span>{clock(until - from)}</span>
             </div>
             <div>
               <button

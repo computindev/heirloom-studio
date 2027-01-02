@@ -26,6 +26,8 @@ import type {
   Entrust,
   OwnerAction,
   Publish,
+  Publication,
+  VoiceReplay,
 } from "./contract";
 import { Arrivals, Folder, PermissionDays, type Admit } from "./arrivals";
 import { sameExport } from "./selection";
@@ -125,14 +127,24 @@ function Pair({ data, send }: { data: Dashboard; send: Send }) {
           />
         </label>
       </div>
-      <label className="check">
-        <input type="checkbox" name="guest" /> Sesión de invitados
-      </label>
-      <p>
-        Para invitados, vuelve a la TV en cinco minutos y deja su ventana
-        visible. La sesión termina al salir, tras 20 segundos sin conexión o al
-        cabo de dos horas. Las demás pantallas quedan vinculadas por un año.
-      </p>
+      {data.shelf?.relay ? (
+        <p>
+          Usa un nombre distinto para cada TV. La vinculación dura un año. El
+          permiso para ver la película se elige por separado.
+        </p>
+      ) : (
+        <>
+          <label className="check">
+            <input type="checkbox" name="guest" /> Sesión de invitados
+          </label>
+          <p>
+            Para invitados, vuelve a la TV en cinco minutos y deja su ventana
+            visible. La sesión termina al salir, tras 20 segundos sin conexión o
+            al cabo de dos horas. Las demás pantallas quedan vinculadas por un
+            año.
+          </p>
+        </>
+      )}
       <button className="primary">
         <ShieldCheck /> Autorizar pantalla
       </button>
@@ -378,6 +390,60 @@ function Share({
   );
 }
 
+function ReplayChoice({
+  grant,
+  screen,
+  range,
+}: {
+  grant: Publication;
+  screen: string;
+  range: VoiceReplay;
+}) {
+  const client = useQueryClient();
+  const mutationKey = ["voice-replay", grant.film.id];
+  // A different screen can be open while this grant is being checked.
+  const pending = useIsMutating({ mutationKey, exact: true }) > 0;
+  const change = useMutation({
+    mutationKey,
+    mutationFn: (input: Extract<OwnerAction, { action: "voice-replay" }>) =>
+      post(manage, input),
+    onSettled: () => client.invalidateQueries({ queryKey: ["house"] }),
+  });
+  return (
+    <>
+      <small>
+        Respuesta en la película · {clock(range.start / 30)}–
+        {clock(range.end / 30)}. Incluye hasta un segundo antes de la voz.
+      </small>
+      <button
+        className="replay-choice"
+        disabled={pending}
+        onClick={() =>
+          change.mutate({
+            action: "voice-replay",
+            screen,
+            film: grant.film.id,
+            replay: grant.film.voiceReplay ? null : range,
+            replayRevision: grant.replayRevision ?? 0,
+          })
+        }
+      >
+        {grant.film.voiceReplay
+          ? "Retirar Volver a la voz"
+          : "Ofrecer Volver a la voz"}
+      </button>
+      {pending && <small role="status">Guardando la elección…</small>}
+      {change.isError && (
+        <small role="alert">
+          {change.error instanceof RequestError && change.error.status === 409
+            ? "La elección cambió en otra pestaña. Revisa el estado de esta pantalla."
+            : "No se pudo guardar la elección. Comprueba la película y el permiso de esta pantalla."}
+        </small>
+      )}
+    </>
+  );
+}
+
 function Profile({
   busy,
   screen,
@@ -412,35 +478,58 @@ function Profile({
         </p>
       )}
       {screen.grants.length === 0 ? (
-        <p>Aún no has compartido ninguna película.</p>
+        <p>
+          {data.shelf?.relay
+            ? "Esta TV no tiene permiso para ver la película."
+            : "Aún no has compartido ninguna película."}
+        </p>
       ) : (
-        screen.grants.map(({ film: f, artifactId, rendition }) => (
-          <div className="grant" key={f.id}>
-            <Film />
-            <div>
-              <strong>{f.title}</strong>
-              <small>
-                Versión {f.revision}
-                {artifactId && " · " + artifactId.slice(0, 8)}
-                {rendition && " · Copia ligera"}
-                {f.subtitles && " · Con subtítulos"} · Hasta el{" "}
-                {localDate(f.expires)}
-              </small>
+        screen.grants.map((grant) => {
+          const { film: f, artifactId, rendition } = grant;
+          const range =
+            f.voiceReplay ??
+            (artifactId &&
+              data.candidates.find((c) => sameExport(grant, c))?.voiceReplay);
+          return (
+            <div className="grant" key={f.id}>
+              <Film />
+              <div>
+                <strong>{f.title}</strong>
+                <small>
+                  Versión {f.revision}
+                  {artifactId && " · " + artifactId.slice(0, 8)}
+                  {rendition && " · Copia ligera"}
+                  {f.subtitles && " · Con subtítulos"} · Hasta el{" "}
+                  {localDate(f.expires)}
+                </small>
+                {range && (
+                  <ReplayChoice
+                    screen={screen.id}
+                    grant={grant}
+                    range={range}
+                  />
+                )}
+              </div>
+              <button
+                onClick={() =>
+                  send({ action: "withdraw", screen: screen.id, film: f.id })
+                }
+              >
+                Retirar
+              </button>
             </div>
-            <button
-              onClick={() =>
-                send({ action: "withdraw", screen: screen.id, film: f.id })
-              }
-            >
-              Retirar
-            </button>
-          </div>
-        ))
+          );
+        })
       )}
       <hr />
       {data.shelf ? (
         <button onClick={arrivals}>
-          <Film /> Añadir una película recibida
+          <Film />{" "}
+          {data.shelf.relay
+            ? screen.grants.length
+              ? "Ver edición"
+              : "Dar permiso"
+            : "Añadir una película recibida"}
         </button>
       ) : (
         <Share
@@ -453,10 +542,10 @@ function Profile({
       )}
       <hr />
       <p>
-        Al retirar el permiso se eliminan la copia para esta pantalla y su
-        progreso. Para cambiar sus subtítulos, vuelve a compartir la película
-        después de retirarla. Las copias guardadas fuera de Heirloom no se
-        pueden retirar.
+        {data.shelf?.relay
+          ? "Retirar el permiso detiene la película y borra el progreso solo en esta TV. Las demás conservan sus permisos."
+          : "Al retirar el permiso se eliminan la copia para esta pantalla y su progreso. Para cambiar sus subtítulos, vuelve a compartir la película después de retirarla."}{" "}
+        Las copias guardadas fuera de Heirloom no se pueden retirar.
       </p>
       {confirm ? (
         <div className="confirm">
@@ -565,7 +654,7 @@ function Manager() {
     !!data?.shelf && (selected === "shelf" || selected === undefined);
   const gift = selected === "gift" && !!data?.outbox;
   function change(id: string) {
-    mutation.reset();
+    if (mutation.isError) mutation.reset();
     if (data?.screens.some((s) => s.id === id)) prefer(id);
     select(id);
   }
@@ -580,11 +669,19 @@ function Manager() {
         </span>
       </header>
       <main>
-        <h1>{data?.shelf ? "El cine de esta casa" : "Gestionar pantallas"}</h1>
+        <h1>
+          {data?.shelf?.relay
+            ? "Pase temporal"
+            : data?.shelf
+              ? "El cine de esta casa"
+              : "Gestionar pantallas"}
+        </h1>
         <p>
-          {data?.shelf
-            ? "Recibe las películas de tu familia y elige cuáles se ven en cada TV. Para verlas, mantén este equipo encendido."
-            : "Elige qué puede ver cada TV. Mantén el equipo encendido y Heirloom TV en marcha."}
+          {data?.shelf?.relay
+            ? "Ensayo local. Mantén este equipo encendido. Puedes retirar el permiso de cada TV aunque Studio esté cerrado."
+            : data?.shelf
+              ? "Recibe las películas de tu familia y elige cuáles se ven en cada TV. Para verlas, mantén este equipo encendido."
+              : "Elige qué puede ver cada TV. Mantén el equipo encendido y Heirloom TV en marcha."}
         </p>
         {project && data?.outbox && (
           <p>
@@ -609,7 +706,8 @@ function Manager() {
             <nav aria-label="Pantallas">
               {data.shelf && (
                 <button aria-pressed={arrivals} onClick={() => change("shelf")}>
-                  <FolderOpen /> Películas recibidas
+                  <FolderOpen />{" "}
+                  {data.shelf.relay ? "Película" : "Películas recibidas"}
                 </button>
               )}
               {data.screens.map((s) => (
@@ -688,7 +786,9 @@ function Manager() {
                     ) : publication.variables.input.action === "admit" ? (
                       "No se pudo verificar la película para " +
                       publication.variables.destination +
-                      ". Comprueba si ya tiene permiso. Si falta, vuelve a copiar la carpeta completa desde el disco de entrega y revisa el espacio disponible."
+                      (data.shelf?.relay
+                        ? ". Comprueba el permiso de esta TV y la edición del ensayo."
+                        : ". Comprueba si ya tiene permiso. Si falta, vuelve a copiar la carpeta completa desde el disco de entrega y revisa el espacio disponible.")
                     ) : (
                       <>
                         No se pudo confirmar la entrega a{" "}
@@ -707,7 +807,9 @@ function Manager() {
               {mutation.isError && (
                 <p role="alert">
                   {failedPair
-                    ? "Código incorrecto o caducado. Comprueba la TV."
+                    ? data.shelf?.relay
+                      ? "Comprueba el código de la TV y elige un nombre que no esté en uso."
+                      : "Código incorrecto o caducado. Comprueba la TV."
                     : "No se pudo completar el cambio. Comprueba la versión, el permiso y el espacio en disco."}
                 </p>
               )}

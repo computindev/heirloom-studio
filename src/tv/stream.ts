@@ -3,6 +3,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { join } from "node:path";
 import type { delivery } from "../server/media/delivery";
 import type { House } from "./house";
+import type { Relay } from "./relay";
 
 export function range(header: string | undefined, size: number) {
   if (header === undefined) return { start: 0, end: size - 1 };
@@ -20,6 +21,7 @@ export class Streams {
   constructor(
     private house: House,
     private studioDelivery: typeof delivery | undefined,
+    private relay?: Relay,
   ) {}
 
   interrupt() {
@@ -54,11 +56,13 @@ export class Streams {
       throw Error();
     // The v1 file on disk has a historical name. It carries no language
     // information. The track's label comes from the approved edit.
-    let file = join(
-      this.house.root,
-      film.id,
-      name === "captions.vtt" ? "es.vtt" : name,
-    );
+    let file = this.relay
+      ? this.relay.file(grant, name)
+      : join(
+          this.house.root,
+          film.id,
+          name === "captions.vtt" ? "es.vtt" : name,
+        );
     if (name === "film.mp4" && this.studioDelivery) {
       // A grant can outlive Studio's source and the version that issued it.
       // Pin the bytes already entrusted to this screen, including light copies.

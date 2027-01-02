@@ -17,6 +17,8 @@ const selection = {
 
 export const chapter = S.Struct({ title: label, start: S.Natural });
 export const quality = S.Literals(["original", "light"]);
+const voiceReplay = S.Struct({ start: S.Natural, end: S.Natural });
+export type VoiceReplay = typeof voiceReplay.Type;
 const film = S.Struct({
   id: uuid,
   title: label,
@@ -28,6 +30,7 @@ const film = S.Struct({
   captionLanguage: S.optionalKey(S.Literals(["en", "es"])),
   expires: S.Natural,
   position: S.Natural,
+  voiceReplay: S.optionalKey(voiceReplay),
   order: S.optional(S.Natural),
 });
 const publication = S.Struct({
@@ -35,6 +38,7 @@ const publication = S.Struct({
   // Grants issued before artifact-specific selection still own their copied bytes.
   artifactId: S.optionalKey(artifactId),
   captionSha256: S.optionalKey(digest),
+  replayRevision: S.optionalKey(S.Natural),
   rendition: S.optionalKey(
     S.Struct({ kind: S.Literal("light"), sha256: digest }),
   ),
@@ -75,6 +79,13 @@ export const ownerAction = S.Union([
   }),
   S.Struct({ action: S.Literal("revoke"), screen: uuid }),
   S.Struct({ action: S.Literal("withdraw"), screen: uuid, film: uuid }),
+  S.Struct({
+    action: S.Literal("voice-replay"),
+    screen: uuid,
+    film: uuid,
+    replay: S.NullOr(voiceReplay),
+    replayRevision: S.Natural,
+  }),
   S.Struct({
     action: S.Literal("publish"),
     screen: uuid,
@@ -119,7 +130,12 @@ export type Publication = typeof publication.Type;
 export type Candidate = Pick<
   Publish,
   "project" | "artifactId" | "revision" | "sha256" | "title" | "captionSha256"
-> & { frames: number; playbackOnly: boolean; ownerCaptionGeneration?: number };
+> & {
+  frames: number;
+  playbackOnly: boolean;
+  ownerCaptionGeneration?: number;
+  voiceReplay?: VoiceReplay;
+};
 export class CaptionReviewChanged extends Error {}
 export type ReviewedCaptions = {
   generation: number;
@@ -139,6 +155,7 @@ export type Arrival = {
   captionLanguage?: "en" | "es";
 };
 export type ReceivingShelf = {
+  relay?: true;
   offline?: true;
   external?: true;
   folder: string;

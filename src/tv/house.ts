@@ -10,6 +10,7 @@ import {
   type Publication,
   type Screen,
   type Session,
+  type VoiceReplay,
 } from "./contract";
 import { sameExport } from "./selection";
 
@@ -27,6 +28,20 @@ type Challenge = {
   requested: boolean;
 };
 
+export class ReplayRevisionChanged extends Error {}
+
+export function replayGrant(screen: Screen, film: string, revision: number) {
+  const grant = screen.grants.find((g) => g.film.id === film);
+  if (!grant?.artifactId) throw Error();
+  // Unversioned grants begin at zero, including grants with a saved shortcut.
+  if (
+    (grant.replayRevision ?? 0) !== revision ||
+    !Number.isSafeInteger(revision + 1)
+  )
+    throw new ReplayRevisionChanged();
+  return { ...grant, artifactId: grant.artifactId };
+}
+
 // One local authority per workspace. The exclusive SQLite lock prevents a
 // second service with a stale in-memory permission list from serving copies.
 export class House {
@@ -38,29 +53,39 @@ export class House {
   constructor(
     readonly root: string,
     private now = Date.now,
+    state?: "initialize" | "resume",
   ) {
-    mkdirSync(root, { recursive: true, mode: 0o700 });
+    if (state !== "resume")
+      mkdirSync(root, { recursive: state !== "initialize", mode: 0o700 });
     if (!lstatSync(root).isDirectory()) throw Error();
-    this.db = new DatabaseSync(join(root, "access.sqlite"));
-    this.db.exec(`
-      PRAGMA locking_mode=EXCLUSIVE;
-      PRAGMA secure_delete=ON;
-      CREATE TABLE IF NOT EXISTS access(id INTEGER PRIMARY KEY, data TEXT NOT NULL);
-      BEGIN EXCLUSIVE;
-      COMMIT;
-    `);
-    const row = this.db.prepare("SELECT data FROM access WHERE id=1").get();
-    this.screens = row
-      ? S.decodeUnknownSync(household, { onExcessProperty: "error" })(
-          JSON.parse(String(row.data)),
-        ).screens
-      : [];
-    this.cleanup();
-    const retained = new Set(
-      this.screens.flatMap((s) => s.grants.map((g) => g.film.id)),
-    );
-    for (const dir of readdirSync(root)) {
-      if (S.is(uuid)(dir) && !retained.has(dir)) this.remove(dir);
+    const file = join(root, "access.sqlite");
+    if (state === "resume" && !lstatSync(file).isFile()) throw Error();
+    this.db = new DatabaseSync(file);
+    try {
+      this.db.exec("PRAGMA locking_mode=EXCLUSIVE; PRAGMA secure_delete=ON;");
+      if (state !== "resume")
+        this.db.exec(
+          "CREATE TABLE IF NOT EXISTS access(id INTEGER PRIMARY KEY, data TEXT NOT NULL)",
+        );
+      this.db.exec("BEGIN EXCLUSIVE; COMMIT;");
+      const row = this.db.prepare("SELECT data FROM access WHERE id=1").get();
+      if (state === "resume" && !row) throw Error();
+      this.screens = row
+        ? S.decodeUnknownSync(household, { onExcessProperty: "error" })(
+            JSON.parse(String(row.data)),
+          ).screens
+        : [];
+      if (state === "initialize" && !row) this.save([]);
+      this.cleanup();
+      const retained = new Set(
+        this.screens.flatMap((s) => s.grants.map((g) => g.film.id)),
+      );
+      for (const dir of readdirSync(root)) {
+        if (S.is(uuid)(dir) && !retained.has(dir)) this.remove(dir);
+      }
+    } catch (error) {
+      this.db.close();
+      throw error;
     }
   }
 
@@ -116,12 +141,18 @@ export class House {
       this.save(clean);
   }
 
+  protected displayName(screen: Pick<Screen, "name" | "id">) {
+    return screen.name;
+  }
+
   dashboard(): Pick<Dashboard, "screens" | "requests"> {
     this.cleanup();
     return {
-      screens: this.screens.map(({ digest: _, ...s }) =>
-        this.guests.get(s.id)?.awaiting ? { ...s, awaitingGuest: true } : s,
-      ),
+      screens: this.screens.map(({ digest: _, ...s }) => ({
+        ...s,
+        name: this.displayName(s),
+        ...(this.guests.get(s.id)?.awaiting ? { awaitingGuest: true } : {}),
+      })),
       requests: [...this.pending.values()]
         .filter((c) => c.requested)
         .map((c) => c.code),
@@ -161,7 +192,7 @@ export class House {
         });
       return {
         state: "ready",
-        name: screen.name,
+        name: this.displayName(screen),
         guest: screen.guest,
         films: screen.grants.map((g) => g.film),
       };
@@ -264,6 +295,34 @@ export class House {
     this.update(
       id,
       this.screen(id).grants.filter((g) => g.film.id !== film),
+    );
+  }
+
+  voiceReplay(
+    id: string,
+    film: string,
+    replay: VoiceReplay | null,
+    revision: number,
+  ) {
+    const screen = this.screen(id);
+    const grant = replayGrant(screen, film, revision);
+    if (
+      replay &&
+      (replay.start >= replay.end || replay.end > grant.film.frames)
+    )
+      throw Error();
+    const { voiceReplay: _, ...info } = grant.film;
+    this.update(
+      id,
+      screen.grants.map((g) =>
+        g.film.id === film
+          ? {
+              ...g,
+              replayRevision: revision + 1,
+              film: replay ? { ...info, voiceReplay: replay } : info,
+            }
+          : g,
+      ),
     );
   }
 

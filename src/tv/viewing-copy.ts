@@ -81,7 +81,7 @@ function parse(text: string) {
   return data;
 }
 
-async function readPackage(dir: string) {
+export async function readPackage(dir: string) {
   const checked = unchangedFile(await regular(dir, index));
   const text = await boundedText(dir, index, 16 * 1024);
   const data = parse(text);
@@ -101,6 +101,24 @@ async function readPackage(dir: string) {
   }
   checked();
   return { dir, data, manifest: textHash(text) };
+}
+
+export function arrival({
+  data,
+  manifest,
+}: Awaited<ReturnType<typeof readPackage>>): Arrival {
+  return {
+    id: data.id,
+    manifest,
+    title: data.title,
+    revision: data.revision,
+    frames: data.frames,
+    quality: data.quality,
+    subtitles: data.subtitles,
+    captionLanguage: data.captionLanguage,
+    chapters: data.chapters.length,
+    bytes: data.files.reduce((sum, f) => sum + f.bytes, 0),
+  };
 }
 
 export async function receivingShelf(folder: string) {
@@ -138,18 +156,7 @@ export async function receivingShelf(folder: string) {
     unavailable.push("Dos carpetas con la misma copia");
   }
   const editions: Arrival[] = [...packages.values()]
-    .map(({ data, manifest }) => ({
-      id: data.id,
-      manifest,
-      title: data.title,
-      revision: data.revision,
-      frames: data.frames,
-      quality: data.quality,
-      subtitles: data.subtitles,
-      captionLanguage: data.captionLanguage,
-      chapters: data.chapters.length,
-      bytes: data.files.reduce((sum, f) => sum + f.bytes, 0),
-    }))
+    .map(arrival)
     .sort((a, b) => a.title.localeCompare(b.title, "es"));
   const summary: ReceivingShelf = {
     folder,
@@ -161,7 +168,7 @@ export async function receivingShelf(folder: string) {
 
 // The destination runs without a decoder. Check recognizable container headers
 // in addition to the sender's inventory. Actual decoding happens on the TV.
-async function checkHeader(path: string, name: ViewingFile) {
+export async function checkHeader(path: string, name: ViewingFile) {
   const handle = await open(path, "r");
   try {
     const head = Buffer.alloc(16);
@@ -205,38 +212,46 @@ export async function receive(
     }
     if ((await readPackage(dir)).manifest !== manifest) throw Error();
     signal.throwIfAborted();
-    const lookup = (name: ViewingFile) =>
-      data.files.find((f) => f.name === name)!.sha256;
-    const sha256 = lookup("film.mp4");
-    return {
-      // House uses a collection UUID to identify grants. This is the randomly
-      // assigned copy ID. No Studio identifiers are required by this host.
-      project: data.id,
-      revision: data.revision,
-      sha256,
-      ...(data.quality === "light"
-        ? { rendition: { kind: "light", sha256 } }
-        : {}),
-      ...(data.subtitles ? { captionSha256: lookup("captions.vtt") } : {}),
-      film: {
-        id: filmId,
-        title: data.title,
-        revision: data.revision,
-        frames: data.frames,
-        cover: data.cover,
-        chapters: data.chapters,
-        subtitles: data.subtitles,
-        ...(data.captionLanguage
-          ? { captionLanguage: data.captionLanguage }
-          : {}),
-        position: 0,
-        expires,
-      },
-    };
+    return viewingGrant(data, filmId, expires);
   } catch (error) {
     await rm(target, { recursive: true, force: true });
     throw error;
   }
+}
+
+export function viewingGrant(
+  data: ViewingCopy,
+  filmId: string,
+  expires: number,
+): Publication {
+  const lookup = (name: ViewingFile) =>
+    data.files.find((f) => f.name === name)!.sha256;
+  const sha256 = lookup("film.mp4");
+  return {
+    // House uses a collection UUID to identify grants. This is the randomly
+    // assigned copy ID. No Studio identifiers are required by this host.
+    project: data.id,
+    revision: data.revision,
+    sha256,
+    ...(data.quality === "light"
+      ? { rendition: { kind: "light", sha256 } }
+      : {}),
+    ...(data.subtitles ? { captionSha256: lookup("captions.vtt") } : {}),
+    film: {
+      id: filmId,
+      title: data.title,
+      revision: data.revision,
+      frames: data.frames,
+      cover: data.cover,
+      chapters: data.chapters,
+      subtitles: data.subtitles,
+      ...(data.captionLanguage
+        ? { captionLanguage: data.captionLanguage }
+        : {}),
+      position: 0,
+      expires,
+    },
+  };
 }
 
 export async function localDirectory(path: string, create = true) {

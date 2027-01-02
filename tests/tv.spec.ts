@@ -301,7 +301,7 @@ test("approve once, play, resume, interrupt, add a historical cut, withdraw, rev
   await owner
     .locator(".grant")
     .filter({ hasText: "Paseo al río" })
-    .getByRole("button")
+    .getByRole("button", { name: "Retirar", exact: true })
     .click();
   await expect(tv.locator("video")).toHaveCount(0);
   await expect(
@@ -916,7 +916,7 @@ test("share one restored cut, opt into its saved captions and withdraw it indepe
   await owner
     .locator(".grant")
     .filter({ hasText: "Con subtítulos" })
-    .getByRole("button")
+    .getByRole("button", { name: "Retirar", exact: true })
     .click();
   await expect(owner.locator(".grant")).toHaveCount(2);
   for (const file of ["film.mp4", "captions.vtt", "0.jpg"])
@@ -1019,7 +1019,7 @@ test("return to the last unfinished film and its captions until withdrawal", asy
   await owner
     .locator(".grant")
     .filter({ hasText: "Al caer la tarde" })
-    .getByRole("button")
+    .getByRole("button", { name: "Retirar", exact: true })
     .click();
   await expect(owner.locator(".grant")).toHaveCount(1);
   offline = false;
@@ -1113,7 +1113,7 @@ test("keep subtitles on the playing film when an earlier film is withdrawn", asy
   await owner
     .locator(".grant")
     .filter({ hasText: first.title })
-    .getByRole("button")
+    .getByRole("button", { name: "Retirar", exact: true })
     .click();
   await expect(owner.locator(".grant")).toHaveCount(1);
   await tv.waitForResponse(
@@ -1157,7 +1157,7 @@ test("withdraw a caption choice before the next film plays", async ({
   await owner
     .locator(".grant")
     .filter({ hasText: first.title })
-    .getByRole("button")
+    .getByRole("button", { name: "Retirar", exact: true })
     .click();
   await expect.poll(() => captionMarker(tv)).toBeNull();
   await select(tv);
@@ -1732,7 +1732,7 @@ test("family night rechecks all grants before advancing and stops when the next 
     await owner
       .locator(".grant")
       .filter({ hasText: nextFilm.title })
-      .getByRole("button")
+      .getByRole("button", { name: "Retirar", exact: true })
       .click();
     await expect(owner.locator(".grant")).toHaveCount(1);
   } finally {
@@ -1791,7 +1791,7 @@ test("family night retries the same film and stops if a previously played grant 
   await owner
     .locator(".grant")
     .filter({ hasText: openingFilm.title })
-    .getByRole("button")
+    .getByRole("button", { name: "Retirar", exact: true })
     .click();
   await expect(
     tv.getByRole("heading", { name: "El programa se ha detenido" }),
@@ -1974,7 +1974,7 @@ test("family night discards a late start after Back and clears the player when i
   await owner
     .locator(".grant")
     .filter({ hasText: openingFilm.title })
-    .getByRole("button")
+    .getByRole("button", { name: "Retirar", exact: true })
     .click();
   await expect(
     tv.getByRole("heading", { name: "El programa se ha detenido" }),
@@ -1982,4 +1982,242 @@ test("family night discards a late start after Back and clears the player when i
   await expect(tv.locator("video,img,track")).toHaveCount(0);
   await expect(tv.locator("body")).not.toContainText(openingFilm.title);
   expect([...new Set(media)]).toEqual([movieUrl(openingFilm.id)]);
+});
+
+test("the owner offers one screen a bounded voice replay and withdraws it during playback", async ({
+  page: tv,
+  browser,
+}) => {
+  const owner = await screening(tv, "Salón con voz");
+  const secondContext = await browser.newContext();
+  const second = await secondContext.newPage();
+  const secondOwner = await screening(second, "Sala sin acceso a la voz");
+  const replay = button(tv, "Volver a la voz");
+  const otherReplay = button(second, "Volver a la voz");
+  await expect(replay).toHaveCount(0);
+  const main = button(tv, "Ver juntos");
+  await main.click();
+  await expect.poll(async () => (await state(tv)).time).toBeGreaterThan(0.6);
+  await tv.keyboard.press("Escape");
+  const shared = async () =>
+    (await dashboard(owner)).screens.find((s) => s.name === "Salón con voz")!
+      .grants[0].film;
+  await expect.poll(async () => (await shared()).position).toBeGreaterThan(0);
+  const saved = await shared();
+  const checking = gate();
+  const commit = gate();
+  await owner.route("**/manage", async (route) => {
+    if (route.request().postDataJSON()?.action !== "voice-replay")
+      return route.continue();
+    checking.release();
+    await commit.wait;
+    await route.continue();
+  });
+  try {
+    await button(owner, "Ofrecer Volver a la voz").click({ timeout: 4000 });
+    await checking.wait;
+    await expect(button(owner, "Ofrecer Volver a la voz")).toBeDisabled();
+    // Verifying one large MP4 must leave authority over this screen available.
+    await expect(button(owner, "Retirar")).toBeEnabled({ timeout: 1500 });
+    await expect(button(owner, "Desvincular pantalla")).toBeEnabled();
+    await button(owner, "Sala sin acceso a la voz").click();
+    await expect(button(owner, "Ofrecer Volver a la voz")).toBeEnabled();
+    await button(owner, "Salón con voz").click();
+    await expect(button(owner, "Ofrecer Volver a la voz")).toBeDisabled();
+  } finally {
+    commit.release();
+  }
+  await expect(replay).toBeVisible();
+  await expect(otherReplay).toHaveCount(0);
+  const ready = await (
+    await tv.request.post(receiver + "/watch/remote", {
+      headers: { Origin: receiver },
+      data: { action: "session" },
+    })
+  ).json();
+  expect(ready.films[0].voiceReplay).toEqual({ start: 126, end: 260 });
+  expect(JSON.stringify(ready)).not.toMatch(
+    /Volvemos|sourceHash|keptMoment|clipId|mixChanges/,
+  );
+
+  const writes: unknown[] = [];
+  tv.on("request", (r) => {
+    if (
+      r.url().endsWith("/watch/remote") &&
+      r.postDataJSON()?.action === "progress"
+    )
+      writes.push(r.postDataJSON());
+  });
+  await button(tv, "Continuar").focus();
+  await tv.keyboard.press("ArrowRight");
+  await expect(replay).toBeFocused();
+  await tv.keyboard.press("Enter");
+  await expect.poll(async () => (await state(tv)).frames).toBeGreaterThan(0);
+  expect((await state(tv)).time).toBeGreaterThanOrEqual(126 / 30 - 0.04);
+  await tv.keyboard.press("ArrowLeft");
+  expect((await state(tv)).time).toBeGreaterThanOrEqual(126 / 30 - 0.04);
+  const lastClock = await tv.locator("video").evaluate(
+    (v: HTMLVideoElement) =>
+      new Promise<number>((resolve) => {
+        // Sample the media clock at the player's actual stop/cleanup. Frame
+        // callbacks in a background TV tab can be spaced half a second apart.
+        const pause = v.pause.bind(v);
+        v.pause = () => {
+          const clock = v.currentTime;
+          pause();
+          resolve(clock);
+        };
+      }),
+  );
+  // The authorized 15-second film continues past the half-open replay end.
+  expect(lastClock).toBeGreaterThan(260 / 30 - 0.15);
+  expect(lastClock).toBeLessThan(260 / 30 + 0.15);
+  await expect(button(tv, "Continuar")).toBeFocused({ timeout: 7000 });
+  expect(writes).toEqual([]);
+  await replay.click();
+  await expect.poll(async () => (await state(tv)).frames).toBeGreaterThan(0);
+  await tv.locator("video").evaluate((v: HTMLVideoElement) => {
+    v.playbackRate = 0.25;
+  });
+  await button(owner, "Retirar Volver a la voz").click();
+  await expect(replay).toHaveCount(0);
+  await expect(tv.locator("video")).toHaveCount(0);
+  expect((await shared()).position).toBe(saved.position);
+  expect(writes).toEqual([]);
+  await button(owner, "Ofrecer Volver a la voz").click();
+  await replay.click();
+  await expect.poll(async () => (await state(tv)).frames).toBeGreaterThan(0);
+  await button(owner, "Retirar").click();
+  await expect(tv.getByText(/Todo listo/)).toBeVisible();
+  await expect(tv.locator("video,img")).toHaveCount(0);
+  await expect(button(second, "Ver juntos")).toBeVisible();
+  await secondOwner.close();
+  await secondContext.close();
+});
+
+test("a delayed owner offer cannot undo another tab's completed offer and withdrawal", async ({
+  page: tv,
+}) => {
+  const owner = await screening(tv, "Voz en el salón");
+  const stale = await owner.context().newPage();
+  await stale.goto(manager);
+  await button(stale, "Voz en el salón").click();
+  const held = gate(),
+    release = gate();
+  await stale.route("**/manage", async (route) => {
+    if (route.request().postDataJSON().action !== "voice-replay")
+      return route.continue();
+    held.release();
+    await release.wait;
+    await route.continue();
+  });
+  const settled = stale.waitForResponse(
+    (r) =>
+      r.url().endsWith("/manage") &&
+      r.request().postDataJSON().action === "voice-replay",
+  );
+  try {
+    await button(stale, "Ofrecer Volver a la voz").click();
+    await held.wait;
+    await button(owner, "Ofrecer Volver a la voz").click();
+    await expect(button(tv, "Volver a la voz")).toBeVisible();
+    await button(owner, "Retirar Volver a la voz").click();
+    await expect(button(tv, "Volver a la voz")).toHaveCount(0);
+  } finally {
+    release.release();
+  }
+  expect((await settled).status()).toBe(409);
+  await expect(stale.getByRole("alert")).toBeVisible();
+  const screen = (await dashboard(owner)).screens.find(
+    (s) => s.name === "Voz en el salón",
+  )!;
+  expect(screen.grants[0].film).not.toHaveProperty("voiceReplay");
+});
+
+test("concurrent pending offers remain disabled on their own screens and revocation wins", async ({
+  page: tv,
+  browser,
+}) => {
+  const owner = await screening(tv, "Oferta A");
+  const otherContext = await browser.newContext();
+  const other = await otherContext.newPage();
+  const secondOwner = await screening(other, "Oferta B");
+  const [a, b] = ["Oferta A", "Oferta B"].map((name) => ({
+    name,
+    held: gate(),
+    release: gate(),
+  }));
+  const data = await dashboard(owner);
+  const byFilm = new Map(
+    [a, b].map((entry) => [
+      data.screens.find((s) => s.name === entry.name)!.grants[0].film.id,
+      entry,
+    ]),
+  );
+  await owner.route("**/manage", async (route) => {
+    const input = route.request().postDataJSON();
+    if (input.action !== "voice-replay") return route.continue();
+    const entry = byFilm.get(input.film)!;
+    entry.held.release();
+    await entry.release.wait;
+    await route.continue();
+  });
+  const responses = [...byFilm.keys()].map((id) =>
+    owner.waitForResponse((response) => {
+      if (!response.url().endsWith("/manage")) return false;
+      const input = response.request().postDataJSON();
+      return input?.action === "voice-replay" && input.film === id;
+    }),
+  );
+  const offer = button(owner, "Ofrecer Volver a la voz");
+  try {
+    await offer.click();
+    await a.held.wait;
+    await button(owner, b.name).click();
+    await offer.click();
+    await b.held.wait;
+    await button(owner, a.name).click();
+    await expect(offer).toBeDisabled({ timeout: 1700 });
+    await button(owner, "Retirar").click();
+    await expect(tv.getByText(/Todo listo/)).toBeVisible();
+    await button(owner, b.name).click();
+    await expect(offer).toBeDisabled();
+    await button(owner, "Desvincular pantalla").click();
+    await button(owner, "Confirmar desvinculación").click();
+    await expect(other.locator(".code")).toBeVisible();
+  } finally {
+    a.release.release();
+    b.release.release();
+  }
+  expect(
+    (await Promise.all(responses)).map((response) => response.status()),
+  ).toEqual([404, 404]);
+  expect(
+    (await dashboard(owner)).screens.find((s) => s.name === a.name)?.grants,
+  ).toHaveLength(0);
+  await expect(tv.getByText(/Todo listo/)).toBeVisible();
+  await secondOwner.close();
+  await otherContext.close();
+});
+
+test("withdrawing a focused TV shortcut returns remote focus to the film action", async ({
+  page: tv,
+}) => {
+  const owner = await screening(tv, "Mando en casa");
+  const replay = button(tv, "Volver a la voz");
+  await button(owner, "Ofrecer Volver a la voz").click();
+  await expect(replay).toBeVisible();
+  await tv.keyboard.press("ArrowRight");
+  await expect(replay).toBeFocused();
+  await button(owner, "Retirar Volver a la voz").click();
+  await expect(replay).toHaveCount(0);
+  await expect(button(tv, "Ver juntos")).toBeFocused({ timeout: 1500 });
+  await button(owner, "Ofrecer Volver a la voz").click();
+  await expect(replay).toBeVisible();
+  await tv.keyboard.press("ArrowUp");
+  const device = button(tv, "Mando en casa");
+  await expect(device).toBeFocused();
+  await button(owner, "Retirar Volver a la voz").click();
+  await expect(replay).toHaveCount(0);
+  await expect(device).toBeFocused();
 });
