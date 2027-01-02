@@ -16,7 +16,14 @@ import {
   remoteAction,
   type Dashboard,
 } from "./contract";
-import { day, guestSetupSeconds, House, secret } from "./house";
+import {
+  day,
+  guestSetupSeconds,
+  House,
+  ReplayRevisionChanged,
+  replayGrant,
+  secret,
+} from "./house";
 import { localDirectory, receivingShelf, receive } from "./viewing-copy";
 import { libraryProof, ownerAddress, port, studioPath } from "./ports";
 import { Streams } from "./stream";
@@ -155,6 +162,27 @@ export async function start(receiving?: { home: string; shelf?: string }) {
       case "withdraw":
         house.withdraw(input.screen, input.film);
         break;
+      case "voice-replay": {
+        if (!studio) throw Error();
+        let replay = null;
+        if (input.replay) {
+          const grant = replayGrant(
+            house.screen(input.screen),
+            input.film,
+            input.replayRevision,
+          );
+          const check = await studio.verifyVoiceReplay(grant, input.replay);
+          replay = check();
+        }
+        // The exact grant and its owner revision must still match after hashing.
+        house.voiceReplay(
+          input.screen,
+          input.film,
+          replay,
+          input.replayRevision,
+        );
+        break;
+      }
       case "entrust":
       case "admit":
       case "preview":
@@ -367,7 +395,11 @@ export async function start(receiving?: { home: string; shelf?: string }) {
         else
           res
             .writeHead(
-              local && error instanceof CaptionReviewChanged ? 409 : 404,
+              local &&
+                (error instanceof CaptionReviewChanged ||
+                  error instanceof ReplayRevisionChanged)
+                ? 409
+                : 404,
             )
             .end();
       }

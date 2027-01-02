@@ -3,8 +3,8 @@ import { EditRequestError } from "./edit-request-error";
 // dB of attenuation on the music bed only while the original track is audible.
 export const attenuation = (db = 14) => 10 ** (-db / 20);
 
-import type { Piece } from "./arrange";
-import type { KeptMoment } from "./schemas/contracts";
+import type { Piece, Sequence } from "./arrange";
+import type { Catalog, KeptMoment } from "./schemas/contracts";
 export function setOriginalReduction(cut: Piece, db: number): Piece {
   const { originalReduction, ...original } = cut;
   if (db === 0) return original;
@@ -93,17 +93,100 @@ export function endingGain(
 }
 export const downFrames = 10,
   upFrames = 18;
+type SourceRange = NonNullable<Piece["musicPause"]>;
+
+export function sameMusicPause(a: Piece, b: Piece) {
+  return (
+    a.musicPause?.inFrame === b.musicPause?.inFrame &&
+    a.musicPause?.outFrame === b.musicPause?.outFrame
+  );
+}
+
+export function restoreScore(cut: Piece): Piece {
+  const { musicPause, ...rest } = cut;
+  return { ...rest, muteMusic: false };
+}
+
+export function validMusicPause(cut: Piece, clip: Catalog["clips"][number]) {
+  const range = cut.musicPause;
+  return (
+    !range ||
+    (!clip.photo &&
+      clip.hasAudio &&
+      Number.isSafeInteger(range.inFrame) &&
+      Number.isSafeInteger(range.outFrame) &&
+      range.inFrame >= 0 &&
+      range.inFrame < range.outFrame &&
+      range.outFrame <= clip.frames)
+  );
+}
+
+// The stored range belongs to the recording. Intersect it with the current
+// picture handles only when translating it to the movie clock.
+export function pausedSource(cut: Piece): SourceRange | undefined {
+  if (cut.muteMusic) return cut;
+  if (!cut.musicPause) return;
+  const inFrame = Math.max(cut.inFrame, cut.musicPause.inFrame);
+  const outFrame = Math.min(cut.outFrame, cut.musicPause.outFrame);
+  if (inFrame < outFrame) return { inFrame, outFrame };
+}
+
+export function passageRun(cuts: readonly Piece[], at: number) {
+  // Two independently edited portions may become neighbours after a move.
+  // Replacing one pause must leave the other portion's decision intact.
+  const joined = (a: Piece, b: Piece) =>
+    a.clipId === b.clipId && a.outFrame === b.inFrame && sameMusicPause(a, b);
+  let first = at,
+    last = at;
+  while (first > 0 && joined(cuts[first - 1], cuts[first])) first--;
+  while (last + 1 < cuts.length && joined(cuts[last], cuts[last + 1])) last++;
+  return { first, last };
+}
+
+// Each technical piece retains the full source range. A later roll or trim
+// can move its edges freely without splitting the picture or microphone.
+export function setMusicPassage(
+  acts: Sequence,
+  at: number,
+  range?: SourceRange,
+): Sequence {
+  const cuts = acts.flat();
+  const { first, last } = passageRun(cuts, at);
+  if (
+    range &&
+    (!Number.isSafeInteger(range.inFrame) ||
+      !Number.isSafeInteger(range.outFrame) ||
+      range.inFrame < cuts[first].inFrame ||
+      range.outFrame > cuts[last].outFrame ||
+      range.inFrame >= range.outFrame)
+  )
+    throw new EditRequestError(
+      "Elige un fragmento continuo de la misma grabación.",
+    );
+  let index = -1;
+  return acts.map((act) =>
+    act.map((cut) => {
+      index++;
+      if (index < first || index > last) return cut;
+      const { musicPause, ...base } = cut;
+      return range ? { ...base, musicPause: range } : base;
+    }),
+  );
+}
+
 export function musicPauses(cuts: readonly Piece[]) {
   const windows: Pause[] = [];
-  let start = 0;
+  let movie = 0;
   for (const cut of cuts) {
-    const end = start + cut.outFrame - cut.inFrame;
-    if (cut.muteMusic) {
-      const prev = windows.at(-1);
-      if (prev?.end === start) prev.end = end;
+    const span = pausedSource(cut);
+    if (span) {
+      const start = movie + span.inFrame - cut.inFrame;
+      const end = movie + span.outFrame - cut.inFrame;
+      const previous = windows.at(-1);
+      if (previous?.end === start) previous.end = end;
       else windows.push({ start, end });
     }
-    start = end;
+    movie += cut.outFrame - cut.inFrame;
   }
   return windows;
 }
@@ -111,7 +194,12 @@ export function musicPauses(cuts: readonly Piece[]) {
 export const quietReturn = { level: 0.4, hold: 45, rise: 180 } as const;
 
 export function firstReturnShot(cuts: readonly Piece[]) {
-  return cuts.findIndex((cut, i) => !cut.muteMusic && cuts[i - 1]?.muteMusic);
+  const pause = musicPauses(cuts)[0];
+  if (!pause) return -1;
+  let end = 0;
+  return cuts.findIndex(
+    (cut) => (end += cut.outFrame - cut.inFrame) > pause.end,
+  );
 }
 
 export function quietReturnGain(pauses: readonly Pause[], frame: number) {

@@ -22,7 +22,7 @@ import { CompareEdits } from "../compare";
 import { albumPhotos, canIllustrate } from "../cutaway";
 import { clean } from "../arrange";
 import { closingPhotos, photoRuns } from "../music-bridge";
-import { answerAudioCuts, firstReturnShot } from "../mix";
+import { answerAudioCuts, firstReturnShot, pausedSource } from "../mix";
 import { review } from "../cutting";
 import type { Project } from "../schemas/commands";
 import { configured } from "../schemas/google";
@@ -661,7 +661,11 @@ export function DirectorChat({
                       s
                       {cut.originalReduction &&
                         ` · Original −${cut.originalReduction} dB`}
-                      {cut.muteMusic ? " · Sin música" : ""}
+                      {cut.muteMusic
+                        ? " · Sin música"
+                        : pausedSource(cut)
+                          ? " · Música con pausa"
+                          : ""}
                     </option>
                   ))}
                 </select>
