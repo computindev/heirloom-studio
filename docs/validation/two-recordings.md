@@ -84,3 +84,7 @@ The regression runs the two recordings and first-film journeys together under FF
 ```sh
 pnpm exec playwright test tests/finder.spec.ts tests/first-film.spec.ts --workers=2
 ```
+
+## Multiple players on one page
+
+The preview and the private shelf must never play over each other. An initial fix watched the entire document. The combined browser run revealed the side effect. When a separate montage monitor was mounted alongside Home, the music and the picture paused each other. Three music scenarios failed and a further quiet return stalled. The library now coordinates only its own descendants. On FFmpeg 6.1 I repeated the shelf, both photo transitions, the marked music passage and both quiet return checks in one browser suite. All six passed, including stopping a saved film when another owner tab removes it.
