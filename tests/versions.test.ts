@@ -417,7 +417,7 @@ test("only an owner save may replace or release protection, and approval checks 
   publish(db.claim(current.id)!);
   const marked = read();
   const kept = marked.edl!.keptMoment;
-  expect(kept).toEqual({ ...acts[1][0], sourceHash: "source" });
+  expect(kept).toEqual({ ...acts[1][0], sourceHash: "source", scoreEdges: {} });
   const info = await invoke("project", { projectId: current.id }, readOnly);
   expect(info).toMatchObject({
     ok: true,

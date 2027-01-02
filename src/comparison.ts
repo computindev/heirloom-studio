@@ -1,3 +1,4 @@
+import { pausedSource } from "./mix";
 import { cutawayWindow } from "./cutaway";
 import { lengthOf, type Piece } from "./arrange";
 
@@ -67,6 +68,19 @@ export function comparisonSide(
 export function changedRanges(before: Timeline, after: Timeline) {
   const starts = new Set(before.shots.map((x) => x.start));
   for (const shot of after.shots) starts.add(shot.start);
+  for (const timeline of [before, after])
+    for (const { cut, start } of timeline.shots) {
+      const pause = pausedSource(cut);
+      if (!pause || cut.muteMusic) continue;
+      starts.add(start + pause.inFrame - cut.inFrame);
+      if (pause.outFrame < cut.outFrame)
+        starts.add(start + pause.outFrame - cut.inFrame);
+    }
+  function quiet(shot: Timeline["shots"][number], time: number) {
+    const span = pausedSource(shot.cut);
+    const frame = shot.cut.inFrame + time - shot.start;
+    return !!span && frame >= span.inFrame && frame < span.outFrame;
+  }
   const ranges: number[] = [];
   let changing = false;
   for (const time of [...starts].sort((a, b) => a - b)) {
@@ -79,7 +93,7 @@ export function changedRanges(before: Timeline, after: Timeline) {
       a.cut.inFrame === b.cut.inFrame &&
       a.cut.originalReduction === b.cut.originalReduction &&
       a.cut.keepOriginalAudio === b.cut.keepOriginalAudio &&
-      !!a.cut.muteMusic === !!b.cut.muteMusic &&
+      quiet(a, time) === quiet(b, time) &&
       a.cut.cutawayPhotoId === b.cut.cutawayPhotoId;
     if (!same && !changing) ranges.push(time);
     changing = !same;

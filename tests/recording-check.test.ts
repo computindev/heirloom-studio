@@ -94,6 +94,14 @@ it("uses at least eight voiced bins from an audible, protected, non-private refe
     change(p);
     expect(recordingCheck(p)).toBeUndefined();
   }
+  const excerpt = recordingProject();
+  patchCut(excerpt, 0, {
+    muteMusic: false,
+    musicPause: { inFrame: 39, outFrame: 63 },
+  });
+  expect(recordingCheck(excerpt)?.shot).toBe(3);
+  patchCut(excerpt, 0, { musicPause: { inFrame: 40, outFrame: 63 } });
+  expect(recordingCheck(excerpt)).toBeUndefined();
   const kept = recordingProject();
   patchCut(kept, 0, { muteMusic: false });
   kept.edl = {
@@ -108,6 +116,7 @@ it("honors deliberate mic levels, protected material and dialogue privacy", () =
     (p) => patchCut(p, 2, { originalReduction: 6 }),
     (p) => patchCut(p, 2, { keepOriginalAudio: false }),
     (p) => patchCut(p, 2, { muteMusic: true }),
+    (p) => patchCut(p, 2, { musicPause: span }),
     (p) => {
       p.edl = {
         ...p.edl!,
