@@ -10,6 +10,16 @@ import { join } from "node:path";
 import type { Project } from "../../schemas/commands";
 import type { RenderPlan } from "../../schemas/contracts";
 
+export function colorLook(
+  color: NonNullable<Project["finish"]>["color"] | undefined,
+) {
+  if (color === "sun")
+    return ["eq=contrast=1.03:saturation=1.065:gamma_r=1.042:gamma_b=0.97"];
+  if (color === "silver")
+    return ["hue=s=0", "eq=contrast=1.07:brightness=0.014"];
+  return [];
+}
+
 // Apply the same finish after assembly on both engines. Never interpolate user
 // text into a filter expression. Expansion is disabled even for text files.
 export function finishFilters(
@@ -18,14 +28,8 @@ export function finishFilters(
   tmp: string,
 ) {
   if (!look) return "";
-  const filters: string[] = [];
+  const filters = colorLook(look.color);
   const total = plan.edl.durationFrames;
-  if (look.color === "sun")
-    filters.push(
-      "eq=contrast=1.03:saturation=1.065:gamma_r=1.042:gamma_b=0.97",
-    );
-  if (look.color === "silver")
-    filters.push("hue=s=0", "eq=contrast=1.07:brightness=0.014");
   // An act break inside one uninterrupted recording is not a cut.
   const groups: (typeof plan.edl.acts)[number][number][][] = [];
   for (const act of plan.edl.acts) {
