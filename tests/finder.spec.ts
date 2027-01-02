@@ -14,7 +14,9 @@ import { DatabaseSync } from "node:sqlite";
 import type { Project } from "../src/schemas/commands";
 import { momentUrl } from "../src/clip-search";
 import { capturePassage } from "./passage-capture";
-import { hash } from "../src/server/editorial/bounds";
+import { compile, hash } from "../src/server/editorial/bounds";
+import { captionProject } from "./caption-project";
+import { mixIdentity } from "../src/server/render/identity";
 import { readStore, writeStore } from "../src/server/editorial/year-store";
 import { editingDigest, editingFiles } from "../src/server/media/editing-files";
 import { emptyNotes } from "../src/server/editorial/years";
@@ -1734,6 +1736,186 @@ test("dos grabaciones marcadas salen con una pausa y dejan de ofrecerse tras ret
       update(i, String(notes[i]));
     });
     for (const path of tmp) unlinkSync(path);
+    db.close();
+  }
+});
+
+test("una frase marcada abre el original y la película actual en su fotograma", async ({
+  page,
+  request,
+}) => {
+  const { WORKSPACE_ROOT: root } = JSON.parse(process.env.HS_TEST_ENV!);
+  const db = new DatabaseSync(join(root, "jobs.sqlite"), { timeout: 5000 });
+  const seed: Project = JSON.parse(
+    String(
+      db.prepare("SELECT data FROM projects WHERE id=?").get(lakeId)!.data,
+    ),
+  );
+  const id = randomUUID();
+  const words = "Siempre vuelve el colibrí";
+  const clip = {
+    ...seed.catalog!.clips[0],
+    sourceHash: hash(id),
+    transcript: null,
+  };
+  const p = {
+    ...seed,
+    id,
+    name: "Prueba de la frase",
+    catalog: {
+      ...seed.catalog!,
+      projectId: id,
+      clips: [clip] as [typeof clip],
+    },
+  };
+  const dir = join(root, id, "artifacts");
+  mkdirSync(dir, { recursive: true });
+  const source = join(root, lakeId, "artifacts", clip.proxyId);
+  copyFileSync(source, join(dir, clip.proxyId));
+  const digest = createHash("sha256")
+    .update(readFileSync(source))
+    .digest("hex");
+  p.grid = {
+    method: "none",
+    musicHash: hash("synthetic score"),
+    confidence: null,
+    beats: [],
+    onsets: [],
+  };
+  p.edl = compile(
+    {
+      acts: [0, 40, 80].map((inFrame) => [
+        {
+          clipId: clip.clipId,
+          inFrame,
+          outFrame: inFrame + 40,
+          keepOriginalAudio: true,
+        },
+      ]),
+    },
+    p.catalog,
+    p.revision,
+  );
+  const receipt = captionProject().output!.receipt!;
+  p.output = {
+    id: hash(id + "film") + ".mp4",
+    revision: p.revision,
+    frames: 120,
+    receipt: {
+      ...receipt,
+      mixId: mixIdentity(p.musicId, p.grid.musicHash, p.edl.acts),
+      final: {
+        ...receipt.final,
+        width: 160,
+        height: 90,
+        frames: 120,
+        sha256: digest,
+      },
+    },
+  };
+  const movieFile = join(dir, p.output.id);
+  copyFileSync(source, movieFile);
+  db.prepare("INSERT INTO projects VALUES(?,?)").run(id, JSON.stringify(p));
+  db.prepare("INSERT INTO revisions(project,rev,data) VALUES(?,?,?)").run(
+    id,
+    p.revision,
+    JSON.stringify(p),
+  );
+  const mark = (inFrame: number) =>
+    writeStore(root, (notebook) =>
+      notebook.prepare("INSERT OR REPLACE INTO memories VALUES(?,?,?)").run(
+        id,
+        1,
+        JSON.stringify({
+          ...emptyNotes,
+          entries: [
+            {
+              sourceHash: clip.sourceHash,
+              year: 1998,
+              evidence: "Ficha privada del colibrí",
+            },
+          ],
+          voiceMarks: [
+            { sourceHash: clip.sourceHash, inFrame, outFrame: 65, words },
+          ],
+        }),
+      ),
+    );
+  try {
+    mark(32);
+    await page.setViewportSize({ width: 375, height: 812 });
+    const list = await searchFor(page, "vuelve el colibrí");
+    await expect(page.getByText(/No encontramos coincidencias/)).toBeVisible();
+    const consent = page.getByRole("checkbox", {
+      name: "Buscar en mis frases marcadas",
+    });
+    await expect(consent).not.toBeChecked();
+    await consent.focus();
+    await page.keyboard.press("Space");
+    const query = page.getByRole("searchbox");
+    await query.press("Enter");
+    await expect(list.getByRole("listitem")).toHaveCount(1);
+    await expect(list).toContainText(words);
+    await expect(page.getByText("Ficha privada del colibrí")).toHaveCount(0);
+    await expect(page.locator("video")).toHaveCount(0);
+    await list.getByRole("button", { name: "Escuchar el original" }).click();
+    const video = list.locator("video");
+    await expect(video).toHaveAttribute("src", /^blob:/);
+    const oldVideo = await video.elementHandle();
+    const movie = list.getByRole("button", { name: "Ver en la película" });
+    await movie.focus();
+    await page.keyboard.press("Enter");
+    await expect
+      .poll(() =>
+        video.evaluate((v) =>
+          v.readyState >= 2 && v.paused ? v.currentTime : -1,
+        ),
+      )
+      .toBeCloseTo(32 / 30, 3);
+    expect(await oldVideo!.evaluate((v) => v.paused && !v.isConnected)).toBe(
+      true,
+    );
+    const url = await video.getAttribute("src");
+    expect(url).toBeTruthy();
+    expect(decodeURIComponent(url!)).not.toMatch(/colibr|siempre|vuelve/i);
+    expect(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth <= innerWidth,
+      ),
+    ).toBe(true);
+    const range = () => request.get(url!, { headers: { Range: "bytes=0-63" } });
+    const partial = await range();
+    expect(partial.status()).toBe(206);
+    expect(partial.headers()["cache-control"]).toContain("no-store");
+    db.prepare("DELETE FROM revisions WHERE project=?").run(id);
+    expect((await range()).status()).toBe(404);
+    db.prepare("INSERT INTO revisions(project,rev,data) VALUES(?,?,?)").run(
+      id,
+      p.revision,
+      JSON.stringify(p),
+    );
+    mark(36);
+    expect((await range()).status()).toBe(404);
+    await page.evaluate(() => {
+      const channel = new BroadcastChannel("heirloom-year-notes");
+      channel.postMessage("changed");
+      channel.close();
+    });
+    await expect(list).toHaveCount(0);
+    await expect(query).toHaveValue("");
+    await expect(video).toHaveCount(0);
+    await query.fill("vuelve el colibrí");
+    await query.press("Enter");
+    await expect(list).toContainText(words);
+    await consent.uncheck();
+    await expect(list).toHaveCount(0);
+    await expect(query).toHaveValue("");
+  } finally {
+    writeStore(root, (notebook) =>
+      notebook.prepare("DELETE FROM memories WHERE project=?").run(id),
+    );
+    db.prepare("DELETE FROM revisions WHERE project=?").run(id);
+    db.prepare("DELETE FROM projects WHERE id=?").run(id);
     db.close();
   }
 });
