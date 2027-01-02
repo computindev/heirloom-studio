@@ -5,10 +5,10 @@ import {
   type YearPhraseMatch,
 } from "../../library-finder-contract";
 import { canMarkRange } from "../../voice-mark";
-import { enoughSpace, sha256, unchangedFile } from "../archive/files";
+import { enoughSpace } from "../archive/files";
 import { hash } from "../editorial/bounds";
-import { artifact, get, inside, jobScratch, root } from "../jobs/db";
-import { editingDigest, editingFiles, masterId } from "../media/editing-files";
+import { get, jobScratch, root } from "../jobs/db";
+import { verifiedTake } from "../media/verified-take";
 import { maxPairBytes, renderRecordings } from "../media/two-recordings";
 import { lookupLibrary } from "./finder.server";
 import { local } from "./local.server";
@@ -76,21 +76,15 @@ function resolve(input: typeof Input.Type) {
 
 async function verify(
   { project, clip, pin, hit }: ReturnType<typeof source>,
-  checks: (() => string)[],
+  checks: (() => void)[],
   signal: AbortSignal,
 ) {
-  const file = (name: string) =>
-    inside(artifact(project, ""), artifact(project, name));
-  const sums = new Map<string, string>();
-  for (const name of editingFiles(clip)) {
-    const path = file(name);
-    checks.push(unchangedFile(path));
-    sums.set(name, await sha256(path, signal));
-  }
-  if (editingDigest(clip, (name) => sums.get(name)!) !== pin) throw Error();
+  const take = await verifiedTake(project, clip, pin, signal);
+  if (!take.audio) throw Error();
+  checks.push(take.check);
   return {
-    picture: file(masterId(clip)),
-    sound: file(clip.clipId + ".wav"),
+    picture: take.picture,
+    sound: take.audio,
     from: hit.inFrame,
     to: hit.outFrame,
   };
@@ -114,7 +108,7 @@ export async function twoRecordings(raw: unknown, requestSignal: AbortSignal) {
     ]);
     signal.throwIfAborted();
     const selection = resolve(input);
-    const checks: (() => string)[] = [];
+    const checks: (() => void)[] = [];
     const first = await verify(selection.a, checks, signal);
     const second = await verify(selection.b, checks, signal);
     function recheck() {
