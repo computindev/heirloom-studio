@@ -45,6 +45,12 @@ export function Portable({ p }: { p: Project }) {
   useEffect(() => {
     const box = panel.current;
     if (!opened || !box) return;
+    // At the bottom of a preview the disclosure can be the last visible row.
+    // Reveal the first choice without moving keyboard focus or scrolling
+    // again when an optional backup status arrives.
+    const option = box.querySelector("section input, section button");
+    if (option && option.getBoundingClientRect().bottom > window.innerHeight)
+      box.querySelector("summary")?.scrollIntoView({ block: "start" });
     let width = window.innerWidth;
     function followFocus() {
       if (width === window.innerWidth) return;
