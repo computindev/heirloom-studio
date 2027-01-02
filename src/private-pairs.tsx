@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { TVManager } from "./screening";
 import { privatePairs } from "./server/functions/finder";
 
 type Film = { id: string; number: number; frames: number };
@@ -33,6 +34,7 @@ export function PrivatePairs() {
   const [confirm, ask] = useState("");
   const [removing, pending] = useState(false);
   const [error, fail] = useState("");
+  const [tv, openTV] = useState(false);
   const list = usePrivatePairs(!!selected);
   useEffect(() => {
     const changed = () => {
@@ -93,6 +95,15 @@ export function PrivatePairs() {
     >
       <h2>Películas privadas en este Mac</h2>
       <p>Fragmentos con voz que elegiste guardar.</p>
+      <details onToggle={(e) => openTV(e.currentTarget.open)}>
+        <summary>Ver en una TV</summary>
+        <p>
+          Comprueba el número de copia y elige una pantalla de la familia en
+          Gestionar pantallas. Solo esa TV tendrá permiso, hasta 24 horas.
+          Puedes retirarlo desde el gestor.
+        </p>
+        {tv && <TVManager />}
+      </details>
       <ul className="memoryFinderResults">
         {list.data.map(({ id, number, frames }) => (
           <li key={id}>
@@ -129,8 +140,9 @@ export function PrivatePairs() {
             {confirm === id && (
               <div>
                 <p>
-                  ¿Quitar la copia {number} de este Mac? Los originales y sus
-                  marcas se conservan.
+                  ¿Quitar la copia {number} de este Mac? También se retirará el
+                  permiso para verla en la TV. Los originales y sus marcas se
+                  conservan.
                 </p>
                 <div className="actions">
                   <button

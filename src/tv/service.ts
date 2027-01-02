@@ -117,7 +117,12 @@ export async function start(
     receiver = await bundle("receiver");
   const house =
       relay?.openHouse() ??
-      new House(join(home, receiving ? ".pantallas" : ".television")),
+      new House(
+        join(home, receiving ? ".pantallas" : ".television"),
+        Date.now,
+        undefined,
+        studio ? new studio.StudioPairs(home) : undefined,
+      ),
     streams = new Streams(house, studio?.delivery, relay);
   let publishing:
     | {
@@ -166,6 +171,10 @@ export async function start(
         return json(res, {
           id: house.approve(input.code, input.name, input.guest),
         });
+      case "show-pair":
+        if (!studio) throw Error();
+        house.showPair(input.screen, input.choice, input.title);
+        break;
       case "revoke":
         house.revoke(input.screen);
         break;

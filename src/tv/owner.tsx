@@ -30,7 +30,13 @@ import type {
   VoiceReplay,
 } from "./contract";
 import { Arrivals, Folder, PermissionDays, type Admit } from "./arrivals";
-import { sameExport } from "./selection";
+import {
+  defaultPairTitle,
+  matchName,
+  validPairTitle,
+  sameExport,
+  uniqueScreen,
+} from "./selection";
 import { CaptionChoice } from "./caption-choice";
 import { Brand, clock, localDate, post, RequestError } from "./client";
 import "./owner.css";
@@ -38,7 +44,7 @@ import "./owner.css";
 type Device = Dashboard["screens"][number];
 type Access = Extract<
   OwnerAction,
-  { action: "approve" | "withdraw" | "revoke" }
+  { action: "approve" | "withdraw" | "revoke" | "show-pair" }
 >;
 type Send = (input: Access) => void;
 type Delivery = Publish | Entrust | Admit;
@@ -444,6 +450,121 @@ function ReplayChoice({
   );
 }
 
+function PrivateChoice({
+  screen,
+  data,
+  send,
+}: {
+  screen: Device;
+  data: Dashboard;
+  send: Send;
+}) {
+  const [chosen, choose] = useState("");
+  const [title, setTitle] = useState(defaultPairTitle);
+  if (screen.guest || data.pairs === undefined) return null;
+  if (data.pairs === null)
+    return (
+      <p role="alert">
+        No se pudieron consultar las películas privadas de este Mac. Comprueba
+        la biblioteca en Studio.
+      </p>
+    );
+  const elsewhere = data.screens.filter(
+    (s) => s.id !== screen.id && s.grants.some((g) => g.privatePair),
+  );
+  if (!data.pairs.length && !elsewhere.length) return null;
+  const current = data.pairs.find((p) => p.choice === chosen);
+  const name = title.trim();
+  const collision = screen.grants.some((g) => matchName(g.film.title, name));
+  return (
+    <>
+      <hr />
+      <h3>Dos grabaciones</h3>
+      {elsewhere.map((s) => (
+        <p key={s.id}>
+          {s.grants
+            .filter((g) => g.privatePair)
+            .map((g) => "Copia " + g.privatePair)
+            .join(", ")}{" "}
+          · {s.name}. Para cambiar de pantalla, retira primero el permiso de esa
+          TV.
+        </p>
+      ))}
+      {!data.pairs.length ? null : !uniqueScreen(data.screens, screen.name) ? (
+        <p>
+          Hay varias pantallas con este nombre. Desvincula las que se llaman
+          igual y vuelve a vincularlas con nombres distintos antes de mostrar
+          una película privada.
+        </p>
+      ) : (
+        <>
+          <label>
+            Película privada en este Mac
+            <select
+              value={current?.choice ?? ""}
+              onChange={(e) => {
+                choose(e.target.value);
+                setTitle(defaultPairTitle);
+              }}
+            >
+              <option value="">Elige una copia guardada</option>
+              {data.pairs.map((p) => (
+                <option key={p.choice} value={p.choice}>
+                  Copia {p.number} · {clock(p.frames / 30)}
+                </option>
+              ))}
+            </select>
+          </label>
+          {current && (
+            <>
+              <label>
+                Título visible en esta TV
+                <input
+                  required
+                  maxLength={64}
+                  autoComplete="off"
+                  value={title}
+                  onChange={(e) => setTitle(e.target.value)}
+                  aria-invalid={!validPairTitle(name) || collision}
+                  aria-describedby="pairTitleHelp"
+                />
+              </label>
+              <small id="pairTitleHelp">
+                {collision
+                  ? "Ya hay una película con ese título en esta TV. Escribe otro para distinguirlas."
+                  : !validPairTitle(name)
+                    ? "Escribe un título breve para la TV."
+                    : "Elige un título que quieras compartir con quienes vean esta pantalla."}
+              </small>
+              <p className="consent">
+                Esta TV podrá ver y oír ambos fragmentos, incluidos los nombres
+                y las fechas que aparezcan en ellos. El permiso termina antes si
+                quitas la copia del Mac o termina la vinculación de la TV. No
+                podrás recuperar lo que alguien guarde fuera de Heirloom.
+              </p>
+              <button
+                type="button"
+                className="primary"
+                onClick={() =>
+                  send({
+                    action: "show-pair",
+                    screen: screen.id,
+                    choice: current.choice,
+                    title: name,
+                  })
+                }
+                disabled={collision || !validPairTitle(name)}
+              >
+                Mostrar Copia {current.number} en {screen.name} hasta 24 horas
+              </button>
+            </>
+          )}
+        </>
+      )}
+    </>
+  );
+}
+
 function Profile({
   busy,
   screen,
@@ -463,6 +584,10 @@ function Profile({
     (c) => !screen.grants.some((g) => sameExport(g, c)),
   );
   const [confirm, setConfirm] = useState(false);
+  const privateFilms =
+    !screen.guest &&
+    (data.pairs?.length ||
+      data.screens.some((s) => s.grants.some((g) => g.privatePair)));
   return (
     <>
       <span className="eyebrow">
@@ -494,7 +619,10 @@ function Profile({
             <div className="grant" key={f.id}>
               <Film />
               <div>
-                <strong>{f.title}</strong>
+                <strong>
+                  {f.title}
+                  {grant.privatePair && " · Copia " + grant.privatePair}
+                </strong>
                 <small>
                   Versión {f.revision}
                   {artifactId && " · " + artifactId.slice(0, 8)}
@@ -521,7 +649,8 @@ function Profile({
           );
         })
       )}
-      <hr />
+      <PrivateChoice screen={screen} data={data} send={send} />
+      {(data.shelf || remaining.length > 0 || !privateFilms) && <hr />}
       {data.shelf ? (
         <button onClick={arrivals}>
           <Film />{" "}
@@ -531,7 +660,7 @@ function Profile({
               : "Dar permiso"
             : "Añadir una película recibida"}
         </button>
-      ) : (
+      ) : !remaining.length && privateFilms ? null : (
         <Share
           publish={publish}
           busy={busy}
@@ -544,7 +673,9 @@ function Profile({
       <p>
         {data.shelf?.relay
           ? "Retirar el permiso detiene la película y borra el progreso solo en esta TV. Las demás conservan sus permisos."
-          : "Al retirar el permiso se eliminan la copia para esta pantalla y su progreso. Para cambiar sus subtítulos, vuelve a compartir la película después de retirarla."}{" "}
+          : privateFilms
+            ? "Retirar el permiso detiene la película y elimina el progreso de esta pantalla. La película privada se conserva en este Mac."
+            : "Al retirar el permiso se eliminan la copia para esta pantalla y su progreso. Para cambiar sus subtítulos, vuelve a compartir la película después de retirarla."}{" "}
         Las copias guardadas fuera de Heirloom no se pueden retirar.
       </p>
       {confirm ? (
@@ -645,6 +776,9 @@ function Manager() {
     onSuccess: async ({ id }, input) => {
       await refetch();
       if (id || input.action === "revoke") select(id);
+    },
+    onError: (_, input) => {
+      if (input.action === "show-pair") void refetch();
     },
   });
   const screen =
@@ -810,7 +944,9 @@ function Manager() {
                     ? data.shelf?.relay
                       ? "Comprueba el código de la TV y elige un nombre que no esté en uso."
                       : "Código incorrecto o caducado. Comprueba la TV."
-                    : "No se pudo completar el cambio. Comprueba la versión, el permiso y el espacio en disco."}
+                    : mutation.variables?.action === "show-pair"
+                      ? "No se pudo confirmar el permiso. Comprueba la copia en Studio y revisa qué pantalla tiene acceso antes de volver a elegirla."
+                      : "No se pudo completar el cambio. Comprueba la versión, el permiso y el espacio en disco."}
                 </p>
               )}
               {mutation.isPending && <p role="status">Guardando…</p>}

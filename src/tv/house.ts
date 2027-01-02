@@ -12,7 +12,14 @@ import {
   type Session,
   type VoiceReplay,
 } from "./contract";
-import { sameExport } from "./selection";
+import {
+  defaultPairTitle,
+  matchName,
+  sameExport,
+  uniqueScreen,
+  validPairTitle,
+} from "./selection";
+import type { StudioPairs } from "./studio-pairs";
 
 export const day = 86400000;
 const minute = 60000;
@@ -54,6 +61,7 @@ export class House {
     readonly root: string,
     private now = Date.now,
     state?: "initialize" | "resume",
+    readonly pairs?: StudioPairs,
   ) {
     if (state !== "resume")
       mkdirSync(root, { recursive: state !== "initialize", mode: 0o700 });
@@ -119,10 +127,15 @@ export class House {
     );
   }
 
-  private available(screen: Screen) {
+  private available(screen: Screen, keepBusy = false) {
     return {
       ...screen,
-      grants: screen.grants.filter((g) => g.film.expires > this.now()),
+      grants: screen.grants.filter((g) => {
+        if (g.film.expires <= this.now()) return false;
+        if (!g.privatePair) return true;
+        const checked = !screen.guest && this.pairs?.available(g);
+        return checked === true || (keepBusy && checked === "busy");
+      }),
     };
   }
 
@@ -133,7 +146,7 @@ export class House {
       if (until <= this.now()) this.guests.delete(id);
     const clean = this.screens
       .filter((s) => this.active(s))
-      .map((s) => this.available(s));
+      .map((s) => this.available(s, true));
     if (
       clean.length !== this.screens.length ||
       clean.some((s, i) => s.grants.length !== this.screens[i].grants.length)
@@ -145,9 +158,10 @@ export class House {
     return screen.name;
   }
 
-  dashboard(): Pick<Dashboard, "screens" | "requests"> {
+  dashboard(): Pick<Dashboard, "screens" | "requests" | "pairs"> {
     this.cleanup();
     return {
+      ...(this.pairs ? { pairs: this.pairs.list(this.screens) } : {}),
       screens: this.screens.map(({ digest: _, ...s }) => ({
         ...s,
         name: this.displayName(s),
@@ -157,6 +171,12 @@ export class House {
         .filter((c) => c.requested)
         .map((c) => c.code),
     };
+  }
+
+  private grantsForEdit(id: string) {
+    const s = this.screens.find((s) => s.id === id);
+    if (!s || !this.active(s)) throw Error();
+    return this.available(s, true).grants;
   }
 
   screen(id: string) {
@@ -282,19 +302,49 @@ export class House {
   publish(id: string, grant: Publication) {
     try {
       // Preparing an MP4 can take minutes. Merge only into the current grants.
-      const screen = this.canPublish(id, grant);
+      this.canPublish(id, grant);
       if (grant.film.expires <= this.now()) throw Error();
-      this.update(id, [grant, ...screen.grants]);
+      const retained = this.grantsForEdit(id);
+      if (
+        grant.privatePair &&
+        retained.some((g) => matchName(g.film.title, grant.film.title))
+      )
+        throw Error();
+      this.update(id, [grant, ...retained]);
     } catch (error) {
       this.remove(grant.film.id);
       throw error;
     }
   }
 
+  showPair(id: string, choice: string, title = defaultPairTitle) {
+    this.cleanup();
+    const screen = this.screen(id);
+    if (!this.pairs || screen.guest || !uniqueScreen(this.screens, screen.name))
+      throw Error();
+    if (
+      !validPairTitle(title) ||
+      this.grantsForEdit(id).some((g) => matchName(g.film.title, title))
+    )
+      throw Error();
+    const grant = this.pairs.grant(
+      choice,
+      Math.min(this.now() + day, screen.expires),
+      title,
+    );
+    if (
+      this.screens.some((s) =>
+        s.grants.some((g) => g.privatePair && g.project === grant.project),
+      )
+    )
+      throw Error();
+    this.publish(id, grant);
+  }
+
   withdraw(id: string, film: string) {
     this.update(
       id,
-      this.screen(id).grants.filter((g) => g.film.id !== film),
+      this.grantsForEdit(id).filter((g) => g.film.id !== film),
     );
   }
 
@@ -314,7 +364,7 @@ export class House {
     const { voiceReplay: _, ...info } = grant.film;
     this.update(
       id,
-      screen.grants.map((g) =>
+      this.grantsForEdit(id).map((g) =>
         g.film.id === film
           ? {
               ...g,
@@ -334,7 +384,7 @@ export class House {
     if (order <= (current.order ?? 0)) return;
     this.update(
       id,
-      grants.map((g) =>
+      this.grantsForEdit(id).map((g) =>
         g.film.id === film ? { ...g, film: { ...g.film, position, order } } : g,
       ),
     );
