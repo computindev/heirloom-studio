@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import { useId, useLayoutEffect, useRef, useState } from "react";
 import { X } from "lucide-react";
 import "./story-picker.css";
 
@@ -6,6 +6,7 @@ type Still = {
   id: string;
   poster: string;
   label: string;
+  description?: string;
   taken?: boolean;
   kind: string;
 };
@@ -43,6 +44,7 @@ export function PhotoLook({
     element.querySelector<HTMLInputElement>("input:checked")?.focus();
     return () => element.close();
   }, []);
+  const details = useId();
   const still = stills[view];
   return (
     <dialog
@@ -73,6 +75,7 @@ export function PhotoLook({
           key={still.poster}
           src={still.poster}
           alt={still.label}
+          aria-describedby={still.description ? details + view : undefined}
           onLoad={() => {
             setLoaded(still.poster);
             setFailed("");
@@ -100,6 +103,7 @@ export function PhotoLook({
             <input
               type="radio"
               name="storyLookPhoto"
+              aria-describedby={item.description ? details + i : undefined}
               disabled={busy || item.taken}
               checked={view === i}
               onChange={() => setView(i)}
@@ -109,6 +113,13 @@ export function PhotoLook({
           </label>
         ))}
       </fieldset>
+      {stills.map((item, i) =>
+        item.description ? (
+          <span key={item.id} id={details + i} hidden>
+            {item.description}
+          </span>
+        ) : null,
+      )}
       {(error || failed === still.poster) && (
         <small role="alert">{error || "No se pudo mostrar esta foto."}</small>
       )}

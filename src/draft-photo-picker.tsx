@@ -67,7 +67,9 @@ export function DraftPhotoPicker({
       const acts = latest === signal && replaceDraftPhoto(p, edit, at, chosen);
       if (!acts) {
         report(
-          "El montaje cambió. Cierra la comparación y vuelve a elegir la toma.",
+          latest === null
+            ? "El montaje cambió o su catálogo no coincide. Conserva el borrador y revisa el proyecto antes de cambiar la foto."
+            : "El montaje cambió. Espera a que se actualice el proyecto y vuelve a elegir la toma.",
         );
         return;
       }
@@ -106,6 +108,7 @@ export function DraftPhotoPicker({
             id: c.clipId,
             poster: "/api/media/" + p.id + "/" + c.keyframeIds[0],
             label: "Foto " + numbers.get(c.clipId),
+            description: c.description,
             kind:
               i === 0
                 ? "Actual"

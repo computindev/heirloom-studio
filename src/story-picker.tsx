@@ -41,6 +41,7 @@ function PhotoComparison({
     kind: i === 0 ? "Sugerida" : "Alternativa",
     poster: "/api/media/" + p.id + "/" + photo.keyframeIds[0],
     label: "Foto " + (p.catalog!.clips.indexOf(photo) + 1),
+    description: photo.description,
     taken: others.some((c) => c.clipId === photo.clipId),
   }));
   const selected = choice ? stills.findIndex((s) => s.id === choice.clipId) : 0;
