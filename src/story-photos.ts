@@ -13,6 +13,10 @@ function comparable(clip: Clip) {
   );
 }
 
+export function similarPhotos(a: Clip, b: Clip) {
+  return comparable(a) && comparable(b) && similar(a, b);
+}
+
 // Compare against the offered story, never against an earlier replacement.
 // A still over a microphone already has a place in this film.
 export function storyPhotoGroups(edl: Edl, catalog: Catalog) {

@@ -2,12 +2,14 @@ import { test, expect } from "@playwright/test";
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import type { Project } from "../src/schemas/commands";
 
 test("elige otra foto del cierre al ver el montaje y recupera el mismo corte", async ({
   page,
-}) => {
+}, testInfo) => {
   test.setTimeout(180000);
+  page.setDefaultTimeout(12000);
   const env = JSON.parse(process.env.HS_TEST_ENV!);
   const png = (name: string, color: string) => ({
     name,
@@ -35,12 +37,12 @@ test("elige otra foto del cierre al ver el montaje y recupera el mismo corte", a
   await page.getByLabel("Nombre del proyecto").fill("El color del cierre");
   await page.getByLabel("Seleccionar archivos").setInputFiles([
     png("A.png", "teal"),
-    png("B.png", "gold"),
     {
-      name: "C.mp4",
+      name: "B.mp4",
       mimeType: "video/mp4",
       buffer: readFileSync(join(env.IMPORT_ROOT, "Prueba", "B.mp4")),
     },
+    png("C.png", "gold"),
     png("D.png", "purple"),
     png("E.png", "coral"),
   ]);
@@ -56,19 +58,33 @@ test("elige otra foto del cierre al ver el montaje y recupera el mismo corte", a
     JSON.parse(
       readFileSync(join(env.WORKSPACE_ROOT, id, "manifest.json"), "utf8"),
     );
-  const before = saved();
-  const cuts = before.edl!.acts.flat();
-  const catalog = before.catalog!.clips;
-  const original = catalog.find((c) => c.clipId === cuts[2].clipId)!;
-  const alt = catalog.find(
-    (c) => c.photo && !cuts.some((s) => s.clipId === c.clipId),
-  )!;
-  expect(original.photo).toBe(true);
   await page.getByRole("link", { name: "Montaje", exact: true }).click();
   const bench = page.locator(".bench");
   const button = (name: string) =>
     bench.getByRole("button", { name, exact: true });
   const shots = bench.locator(".filmstrip a");
+  await shots.nth(1).click();
+  await bench.getByText("Ajuste fino y sonido de la toma").click();
+  const microphone = bench.getByRole("button", { name: /Sonido original/ });
+  if ((await microphone.getAttribute("aria-pressed")) === "false")
+    await microphone.click();
+  await button("Proteger esta toma").click();
+  await button("Guardar y exportar").click();
+  await expect.poll(() => saved().output?.revision, { timeout: 90000 }).toBe(2);
+  const before = saved();
+  const cuts = before.edl!.acts.flat();
+  const catalog = before.catalog!.clips;
+  const original = catalog.find((c) => c.clipId === cuts[2].clipId)!;
+  expect(original.photo).toBe(true);
+  expect(cuts[1].keepOriginalAudio).toBe(true);
+  expect(cuts.every((c) => c.locked)).toBe(true);
+  await page.getByRole("link", { name: "Vista previa", exact: true }).click();
+  const film = page.locator("video").first();
+  await film.evaluate((v: HTMLVideoElement) => v.play());
+  await expect
+    .poll(() => film.evaluate((v: HTMLVideoElement) => v.ended))
+    .toBe(true);
+  await page.getByRole("link", { name: "Montaje", exact: true }).click();
   await shots.last().click();
   const range = bench.getByRole("slider", { name: "Posición del montaje" });
   await range.focus();
@@ -76,15 +92,19 @@ test("elige otra foto del cierre al ver el montaje y recupera el mismo corte", a
   const position = await range.inputValue();
   const open = button("Comparar fotos");
   const dialog = page.getByRole("dialog", { name: "Toma 3 · Comparar fotos" });
-  const radio = dialog.getByRole("radio", {
-    name: "Foto " + (catalog.indexOf(alt) + 1),
-    exact: true,
-  });
   await page.setViewportSize({ width: 360, height: 780 });
   await open.focus();
   await open.press("Enter");
   await expect(dialog.getByRole("radio", { checked: true })).toBeFocused();
   await page.keyboard.press("ArrowRight");
+  const choice = dialog.getByRole("radio", { checked: true });
+  const label = await choice.evaluate((input: HTMLInputElement) =>
+    input.labels?.[0].textContent?.trim(),
+  );
+  const alt = catalog[Number(label?.match(/^Foto (\d+)$/)?.[1]) - 1];
+  expect(alt.photo).toBe(true);
+  expect(cuts.some((c) => c.clipId === alt.clipId)).toBe(false);
+  const radio = dialog.getByRole("radio", { name: label!, exact: true });
   await expect(dialog.getByRole("img")).toHaveAttribute(
     "src",
     new RegExp(alt.keyframeIds[0] + "$"),
@@ -92,6 +112,13 @@ test("elige otra foto del cierre al ver el montaje y recupera el mismo corte", a
   expect((await dialog.getByRole("img").boundingBox())!.width).toBeGreaterThan(
     300,
   );
+  await expect(dialog).toContainText("Se mantienen la duración y el sonido.");
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(
+    360,
+  );
+  await dialog.screenshot({
+    path: testInfo.outputPath("draft-photo-phone.png"),
+  });
   await page.keyboard.press("Escape");
   await expect(open).toBeFocused();
   await expect(button("Deshacer")).toBeDisabled();
@@ -99,6 +126,31 @@ test("elige otra foto del cierre al ver el montaje y recupera el mismo corte", a
   await open.press("Enter");
   await radio.check();
   const use = dialog.getByRole("button", { name: "Usar en esta toma" });
+  // Even before polling observes a change in another tab, application must
+  // reject a substituted catalog entry. Use only this synthetic project's row.
+  const db = new DatabaseSync(join(env.WORKSPACE_ROOT, "jobs.sqlite"));
+  const row = db.prepare("SELECT data FROM projects WHERE id=?").get(id)!
+    .data as string;
+  const update = db.prepare("UPDATE projects SET data=? WHERE id=?");
+  try {
+    const changed: Project = JSON.parse(row);
+    changed.catalog = {
+      ...changed.catalog!,
+      clips: changed.catalog!.clips.map((c) =>
+        c.clipId === alt.clipId ? { ...c, sourceHash: "retired" } : c,
+      ) as unknown as NonNullable<Project["catalog"]>["clips"],
+    };
+    update.run(JSON.stringify(changed), id);
+    await use.click();
+    await expect(dialog.getByRole("alert")).toContainText("El montaje cambió");
+  } finally {
+    update.run(row, id);
+    db.close();
+  }
+  await page.keyboard.press("Escape");
+  await expect(button("Deshacer")).toBeDisabled();
+  await open.press("Enter");
+  await radio.check();
   await use.focus();
   await use.press("Enter");
   const monitor = bench.getByLabel("Prueba de montaje");

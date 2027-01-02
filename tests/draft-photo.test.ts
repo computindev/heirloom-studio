@@ -37,6 +37,7 @@ function album() {
     photo("mixed", { hasAudio: true }),
     photo("failed"),
     photo("last-alias", { sourceHash: "last" }),
+    photo("near-alias", { sourceHash: "near" }),
   ];
   p.indexErrors = { failed: "Error" };
   p.catalog = { ...p.catalog!, clips };
