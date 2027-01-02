@@ -15,8 +15,16 @@ import { ok, progress } from "./remote";
 
 const stallMs = 8000;
 
+// While metadata is in flight, currentTime reports the requested start.
+// Back alone must not erase a previous checkpoint. A different explicit
+// seek, including a rewind to zero, is already the viewer's new position.
+const waitingForFilm = new WeakMap<HTMLVideoElement, number>();
 export function playbackFrame(v: HTMLVideoElement, film: Film) {
-  if (!v.readyState || v.error || !Number.isFinite(v.currentTime)) return;
+  if (v.error || !Number.isFinite(v.currentTime)) return;
+  if (!v.readyState) {
+    const requested = waitingForFilm.get(v);
+    if (requested === undefined || requested === v.currentTime) return;
+  }
   return v.ended
     ? 0
     : Math.min(film.frames - 1, Math.max(0, Math.round(v.currentTime * 30)));
@@ -223,7 +231,14 @@ export function Player({
     v.addEventListener("timeupdate", time);
     v.addEventListener("ended", done);
     window.addEventListener("pagehide", checkpoint);
+    const loaded = () => {
+      waitingForFilm.delete(v);
+    };
     v.currentTime = start / 30;
+    if (!v.readyState && v.currentTime === start / 30) {
+      waitingForFilm.set(v, v.currentTime);
+      v.addEventListener("loadedmetadata", loaded, { once: true });
+    }
     if (playing) play(true);
     arm();
     if (v.error) interrupt();
@@ -235,6 +250,8 @@ export function Player({
       v.removeEventListener("ratechange", boundary);
       clearTimeout(hide.current);
       checkpoint();
+      loaded();
+      v.removeEventListener("loadedmetadata", loaded);
       v.removeEventListener("pause", stopped);
       v.removeEventListener("play", arm);
       v.removeEventListener("loadeddata", arm);
