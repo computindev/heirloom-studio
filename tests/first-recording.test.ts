@@ -162,3 +162,49 @@ test("la grabación se propone solo para una primera versión publicada y compro
   for (const patch of variants)
     expect(firstRecording({ ...p, ...patch })).toBeUndefined();
 });
+
+test("la última palabra transcrita no demuestra dónde termina lo que falta", () => {
+  const tail = {
+    inFrame: 400,
+    outFrame: 456,
+    text: "inténtalo",
+    omissionAfter: true,
+  };
+  const head = { inFrame: 0, outFrame: 60, text: "bien", omissionBefore: true };
+  expect(
+    firstRecording(muted({ transcript: [tail], voice: null })),
+  ).toBeUndefined();
+  expect(
+    firstRecording(muted({ transcript: [head], voice: null })),
+  ).toBeUndefined();
+  const continuation = muted({
+    transcript: [tail],
+    voice: [{ inFrame: 445, outFrame: 493 }],
+  });
+  expect(firstRecording(continuation)?.outFrame).toBe(493);
+  const startsEarlier = muted({
+    transcript: [{ ...head, inFrame: 13 }],
+    voice: [{ inFrame: 0, outFrame: 23 }],
+  });
+  expect(firstRecording(startsEarlier)?.inFrame).toBe(0);
+});
+test("una voz anterior no da permiso para elegir otra frase fuera de esa escucha", () => {
+  const partial = muted({
+    voice: [{ inFrame: 123, outFrame: 220 }],
+    transcript: [
+      { inFrame: 531, outFrame: 538, text: "última", omissionBefore: true },
+    ],
+  });
+  const trial = firstRecording(partial);
+  expect(trial).toMatchObject({
+    inFrame: 0,
+    outFrame: 420,
+    added: 0,
+    earlierOnly: true,
+  });
+  expect(firstRecording(muted())).toMatchObject({
+    inFrame: 0,
+    outFrame: 540,
+    earlierOnly: false,
+  });
+});

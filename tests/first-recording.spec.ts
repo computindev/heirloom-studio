@@ -149,6 +149,7 @@ test("escuchar la parte que quedaba fuera y probar tres tomas sin reemplazar la 
       name: "Probar el sonido en Montaje",
     });
     await expect(link).toBeVisible({ timeout: 4000 });
+    const catalogAddress = page.url();
     await link.press("Enter");
     const panel = page.getByRole("region", {
       name: "Recuperar el sonido original",
@@ -164,6 +165,9 @@ test("escuchar la parte que quedaba fuera y probar tres tomas sin reemplazar la 
     await expect(tryIt).toHaveCount(0);
     await expect(undo).toBeDisabled();
     expect(await draft()).toBeNull();
+    const firstResponse = page.waitForResponse(
+      (r) => !!r.headers()["x-heirloom-listen"],
+    );
     await listen.press("Enter");
     await expect(tryIt).toBeEnabled({ timeout: 10000 });
     await expect(player).toHaveJSProperty("muted", false);
@@ -174,6 +178,51 @@ test("escuchar la parte que quedaba fuera y probar tres tomas sin reemplazar la 
     await expect(player).toHaveCount(0);
     await expect(undo).toBeDisabled();
     await expect(listen).toBeFocused();
+    // Hold the real, verified reply through a cancel and through a newer
+    // playback gesture. Neither may start the microphone or move focus.
+    const endpoint = (await firstResponse).url();
+    for (const cancel of [true, false]) {
+      let release!: () => void, prepared!: () => void, finished!: () => void;
+      const waiting = new Promise<void>((r) => (release = r));
+      const sent = new Promise<void>((r) => (prepared = r));
+      const settled = new Promise<void>((r) => (finished = r));
+      await page.route(
+        endpoint,
+        async (route) => {
+          const reply = await route.fetch();
+          expect(reply.ok()).toBe(true);
+          prepared();
+          await waiting;
+          try {
+            await route.fulfill({ response: reply });
+          } finally {
+            finished();
+          }
+        },
+        { times: 1 },
+      );
+      await listen.press("Enter");
+      await sent;
+      const cancelBtn = panel.getByRole("button", { name: "Cancelar" });
+      if (cancel) await cancelBtn.press("Enter");
+      else
+        await page
+          .getByRole("button", { name: "Reproducir montaje", exact: true })
+          .click();
+      release();
+      await settled;
+      await expect(listen).toBeEnabled({ timeout: 2500 });
+      await expect(player).toHaveCount(0);
+      if (cancel) await expect(listen).toBeFocused({ timeout: 1500 });
+      else {
+        const pause = page.getByRole("button", {
+          name: "Pausar montaje",
+          exact: true,
+        });
+        await expect(pause).toBeFocused({ timeout: 1500 });
+        await pause.click();
+      }
+    }
     await listen.click();
     await expect(tryIt).toBeEnabled();
     // Reject an altered recording even if the project and file name stayed put.
@@ -212,6 +261,12 @@ test("escuchar la parte que quedaba fuera y probar tres tomas sin reemplazar la 
     await page.reload();
     await expect(page.getByText("Quedó un montaje sin exportar")).toBeVisible();
     await expect(listen).toHaveCount(0);
+    expect(await draft()).toEqual(after);
+    await page.goto(catalogAddress);
+    await expect(
+      page.getByRole("link", { name: "Volver a mi borrador" }),
+    ).toBeVisible({ timeout: 3000 });
+    await expect(link).toHaveCount(0);
     expect(await draft()).toEqual(after);
     expect(sha(movie)).toBe(final);
     expect(editingFiles(c).map(sha)).toEqual(before);
