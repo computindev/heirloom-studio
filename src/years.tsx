@@ -43,6 +43,7 @@ import {
   announceNotebookChange,
   useNotebookChanges,
 } from "./notebook-notifications";
+import { PhraseTransfer } from "./phrase-transfer";
 import { VoiceMarkEditor } from "./voice-mark-editor";
 import type { VoiceMark } from "./server/editorial/years";
 import { AlbumFilm } from "./album-film";
@@ -1843,6 +1844,13 @@ function YearNotebook({
           </button>
         )}
       </div>
+      <PhraseTransfer
+        key={p.id}
+        project={p}
+        marks={data.voiceMarks}
+        entries={entries}
+        refresh={query.refetch}
+      />
       {status}
       {missingSource && (
         <p role="status">
@@ -1917,9 +1925,10 @@ function YearNotebook({
         </p>
         {!!data.voiceMarks.length && (
           <p>
-            Las frases marcadas se guardan solo en este estudio. El JSON y la
-            copia del proyecto no incluyen ese texto. El audio original puede
-            escucharse en las grabaciones y las películas.
+            Para llevarte las frases marcadas, elige «Copiar o recuperar frases
+            marcadas». El JSON de notas y la copia del proyecto omiten ese
+            texto. El audio original puede escucharse en las grabaciones y las
+            películas.
           </p>
         )}
         {revision > 0 && (

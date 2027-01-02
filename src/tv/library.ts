@@ -1,3 +1,5 @@
+import { momentAt } from "../kept-moment";
+import { exchangeContext } from "../dialogue";
 import { matchesAudioDelivery, mixIdentity } from "../server/render/identity";
 import { DatabaseSync } from "node:sqlite";
 import { randomUUID } from "node:crypto";
@@ -28,8 +30,9 @@ import {
   projects,
   root,
   mediaFile,
+  matchesCurrentPublishedEdit,
 } from "../server/jobs/db";
-import { published } from "../server/chapters/films";
+import { published, verify } from "../server/chapters/films";
 import { readOwnerCaptionTrack } from "../server/owner-captions";
 import { fingerprint } from "../server/media/ingest";
 import { ff } from "../server/media/process";
@@ -42,7 +45,9 @@ import type {
   Publication,
   Publish,
   ReviewedCaptions,
+  VoiceReplay,
 } from "./contract";
+import { sameVoiceReplay } from "./selection";
 import { lightCopy } from "./rendition";
 import {
   index,
@@ -74,6 +79,9 @@ const savedGeneration = snapshots.prepare(
 );
 const previous = snapshots.prepare(
   "SELECT data FROM revisions WHERE project=? AND rev=?",
+);
+const completedRevision = snapshots.prepare(
+  "SELECT 1 FROM revisions WHERE project=? AND rev=? AND json_extract(data,'$.run.status')='succeeded'",
 );
 const publications =
   snapshots
@@ -205,13 +213,89 @@ function resolveFilm(live: Project, { output, origin }: Retained) {
   };
 }
 
+// Only a completed current edit can supply a new shortcut. Returning just
+// film frames keeps the source, words, and editorial mark inside Studio.
+function voiceReplay(
+  live: Project,
+  selection: Selection,
+): VoiceReplay | undefined {
+  const edl = live.edl;
+  const mark = edl?.keptMoment;
+  if (
+    !edl ||
+    !mark?.answer ||
+    live.run.status !== "succeeded" ||
+    live.id !== selection.project ||
+    live.revision !== selection.revision ||
+    live.output?.id !== selection.artifactId ||
+    live.output?.receipt?.final.sha256 !== selection.sha256 ||
+    !completedRevision.get(live.id, live.revision) ||
+    !matchesCurrentPublishedEdit(live)
+  )
+    return;
+  const film = published(snapshots, {
+    projectId: live.id,
+    revision: selection.revision,
+    movieId: selection.artifactId,
+    sha256: selection.sha256,
+  });
+  if (
+    film.receipt.mixId !== live.output.receipt.mixId ||
+    film.frames !== edl.durationFrames
+  )
+    return;
+  const cuts = edl.acts.flat();
+  const at = momentAt(cuts, mark);
+  if (at < 0) return;
+  const offset = cuts
+    .slice(0, at)
+    .reduce(
+      (frames, cut) => frames + cut.outFrame - cut.inFrame,
+      -cuts[at].inFrame,
+    );
+  return {
+    start: Math.max(0, offset + mark.answer.inFrame - exchangeContext.lead),
+    end: offset + mark.outFrame,
+  };
+}
+
+export async function verifyVoiceReplay(
+  selection: Selection,
+  expected: VoiceReplay,
+) {
+  const check = () => {
+    const range = voiceReplay(get(selection.project), selection);
+    if (!sameVoiceReplay(expected, range))
+      throw Error("La respuesta de esta edición cambió.");
+    return range;
+  };
+  check();
+  const checkFile = await verify(root, [
+    {
+      projectId: selection.project,
+      revision: selection.revision,
+      movieId: selection.artifactId,
+      sha256: selection.sha256,
+    },
+  ]);
+  return () => {
+    checkFile();
+    return check();
+  };
+}
+
 export function candidates() {
   const list: Candidate[] = [];
   for (const live of projects())
     for (const entry of retained(live).values()) {
       try {
         const film = resolveFilm(live, entry);
-        if (film) list.push(film.candidate);
+        if (film) {
+          // A missing replay checkpoint must not hide an ordinary TV export.
+          list.push(film.candidate);
+          const range = voiceReplay(live, film.candidate);
+          if (range) film.candidate.voiceReplay = range;
+        }
       } catch {
         /* Skip an incomplete historical entry without blocking other films. */
       }

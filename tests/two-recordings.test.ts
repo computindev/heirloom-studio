@@ -1,10 +1,14 @@
 import { test, expect } from "vitest";
+import { DatabaseSync } from "node:sqlite";
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import * as db from "../src/server/jobs/db";
 import { editYears, getYearNotes } from "../src/server/functions/years.server";
-import { lookupLibrary } from "../src/server/functions/finder.server";
+import {
+  currentYearPassage,
+  lookupLibrary,
+} from "../src/server/functions/finder.server";
 import { twoRecordings } from "../src/server/functions/two-recordings.server";
 import { hash } from "../src/server/editorial/bounds";
 import { probe } from "../src/server/media/process";
@@ -129,6 +133,8 @@ test("two separate recordings keep only the marked sound and picture, across a s
       });
     mark();
     return {
+      projectId,
+      clipId,
       file,
       mark,
       remove: () => edit({ kind: "unmarkVoice", sourceHash }),
@@ -136,7 +142,7 @@ test("two separate recordings keep only the marked sound and picture, across a s
   }
   const a = album(1986, "Mira la luna", 40, 31, "red", 330);
   const b = album(1993, "Mira la luna y el mar", 13, 61, "blue", 550);
-  album(1997, "y el mar", 65, 20, "green", 660);
+  const other = album(1997, "y el mar", 65, 20, "green", 660);
   const clue = {
     query: "mira la luna",
     compareYears: true as const,
@@ -155,8 +161,23 @@ test("two separate recordings keep only the marked sound and picture, across a s
   const old = db.projects();
   const run = (data: unknown) =>
     twoRecordings(data, new AbortController().signal);
-  const film = await run(request);
-  expect(film.status).toBe(200);
+  // An unrelated edit touches another notebook-bearing project's timestamp
+  // while Studio is validating the originals. Make it the oldest project.
+  const background = new DatabaseSync(join(db.root, "jobs.sqlite"));
+  const update = background.prepare("UPDATE projects SET data=? WHERE id=?");
+  const third = db.get(other.projectId);
+  const setOther = (project: typeof third) =>
+    update.run(JSON.stringify(project), other.projectId);
+  const pending = run(request);
+  let film: Response;
+  try {
+    setOther({ ...third, updated: 0 });
+    film = await pending;
+    expect(film.status).toBe(200);
+    expect(choices()).toEqual(request);
+  } finally {
+    setOther(third);
+  }
   expect(film.headers.get("Cache-Control")).toContain("no-store");
   expect(film.headers.get("Content-Type")).toBe("video/mp4");
   const prepared = film.headers.get("X-Heirloom-Review");
@@ -201,6 +222,32 @@ test("two separate recordings keep only the marked sound and picture, across a s
     else expect(peak).toBeLessThan(15);
   }
   expect((await run({ ...request, prepared })).status).toBe(204);
+  // A background copy with no notes is still a conflicting source. It
+  // invalidates even the unmodified partner when viewed in another tab.
+  const copyId = "62930000-0000-4000-8000-000000000001";
+  const copy = {
+    ...third,
+    id: copyId,
+    catalog: {
+      ...db.get(a.projectId).catalog!,
+      projectId: copyId,
+    },
+  };
+  const partner = () =>
+    currentYearPassage(request.second, b.projectId, b.clipId, 13, 74);
+  expect(partner()).toBe(true);
+  background
+    .prepare("INSERT INTO projects(id,data) VALUES (?,?)")
+    .run(copy.id, JSON.stringify(copy));
+  try {
+    expect(partner()).toBe(false);
+    expect((await run({ ...request, prepared })).status).toBe(409);
+    expect(pick()).toEqual([]);
+  } finally {
+    background.prepare("DELETE FROM projects WHERE id=?").run(copy.id);
+    background.close();
+  }
+  expect(partner()).toBe(true);
   expect(db.projects()).toEqual(old);
   for (const wrong of [
     { ...request, prepared: hash(23) },

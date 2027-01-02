@@ -9,6 +9,7 @@
   min-width: 0;
 }
 .portable summary {
+  scroll-margin-top: 1.5rem;
   line-height: 1.6;
 }
 .portable input {

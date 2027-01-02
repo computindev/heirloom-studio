@@ -1,4 +1,4 @@
-import type { Publication } from "./contract";
+import type { Publication, VoiceReplay } from "./contract";
 
 export function sameExport(
   grant: Publication,
@@ -13,4 +13,11 @@ export function sameExport(
     grant.sha256 === selection.sha256 &&
     (!grant.artifactId || grant.artifactId === selection.artifactId)
   );
+}
+
+export function sameVoiceReplay(
+  expected: VoiceReplay,
+  actual?: VoiceReplay,
+): actual is VoiceReplay {
+  return expected.start === actual?.start && expected.end === actual.end;
 }

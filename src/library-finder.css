@@ -115,7 +115,8 @@
 .voiceChoice p {
   margin: 6px 0 12px;
 }
-.voiceIdea .actions {
+.voiceIdea .actions,
+.voiceChoice .actions {
   flex-wrap: wrap;
 }
 .voiceIdea button,

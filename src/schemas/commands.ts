@@ -1,3 +1,4 @@
+import type { WorkspaceShortfall } from "../workspace-space";
 import type { PhotoDetail } from "../voice-note";
 import { familyLimit } from "../family-contribution";
 import { Schema as S } from "effect";
@@ -181,6 +182,7 @@ export type Run = {
   operation?: string;
   retryClipId?: string;
   availableFrames?: number;
+  space?: WorkspaceShortfall;
   completedClips?: number;
   totalClips?: number;
   fallback?: string;
@@ -247,6 +249,8 @@ export type Project = {
   format?: import("./formats").Format;
   history?: NonNullable<Project["output"]>[];
   archive?: {
+    // Local provenance of a Studio recovery. Portable archives omit this field.
+    sourceProjectHash?: string;
     originals: boolean;
     originalHashes?: string[];
     films: NonNullable<Project["output"]>[];
