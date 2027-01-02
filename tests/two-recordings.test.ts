@@ -390,6 +390,56 @@ test("two separate recordings keep only the marked sound and picture, across a s
   b.mark();
   expect((await run(request)).ok).toBe(false);
   expect(choices()).not.toEqual(request);
+  const again = choices();
+  const receiptFor = async () => {
+    const preview = await run(again);
+    expect(preview.status).toBe(200);
+    return {
+      ...again,
+      prepared: preview.headers.get("X-Heirloom-Review"),
+      keep: preview.headers.get("X-Heirloom-Pair"),
+    };
+  };
+  const retry = await receiptFor();
+  const duplicateReceipt = await receiptFor();
+  const keptId = (await (await run(retry)).json()).id;
+  expect(keptId).not.toBe(id);
+  expect((await (await run(duplicateReceipt)).json()).id).toBe(keptId);
+  const arrived = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const paused = vi
+    .spyOn(space, "enoughSpace")
+    .mockImplementationOnce(async () => {
+      arrived.resolve();
+      await release.promise;
+    });
+  try {
+    const pending = run(retry);
+    await arrived.promise;
+    // Another owner can remove the copy on a separate Studio process.
+    execFileSync(process.execPath, [
+      "--import",
+      "tsx",
+      "--input-type=module",
+      "-e",
+      'import { removePair } from "./src/server/media/private-pairs.ts"; removePair(process.argv[1], process.argv[2])',
+      db.root,
+      keptId,
+    ]);
+    expect(listPairs(db.root)).toEqual([]);
+    release.resolve();
+    expect((await pending).status).toBe(410);
+    expect((await run(duplicateReceipt)).status).toBe(410);
+    expect(listPairs(db.root)).toEqual([]);
+    const fresh = await run(await receiptFor());
+    expect(fresh.status).toBe(200);
+    const nextId = (await fresh.json()).id;
+    expect(nextId).not.toBe(keptId);
+    removePair(db.root, nextId);
+  } finally {
+    release.resolve();
+    paused.mockRestore();
+  }
   const abort = new AbortController();
   abort.abort();
   expect((await twoRecordings(choices(), abort.signal)).ok).toBe(false);
