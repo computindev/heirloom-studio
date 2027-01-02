@@ -218,12 +218,22 @@ test("a scored answer retains its edge samples, silent pause and authored mix ac
     );
     expect(plainSplit.pcm.equals(trimmed.pcm)).toBe(true);
 
-    // The neighbouring pictures can still mute their score. Inside the
-    // marked range, the returning/approaching piano changes independently.
+    // Muting a neighbouring picture ramps the piano inside the words.
+    // New marks refuse that change. A mark made after the two mutes and
+    // an older mark without stored edges must both reproduce that mix.
     const outerPauses = edition(tight);
     outerPauses[0][0] = { ...outerPauses[0][0], muteMusic: true };
     outerPauses[2][0] = { ...outerPauses[2][0], muteMusic: true };
-    const pausedBed = await render("outer-pauses", outerPauses, mark);
+    await expect(render("blocked", outerPauses, mark)).rejects.toMatchObject({
+      _tag: "EdlValidationError",
+      reason: expect.stringContaining("respuesta protegida"),
+    });
+    const [afterPauses] = answerChoices(outerPauses.flat(), 1, clip);
+    expect(afterPauses.scoreEdges).toEqual({ previous: 0, next: 0 });
+    const pausedBed = await render("outer-pauses", outerPauses, afterPauses);
+    const { scoreEdges: _, ...legacy } = mark;
+    const older = await render("legacy-edges", outerPauses, legacy);
+    expect(pausedBed.pcm.equals(older.pcm)).toBe(true);
     const block = 240 * 8;
     const word = window(pausedBed.pcm, 90, 210);
     const dry = window(mic, 30, 150);
