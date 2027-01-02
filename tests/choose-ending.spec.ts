@@ -156,6 +156,9 @@ test("elige otra foto del cierre al ver el montaje y recupera el mismo corte", a
   await expect(button("Deshacer")).toBeDisabled();
   await open.press("Enter");
   await radio.check();
+  // The full size image may still be decoding after the thumbnail is ready.
+  // Focusing a disabled button leaves Enter on the radio.
+  await expect(use).toBeEnabled();
   await use.focus();
   await use.press("Enter");
   const monitor = bench.getByLabel("Prueba de montaje");
