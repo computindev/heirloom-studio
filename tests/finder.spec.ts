@@ -1867,6 +1867,9 @@ test("una frase marcada abre el original y la película actual en su fotograma",
     p.revision,
     JSON.stringify(p),
   );
+  db.prepare(
+    "INSERT INTO published_films(project,rev,movie,data) VALUES(?,?,?,?)",
+  ).run(id, p.revision, p.output.id, JSON.stringify(p.output));
   const mark = (inFrame: number) =>
     writeStore(root, (notebook) =>
       notebook.prepare("INSERT OR REPLACE INTO memories VALUES(?,?,?)").run(
@@ -1969,7 +1972,18 @@ test("una frase marcada abre el original y la película actual en su fotograma",
     await list.getByRole("button", { name: "Cerrar película" }).click();
     writeFileSync(movieFile, "damaged synthetic film");
     expect((await range()).status()).toBe(404);
+    const fallback = page.waitForResponse(
+      (r) =>
+        r.request().method() === "POST" &&
+        !!r.request().postData()?.includes("clipNumber"),
+    );
     await movie.click();
+    const checked = await fallback;
+    expect(checked.headers()["cache-control"]).toContain("no-store");
+    expect(checked.request().postData()).not.toMatch(
+      /siempre|vuelve|colibr|Ficha|query/i,
+    );
+    expect(await checked.text()).not.toMatch(/siempre|vuelve|colibr|Ficha/i);
     await expect(
       list.getByText(
         "No se pudo abrir esta película. Puedes escuchar el original.",
@@ -2037,6 +2051,7 @@ test("una frase marcada abre el original y la película actual en su fotograma",
       notebook.prepare("DELETE FROM memories WHERE project=?").run(id),
     );
     db.prepare("DELETE FROM revisions WHERE project=?").run(id);
+    db.prepare("DELETE FROM published_films WHERE project=?").run(id);
     db.prepare("DELETE FROM projects WHERE id=?").run(id);
     db.close();
     rmSync(dir, { recursive: true, force: true });

@@ -407,7 +407,7 @@ function previousEdit(
   p: Project,
   revision: number,
   data: unknown,
-  current = false,
+  current: false | "current" | "completed" = false,
 ) {
   if (
     !p.catalog ||
@@ -419,6 +419,16 @@ function previousEdit(
   try {
     const saved = JSON.parse(String(data)) as Project;
     const { output, edl } = saved;
+    if (
+      current === "completed" &&
+      (saved.run?.status !== "succeeded" ||
+        saved.musicId !== p.musicId ||
+        saved.format !== p.format ||
+        saved.fieldRecording !== p.fieldRecording ||
+        hash([saved.voiceNote, saved.editingDigests]) !==
+          hash([p.voiceNote, p.editingDigests]))
+    )
+      return;
     if (
       (current &&
         hash([output, edl, saved.finish, saved.grid]) !==
@@ -485,11 +495,14 @@ function previousEdit(
 }
 // A live EDL can coexist with an older export. A source supports a published
 // film only when the completed checkpoint and the live edition agree.
-export function matchesCurrentPublishedEdit(p: Project) {
+export function matchesCurrentPublishedEdit(
+  p: Project,
+  checkpoint: "current" | "completed" = "current",
+) {
   const row = db
     .prepare("SELECT data FROM revisions WHERE project=? AND rev=?")
     .get(p.id, p.revision);
-  return !!row && !!previousEdit(p, p.revision, row.data, true);
+  return !!row && !!previousEdit(p, p.revision, row.data, checkpoint);
 }
 
 export function editVersions(projectId: string, expectedRevision: number) {

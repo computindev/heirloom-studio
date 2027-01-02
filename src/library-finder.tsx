@@ -1,4 +1,11 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import {
+  useEffect,
+  useEffectEvent,
+  useMemo,
+  useRef,
+  useState,
+  type FormEvent,
+} from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
   announceNotebookChange,
@@ -26,6 +33,7 @@ import {
 } from "./library-finder-handoff";
 import {
   searchLibrary,
+  checkMarkedSource,
   voiceIdea,
   changeVoiceIdea,
 } from "./server/functions/finder";
@@ -126,6 +134,7 @@ type ListenProps = LibraryProps & { active: boolean; onListen: () => void };
 function FinderForm({ projects, active, onListen }: ListenProps) {
   const [preview, setPreview] = useState<MemoryMatch | YearPhraseMatch>();
   const [film, setFilm] = useState<YearPhraseMatch>();
+  const [failedFilms, setFailedFilms] = useState<string[]>([]);
   useEffect(() => {
     if (!active) {
       setPreview(undefined);
@@ -214,6 +223,7 @@ function FinderForm({ projects, active, onListen }: ListenProps) {
     request.current = null;
     setPreview(undefined);
     setFilm(undefined);
+    setFailedFilms([]);
     setResult(undefined);
     setError("");
     setBusy(false);
@@ -453,6 +463,9 @@ function FinderForm({ projects, active, onListen }: ListenProps) {
               "documentedYear" in hit ? hit.documentedYear : undefined;
             const marked =
               "documentedYear" in hit && hit.markedWords ? hit : undefined;
+            const failedFilm =
+              !!marked?.savedFilm &&
+              failedFilms.includes(marked.savedFilm.review);
             const source = `${hit.photo ? "Foto" : "Clip"} ${hit.clipNumber}`;
             const cue =
               hit.outFrame === undefined ? "" : ` · ${cueTime(hit.inFrame)}`;
@@ -510,6 +523,7 @@ function FinderForm({ projects, active, onListen }: ListenProps) {
                     <button
                       type="button"
                       aria-expanded={film === hit}
+                      disabled={failedFilm}
                       onClick={() => {
                         onListen();
                         setPreview(undefined);
@@ -529,6 +543,11 @@ function FinderForm({ projects, active, onListen }: ListenProps) {
                     </button>
                   )}
                 </div>
+                {failedFilm && (
+                  <p role="status">
+                    No se pudo abrir esta película. Puedes escuchar el original.
+                  </p>
+                )}
                 {active && film === hit && marked?.savedFilm && (
                   <section
                     className="memoryPreview"
@@ -537,21 +556,17 @@ function FinderForm({ projects, active, onListen }: ListenProps) {
                     <strong>
                       {projectLabel} · {cueTime(marked.savedFilm.frame)}
                     </strong>
-                    <video
-                      controls
-                      controlsList="nodownload noremoteplayback"
-                      disableRemotePlayback
-                      disablePictureInPicture
-                      playsInline
-                      preload="auto"
-                      aria-label="Película en la frase marcada"
-                      src={`/api/media/${marked.projectId}/${marked.savedFilm.movieId}?markedFilm=${marked.savedFilm.review}&source=${marked.clipNumber}`}
-                      ref={pauseOnDetach}
-                      onLoadedMetadata={(e) => {
-                        e.currentTarget.currentTime =
-                          marked.savedFilm!.frame / 30;
+                    <MarkedFilmPlayer
+                      hit={marked}
+                      edition={marked.savedFilm}
+                      onChecked={(available) => {
+                        if (!available) return unavailable();
+                        setFailedFilms((failed) => [
+                          ...failed,
+                          marked.savedFilm!.review,
+                        ]);
+                        setFilm(undefined);
                       }}
-                      onError={unavailable}
                     />
                     <button type="button" onClick={() => setFilm(undefined)}>
                       Cerrar película
@@ -595,6 +610,54 @@ function FinderForm({ projects, active, onListen }: ListenProps) {
         />
       )}
     </div>
+  );
+}
+
+function MarkedFilmPlayer({
+  hit,
+  edition,
+  onChecked,
+}: {
+  hit: YearPhraseMatch;
+  edition: NonNullable<YearPhraseMatch["savedFilm"]>;
+  onChecked: (sourceAvailable: boolean) => void;
+}) {
+  const [failed, setFailed] = useState(false);
+  const checked = useEffectEvent(onChecked);
+  useEffect(() => {
+    if (!failed || !hit.yearReview) return;
+    const controller = new AbortController();
+    void checkMarkedSource({
+      data: {
+        projectId: hit.projectId,
+        clipNumber: hit.clipNumber,
+        review: hit.yearReview,
+      },
+      signal: controller.signal,
+    })
+      .catch(() => false)
+      .then((available) => {
+        if (!controller.signal.aborted) checked(available);
+      });
+    return () => controller.abort();
+  }, [failed, hit]);
+  if (failed) return <p role="status">Comprobando el original…</p>;
+  return (
+    <video
+      controls
+      controlsList="nodownload noremoteplayback"
+      disableRemotePlayback
+      disablePictureInPicture
+      playsInline
+      preload="auto"
+      aria-label="Película en la frase marcada"
+      src={`/api/media/${hit.projectId}/${edition.movieId}?markedFilm=${edition.review}&source=${hit.clipNumber}`}
+      ref={pauseOnDetach}
+      onLoadedMetadata={(e) => {
+        e.currentTarget.currentTime = edition.frame / 30;
+      }}
+      onError={() => setFailed(true)}
+    />
   );
 }
 

@@ -6,10 +6,13 @@ import {
 } from "../../library-finder-contract";
 import { findMemories, markedMovieFrame } from "../editorial/finder";
 import { readRow, readStore } from "../editorial/year-store";
-import type { YearNote } from "../editorial/years";
+import type { VoiceMark, YearNote } from "../editorial/years";
 import { hash } from "../editorial/bounds";
 import type { Project } from "../../schemas/commands";
 import type { DatabaseSync } from "node:sqlite";
+import { statSync } from "node:fs";
+import { isConfirmedNote } from "../../year-date";
+import { phraseClip } from "../../voice-mark";
 import {
   cataloguedProjects,
   findProject,
@@ -124,15 +127,14 @@ function markedFilm(
     !edl ||
     !output?.receipt ||
     p.musicId === archivalSilence ||
-    p.run.status !== "succeeded" ||
-    p.proposal ||
-    p.proposalId ||
+    (p.run.status !== "succeeded" && p.run.status !== "failed") ||
     p.stories?.length ||
     edl.catalogHash !== hash(p.catalog)
   )
     return;
   const frame = markedMovieFrame(edl.acts.flat(), clipId, from, to);
-  if (frame === undefined || !matchesCurrentPublishedEdit(p)) return;
+  if (frame === undefined || !matchesCurrentPublishedEdit(p, "completed"))
+    return;
   const edition = {
     projectId: p.id,
     movieId: output.id,
@@ -152,22 +154,30 @@ function markedFilm(
   };
 }
 
-// The player can make later range requests from a different browser session.
-// Reconstruct its selection from the notebook. No search words travel in the URL.
-export function currentMarkedFilm(
+// Both the movie and its failure fallback must still belong to the marked
+// recording the owner chose. No search terms travel with either request.
+function checkMarkedSource(
   p: Project,
-  movieId: string,
   clipNumber: number,
   review: string,
+  check: (clipId: string, mark: VoiceMark, passage: string) => boolean,
 ) {
   const clip = p.catalog?.clips[clipNumber - 1];
-  if (!clip || p.output?.id !== movieId || !mediaFile(p, clip.proxyId))
-    return false;
+  if (!clip) return false;
+  const file = mediaFile(p, clip.proxyId);
+  const stat = file && statSync(file);
+  if (!stat || !stat.isFile() || !stat.size) return false;
   return checkReview(review, p.id, (scoped, state, db) => {
-    const mark = readRow(p.id, db).state.voiceMarks?.find(
-      (m) => m.sourceHash === clip.sourceHash,
-    );
-    if (!mark) return false;
+    const { entries, voiceMarks } = readRow(p.id, db).state;
+    const mark = voiceMarks?.find((m) => m.sourceHash === clip.sourceHash);
+    if (
+      !mark ||
+      !entries.some(
+        (n) => n.sourceHash === mark.sourceHash && isConfirmedNote(n),
+      ) ||
+      phraseClip(p, mark)?.number !== clipNumber
+    )
+      return false;
     const passage = reviewId(
       scoped,
       state,
@@ -176,11 +186,62 @@ export function currentMarkedFilm(
       mark.inFrame,
       mark.outFrame,
     );
-    return (
-      markedFilm(p, clip.clipId, mark.inFrame, mark.outFrame, passage)
-        ?.review === review
-    );
+    return check(clip.clipId, mark, passage);
   });
+}
+
+export function currentMarkedFilm(
+  p: Project,
+  movieId: string,
+  clipNumber: number,
+  review: string,
+) {
+  return (
+    p.output?.id === movieId &&
+    checkMarkedSource(
+      p,
+      clipNumber,
+      review,
+      (clipId, mark, passage) =>
+        markedFilm(p, clipId, mark.inFrame, mark.outFrame, passage)?.review ===
+        review,
+    )
+  );
+}
+
+export function checkOwnerMarkedSource(input: {
+  projectId: string;
+  clipNumber: number;
+  review: string;
+}) {
+  local(getRequest());
+  setResponseHeader("Cache-Control", "private, no-store");
+  if (
+    !input ||
+    typeof input !== "object" ||
+    Object.keys(input).length !== 3 ||
+    typeof input.projectId !== "string" ||
+    !/^[a-z0-9_-]{1,128}$/i.test(input.projectId) ||
+    !Number.isSafeInteger(input.clipNumber) ||
+    input.clipNumber < 1 ||
+    typeof input.review !== "string" ||
+    !/^[ls][a-f0-9]{64}$/.test(input.review)
+  )
+    return false;
+  try {
+    const p = findProject(input.projectId);
+    return (
+      !!p &&
+      checkMarkedSource(
+        p,
+        input.clipNumber,
+        input.review,
+        (_clip, _mark, passage) => passage === input.review,
+      )
+    );
+  } catch {
+    return false;
+  }
 }
 
 export function searchOwnerLibrary(raw: unknown) {
