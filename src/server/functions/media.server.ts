@@ -4,6 +4,7 @@ import {
   windOption,
   fieldMix,
 } from "../../wind";
+import { verifiedTake } from "../media/verified-take";
 import { delivery } from "../media/delivery";
 import { unchangedFile, sha256 } from "../archive/files";
 import { createReadStream, existsSync, statSync } from "node:fs";
@@ -24,7 +25,7 @@ import type { PassageInput } from "../media/passage";
 import type { Project } from "../../schemas/commands";
 import { local } from "./local.server";
 import { currentVoicePassage } from "./unheard.server";
-import { currentYearPassage } from "./finder.server";
+import { currentMarkedFilm, currentYearPassage } from "./finder.server";
 // Return the audibility or ordinary-ambience decision for a catalogued proxy. The stereo
 // source WAV stays local, including when the shot is a user's temporary trim.
 export async function measureMic(
@@ -85,16 +86,22 @@ async function preparePassage(
   current: () => boolean,
   selection?: string,
   master?: () => Promise<Uint8Array>,
+  verifySource?: () => ReturnType<typeof verifiedTake>,
 ) {
   if (preparing >= 4)
     return new Response(null, { status: 429, headers: noStore });
   preparing++;
   try {
     const { renderPassage } = await import("../media/passage");
+    const take = await verifySource?.();
+    const input = take
+      ? { ...media, video: take.proxy, audio: take.audio }
+      : media;
     const bytes = master
       ? await master()
-      : await renderPassage(media, req.signal);
+      : await renderPassage(input, req.signal);
     if (!current() || req.signal.aborted) throw Error();
+    take?.check();
     return new Response(new Uint8Array(bytes), {
       headers: {
         "Content-Type": media.video ? "video/mp4" : "audio/mp4",
@@ -165,7 +172,14 @@ export async function listenMoment(
             mastered ||
             home !== null ||
             params.getAll("yearReview").length !== 1 ||
-            !currentYearPassage(years, projectId, clipId, frame, outFrame))) ||
+            !currentYearPassage(
+              years,
+              projectId,
+              clipId,
+              frame,
+              outFrame,
+              !!p.editingDigests?.[clipId],
+            ))) ||
         (home !== null &&
           (still ||
             reviewed ||
@@ -233,6 +247,7 @@ export async function listenMoment(
       !still && clip.hasAudio && !clip.photo
         ? recordingAudio(p, clip.clipId, proxy)
         : undefined;
+    const pin = years && p.editingDigests?.[clip.clipId];
     return await preparePassage(
       req,
       {
@@ -255,6 +270,7 @@ export async function listenMoment(
             );
           }
         : undefined,
+      pin ? () => verifiedTake(p, clip, pin, req.signal) : undefined,
     );
   } catch {
     return new Response(null, { status: 404, headers: noStore });
@@ -362,6 +378,16 @@ export async function stream(req: Request, projectId: string, id: string) {
     local(req);
     const p = get(projectId),
       params = new URL(req.url).searchParams;
+    const marked = params.get("markedFilm");
+    const clipNumber = Number(params.get("source"));
+    if (
+      marked !== null &&
+      (params.size !== 2 ||
+        !Number.isSafeInteger(clipNumber) ||
+        clipNumber <= 0 ||
+        !currentMarkedFilm(p, id, clipNumber, marked))
+    )
+      throw Error();
     const full = params.get("continuous");
     if (full !== null) {
       const clip = p.catalog?.clips.find(
@@ -393,7 +419,13 @@ export async function stream(req: Request, projectId: string, id: string) {
         ? movie.receipt.final.sha256
         : await sha256(path, req.signal);
       const checked = await delivery(path, digest, req.signal);
-      const now = approved(get(projectId));
+      const current = get(projectId);
+      if (
+        marked !== null &&
+        !currentMarkedFilm(current, id, clipNumber, marked)
+      )
+        throw Error();
+      const now = approved(current);
       if (
         !now ||
         now.revision !== movie.revision ||

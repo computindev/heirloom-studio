@@ -14,6 +14,7 @@ export type FinderClue = {
   query: string;
   includeYearNotes: boolean;
   compareYears?: true;
+  markedPhrases?: true;
 };
 export type FinderInput = FinderClue & { projectId?: string };
 export type MemoryReason =
@@ -48,6 +49,9 @@ export type YearPhraseMatch = Omit<MemoryMatch, "clipId"> & {
   documentedYear: number;
   yearReview?: string;
   canJoinMovie?: true;
+  markedWords?: string;
+  unverifiedSource?: true;
+  savedFilm?: { movieId: string; frame: number; review: string };
   outFrame: number;
 };
 export type FinderResult = {
@@ -70,15 +74,23 @@ export function finderInput(input: unknown): FinderInput | undefined {
   if (
     Object.keys(input).some(
       (key) =>
-        !["query", "includeYearNotes", "projectId", "compareYears"].includes(
-          key,
-        ),
+        ![
+          "query",
+          "includeYearNotes",
+          "projectId",
+          "compareYears",
+          "markedPhrases",
+        ].includes(key),
     ) ||
     typeof input.query !== "string" ||
     input.query.length > finderLimits.query ||
     typeof input.includeYearNotes !== "boolean" ||
     ("compareYears" in input &&
-      (input.compareYears !== true || input.includeYearNotes))
+      (input.compareYears !== true || input.includeYearNotes)) ||
+    ("markedPhrases" in input &&
+      (input.markedPhrases !== true ||
+        input.includeYearNotes ||
+        "compareYears" in input))
   )
     return;
   const scope = "projectId" in input ? input.projectId : undefined;
@@ -93,6 +105,7 @@ export function finderInput(input: unknown): FinderInput | undefined {
       query,
       includeYearNotes: input.includeYearNotes,
       ...("compareYears" in input && { compareYears: true as const }),
+      ...("markedPhrases" in input && { markedPhrases: true as const }),
       ...(typeof scope === "string" && { projectId: scope }),
     };
 }

@@ -8,6 +8,15 @@ export const searchLibrary = createServerFn({ method: "POST" })
     const api = await import("./finder.server");
     return api.searchOwnerLibrary(data);
   });
+export const checkMarkedSource = createServerFn({ method: "POST" })
+  .validator(
+    (input: { projectId: string; clipNumber: number; review: string }) => input,
+  )
+  .handler(async ({ data }) => {
+    const api = await import("./finder.server");
+    return api.checkOwnerMarkedSource(data);
+  });
+
 export const screenTwoRecordings = createServerFn({ method: "POST" })
   .validator(
     (input: {

@@ -14,6 +14,7 @@ import {
   type MemoryReason,
   type YearPhraseMatch,
 } from "../../library-finder-contract";
+import type { Piece } from "../../arrange";
 import { hash } from "./bounds";
 import { exchangePauseFrames, exchanges, sensitiveAudio } from "../../dialogue";
 import type { Project } from "../../schemas/commands";
@@ -194,6 +195,45 @@ function comparablePhrase(clip: Clip, phrase: string) {
   });
 }
 
+// Match a run of contiguous source frames on the soundtrack. A photo may
+// replace the picture without interrupting that run.
+export function markedMovieFrame(
+  cuts: readonly Piece[],
+  clipId: string,
+  inFrame: number,
+  outFrame: number,
+) {
+  let movie = 0;
+  let run:
+    { sourceStart: number; sourceEnd: number; movieStart: number } | undefined;
+  let frame: number | undefined;
+  for (const cut of cuts) {
+    if (cut.clipId !== clipId || !cut.keepOriginalAudio) {
+      run = undefined;
+    } else {
+      if (!run || run.sourceEnd !== cut.inFrame)
+        run = {
+          sourceStart: cut.inFrame,
+          sourceEnd: cut.inFrame,
+          movieStart: movie,
+        };
+      // Count a complete occurrence only at its exclusive end, even when a
+      // later adjacent cut continues the same original.
+      if (
+        run.sourceStart <= inFrame &&
+        cut.inFrame < outFrame &&
+        cut.outFrame >= outFrame
+      ) {
+        if (frame !== undefined) return;
+        frame = run.movieStart + inFrame - run.sourceStart;
+      }
+      run.sourceEnd = cut.outFrame;
+    }
+    movie += cut.outFrame - cut.inFrame;
+  }
+  return frame;
+}
+
 export function findMemories<A extends SavedProject>(
   projects: readonly A[],
   raw: FinderClue,
@@ -239,6 +279,7 @@ export function findMemories<A extends SavedProject>(
     (speechOnly || (folded.includes(" ") && (hasTopic || year))
       ? folded
       : undefined);
+  const privateSpeech = input.compareYears || input.markedPhrases;
   const seenOriginals = new Set<string>();
   const dated = new Map<string, { match: YearPhraseMatch; clip: Clip }>();
   let scanned = 0;
@@ -250,7 +291,7 @@ export function findMemories<A extends SavedProject>(
     if (!remaining) break;
     const notes = new Map<string, ConfirmedNote & WithMark>();
     if (
-      (input.compareYears || (!speechOnly && input.includeYearNotes)) &&
+      (privateSpeech || (!speechOnly && input.includeYearNotes)) &&
       loadNotes
     ) {
       try {
@@ -263,7 +304,7 @@ export function findMemories<A extends SavedProject>(
     const sourcesPerTier = [0, 0, 0, 0];
     for (const [index, saved] of catalog.clips.slice(0, remaining).entries()) {
       scanned++;
-      if (input.compareYears) {
+      if (privateSpeech) {
         // Copies can carry different dates or privacy decisions. A repeat
         // disqualifies even an earlier candidate from this bounded search.
         if (seenOriginals.has(saved.sourceHash)) {
@@ -277,7 +318,7 @@ export function findMemories<A extends SavedProject>(
         project.evidence?.[saved.clipId]?.provider === "fixture"
       )
         continue;
-      if (input.compareYears) {
+      if (privateSpeech) {
         const note = notes.get(saved.sourceHash);
         if (!note) continue;
         const mark = note.voiceMark;
@@ -290,7 +331,9 @@ export function findMemories<A extends SavedProject>(
           canMarkRange(saved, mark.inFrame, mark.outFrame)
             ? mark
             : undefined;
-        const hit = marked ?? comparablePhrase(saved, folded);
+        const hit =
+          marked ??
+          (input.compareYears ? comparablePhrase(saved, folded) : undefined);
         if (!hit) continue;
         if (canOpen && !canOpen(project, saved)) {
           response.mediaUnavailable = true;
@@ -308,7 +351,10 @@ export function findMemories<A extends SavedProject>(
             inFrame: hit.inFrame,
             outFrame: hit.outFrame,
             reasons: [marked ? "ownerVoice" : "transcript"],
-            ...(marked && project.editingDigests?.[saved.clipId]
+            ...(input.markedPhrases && marked && { markedWords: marked.words }),
+            ...(input.compareYears &&
+            marked &&
+            project.editingDigests?.[saved.clipId]
               ? { canJoinMovie: true as const }
               : {}),
           },
@@ -407,6 +453,13 @@ export function findMemories<A extends SavedProject>(
         page.sort(priority);
       }
     }
+  }
+  if (input.markedPhrases) {
+    response.matches = [...dated.values()]
+      .slice(0, finderLimits.results)
+      .map(({ match, clip }) => ({ ...match, clipSnapshot: hash(clip) }));
+    response.resultLimit = dated.size > finderLimits.results;
+    return response;
   }
   if (input.compareYears) {
     const byYear = new Map<number, { match: YearPhraseMatch; clip: Clip }>();

@@ -3,6 +3,8 @@ import { execFileSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import {
   copyFileSync,
+  writeFileSync,
+  rmSync,
   mkdirSync,
   readFileSync,
   readdirSync,
@@ -14,9 +16,11 @@ import { DatabaseSync } from "node:sqlite";
 import type { Project } from "../src/schemas/commands";
 import { momentUrl } from "../src/clip-search";
 import { capturePassage } from "./passage-capture";
-import { hash } from "../src/server/editorial/bounds";
+import { compile, hash } from "../src/server/editorial/bounds";
+import { captionProject } from "./caption-project";
+import { mixIdentity } from "../src/server/render/identity";
 import { readStore, writeStore } from "../src/server/editorial/year-store";
-import { editingDigest, editingFiles } from "../src/server/media/editing-files";
+import { editingDigest } from "../src/server/media/editing-files";
 import { emptyNotes } from "../src/server/editorial/years";
 
 const privateWords =
@@ -1358,6 +1362,34 @@ test("solo devuelve imágenes para una foto de 1 fps o un clip sin pista declara
   }
 });
 
+function pinFinderRecording(root: string, project: Project) {
+  const clip = project.catalog!.clips[0];
+  const file = (id: string) => join(root, project.id, "artifacts", id);
+  const picture = file(clip.clipId + ".mov");
+  const sound = file(clip.clipId + ".wav");
+  copyFileSync(file(clip.proxyId), picture);
+  execFileSync("ffmpeg", [
+    "-v",
+    "error",
+    "-i",
+    file(clip.proxyId),
+    "-vn",
+    "-ar",
+    "48000",
+    "-ac",
+    "2",
+    sound,
+  ]);
+  project.editingDigests = {
+    [clip.clipId]: editingDigest(clip, (id) =>
+      createHash("sha256")
+        .update(readFileSync(file(id)))
+        .digest("hex"),
+    ),
+  };
+  return [picture, sound];
+}
+
 test("la misma frase en distintos años se escucha por separado y caduca al cambiar el cuaderno", async ({
   page,
 }) => {
@@ -1383,6 +1415,7 @@ test("la misma frase en distintos años se escucha por separado y caduca al camb
   const second: Project = JSON.parse(previous);
   const clip = second.catalog!.clips[0];
   const notebook = JSON.parse(String(savedNote.data));
+  const pinned = pinFinderRecording(root, second);
   try {
     // Give the synthetic second original a separate, safe occurrence and a
     // different documented year. The ordinary protected fixtures stay intact.
@@ -1566,6 +1599,7 @@ test("la misma frase en distintos años se escucha por separado y caduca al camb
   } finally {
     setProject.run(previous, id);
     setYear(String(savedNote.data));
+    for (const file of pinned) unlinkSync(file);
     db.close();
   }
 });
@@ -1598,32 +1632,7 @@ test("dos grabaciones marcadas salen con una pausa y dejan de ofrecerse tras ret
       const p: Project = JSON.parse(before[i]);
       const c = { ...p.catalog!.clips[0], reservedVoice: null };
       p.catalog = { ...p.catalog!, clips: [c] };
-      const file = (name: string) => join(root, id, "artifacts", name);
-      const picture = file(c.clipId + ".mov"),
-        sound = file(c.clipId + ".wav");
-      copyFileSync(file(c.proxyId), picture);
-      tmp.push(picture, sound);
-      execFileSync("ffmpeg", [
-        "-v",
-        "error",
-        "-i",
-        file(c.proxyId),
-        "-vn",
-        "-ar",
-        "48000",
-        "-ac",
-        "2",
-        sound,
-      ]);
-      const sums = new Map(
-        editingFiles(c).map((name) => [
-          name,
-          createHash("sha256")
-            .update(readFileSync(file(name)))
-            .digest("hex"),
-        ]),
-      );
-      p.editingDigests = { [c.clipId]: editingDigest(c, (n) => sums.get(n)!) };
+      tmp.push(...pinFinderRecording(root, p));
       save.run(JSON.stringify(p), id);
       const notebook = JSON.parse(String(notes[i]));
       notebook.entries[0].year = i ? 2007 : 1998;
@@ -1756,5 +1765,361 @@ test("dos grabaciones marcadas salen con una pausa y dejan de ofrecerse tras ret
     });
     for (const path of tmp) unlinkSync(path);
     db.close();
+  }
+});
+
+test("una frase marcada abre el original y la película actual en su fotograma", async ({
+  page,
+  request,
+}) => {
+  const { WORKSPACE_ROOT: root } = JSON.parse(process.env.HS_TEST_ENV!);
+  const db = new DatabaseSync(join(root, "jobs.sqlite"), { timeout: 5000 });
+  const seed: Project = JSON.parse(
+    String(
+      db.prepare("SELECT data FROM projects WHERE id=?").get(lakeId)!.data,
+    ),
+  );
+  const id = randomUUID();
+  const words = "Siempre vuelve el colibrí";
+  const clip = {
+    ...seed.catalog!.clips[0],
+    sourceHash: hash(id),
+    transcript: null,
+  };
+  const p = {
+    ...seed,
+    id,
+    name: "Prueba de la frase",
+    catalog: {
+      ...seed.catalog!,
+      projectId: id,
+      clips: [clip] as [typeof clip],
+    },
+  };
+  const dir = join(root, id, "artifacts");
+  mkdirSync(dir, { recursive: true });
+  const source = join(root, lakeId, "artifacts", clip.proxyId);
+  copyFileSync(source, join(dir, clip.proxyId));
+  for (const frame of new Set(clip.keyframeIds))
+    copyFileSync(join(root, lakeId, "artifacts", frame), join(dir, frame));
+  const [, wav] = pinFinderRecording(root, p);
+  const otherWav = join(dir, "other.wav");
+  execFileSync("ffmpeg", [
+    "-v",
+    "error",
+    "-f",
+    "lavfi",
+    "-i",
+    "sine=frequency=330:r=48000:d=4",
+    "-ac",
+    "2",
+    otherWav,
+  ]);
+  const movieId = hash(id + "film") + ".mp4";
+  const movieFile = join(dir, movieId);
+  // Remove the first 15 source frames from the picture and matching sound.
+  execFileSync("ffmpeg", [
+    "-loglevel",
+    "error",
+    "-i",
+    source,
+    "-vf",
+    "trim=start_frame=15,setpts=PTS-STARTPTS",
+    "-af",
+    "atrim=start_sample=24000,asetpts=PTS-STARTPTS",
+    "-threads",
+    "1",
+    "-c:v",
+    "libx264",
+    "-c:a",
+    "aac",
+    "-movflags",
+    "+faststart",
+    movieFile,
+  ]);
+  const movieBytes = readFileSync(movieFile);
+  const digest = createHash("sha256").update(movieBytes).digest("hex");
+  p.grid = {
+    method: "none",
+    musicHash: hash("synthetic score"),
+    confidence: null,
+    beats: [],
+    onsets: [],
+  };
+  p.edl = compile(
+    {
+      acts: [
+        [15, 40],
+        [40, 80],
+        [80, 120],
+      ].map(([inFrame, outFrame]) => [
+        {
+          clipId: clip.clipId,
+          inFrame,
+          outFrame,
+          keepOriginalAudio: true,
+        },
+      ]),
+    },
+    p.catalog,
+    p.revision,
+  );
+  const receipt = captionProject().output!.receipt!;
+  p.output = {
+    id: movieId,
+    revision: p.revision,
+    frames: 105,
+    receipt: {
+      ...receipt,
+      mixId: mixIdentity(p.musicId, p.grid.musicHash, p.edl.acts),
+      final: {
+        ...receipt.final,
+        width: 160,
+        height: 90,
+        frames: 105,
+        sha256: digest,
+      },
+    },
+  };
+  db.prepare("INSERT INTO projects VALUES(?,?)").run(id, JSON.stringify(p));
+  db.prepare("INSERT INTO revisions(project,rev,data) VALUES(?,?,?)").run(
+    id,
+    p.revision,
+    JSON.stringify(p),
+  );
+  db.prepare(
+    "INSERT INTO published_films(project,rev,movie,data) VALUES(?,?,?,?)",
+  ).run(id, p.revision, p.output.id, JSON.stringify(p.output));
+  const mark = (inFrame: number) =>
+    writeStore(root, (notebook) =>
+      notebook.prepare("INSERT OR REPLACE INTO memories VALUES(?,?,?)").run(
+        id,
+        1,
+        JSON.stringify({
+          ...emptyNotes,
+          entries: [
+            {
+              sourceHash: clip.sourceHash,
+              year: 1998,
+              subject: "Jardín",
+              evidence: "Ficha privada del colibrí",
+            },
+          ],
+          voiceMarks: [
+            { sourceHash: clip.sourceHash, inFrame, outFrame: 65, words },
+          ],
+        }),
+      ),
+    );
+  try {
+    mark(32);
+    await page.setViewportSize({ width: 375, height: 812 });
+    const list = await searchFor(page, "vuelve el colibrí");
+    await expect(page.getByText(/No encontramos coincidencias/)).toBeVisible();
+    const consent = page.getByRole("checkbox", {
+      name: "Buscar en mis frases marcadas",
+    });
+    await expect(consent).not.toBeChecked();
+    await consent.focus();
+    await page.keyboard.press("Space");
+    const query = page.getByRole("searchbox");
+    await query.press("Enter");
+    await expect(list.getByRole("listitem")).toHaveCount(1);
+    await expect(list).toContainText(words);
+    await expect(page.getByText("Ficha privada del colibrí")).toHaveCount(0);
+    await expect(page.locator("video")).toHaveCount(0);
+    const listening = page.waitForRequest((r) =>
+      new URL(r.url()).searchParams.has("yearReview"),
+    );
+    await list.getByRole("button", { name: "Escuchar el original" }).click();
+    const played = await listening;
+    const again = () =>
+      request.get(played.url(), {
+        headers: {
+          "X-Heirloom-Selection": played.headers()["x-heirloom-selection"],
+        },
+      });
+    const video = list.locator("video");
+    await expect(video).toHaveAttribute("src", /^blob:/);
+    const oldVideo = await video.elementHandle();
+    const savedWav = readFileSync(wav);
+    copyFileSync(otherWav, wav);
+    expect.soft((await again()).status()).toBe(404);
+    writeFileSync(wav, savedWav);
+    // A different, fully playable proxy must also fail.
+    copyFileSync(movieFile, join(dir, clip.proxyId));
+    expect.soft((await again()).status()).toBe(404);
+    copyFileSync(source, join(dir, clip.proxyId));
+    expect((await again()).status()).toBe(200);
+    const movie = list.getByRole("button", { name: "Ver en la película" });
+    await movie.focus();
+    await page.keyboard.press("Enter");
+    await expect
+      .poll(() =>
+        video.evaluate((v) =>
+          v instanceof HTMLVideoElement && v.readyState >= 2 && v.paused
+            ? v.currentTime
+            : -1,
+        ),
+      )
+      .toBeCloseTo(17 / 30, 3);
+    expect(
+      await oldVideo!.evaluate(
+        (v) => v instanceof HTMLVideoElement && v.paused && !v.isConnected,
+      ),
+    ).toBe(true);
+    const url = await video.getAttribute("src");
+    expect(url).toBeTruthy();
+    expect(decodeURIComponent(url!)).not.toMatch(/colibr|siempre|vuelve/i);
+    expect(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth <= innerWidth,
+      ),
+    ).toBe(true);
+    const range = () => request.get(url!, { headers: { Range: "bytes=0-63" } });
+    const partial = await range();
+    expect(partial.status()).toBe(206);
+    expect(partial.headers()["cache-control"]).toContain("no-store");
+    const live = db.prepare("UPDATE projects SET data=? WHERE id=?");
+    const checkpoint = db.prepare(
+      "UPDATE revisions SET data=? WHERE project=? AND rev=?",
+    );
+    // A proposed cut mutes the line. Only the already published edition is open here.
+    const proposal = {
+      ...p.edl!,
+      revision: p.revision + 1,
+      acts: p.edl!.acts.map((act) =>
+        act.map((cut) => ({ ...cut, keepOriginalAudio: false })),
+      ),
+    };
+    live.run(JSON.stringify({ ...p, proposal, proposalId: "pending" }), id);
+    expect.soft((await range()).status()).toBe(206);
+    const failed = { ...p, run: { ...p.run, status: "failed" } };
+    live.run(JSON.stringify(failed), id);
+    expect.soft((await range()).status()).toBe(206);
+    // A matching file name alone cannot repair a failed checkpoint or a changed edit.
+    checkpoint.run(JSON.stringify(failed), id, p.revision);
+    expect((await range()).status()).toBe(404);
+    checkpoint.run(JSON.stringify(p), id, p.revision);
+    live.run(
+      JSON.stringify({ ...failed, edl: { ...proposal, revision: p.revision } }),
+      id,
+    );
+    expect((await range()).status()).toBe(404);
+    live.run(JSON.stringify(p), id);
+    // A cached delivery, an old checkpoint, or a replacement mark cannot authorize this link.
+    await list.getByRole("button", { name: "Cerrar película" }).click();
+    writeFileSync(movieFile, "damaged synthetic film");
+    expect((await range()).status()).toBe(404);
+    const fallback = page.waitForResponse(
+      (r) =>
+        r.request().method() === "POST" &&
+        !!r.request().postData()?.includes("clipNumber"),
+    );
+    await movie.click();
+    const checked = await fallback;
+    expect(checked.headers()["cache-control"]).toContain("no-store");
+    expect(checked.request().postData()).not.toMatch(
+      /siempre|vuelve|colibr|Ficha|query/i,
+    );
+    expect(await checked.text()).not.toMatch(/siempre|vuelve|colibr|Ficha/i);
+    await expect(
+      list.getByText(
+        "No se pudo abrir esta película. Puedes escuchar el original.",
+      ),
+    ).toBeVisible({ timeout: 5000 });
+    await expect(movie).toBeDisabled();
+    await expect(query).toHaveValue("vuelve el colibrí");
+    await expect(list).toContainText(words);
+    await list.getByRole("button", { name: "Escuchar el original" }).click();
+    await expect(video).toHaveAttribute("src", /^blob:/);
+    await query.press("Enter");
+    await expect(movie).toBeEnabled();
+    copyFileSync(otherWav, wav);
+    await movie.click();
+    await expect(list).toHaveCount(0, { timeout: 5000 });
+    await expect(query).toHaveValue("");
+    writeFileSync(wav, savedWav);
+    await query.fill("vuelve el colibrí");
+    await query.press("Enter");
+    await expect(list).toContainText(words);
+    writeFileSync(movieFile, movieBytes);
+    live.run(
+      JSON.stringify({ ...p, revision: p.revision + 1, history: [p.output] }),
+      id,
+    );
+    expect((await range()).status()).toBe(404);
+    live.run(JSON.stringify(p), id);
+    db.prepare("DELETE FROM revisions WHERE project=?").run(id);
+    expect((await range()).status()).toBe(404);
+    db.prepare("INSERT INTO revisions(project,rev,data) VALUES(?,?,?)").run(
+      id,
+      p.revision,
+      JSON.stringify(p),
+    );
+    // Hold the browser's film request until another profile has moved the mark.
+    await query.press("Enter");
+    await expect(movie).toBeEnabled();
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const pending = page.waitForRequest((req) =>
+      new URL(req.url()).searchParams.has("markedFilm"),
+    );
+    await page.route(
+      "**/*markedFilm=*",
+      async (route) => {
+        await held;
+        await route.continue();
+      },
+      { times: 1 },
+    );
+    await movie.click();
+    await pending;
+    mark(36);
+    release();
+    expect((await range()).status()).toBe(404);
+    await expect(list).toHaveCount(0);
+    await expect(query).toHaveValue("");
+    await expect(video).toHaveCount(0);
+    await query.fill("vuelve el colibrí");
+    await query.press("Enter");
+    await expect(list).toContainText(words);
+    const legacy = { ...p };
+    delete legacy.editingDigests;
+    live.run(JSON.stringify(legacy), id);
+    checkpoint.run(JSON.stringify(legacy), id, p.revision);
+    await query.press("Enter");
+    await expect(
+      list.getByRole("button", { name: "Escuchar el original" }),
+    ).toBeDisabled();
+    await expect(movie).toBeEnabled();
+    await movie.click();
+    await expect
+      .poll(() =>
+        video.evaluate((v) =>
+          v instanceof HTMLVideoElement && v.paused ? v.currentTime : -1,
+        ),
+      )
+      .toBeCloseTo(21 / 30, 3);
+    await consent.uncheck();
+    await expect(list).toHaveCount(0);
+    await expect(query).toHaveValue("");
+    // A hidden owner view releases its permission and clears a newly entered clue.
+    await consent.check();
+    await query.fill("vuelve el colibrí");
+    await page.evaluate(() => window.dispatchEvent(new Event("pagehide")));
+    await expect(consent).not.toBeChecked();
+    await expect(query).toHaveValue("");
+  } finally {
+    writeStore(root, (notebook) =>
+      notebook.prepare("DELETE FROM memories WHERE project=?").run(id),
+    );
+    db.prepare("DELETE FROM revisions WHERE project=?").run(id);
+    db.prepare("DELETE FROM published_films WHERE project=?").run(id);
+    db.prepare("DELETE FROM projects WHERE id=?").run(id);
+    db.close();
+    rmSync(dir, { recursive: true, force: true });
   }
 });
