@@ -24,4 +24,3 @@ The source is a ten-second film from National Park Service material. The opening
 5. Verify a three-version archive with originals and restore it into a different library. The backup verified 31 files. The browser reached the end of both films unmuted with no external requests. It reported 11 and 5 dropped frames during concurrent work. All 300 frames were present in each file.
 
 The picture change is easy to see. The return of the music attracts more attention than the change of expression. Listen across 6.03 s before deciding that the last photograph is the problem. Human preference and playback on physical phones remain unverified.
-
