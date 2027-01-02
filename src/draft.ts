@@ -1,4 +1,11 @@
-import { carried, validCarry, checkedCarry, sameCarry } from "./closing-sound";
+import {
+  carried,
+  canCarry,
+  closingSubject,
+  validCarry,
+  checkedCarry,
+  sameCarry,
+} from "./closing-sound";
 import { validMusicPause } from "./mix";
 import { canReduceWind, fieldMix } from "./wind";
 import { editableFrames } from "./photo-time";
@@ -18,6 +25,31 @@ export type DraftEdit = {
   name: string;
   missing: string[];
 };
+// Reading a draft is separate from inspecting it. Check the receipt for
+// an extension before offering either the imported edit or its undo step.
+export async function checkedListening(p: Project, edit: DraftEdit) {
+  const sound = carried(edit.acts.flat());
+  if (!sound || sameCarry(sound, carried(p.edl?.acts.flat() ?? [])))
+    return true;
+  if (
+    !edit.closingReview ||
+    !p.output?.receipt?.final.passed ||
+    p.output.revision !== p.revision ||
+    p.proposal ||
+    p.proposalId ||
+    p.run.status !== "succeeded"
+  )
+    return false;
+  const bytes = new TextEncoder().encode(
+    JSON.stringify(closingSubject(p, sound)),
+  );
+  const digest = await crypto.subtle.digest("SHA-256", bytes);
+  return (
+    Array.from(new Uint8Array(digest), (b) =>
+      b.toString(16).padStart(2, "0"),
+    ).join("") === edit.closingReview
+  );
+}
 export type EditStep = { edit: DraftEdit; selection: number };
 
 export const sameDraftDecisions = S.toEquivalence(
@@ -117,7 +149,9 @@ export function checkedDraft(
   if (sound) {
     if (
       !sameCarry(sound, carried(p.edl.acts.flat())) &&
-      (!value.closingReview || value.revision !== p.revision)
+      (!value.closingReview ||
+        value.revision !== p.revision ||
+        !sameCarry(sound, canCarry(p, p.edl.acts.flat(), p.edl.keptMoment)))
     )
       return;
     if (!checkedCarry(p, cuts, keptMoment)) return;
@@ -129,7 +163,9 @@ export function checkedDraft(
     return;
   return {
     acts,
-    ...(value.closingReview && sound
+    ...(value.closingReview &&
+    sound &&
+    !sameCarry(sound, carried(p.edl.acts.flat()))
       ? { closingReview: value.closingReview }
       : {}),
     keptMoment,

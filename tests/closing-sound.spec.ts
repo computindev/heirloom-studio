@@ -123,6 +123,7 @@ test("al cerrar con una foto se puede escuchar la grabación, guardarla y volver
   await expect(remove).toHaveCount(0);
   await get("Rehacer").click();
   await expect(remove).toBeVisible();
+  await expect(b.getByRole("alert")).toHaveCount(0);
   await remove.click();
   await expect(get("Música en toma 3")).toHaveAttribute("aria-pressed", "true");
   await get("Deshacer").click();
@@ -146,7 +147,7 @@ test("al cerrar con una foto se puede escuchar la grabación, guardarla y volver
     mimeType: "application/json",
     buffer: Buffer.from(JSON.stringify(changed)),
   });
-  await expect(archive.getByRole("alert")).toBeVisible();
+  await expect(archive.getByRole("alert")).toBeVisible({ timeout: 5000 });
   await expect(review).toHaveCount(0);
   await open.setInputFiles(portable);
   await expect(review).toBeVisible();
@@ -155,6 +156,26 @@ test("al cerrar con una foto se puede escuchar la grabación, guardarla y volver
   await expect(review.locator("video")).toHaveAttribute("src", /^blob:/);
   await review.getByRole("button", { name: "Usar como borrador" }).click();
   await expect(remove).toBeVisible();
+  // A changed tab-local checkpoint is downloadable, never automatically trusted.
+  await page.evaluate((id) => {
+    const key = "heirloom:edit:" + id,
+      good = sessionStorage.getItem(key)!;
+    sessionStorage.setItem("test-intact", good);
+    sessionStorage.setItem(
+      key,
+      JSON.stringify({ ...JSON.parse(good), closingReview: "a".repeat(64) }),
+    );
+  }, id);
+  await page.reload();
+  await expect(tab("Descargar borrador")).toBeVisible();
+  await expect(get("Recuperar borrador")).toHaveCount(0);
+  await page.evaluate((id) => {
+    sessionStorage.setItem(
+      "heirloom:edit:" + id,
+      sessionStorage.getItem("test-intact")!,
+    );
+    sessionStorage.removeItem("test-intact");
+  }, id);
   await page.reload();
   await get("Recuperar borrador").click();
   await expect(remove).toBeVisible();

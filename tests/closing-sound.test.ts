@@ -13,7 +13,8 @@ import { editSnapshot, proposedEdit } from "../src/server/agent/proposal";
 import { pictureKey } from "../src/server/render/cache";
 import { edgeFades } from "../src/server/render/ffmpeg";
 import { mixIdentity, validateAudioPlan } from "../src/server/render/identity";
-import { recover } from "../src/draft";
+import { recover, checkedListening } from "../src/draft";
+import { closingChoice, approveClosing } from "../src/server/editorial/closing";
 import { numberedAlbum } from "./numbered-album";
 import {
   carrySound,
@@ -276,10 +277,21 @@ test("no stale editing decision may change a later export or hit the remix cache
   ).toThrow();
 });
 
-test("keep the reviewed sound while changing a draft photo, saving a private draft and returning after a break", () => {
+test("keep the reviewed sound while changing a draft photo, saving a private draft and returning after a break", async () => {
   const { p, acts, mark, spare, clip } = family();
   const next = carrySound(p, acts, mark)!;
-  const closingReview = "1".repeat(64);
+  p.grid = {
+    musicHash: "music.wav",
+    method: "manual",
+    confidence: null,
+    beats: [],
+    onsets: [],
+  };
+  p.output = { ...p.output!, frames: 300 };
+  const { token: closingReview, trial } = closingChoice(p);
+  expect(() => approveClosing(p, trial, true, closingReview)).toThrow();
+  expect(() => approveClosing(p, trial, false, "a".repeat(64))).toThrow();
+  expect(() => approveClosing(p, trial, false, closingReview)).not.toThrow();
   const edit = {
     acts: next,
     keptMoment: mark,
@@ -299,6 +311,29 @@ test("keep the reviewed sound while changing a draft photo, saving a private dra
   const copy = readDraftFile(p, raw);
   expect(copy.current.edit.closingReview).toBe(closingReview);
   expect(copy.previous?.edit.acts).toEqual(next);
+  expect(await checkedListening(p, copy.current.edit)).toBe(true);
+  expect(
+    await checkedListening(p, {
+      ...copy.previous!.edit,
+      closingReview: "a".repeat(64),
+    }),
+  ).toBe(false);
+  for (const stale of [
+    { ...p, run: { ...p.run, id: "different" } },
+    { ...p, grid: { ...p.grid, beats: [1] } },
+    { ...p, output: { ...p.output!, id: "elsewhere" } },
+    { ...p, proposal: trial },
+    {
+      ...p,
+      editingDigests: { ...p.editingDigests, [clip.clipId]: "b".repeat(64) },
+    },
+  ]) {
+    expect(await checkedListening(stale, copy.current.edit)).toBe(false);
+    expect(() => approveClosing(stale, trial, false, closingReview)).toThrow();
+  }
+  const changedToken = JSON.parse(raw);
+  changedToken.current.acts[2][0].closingSound.wasMuted = true;
+  expect(() => readDraftFile(p, JSON.stringify(changedToken))).toThrow();
   expect(() =>
     readDraftFile({ ...p, indexErrors: { [clip.clipId]: "falló" } }, raw),
   ).toThrow();

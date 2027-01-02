@@ -93,7 +93,7 @@ export function CompareEdits({
   acts: Sequence;
   savedPreview?: Sequence;
   proposedAnswer?: DraftEdit["keptMoment"];
-  fileReview?: { open: DraftEdit; keptMoment: DraftEdit["keptMoment"] };
+  fileReview?: { open: DraftEdit; incoming: DraftEdit };
   inspectRef?: Ref<InspectMoment>;
   finish?: Look;
   onReview?: (side: ReviewSide) => void;
@@ -145,7 +145,7 @@ export function CompareEdits({
   const newMark = savedPreview
     ? undefined
     : fileReview
-      ? fileReview.keptMoment
+      ? fileReview.incoming.keptMoment
       : (proposedAnswer ?? p.edl?.keptMoment);
   const openMic = useMemo(
     () => answerAudioCuts(current.flat(), openMark),
@@ -281,9 +281,11 @@ export function CompareEdits({
         cuts[protectedAt].inFrame
       : -1;
   const look = (useNew ? finish : openFinish) ?? base;
+  const closingReview = (useNew ? fileReview?.incoming : fileReview?.open)
+    ?.closingReview;
   const draft = useMemo(
-    () => ({ acts: sequence, finish: look, keptMoment: mark }),
-    [sequence, look, mark],
+    () => ({ acts: sequence, finish: look, keptMoment: mark, closingReview }),
+    [sequence, look, mark, closingReview],
   );
   const selected = Math.min(position, cuts.length - 1);
   const seconds = (timeline.frames / 30).toFixed(1);

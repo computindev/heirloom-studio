@@ -4,6 +4,7 @@ import {
   carried,
   sameCarry,
   ownerCarry,
+  closingSubject,
   checkCarriedSound,
 } from "../../closing-sound";
 import type { Project } from "../../schemas/commands";
@@ -42,18 +43,7 @@ export function closingChoice(p: Project) {
   return {
     trial,
     sound,
-    token: hash([
-      "closing-1",
-      p.id,
-      p.revision,
-      p.run.id,
-      output,
-      grid,
-      edl,
-      p.finish,
-      p.editingDigests,
-      sound,
-    ]),
+    token: hash(closingSubject(p, sound)),
   };
 }
 

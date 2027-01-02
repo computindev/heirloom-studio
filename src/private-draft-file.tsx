@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { projectSignal } from "./agent/project-signal";
 import { CompareEdits } from "./compare";
-import type { EditStep } from "./draft";
+import { checkedListening, type EditStep } from "./draft";
 import {
   draftFileLimit,
   invalidDraftFile,
@@ -80,7 +80,7 @@ function Changes({
         p={p}
         acts={file.edit.acts}
         finish={file.edit.finish}
-        fileReview={{ open: open.edit, keptMoment: file.edit.keptMoment }}
+        fileReview={{ open: open.edit, incoming: file.edit }}
       />
     </>
   );
@@ -184,6 +184,12 @@ export function PrivateDraftFile({
         throw new DraftFileError("El archivo supera 1 MB.");
       const next = file ? readDraftFile(p, await file.text()) : inspected;
       if (!next || request.current !== id) return;
+      if (
+        !(await checkedListening(p, next.current.edit)) ||
+        (next.previous && !(await checkedListening(p, next.previous.edit)))
+      )
+        throw new DraftFileError(staleDraftFile);
+      if (request.current !== id) return;
       // Only the project ID goes to the owner endpoint. Recheck at selection
       // and at application, including while another Studio tab is editing.
       const latest = await draftReviewSignal({ data: p.id }).catch(() => {

@@ -1,4 +1,4 @@
-import { carried, checkedCarry } from "../../closing-sound";
+import { carried, checkedCarry, checkCarriedSound } from "../../closing-sound";
 import { auditionDigest } from "../media/editing-files";
 import { checkWind } from "../../wind";
 import { editingFiles } from "../media/editing-files";
@@ -362,6 +362,7 @@ export function captureRevision(
   );
   const raw = S.decodeUnknownSync(Catalog)(p.catalog);
   validate(p.edl, raw);
+  checkCarriedSound(p, p.edl);
   const catalog = S.decodeUnknownSync(Catalog)({
     ...raw,
     clips: raw.clips.map((clip, i) => {

@@ -496,7 +496,8 @@ export async function listenClosing(
     local(req);
     if (req.method !== "GET") throw Error();
     const url = new URL(req.url);
-    const { carried, checkCarriedSound, canCarry, closingIdentity } =
+    const { closingChoice } = await import("../editorial/closing");
+    const { carried, checkCarriedSound, closingIdentity } =
       await import("../../closing-sound");
     const { closingPassage } = await import("../media/closing-passage");
     const read = () => {
@@ -518,25 +519,29 @@ export async function listenClosing(
       const cuts = p.edl.acts.flat();
       checkCarriedSound(p, p.edl);
       checkCarriedSound(p, p.proposal);
-      const sound = [
-        carried(cuts),
-        p.proposal && carried(p.proposal.acts.flat()),
-        canCarry(p, cuts, p.edl.keptMoment),
-      ].find(
-        (c) =>
-          c &&
-          c.clipId === url.searchParams.get("closing") &&
-          String(c.inFrame) === url.searchParams.get("from") &&
-          String(c.outFrame) === url.searchParams.get("to"),
-      );
-      if (!sound) throw Error();
+      const saved = carried(cuts);
+      const choice = saved ? undefined : closingChoice(p);
+      const sound = saved ?? choice!.sound;
+      if (
+        sound.clipId !== url.searchParams.get("closing") ||
+        String(sound.inFrame) !== url.searchParams.get("from") ||
+        String(sound.outFrame) !== url.searchParams.get("to")
+      )
+        throw Error();
       const recording = p.catalog.clips.findIndex(
         (c) => c.clipId === sound.clipId,
       );
       const selection = hash([
         url.pathname + url.search,
         hash(
-          JSON.parse(closingIdentity(p, p.catalog.clips[photo].clipId, sound)),
+          JSON.parse(
+            closingIdentity(
+              p,
+              p.catalog.clips[photo].clipId,
+              sound,
+              choice?.token,
+            ),
+          ),
         ),
       ]);
       if (selection !== req.headers.get("X-Heirloom-Selection")) throw Error();

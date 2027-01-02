@@ -48,6 +48,7 @@ import { DialoguePanel } from "./dialogue-panel";
 import {
   recover,
   recoveryKey,
+  checkedListening,
   sameDraftDecisions,
   type DraftEdit as Revision,
   type EditStep,
@@ -182,7 +183,7 @@ export function Preview({
   preserveStillPosition = false,
 }: {
   p: Project;
-  draft: Pick<Revision, "acts" | "finish" | "keptMoment">;
+  draft: Pick<Revision, "acts" | "finish" | "keptMoment" | "closingReview">;
   onWindReady?: (ready: boolean) => void;
   preserveStillPosition?: boolean;
   at: number;
@@ -300,7 +301,7 @@ export function Preview({
       ? excerptUrl + "&score=" + passage!.side
       : undefined,
     tail
-      ? closingIdentity(p, cut.clipId, tail)
+      ? closingIdentity(p, cut.clipId, tail, draft.closingReview)
       : fieldSound
         ? JSON.stringify(clip)
         : undefined,
@@ -1087,10 +1088,25 @@ export function Workbench({
   const edited = useRef(false);
   useEffect(() => {
     try {
-      finishCheck(true);
       const raw = sessionStorage.getItem(key);
       if (raw) {
         const found = recover(p, raw);
+        if (found?.closingReview) {
+          let current = true;
+          void checkedListening(p, found)
+            .catch(() => false)
+            .then((ok) => {
+              if (!current) return;
+              if (!edited.current) {
+                if (ok) offer(found);
+                else setOlder(raw);
+              }
+              finishCheck(true);
+            });
+          return () => {
+            current = false;
+          };
+        }
         if (found) offer(found);
         else {
           setOlder(raw);
@@ -1100,6 +1116,7 @@ export function Workbench({
     } catch {
       setStorageError(true);
     }
+    finishCheck(true);
   }, [key]);
   function discard() {
     offer(undefined);
@@ -1284,7 +1301,7 @@ export function Workbench({
           )}
           <button onClick={() => discard()}>Descartar borrador</button>
           {saved && (
-            <button className="primary" onClick={() => commit(saved)}>
+            <button className="primary" onClick={() => commit(saved, 0, true)}>
               Recuperar borrador
             </button>
           )}
@@ -1468,6 +1485,7 @@ export function Workbench({
             disabled={!cursor}
             aria-label="Deshacer"
             onClick={() => {
+              setClosingIssue("");
               setCursor(cursor - 1);
               jump(stack[cursor - 1].selection);
             }}
@@ -1478,6 +1496,7 @@ export function Workbench({
             disabled={cursor === stack.length - 1}
             aria-label="Rehacer"
             onClick={() => {
+              setClosingIssue("");
               setCursor(cursor + 1);
               jump(stack[cursor + 1].selection);
             }}
@@ -1488,6 +1507,7 @@ export function Workbench({
             <>
               <button
                 onClick={() => {
+                  setClosingIssue("");
                   setCursor(0);
                   jump(0);
                 }}

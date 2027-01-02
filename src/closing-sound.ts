@@ -201,7 +201,34 @@ export function recordingCuts<T extends Piece>(
   });
 }
 
-export function closingIdentity(p: Project, photoId: string, sound: Sound) {
+// Include the complete saved edit and source pins. A private draft can
+// check the same receipt locally without uploading any of its contents.
+export function closingSubject(p: Project, sound: Sound) {
+  return [
+    "closing-1",
+    p.id,
+    p.revision,
+    p.run.id,
+    p.output,
+    p.grid,
+    p.edl,
+    p.finish,
+    p.editingDigests,
+    {
+      clipId: sound.clipId,
+      inFrame: sound.inFrame,
+      outFrame: sound.outFrame,
+      wasMuted: sound.wasMuted,
+    },
+  ];
+}
+
+export function closingIdentity(
+  p: Project,
+  photoId: string,
+  sound: Sound,
+  review?: string,
+) {
   return JSON.stringify([
     p.id,
     p.run.id,
@@ -212,5 +239,6 @@ export function closingIdentity(p: Project, photoId: string, sound: Sound) {
     sound.clipId,
     sound.inFrame,
     sound.outFrame,
+    review,
   ]);
 }
