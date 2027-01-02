@@ -126,7 +126,7 @@ function film() {
       },
     ],
     [{ ...last, inFrame: 100, outFrame: 130 }],
-  ];
+  ] as const;
   const [mark] = answerChoices(acts.flat(), 1, p.catalog.clips[0]);
   expect(mark?.answer).toMatchObject({ inFrame: 40, outFrame: 105 });
   p.edl = { ...p.edl!, acts, durationFrames: 180, keptMoment: mark };
@@ -200,7 +200,7 @@ test("only the photo over the selected protected answer may be tried in a draft"
   ).toBeUndefined();
   expect(JSON.stringify(p)).toBe(original);
   // This timestamp is inside the same source interval but belongs to a repeat.
-  const again = {
+  const again: typeof p = {
     ...p,
     edl: {
       ...p.edl!,
