@@ -2,11 +2,10 @@ import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pictureWindow } from "../../picture-window";
-import { sha256, unchangedFile } from "../archive/files";
+import { sha256 } from "../archive/files";
 import { projectId } from "../archive/format";
-import { artifact, inside } from "../jobs/db";
+import { verifiedTake } from "../media/verified-take";
 import { preparedDelivery } from "../media/delivery";
-import { editingDigest, editingFiles, masterId } from "../media/editing-files";
 import { privateTags, viewingTags } from "../media/metadata";
 import { ff, probe } from "../media/process";
 import { colorLook } from "../render/finish";
@@ -230,21 +229,11 @@ export async function pictureAudition(
     )
       return unavailable(409);
     failure = 422;
-    const path = (name: string) => inside(artifact(p, ""), artifact(p, name));
-    const checks = [];
-    const sums = new Map<string, string>();
-    for (const name of editingFiles(clip)) {
-      const file = path(name);
-      checks.push(unchangedFile(file));
-      sums.set(name, await sha256(file, signal));
-    }
-    if (editingDigest(clip, (id) => sums.get(id)!) !== receipt)
-      return unavailable(422);
-    checks.forEach((check) => check());
+    const take = await verifiedTake(p, clip, receipt, signal);
     failure = 503;
     const bytes = await comparison(
       movie,
-      path(masterId(clip)),
+      take.picture,
       window,
       colorLook(p.finish?.color),
       copy.frames,
@@ -260,8 +249,7 @@ export async function pictureAudition(
       latest.project.editingDigests?.[clip.clipId] !== receipt
     )
       return unavailable(422);
-    checks.forEach((check) => check());
-    signal.throwIfAborted();
+    take.check();
     return new Response(new Uint8Array(bytes), {
       headers: {
         ...noStore,
