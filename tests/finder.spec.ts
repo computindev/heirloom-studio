@@ -20,7 +20,7 @@ import { compile, hash } from "../src/server/editorial/bounds";
 import { captionProject } from "./caption-project";
 import { mixIdentity } from "../src/server/render/identity";
 import { readStore, writeStore } from "../src/server/editorial/year-store";
-import { editingDigest, editingFiles } from "../src/server/media/editing-files";
+import { editingDigest } from "../src/server/media/editing-files";
 import { emptyNotes } from "../src/server/editorial/years";
 
 const privateWords =
@@ -1362,6 +1362,34 @@ test("solo devuelve imágenes para una foto de 1 fps o un clip sin pista declara
   }
 });
 
+function pinFinderRecording(root: string, project: Project) {
+  const clip = project.catalog!.clips[0];
+  const file = (id: string) => join(root, project.id, "artifacts", id);
+  const picture = file(clip.clipId + ".mov");
+  const sound = file(clip.clipId + ".wav");
+  copyFileSync(file(clip.proxyId), picture);
+  execFileSync("ffmpeg", [
+    "-v",
+    "error",
+    "-i",
+    file(clip.proxyId),
+    "-vn",
+    "-ar",
+    "48000",
+    "-ac",
+    "2",
+    sound,
+  ]);
+  project.editingDigests = {
+    [clip.clipId]: editingDigest(clip, (id) =>
+      createHash("sha256")
+        .update(readFileSync(file(id)))
+        .digest("hex"),
+    ),
+  };
+  return [picture, sound];
+}
+
 test("la misma frase en distintos años se escucha por separado y caduca al cambiar el cuaderno", async ({
   page,
 }) => {
@@ -1387,6 +1415,7 @@ test("la misma frase en distintos años se escucha por separado y caduca al camb
   const second: Project = JSON.parse(previous);
   const clip = second.catalog!.clips[0];
   const notebook = JSON.parse(String(savedNote.data));
+  const pinned = pinFinderRecording(root, second);
   try {
     // Give the synthetic second original a separate, safe occurrence and a
     // different documented year. The ordinary protected fixtures stay intact.
@@ -1570,6 +1599,7 @@ test("la misma frase en distintos años se escucha por separado y caduca al camb
   } finally {
     setProject.run(previous, id);
     setYear(String(savedNote.data));
+    for (const file of pinned) unlinkSync(file);
     db.close();
   }
 });
@@ -1602,32 +1632,7 @@ test("dos grabaciones marcadas salen con una pausa y dejan de ofrecerse tras ret
       const p: Project = JSON.parse(before[i]);
       const c = { ...p.catalog!.clips[0], reservedVoice: null };
       p.catalog = { ...p.catalog!, clips: [c] };
-      const file = (name: string) => join(root, id, "artifacts", name);
-      const picture = file(c.clipId + ".mov"),
-        sound = file(c.clipId + ".wav");
-      copyFileSync(file(c.proxyId), picture);
-      tmp.push(picture, sound);
-      execFileSync("ffmpeg", [
-        "-v",
-        "error",
-        "-i",
-        file(c.proxyId),
-        "-vn",
-        "-ar",
-        "48000",
-        "-ac",
-        "2",
-        sound,
-      ]);
-      const sums = new Map(
-        editingFiles(c).map((name) => [
-          name,
-          createHash("sha256")
-            .update(readFileSync(file(name)))
-            .digest("hex"),
-        ]),
-      );
-      p.editingDigests = { [c.clipId]: editingDigest(c, (n) => sums.get(n)!) };
+      tmp.push(...pinFinderRecording(root, p));
       save.run(JSON.stringify(p), id);
       const notebook = JSON.parse(String(notes[i]));
       notebook.entries[0].year = i ? 2007 : 1998;
@@ -1795,28 +1800,9 @@ test("una frase marcada abre el original y la película actual en su fotograma",
   mkdirSync(dir, { recursive: true });
   const source = join(root, lakeId, "artifacts", clip.proxyId);
   copyFileSync(source, join(dir, clip.proxyId));
-  copyFileSync(source, join(dir, clip.clipId + ".mov"));
   for (const frame of new Set(clip.keyframeIds))
     copyFileSync(join(root, lakeId, "artifacts", frame), join(dir, frame));
-  const wav = join(dir, clip.clipId + ".wav");
-  execFileSync("ffmpeg", [
-    "-v",
-    "error",
-    "-i",
-    source,
-    "-vn",
-    "-ac",
-    "2",
-    "-ar",
-    "48000",
-    wav,
-  ]);
-  const pin = editingDigest(clip, (name) =>
-    createHash("sha256")
-      .update(readFileSync(join(dir, name)))
-      .digest("hex"),
-  );
-  p.editingDigests = { [clip.clipId]: pin };
+  const [, wav] = pinFinderRecording(root, p);
   const otherWav = join(dir, "other.wav");
   execFileSync("ffmpeg", [
     "-v",

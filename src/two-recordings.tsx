@@ -33,10 +33,9 @@ export function TwoRecordings({
   const unverified = missing.length ? (
     <p>
       Falta la verificación de origen para{" "}
-      {missing.map((m) => m.documentedYear).join(", ")}. Puedes escuchar cada
-      fragmento por separado. Para reunirlos, recupera una copia verificada del
-      proyecto o importa los originales en un proyecto nuevo y vuelve a marcar
-      las frases.
+      {missing.map((m) => m.documentedYear).join(", ")}. Para escuchar esas
+      grabaciones, recupera una copia verificada del proyecto o importa los
+      originales en un proyecto nuevo y vuelve a marcar las frases.
     </p>
   ) : null;
   const [left, first] = useState(0);

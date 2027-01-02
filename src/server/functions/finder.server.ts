@@ -11,6 +11,7 @@ import { hash } from "../editorial/bounds";
 import type { Project } from "../../schemas/commands";
 import type { DatabaseSync } from "node:sqlite";
 import { statSync } from "node:fs";
+import { verifiedTake } from "../media/verified-take";
 import { isConfirmedNote } from "../../year-date";
 import { phraseClip } from "../../voice-mark";
 import {
@@ -79,8 +80,12 @@ function reviewId(
   clipId: string,
   start: number,
   end: number,
+  evidence: "mark" | "transcript",
 ) {
-  return (scoped ? "s" : "l") + hash([state, projectId, clipId, start, end]);
+  return (
+    (scoped ? "s" : "l") +
+    hash([evidence, state, projectId, clipId, start, end])
+  );
 }
 
 function checkReview(
@@ -106,12 +111,17 @@ export function currentYearPassage(
   clipId: string,
   from: number,
   to: number,
+  allowMark = true,
 ) {
   return checkReview(
     review,
     projectId,
     (scoped, state) =>
-      reviewId(scoped, state, projectId, clipId, from, to) === review,
+      (allowMark &&
+        reviewId(scoped, state, projectId, clipId, from, to, "mark") ===
+          review) ||
+      reviewId(scoped, state, projectId, clipId, from, to, "transcript") ===
+        review,
   );
 }
 
@@ -185,6 +195,7 @@ function checkMarkedSource(
       clip.clipId,
       mark.inFrame,
       mark.outFrame,
+      "mark",
     );
     return check(clip.clipId, mark, passage);
   });
@@ -209,12 +220,13 @@ export function currentMarkedFilm(
   );
 }
 
-export function checkOwnerMarkedSource(input: {
+export async function checkOwnerMarkedSource(input: {
   projectId: string;
   clipNumber: number;
   review: string;
 }) {
-  local(getRequest());
+  const request = getRequest();
+  local(request);
   setResponseHeader("Cache-Control", "private, no-store");
   if (
     !input ||
@@ -229,16 +241,27 @@ export function checkOwnerMarkedSource(input: {
   )
     return false;
   try {
-    const p = findProject(input.projectId);
-    return (
-      !!p &&
-      checkMarkedSource(
-        p,
-        input.clipNumber,
-        input.review,
-        (_clip, _mark, passage) => passage === input.review,
+    const current = () => {
+      const p = findProject(input.projectId);
+      if (
+        p &&
+        checkMarkedSource(
+          p,
+          input.clipNumber,
+          input.review,
+          (_clip, _mark, passage) => passage === input.review,
+        )
       )
-    );
+        return p;
+    };
+    const p = current();
+    const clip = p?.catalog?.clips[input.clipNumber - 1];
+    const pin = clip && p?.editingDigests?.[clip.clipId];
+    if (!p || !clip || !pin) return false;
+    const take = await verifiedTake(p, clip, pin, request.signal);
+    if (!current()) return false;
+    take.check();
+    return true;
   } catch {
     return false;
   }
@@ -299,7 +322,13 @@ export function lookupLibrary(raw: unknown) {
             clip.clipId,
             hit.inFrame,
             hit.outFrame,
+            hit.reasons.includes("ownerVoice") ? "mark" : "transcript",
           );
+          if (
+            hit.reasons.includes("ownerVoice") &&
+            !project.editingDigests?.[clip.clipId]
+          )
+            hit.unverifiedSource = true;
           if (input.markedPhrases) {
             const film = markedFilm(
               project,

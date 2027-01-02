@@ -50,6 +50,7 @@ export type YearPhraseMatch = Omit<MemoryMatch, "clipId"> & {
   yearReview?: string;
   canJoinMovie?: true;
   markedWords?: string;
+  unverifiedSource?: true;
   savedFilm?: { movieId: string; frame: number; review: string };
   outFrame: number;
 };

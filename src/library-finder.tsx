@@ -491,6 +491,9 @@ function FinderForm({ projects, active, onListen }: ListenProps) {
                     {hit.reasons.map((reason) => reasons[reason]).join(" · ")}
                   </p>
                   {marked && <p>«{marked.markedWords}»</p>}
+                  {"documentedYear" in hit && hit.unverifiedSource && (
+                    <p>Esta copia no conserva la verificación del original.</p>
+                  )}
                   {hit.reviewAudio && (
                     <small>
                       Audio reservado o delicado. Tú decides si reproducirlo en
@@ -504,6 +507,9 @@ function FinderForm({ projects, active, onListen }: ListenProps) {
                       <button
                         type="button"
                         aria-expanded={preview === hit}
+                        disabled={
+                          "documentedYear" in hit && hit.unverifiedSource
+                        }
                         onClick={() => {
                           onListen();
                           setFilm(undefined);

@@ -4,6 +4,7 @@ import {
   windOption,
   fieldMix,
 } from "../../wind";
+import { verifiedTake } from "../media/verified-take";
 import { delivery } from "../media/delivery";
 import { unchangedFile, sha256 } from "../archive/files";
 import { createReadStream, existsSync, statSync } from "node:fs";
@@ -85,16 +86,22 @@ async function preparePassage(
   current: () => boolean,
   selection?: string,
   master?: () => Promise<Uint8Array>,
+  verifySource?: () => ReturnType<typeof verifiedTake>,
 ) {
   if (preparing >= 4)
     return new Response(null, { status: 429, headers: noStore });
   preparing++;
   try {
     const { renderPassage } = await import("../media/passage");
+    const take = await verifySource?.();
+    const input = take
+      ? { ...media, video: take.proxy, audio: take.audio }
+      : media;
     const bytes = master
       ? await master()
-      : await renderPassage(media, req.signal);
+      : await renderPassage(input, req.signal);
     if (!current() || req.signal.aborted) throw Error();
+    take?.check();
     return new Response(new Uint8Array(bytes), {
       headers: {
         "Content-Type": media.video ? "video/mp4" : "audio/mp4",
@@ -165,7 +172,14 @@ export async function listenMoment(
             mastered ||
             home !== null ||
             params.getAll("yearReview").length !== 1 ||
-            !currentYearPassage(years, projectId, clipId, frame, outFrame))) ||
+            !currentYearPassage(
+              years,
+              projectId,
+              clipId,
+              frame,
+              outFrame,
+              !!p.editingDigests?.[clipId],
+            ))) ||
         (home !== null &&
           (still ||
             reviewed ||
@@ -233,6 +247,7 @@ export async function listenMoment(
       !still && clip.hasAudio && !clip.photo
         ? recordingAudio(p, clip.clipId, proxy)
         : undefined;
+    const pin = years && p.editingDigests?.[clip.clipId];
     return await preparePassage(
       req,
       {
@@ -255,6 +270,7 @@ export async function listenMoment(
             );
           }
         : undefined,
+      pin ? () => verifiedTake(p, clip, pin, req.signal) : undefined,
     );
   } catch {
     return new Response(null, { status: 404, headers: noStore });
