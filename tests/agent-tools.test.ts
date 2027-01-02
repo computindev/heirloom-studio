@@ -2335,3 +2335,67 @@ test("CLI proposes a pause inside a shot and exposes it only in the approved rev
   expect(cli(env, ["command", "--write"], accept)).toMatchObject({ ok: true });
   expect(db.get(projectId).edl?.acts[0][0].musicPause).toEqual(musicPause);
 });
+
+import { numberedAlbum } from "./numbered-album";
+
+test("a numbered still swap passes from CLI director to proposal-only MCP and explicit acceptance", async () => {
+  const { db, p, projectId, env, publish } = await workspace();
+  numberedAlbum(p);
+  publish();
+  const base = {
+    projectId,
+    expectedRevision: p.revision,
+    expectedCatalogHash: p.edl!.catalogHash,
+  };
+  const request = { ...base, message: "Termina con la foto 4" };
+  const prepared = cli(env, ["director"], request);
+  const comparison = {
+    shot: 3,
+    beforePhoto: 3,
+    afterPhoto: 4,
+    startFrame: 90,
+    endFrame: 120,
+    muteMusic: true,
+  };
+  expect(prepared).toMatchObject({
+    ok: true,
+    photoReplacement: comparison,
+    command: { ...base, action: "propose" },
+  });
+  expect(prepared.command).not.toHaveProperty("finish");
+  expect(JSON.stringify(prepared)).not.toMatch(privateData);
+  expect(db.get(projectId).proposalId).toBeUndefined();
+  const { send, call } = await connect(env, "--propose-only");
+  expect(
+    await call("director", { ...request, expectedRevision: 99 }),
+  ).toMatchObject(rejected("stale_revision"));
+  expect(
+    await call("director", { ...request, expectedCatalogHash: "viejo" }),
+  ).toMatchObject(rejected("catalog_changed"));
+  expect(await send(prepared.command)).toMatchObject({ ok: true });
+  const staged = db.get(projectId);
+  expect(staged.edl).toEqual(p.edl);
+  expect(await call("project", { projectId })).toMatchObject({
+    proposal: { photoReplacement: comparison },
+  });
+  const accept = {
+    projectId,
+    expectedRevision: p.revision,
+    commandId: "accept-photo",
+    action: "accept",
+    proposalId: staged.proposalId,
+  };
+  expect(await send(accept)).toMatchObject(rejected("proposal_only"));
+  expect(
+    cli(env, ["command", "--write"], {
+      command: { ...accept, proposalId: "stale" },
+    }),
+  ).toMatchObject(rejected("stale_proposal"));
+  expect(cli(env, ["command", "--write"], { command: accept })).toMatchObject({
+    ok: true,
+  });
+  expect(db.get(projectId)).toMatchObject({
+    edl: staged.proposal,
+    finish: p.finish,
+  });
+});
