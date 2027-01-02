@@ -35,7 +35,7 @@ export function foldClipText(text: string) {
     .trim();
 }
 
-function valid(c: Clip, s: Span) {
+export function validClipRange(c: Clip, s: Span) {
   return (
     Number.isSafeInteger(s.inFrame) &&
     Number.isSafeInteger(s.outFrame) &&
@@ -66,7 +66,9 @@ function occurrences(
     return [];
   const lines =
     c.hasAudio && (matches || moment === "voice" || moment === "transcript")
-      ? (c.transcript ?? []).filter((t) => valid(c, t) && t.text.trim())
+      ? (c.transcript ?? []).filter(
+          (t) => validClipRange(c, t) && t.text.trim(),
+        )
       : [];
   const quotes = lines
     .filter((t) => matches?.(t.text))
@@ -81,7 +83,7 @@ function occurrences(
 
   const events: ClipHit[] = [];
   function add(kind: Event, s: Span, text = description) {
-    if (valid(c, s))
+    if (validClipRange(c, s))
       events.push({
         clipId,
         kind,
@@ -96,7 +98,7 @@ function occurrences(
     } else if (moment === "voice" || moment === "transcript") {
       const voice =
         c.hasAudio && moment === "voice"
-          ? (c.voice ?? []).filter((v) => valid(c, v))
+          ? (c.voice ?? []).filter((v) => validClipRange(c, v))
           : [];
       for (const v of voice) add("voice", v);
       // A timed transcript also supports speech when there is no matching VAD interval.
@@ -221,7 +223,7 @@ export function previewRange(
       ? frame
       : 0;
   const end =
-    outFrame !== undefined && valid(clip, { inFrame: start, outFrame })
+    outFrame !== undefined && validClipRange(clip, { inFrame: start, outFrame })
       ? outFrame
       : clip.frames;
   if (

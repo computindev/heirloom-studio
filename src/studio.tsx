@@ -29,6 +29,8 @@ import { scoreFor } from "./scores";
 import { OneDayReview } from "./one-day-review";
 import { FollowupCard, FollowupBookmark } from "./notebook-followup";
 import { FamilyCredits, ProjectYears, ReturnIdea } from "./years";
+import { firstVoiceCue, FirstVoiceNotice, voiceEvidence } from "./first-voice";
+import { previewClock } from "./clip-search";
 import { StoryPicker } from "./story-picker";
 import { StoryChapters } from "./story-chapters";
 import { Portable, RecoverCopy } from "./portable";
@@ -1479,10 +1481,12 @@ export function ProjectView({
   id,
   view,
   listen = false,
+  voiceStory,
 }: {
   id: string;
   view: string;
   listen?: boolean;
+  voiceStory?: number;
 }) {
   const { data, isError, refetch, isFetching } = useLibrary();
   const p = data?.projects.find((x) => x.id === id);
@@ -1512,6 +1516,8 @@ export function ProjectView({
   if (!data || !p)
     return <p>{data || isError ? "Proyecto no disponible." : "Cargando…"}</p>;
   const choosing = hasStoryChoice(p);
+  const savedVoiceCue =
+    view === "index" && !choosing && !drafting ? firstVoiceCue(p) : undefined;
   const receipt = p.output?.receipt;
   const sameRevision = p.output && p.output.revision === p.revision;
   const legacyQa = sameRevision && p.qa?.final?.passed ? p.qa : undefined;
@@ -1837,6 +1843,9 @@ export function ProjectView({
                   ? "Sin música"
                   : data?.music.find((x) => x.id === p.musicId)?.label}
             </small>
+            {savedVoiceCue && (
+              <FirstVoiceNotice cue={savedVoiceCue} id={p.id} />
+            )}
             {p.evidence && (
               <small>
                 {Object.values(p.evidence).filter((x) => x.transfer).length}{" "}
@@ -2049,9 +2058,17 @@ export function ProjectView({
           </div>
         </section>
       )}
-      {view === "catalog" && p.catalog && (
-        <ClipTable key={id + String(listen)} p={p} listen={listen} />
-      )}
+      {view === "catalog" &&
+        p.catalog &&
+        (voiceStory ? (
+          <OriginalVoiceReview
+            key={id + "/" + voiceStory}
+            p={p}
+            story={voiceStory}
+          />
+        ) : (
+          <ClipTable key={id + String(listen)} p={p} listen={listen} />
+        ))}
       {view === "director" && p.edl && p.catalog && (
         <div
           inert={busy && canReopenStories(p)}
@@ -2197,6 +2214,58 @@ export function ProjectView({
   );
 }
 type Clip = Catalog["clips"][number];
+function OriginalVoiceReview({ p, story }: { p: Project; story: number }) {
+  const cue = firstVoiceCue(p, story);
+  const [selected, select] = useState<Clip>();
+  const play = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    play.current?.focus();
+  }, []);
+  const clip = cue && p.catalog?.clips[cue.clipNumber - 1];
+  return (
+    <section
+      className="act stack"
+      id="voz-original"
+      aria-label="Revisar el original"
+    >
+      <h2>Revisar el original</h2>
+      {cue && clip ? (
+        <>
+          <p>
+            {voiceEvidence(cue)} Escucha unos segundos de la grabación en este
+            equipo.
+          </p>
+          <small>
+            Fragmento del original · {previewClock(cue.inFrame, cue.outFrame)}
+          </small>
+          <button ref={play} type="button" onClick={() => select(clip)}>
+            <Play aria-hidden /> Escuchar el clip {cue.clipNumber}
+          </button>
+          {selected === clip && (
+            <Modal
+              label={"Grabación original · Clip " + cue.clipNumber}
+              close={() => select(undefined)}
+            >
+              <h2>Grabación original · Clip {cue.clipNumber}</h2>
+              <ClipPreview
+                src={media(p, clip.proxyId)}
+                clip={clip}
+                frame={cue.inFrame}
+                outFrame={cue.outFrame}
+              />
+            </Modal>
+          )}
+        </>
+      ) : (
+        <p>Este fragmento ya no está disponible para revisar.</p>
+      )}
+      <a href={url(p)}>
+        {p.edl ? "Volver al resumen" : "Volver a las historias"}
+      </a>
+      <a href={url(p, "catalog")}>Ver todos los clips</a>
+    </section>
+  );
+}
 function ClipTable({ p, listen }: { p: Project; listen: boolean }) {
   const [selected, set] = useState<{
     clip: Clip;
