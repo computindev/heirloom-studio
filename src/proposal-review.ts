@@ -6,6 +6,7 @@ import {
   endingRamp,
   hasScoredEnding,
   musicPauses,
+  sameMusicPause,
 } from "./mix";
 import type { Catalog, KeptMoment } from "./schemas/contracts";
 import {
@@ -110,6 +111,7 @@ export function selectionChange(saved: Version, proposal: Version) {
         cut.outFrame === b.outFrame &&
         cut.keepOriginalAudio === b.keepOriginalAudio &&
         cut.originalReduction === b.originalReduction &&
+        sameMusicPause(cut, b) &&
         !!cut.muteMusic === !!b.muteMusic &&
         cut.cutawayPhotoId === b.cutawayPhotoId
       );
@@ -153,6 +155,7 @@ export function selectionChange(saved: Version, proposal: Version) {
     saved.timeline.shots.some(({ cut }, i) => {
       const other = proposal.timeline.shots[i].cut;
       return (
+        !sameMusicPause(cut, other) ||
         cut.keepOriginalAudio !== other.keepOriginalAudio ||
         !!cut.muteMusic !== !!other.muteMusic ||
         (cut.keepOriginalAudio &&

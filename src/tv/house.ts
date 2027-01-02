@@ -10,6 +10,7 @@ import {
   type Publication,
   type Screen,
   type Session,
+  type VoiceReplay,
 } from "./contract";
 import { sameExport } from "./selection";
 
@@ -26,6 +27,20 @@ type Challenge = {
   expires: number;
   requested: boolean;
 };
+
+export class ReplayRevisionChanged extends Error {}
+
+export function replayGrant(screen: Screen, film: string, revision: number) {
+  const grant = screen.grants.find((g) => g.film.id === film);
+  if (!grant?.artifactId) throw Error();
+  // Unversioned grants begin at zero, including grants with a saved shortcut.
+  if (
+    (grant.replayRevision ?? 0) !== revision ||
+    !Number.isSafeInteger(revision + 1)
+  )
+    throw new ReplayRevisionChanged();
+  return { ...grant, artifactId: grant.artifactId };
+}
 
 // One local authority per workspace. The exclusive SQLite lock prevents a
 // second service with a stale in-memory permission list from serving copies.
@@ -264,6 +279,34 @@ export class House {
     this.update(
       id,
       this.screen(id).grants.filter((g) => g.film.id !== film),
+    );
+  }
+
+  voiceReplay(
+    id: string,
+    film: string,
+    replay: VoiceReplay | null,
+    revision: number,
+  ) {
+    const screen = this.screen(id);
+    const grant = replayGrant(screen, film, revision);
+    if (
+      replay &&
+      (replay.start >= replay.end || replay.end > grant.film.frames)
+    )
+      throw Error();
+    const { voiceReplay: _, ...info } = grant.film;
+    this.update(
+      id,
+      screen.grants.map((g) =>
+        g.film.id === film
+          ? {
+              ...g,
+              replayRevision: revision + 1,
+              film: replay ? { ...info, voiceReplay: replay } : info,
+            }
+          : g,
+      ),
     );
   }
 

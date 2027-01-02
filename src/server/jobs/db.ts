@@ -1182,10 +1182,11 @@ function runCommand(
               mark = a.keepAnswer;
             } else if (a.keepShot === null) mark = undefined;
             else if (a.keepShot !== undefined) {
-              const shot = a.draft.acts.flat()[a.keepShot - 1];
+              const pieces = a.draft.acts.flat();
+              const shot = pieces[a.keepShot - 1];
               if (!shot)
                 throw Error("Elige una toma del montaje para protegerla.");
-              mark = keepShot(shot, p.catalog);
+              mark = keepShot(shot, p.catalog, pieces);
             }
             p.edl = withMoment(
               compile(a.draft, p.catalog, revision),

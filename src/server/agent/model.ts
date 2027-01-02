@@ -62,6 +62,7 @@ export function contextFor(p: Project, t: Turn) {
             ? { originalReduction: c.originalReduction }
             : {}),
           music: !c.muteMusic,
+          ...(c.musicPause && { musicPause: c.musicPause }),
         },
       ];
     }),

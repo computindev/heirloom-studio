@@ -123,3 +123,9 @@ Para una herramienta externa, incluida una instalación sin WebMCP, usa la [guí
 El chat identifica cada toma por su número antes de la petición y los fotogramas que retiraría. En **Comparar cortes y sonido** elige el recorte. **Ver fragmento retirado** lleva al primer fotograma afectado de la versión guardada. **Ver unión en la propuesta** lleva al corte correspondiente de la película más breve. Puedes deshacer la prueba antes de pasarla a revisión. Una frase posterior puede referirse a números distintos después de retirar tomas. Pide los cambios de tomas concretas en otro turno.
 
 Un agente externo que solicite cualquiera de estas dos propuestas necesita `--labels` y `--transcripts`, porque la selección usa los intervalos de voz y los gestos marcados. El chat con clave propia calcula las coincidencias y los recortes en el equipo.
+
+## Si una foto parece señalar a quien habla
+
+En **Montaje → Respuesta familiar**, abre la respuesta que te enviaron junto a la edición correspondiente. Si la marca **Conservar** cae en una foto que cubre parte de la respuesta protegida, elige **Comparar imágenes → Oír la respuesta**. Alterna entre **Con la foto** y **Solo cámara** con las flechas. La voz sigue sonando. Para volver al instante que te señalaron, pulsa **Pausar en la marca**.
+
+Si prefieres la cámara, **Probar sin la foto** cambia esa toma en el borrador. Puedes deshacerlo. Si la comparación exigiría más de 15 segundos, puedes probar el cambio directamente. Consulta la [prueba con las dos imágenes](validation/picture-audition.md).

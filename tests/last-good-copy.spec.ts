@@ -100,7 +100,8 @@ for (const scope of ["history", "edition"] as const) {
               await player.play();
             });
         }
-        await page.getByText("Guardar una copia privada").click();
+        const disclosure = page.getByText("Guardar una copia privada");
+        await disclosure.click();
         const panel = page.getByRole("region", { name: "Copia privada" });
         await expect(panel).toContainText(
           "Última película verificada · " + edition,
@@ -108,6 +109,10 @@ for (const scope of ["history", "edition"] as const) {
         await expect(
           panel.getByLabel("Con el historial de ediciones"),
         ).toBeChecked();
+        await expect(disclosure).toBeFocused();
+        await expect(
+          panel.getByLabel("Con el historial de ediciones"),
+        ).toBeInViewport({ timeout: 5000 });
         if (scope === "edition") {
           expect(initial.output!.id).not.toBe(complete.output!.id);
           expect(initial.output!.receipt!.final.sha256).not.toBe(
@@ -126,7 +131,19 @@ for (const scope of ["history", "edition"] as const) {
         }
         await expect(panel.getByRole("checkbox")).toHaveCount(0);
         await page.setViewportSize({ width: 390, height: 844 });
-        await expect(panel).toBeInViewport();
+        await expect(panel).toBeInViewport({ timeout: 5000 });
+        if (scope === "history") {
+          await expect(disclosure).toBeFocused();
+          await expect(
+            panel.getByLabel("Con el historial de ediciones"),
+          ).toBeInViewport({ timeout: 5000 });
+          await page.setViewportSize({ width: 768, height: 425 });
+          await expect(disclosure).toBeInViewport({ timeout: 5000 });
+          await page.setViewportSize({ width: 390, height: 844 });
+          await expect(
+            panel.getByLabel("Con el historial de ediciones"),
+          ).toBeInViewport({ timeout: 5000 });
+        }
         expect(
           await page.evaluate(() => document.documentElement.scrollWidth),
         ).toBe(390);

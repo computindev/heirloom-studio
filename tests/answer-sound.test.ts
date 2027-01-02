@@ -1,3 +1,4 @@
+import { setMusicPassage } from "../src/mix";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
@@ -175,6 +176,41 @@ test("a scored answer retains its edge samples, silent pause and authored mix ac
       expect(micLevel(ordinary.pcm, frame)).toBeLessThan(-12);
     }
 
+    // A laugh and the breath after it live inside the camera take. Only the
+    // bed changes, including when a picture edit crosses the pause.
+    const interval = { inFrame: 56, outFrame: 94 };
+    const pauseMix = async (name: string, acts: Piece[][]) => {
+      const paused = setMusicPassage(acts, 1, interval);
+      const [mark] = answerChoices(paused.flat(), 1, clip);
+      return render(name, paused, mark);
+    };
+    const within = await pauseMix("inside-one-shot", edition(tight));
+    const crossing = await pauseMix(
+      "inside-three-acts",
+      edition([voice(30, 65), voice(65, 90), voice(90, 150)], true),
+    );
+    expect(within.key).not.toBe(trimmed.key);
+    // Floating-point PCM can encode either sign of digital zero.
+    const heard = window(within.pcm, 116, 154);
+    const dryPassage = window(mic, 56, 94);
+    let peakError = 0;
+    for (let i = 0; i < heard.length; i += 4)
+      peakError = Math.max(
+        peakError,
+        Math.abs(heard.readFloatLE(i) - dryPassage.readFloatLE(i)),
+      );
+    expect(peakError).toBe(0);
+    expect(window(within.pcm, 0, 105).equals(window(trimmed.pcm, 0, 105))).toBe(
+      true,
+    );
+    expect(
+      window(within.pcm, 173, total).equals(window(trimmed.pcm, 173, total)),
+    ).toBe(true);
+    expect(crossing.pcm.equals(within.pcm)).toBe(true);
+    expect(
+      window(trimmed.pcm, 116, 154).equals(window(within.pcm, 116, 154)),
+    ).toBe(false);
+
     const plainSplit = await render(
       "split-score",
       edition([voice(30, 65), voice(65, 90), voice(90, 150)], true),
@@ -182,12 +218,22 @@ test("a scored answer retains its edge samples, silent pause and authored mix ac
     );
     expect(plainSplit.pcm.equals(trimmed.pcm)).toBe(true);
 
-    // The neighbouring pictures can still mute their score. Inside the
-    // marked range, the returning/approaching piano changes independently.
+    // Muting a neighbouring picture ramps the piano inside the words.
+    // New marks refuse that change. A mark made after the two mutes and
+    // an older mark without stored edges must both reproduce that mix.
     const outerPauses = edition(tight);
     outerPauses[0][0] = { ...outerPauses[0][0], muteMusic: true };
     outerPauses[2][0] = { ...outerPauses[2][0], muteMusic: true };
-    const pausedBed = await render("outer-pauses", outerPauses, mark);
+    await expect(render("blocked", outerPauses, mark)).rejects.toMatchObject({
+      _tag: "EdlValidationError",
+      reason: expect.stringContaining("respuesta protegida"),
+    });
+    const [afterPauses] = answerChoices(outerPauses.flat(), 1, clip);
+    expect(afterPauses.scoreEdges).toEqual({ previous: 0, next: 0 });
+    const pausedBed = await render("outer-pauses", outerPauses, afterPauses);
+    const { scoreEdges: _, ...legacy } = mark;
+    const older = await render("legacy-edges", outerPauses, legacy);
+    expect(pausedBed.pcm.equals(older.pcm)).toBe(true);
     const block = 240 * 8;
     const word = window(pausedBed.pcm, 90, 210);
     const dry = window(mic, 30, 150);

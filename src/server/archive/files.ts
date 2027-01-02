@@ -132,10 +132,18 @@ export async function copy(
     throw e;
   }
 }
+export async function volumeSpace(dir: string) {
+  const { bsize, blocks, bavail } = await statfs(dir, { bigint: true });
+  return {
+    available: bsize * bavail,
+    known: bsize > 0n && blocks > 0n && bavail >= 0n,
+  };
+}
+
 export async function enoughSpace(root: string, bytes: number) {
-  const stats = await statfs(root, { bigint: true });
+  const { available } = await volumeSpace(root);
   requireArchive(
-    BigInt(bytes) <= stats.bavail * stats.bsize,
+    BigInt(bytes) <= available,
     "No hay espacio suficiente para la copia.",
   );
 }
