@@ -87,7 +87,7 @@ export function readScreeningResponse(
     throw Error(invalidResponse);
   if (raw.sha256 !== copy.sha256)
     throw Error(
-      "Esta respuesta corresponde a otra copia. Abre la película que recibió tu familia.",
+      "Esta respuesta corresponde a otra copia. Montaje solo acepta la versión actual. Para una versión anterior, ábrela junto a su respuesta en el visor familiar.",
     );
   const times = new Set<number>(),
     marks: ScreeningMark[] = [];
@@ -111,6 +111,15 @@ export function readScreeningResponse(
   };
 }
 
+// The offline viewer records HTMLMediaElement.currentTime. A paused frame
+// can report a timestamp one microsecond below its 30 fps boundary. Convert
+// once on a whole-microsecond clock, without rounding half a frame early.
+export function screeningFrame(seconds: number) {
+  const micros = Math.round(seconds * 1_000_000);
+  const next = Math.ceil((micros * 30) / 1_000_000);
+  return next * 1_000_000 - micros * 30 <= 30 ? next : next - 1;
+}
+
 export function screeningPoint(p: Project, mark: ScreeningMark) {
   const edl = p.edl!,
     catalog = p.catalog!;
@@ -120,7 +129,7 @@ export function screeningPoint(p: Project, mark: ScreeningMark) {
     albumPhotos(catalog).map(({ c }) => [c.clipId, c.frames]),
   );
   const film = indexTimeline(cuts, photos);
-  const frame = Math.floor(mark.seconds * 30);
+  const frame = screeningFrame(mark.seconds);
   const at = film.locate(frame);
   const view = { ...at, trial: undefined };
   const pin = edl.keptMoment;

@@ -1396,7 +1396,7 @@ export function Workbench({
         !p.stories?.length &&
         !p.proposal &&
         !p.proposalId &&
-        stack.length === 1 &&
+        !changed &&
         exportStatus(p, false) === "Lista para ver" && (
           <ReturnedMarks
             key={projectSignal(p)}

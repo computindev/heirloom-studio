@@ -12,6 +12,7 @@ import {
   readScreeningResponse,
   responseLimit,
   screeningPoint,
+  screeningFrame,
   type ScreeningMark,
   type ScreeningResponse,
 } from "./screening-response";
@@ -149,11 +150,10 @@ export function ReturnedMarks({
       <summary>Respuesta familiar</summary>
       <section className="stack" aria-label="Respuesta familiar">
         <p>
-          Abre el archivo JSON que te devolvieron con el visor familiar. Se lee
-          en esta pestaña y se olvida al cerrar la sección. La película guardada
-          queda intacta.
+          Elige el archivo JSON de la versión {p.revision}. Las marcas solo se
+          leen aquí y se borran al cerrar esta sección.
         </p>
-        <label>
+        <label className="responsePicker btn">
           Abrir respuesta
           <input
             type="file"
@@ -190,8 +190,8 @@ export function ReturnedMarks({
             ) : (
               <>
                 <p>
-                  Elige una marca para ver el fotograma en pausa. Saltar es una
-                  sugerencia de quien la vio. Nada se corta automáticamente.
+                  Elige una marca para ver la imagen en pausa. Las sugerencias
+                  no modifican tu película.
                 </p>
                 <div className="marksLayout">
                   <ol aria-label="Momentos de la respuesta">
@@ -206,11 +206,19 @@ export function ReturnedMarks({
                           {item.choice === "keep" ? "Conservar" : "Saltar"} ·{" "}
                           {timecode(
                             Math.min(
-                              Math.floor(item.seconds * 30),
+                              screeningFrame(item.seconds),
                               review.copy.frames - 1,
                             ),
                           )}
-                          <span className="markOrdinal"> · {i + 1}</span>
+                          {result.marks.length > 1 && (
+                            <span
+                              className="markOrdinal"
+                              aria-label={"Marca " + (i + 1)}
+                            >
+                              {" "}
+                              {i + 1}
+                            </span>
+                          )}
                         </button>
                       </li>
                     ))}
@@ -254,11 +262,16 @@ export function ReturnedMarks({
                       {point.trial && (
                         <>
                           <p>
-                            La marca cae sobre una foto durante la respuesta
-                            protegida. Puedes ver la grabación del{" "}
-                            {timecode(point.trial.range.start)} al{" "}
-                            {timecode(point.trial.range.end)} sin esa foto. Se
-                            conserva el sonido.
+                            Una foto cubre esta parte de la respuesta. Prueba la
+                            imagen original durante{" "}
+                            {(
+                              (point.trial.range.end -
+                                point.trial.range.start) /
+                              30
+                            ).toLocaleString("es-ES", {
+                              maximumFractionDigits: 2,
+                            })}{" "}
+                            s. Se mantiene la voz.
                           </p>
                           <button
                             type="button"
