@@ -36,6 +36,14 @@ Si un cambio afecta a la toma, usa **Deshacer**, elige **Proteger esta en su lug
 
 Si una versión anterior cambia la toma, aún puedes verla en **Vista previa** mientras esté en la lista de exportaciones. Para volver a proponerla o reimportar, quita la protección y guarda. Al recuperar un borrador de una versión anterior, prevalece la protección guardada en la versión actual.
 
+### Proteger la respuesta y cambiar la imagen
+
+En **Montaje**, elige la toma donde se oye la voz. Si hay una conversación detectada y completa, pulsa **Oír original** y reproduce el fragmento. Comprueba que la pregunta, la pausa y el final están ahí. **Incluir el contexto audible antes y después** puede añadir hasta un segundo antes y nueve décimas después, siempre que estén en el montaje. El indicador usa minutos, segundos y fotogramas a 30 fps.
+
+Pulsa **Proteger respuesta completa** para conservar esa grabación aunque cambies la foto. Puedes probar otra imagen en **Ajuste fino y sonido de la toma → Foto sobre la voz**, acortar los extremos libres o cambiar el orden. Las tomas que forman la respuesta quedan señaladas. La protección conserva el micrófono, su nivel por toma y las pausas de música durante ese intervalo. Mover la escena puede cambiar qué parte de la canción suena. Comprueba el resultado final en **Vista previa**.
+
+Hay una sola protección activa. Elegir otra reemplaza la anterior. Si la voz se corta o cambia su mezcla, usa **Deshacer**. Si la detección se saltó una palabra, vuelve a escuchar con contexto. Cuando falte una parte o no aparezca la opción, puedes ajustar los cortes y proteger la toma entera. Guarda y exporta solo cuando estés conforme.
+
 ## Una foto mientras sigue hablando
 
 En una película con grabaciones y fotos sin usar, escribe «Hazla más íntima, incluye más fotos y conserva la voz original en la segunda escena». También funciona “Make it more intimate, include more photographs and keep the original voice in the second scene.”
@@ -55,6 +63,16 @@ En el chat local, elige una toma con voz y abre **Elegir una foto**. La miniatur
 Al comparar, se conserva el instante de la película, aunque cambie el número de toma. **Siguiente cambio** recorre tramos distintos. Si la imagen de la propuesta ya es otra o esa parte desapareció, selecciona la toma que quieres editar o vuelve a **Propuesta**. Mientras miras la versión guardada no puedes aprobar la nueva.
 
 Para dejar que el sonido del lugar cierre la película, prueba «Un final más tranquilo». La música baja poco a poco antes de una pausa musical en los últimos segundos. Si todo el cierre ya está sin música, se mantienen los niveles de las escenas anteriores. La grabación continúa sola. «Recupera la música del final» quita ese ajuste. El mismo control está en **Montaje**. La normalización de la película completa puede cambiar ligeramente el nivel de las voces.
+
+## Elegir la respuesta al revisar una foto
+
+Pide «Pon la foto c89 en la toma 15» con los números de tu proyecto. Si el único cambio es añadir, sustituir o quitar la foto sobre una grabación y se detectó una respuesta completa sin otra protección activa, elige **Elegir la respuesta al revisar**. **Pasar a revisión** sigue disponible para probar solo el cambio de foto.
+
+En **Propuesta pendiente**, mira la foto y comprueba si se tomó el mismo día. ¿Podría parecer que habla la persona que aparece en ella? Usa **Ir al momento** para comparar esa imagen con la grabación. Pulsa **Oír original** y elige una respuesta. Activa **Incluir el contexto audible antes y después** si también quieres conservar ese margen. Al cambiar el margen, vuelve a elegir. En la comparación puedes ir al principio de la respuesta elegida.
+
+**Proteger y exportar** guarda la foto y la voz juntas en una sola versión. Si estás viendo la versión guardada, vuelve a **Propuesta** antes de aprobar. Puedes **Descartar** sin tocar la película anterior. Si no hay ninguna respuesta completa disponible para esta revisión, descártala y escucha el vídeo en **Montaje**.
+
+[Ensayo con una foto de otra visita](validation/answer-review.md)
 
 ## Frases para probar
 

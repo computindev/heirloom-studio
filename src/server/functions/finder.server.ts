@@ -22,12 +22,23 @@ function comparisonState(db: DatabaseSync, projects: readonly Project[]) {
   );
   let remaining = finderLimits.clips;
   const checked: string[] = [];
+  const counts = new Map<string, number>();
+  const noted = new Set<string>();
   // Never concatenate an entire library into one string. Include notebook
   // contents in case a restored library starts again at the same revision.
   for (const p of projects.slice(0, finderLimits.projects)) {
     if (!hasFinderCatalog(p)) continue;
     if (!remaining) break;
     const clips = p.catalog.clips.slice(0, remaining);
+    remaining -= clips.length;
+    // Like findMemories, count originals before any eligibility checks.
+    // A copy without a notebook can still disqualify the other recording.
+    const notebook = lookup.get(p.id);
+    for (const { sourceHash } of clips) {
+      counts.set(sourceHash, (counts.get(sourceHash) ?? 0) + 1);
+      if (notebook) noted.add(sourceHash);
+    }
+    if (!notebook) continue;
     checked.push(
       hash([
         p.id,
@@ -37,13 +48,16 @@ function comparisonState(db: DatabaseSync, projects: readonly Project[]) {
           c,
           p.indexErrors?.[c.clipId],
           p.evidence?.[c.clipId]?.provider,
+          p.editingDigests?.[c.clipId],
         ]),
-        lookup.get(p.id) ?? null,
+        notebook,
       ]),
     );
-    remaining -= clips.length;
   }
-  return hash(checked);
+  // Export activity can reorder projects or finish an unrelated import.
+  // Only canonicalize after applying the same scan budget as the search.
+  const duplicates = [...noted].filter((source) => counts.get(source)! > 1);
+  return hash([checked.sort(), duplicates.sort()]);
 }
 
 function reviewId(
@@ -88,6 +102,10 @@ export function currentYearPassage(
 export function searchOwnerLibrary(raw: unknown) {
   local(getRequest());
   setResponseHeader("Cache-Control", "private, no-store");
+  return lookupLibrary(raw);
+}
+
+export function lookupLibrary(raw: unknown) {
   const input = finderInput(raw);
   if (!input) return null;
   const { projectId, ...clue } = input;
