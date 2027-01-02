@@ -121,9 +121,26 @@ test("one retained edition, independent TV permissions and media-only recovery",
       data.screens.find((s) => s.name === name)!.grants[0].film;
     const first = film("Sala A"),
       second = film("Sala B");
-    const url = (id: string) => receiver + "/watch/" + id + "/film.mp4";
     expect(first.id).not.toBe(second.id);
     expect(first.expires).toBeLessThan(second.expires);
+    await expect(owner.locator(".arrival time")).toHaveAttribute(
+      "datetime",
+      new Date(second.expires).toISOString(),
+    );
+    // Both grants use the same physical assets. Every request still belongs
+    // to one screen, including cover and caption requests outside the player.
+    async function checkAssets(tv: Page, film: typeof first, status: number) {
+      for (const asset of ["film.mp4", film.cover + ".jpg", "captions.vtt"]) {
+        const response = await tv.request.head(
+          receiver + "/watch/" + film.id + "/" + asset,
+        );
+        expect(response.status(), asset).toBe(status);
+      }
+    }
+    await checkAssets(a, first, 200);
+    await checkAssets(b, second, 200);
+    await checkAssets(a, second, 404);
+    await checkAssets(b, first, 404);
     const paths = await readdir(home, { recursive: true });
     expect(
       paths.filter((path) => /\.(mp4|jpg|vtt)$/.test(path)).sort(),
@@ -176,8 +193,8 @@ test("one retained edition, independent TV permissions and media-only recovery",
     await expect(a.getByText(/Todo listo/)).toBeVisible();
     await expect(a.locator("video")).toHaveCount(0);
     console.log("Withdrawal to empty screen (ms)", Date.now() - withdrawing);
-    expect((await a.request.head(url(first.id))).status()).toBe(404);
-    expect((await b.request.head(url(second.id))).status()).toBe(200);
+    await checkAssets(a, first, 404);
+    await checkAssets(b, second, 200);
     await expect.poll(() => time(b)).toBeGreaterThan(position + 0.2);
     await b.keyboard.press("Enter");
     const paused = await time(b);
@@ -197,7 +214,8 @@ test("one retained edition, independent TV permissions and media-only recovery",
       await a.reload();
       await b.reload();
       await expect(a.getByText(/Todo listo/)).toBeVisible();
-      expect((await a.request.head(url(first.id))).status()).toBe(404);
+      await checkAssets(a, first, 404);
+      await checkAssets(b, second, 200);
       await expect(button(b, "Continuar")).toBeFocused();
       if (!restart) expect(await saved()).toBe(checkpoint);
       await b.keyboard.press("Enter");
