@@ -93,7 +93,11 @@ export function validCarry(
   );
 }
 
-function observed(p: Project, range: NonNullable<ReturnType<typeof span>>) {
+function observed(
+  p: Project,
+  range: NonNullable<ReturnType<typeof span>>,
+  portable = false,
+) {
   const { clip, photo, inFrame, outFrame } = range,
     evidence = p.evidence?.[clip.clipId];
   const levels = evidence?.levels;
@@ -115,7 +119,7 @@ function observed(p: Project, range: NonNullable<ReturnType<typeof span>>) {
     [clip, photo].some(
       (c) =>
         Object.hasOwn(p.indexErrors ?? {}, c.clipId) ||
-        !p.editingDigests?.[c.clipId],
+        (!portable && !p.editingDigests?.[c.clipId]),
     )
   )
     return false;
@@ -155,16 +159,24 @@ export function removeCarry(acts: Sequence): Sequence {
     }),
   );
 }
+export function checkedCarry(
+  p: Project,
+  cuts: readonly Piece[],
+  mark?: KeptMoment,
+  portable = false,
+) {
+  const range = p.catalog && span(p.catalog, cuts, mark);
+  return (
+    !!range &&
+    !!p.catalog &&
+    validCarry(p.catalog, cuts, mark) &&
+    observed(p, range, portable)
+  );
+}
 export function checkCarriedSound(p: Project, edl?: Edl) {
   const cuts = edl?.acts.flat();
   if (!cuts || !carried(cuts)) return;
-  const range = p.catalog && span(p.catalog, cuts, edl?.keptMoment);
-  if (
-    !range ||
-    !validCarry(p.catalog!, cuts, edl?.keptMoment) ||
-    !observed(p, range)
-  )
-    throw Error(carryConflict);
+  if (!checkedCarry(p, cuts, edl?.keptMoment)) throw Error(carryConflict);
 }
 
 // Keep the audio representation out of picture, subtitle and shot time.

@@ -1,9 +1,4 @@
-import {
-  carried,
-  validCarry,
-  checkCarriedSound,
-  sameCarry,
-} from "./closing-sound";
+import { carried, validCarry, checkedCarry, sameCarry } from "./closing-sound";
 import { validMusicPause } from "./mix";
 import { canReduceWind, fieldMix } from "./wind";
 import { editableFrames } from "./photo-time";
@@ -125,11 +120,7 @@ export function checkedDraft(
       (!value.closingReview || value.revision !== p.revision)
     )
       return;
-    try {
-      checkCarriedSound(p, p.edl);
-    } catch {
-      return;
-    }
+    if (!checkedCarry(p, cuts, keptMoment)) return;
   }
   if (
     value.finish.reduceWind &&

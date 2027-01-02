@@ -3,6 +3,7 @@ import {
   firstFilmMix,
   WorkspaceSpaceError,
 } from "../../media/space";
+import { carried, checkCarriedSound } from "../../../closing-sound";
 import { checkWind } from "../../../wind";
 import { checkStill, motionPhotoNotice } from "../../media/motion-photo";
 import { archivalSilence } from "../../../archival-silence";
@@ -529,7 +530,14 @@ export async function processJob(p: Project, stop = new AbortController()) {
         });
       // Reject a missing source, cutaway or protected passage before any
       // provider request. Revalidate the completed catalog before publication.
-      if (dir && p.edl && !replacingIngest) {
+      // An ambient continuation needs the local scan below. A freshly
+      // indexed recording has no speech evidence until Silero finishes.
+      if (
+        dir &&
+        p.edl &&
+        !replacingIngest &&
+        (automatic || !carried(p.edl.acts.flat()))
+      ) {
         const candidate = candidateCatalog();
         validate({ ...p.edl, catalogHash: hash(candidate) }, candidate);
       }
@@ -633,6 +641,16 @@ export async function processJob(p: Project, stop = new AbortController()) {
         const edl = { ...p.edl, catalogHash: hash(next) };
         checkWind({ ...p, catalog: next, evidence, fieldRecording }, edl);
         validate(edl, next);
+        checkCarriedSound(
+          {
+            ...p,
+            catalog: next,
+            evidence,
+            editingDigests: receipts,
+            indexErrors: errors,
+          },
+          edl,
+        );
         p.edl = edl;
         p.proposal = undefined;
       }

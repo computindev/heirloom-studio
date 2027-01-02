@@ -67,7 +67,7 @@ export function draftPhotoChoices(
 
 export function replaceDraftPhoto(
   p: Project,
-  edit: Pick<DraftEdit, "acts" | "keptMoment" | "finish">,
+  edit: Pick<DraftEdit, "acts" | "keptMoment" | "finish" | "closingReview">,
   at: number,
   choice: Clip,
 ) {
@@ -86,6 +86,7 @@ export function replaceDraftPhoto(
   if (
     checkedDraft(p, {
       revision: p.revision,
+      ...(edit.closingReview && { closingReview: edit.closingReview }),
       catalogHash: p.edl!.catalogHash,
       durationFrames: cuts.reduce((n, c) => n + lengthOf(c), 0),
       acts,

@@ -125,6 +125,7 @@ export function edit(
   const acts = e.acts.map((act) =>
     act.map((x) => {
       if (x.cutId !== input.cutId) return x;
+      if (x.closingSound && a.op === "audio") fail(carryConflict);
       const next = { ...x, locked: true };
       if (a.op === "audio") next.keepOriginalAudio = a.keep;
       else if (a.op === "shorten") next.outFrame -= a.frames;

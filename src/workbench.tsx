@@ -1155,6 +1155,7 @@ export function Workbench({
       ...steps,
     ];
     if (updates.length > 80) updates.splice(1, updates.length - 80);
+    setClosingIssue("");
     history(updates);
     setCursor(updates.length - 1);
     jump(updates[updates.length - 1].selection);
@@ -1168,8 +1169,8 @@ export function Workbench({
     if (
       sound &&
       !remove &&
-      !carried(next.acts.flat()) &&
-      next.acts !== active.acts
+      (!sameCarry(sound, carried(next.acts.flat())) ||
+        !validCarry(p.catalog!, next.acts.flat(), next.keptMoment))
     ) {
       setClosingIssue(carryConflict);
       return;

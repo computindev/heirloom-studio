@@ -1,3 +1,4 @@
+import { carryConflict } from "../../closing-sound";
 import { canCompareWind, canReduceWind, fieldMix, withWind } from "../../wind";
 import { archivalSilence, archivalSoundNotice } from "../../archival-silence";
 import {
@@ -497,6 +498,12 @@ export function applyPlan(
       fail("Hay caracteres no válidos en la petición.");
     let request = text;
     if (op === "scene") {
+      if (cut.closingSound)
+        throw new EditRequestError(
+          carryConflict,
+          "review_in_studio",
+          carryConflict,
+        );
       const local = localPlan(text, shot, cuts.length).actions;
       if (
         local.length > 1 ||
