@@ -31,3 +31,9 @@ pnpm exec vitest run tests/album-import.test.ts tests/ai-signals.test.ts tests/p
 pnpm exec vitest run tests/engines.test.ts tests/voice-note.test.ts --maxWorkers=1
 pnpm exec vitest run tests/source.test.ts -t "la revisión conserva su música" --maxWorkers=1
 ```
+
+## Repeat with a real album
+
+On 2 January a second browser run at 390 × 844 used a public NPS recording of [Old Faithful](https://www.nps.gov/media/video/view.htm?id=C2A88982-A52B-4A64-8F23-68031E322E33) by Neal Herbert and a [photograph by Jim Peaco](https://npgallery.nps.gov/AssetDetail/dc56f19d-1dd8-b71b-0b67-813129db). I checked the four seconds of playback, heard the built-in piano and saw the winter view switch to the photograph at two seconds. The narrow screen showed 4,096 bytes available and the **768,044 bytes** needed for the first write, the score WAV. That is distinct from the larger float mix required later.
+
+Restoring the simulated free space and pressing **Reintentar** produced a 120-frame 1920 × 1080 H.264 film, −14.49 LUFS and −2.13 dBTP. SHA-256 `1baa3d625bfa3e67c014c1679d538a661c1aa9fafea3f2193e71f8685803a445`. The two original files matched their initial checksums. This short edit exercises manual recovery with the microphone off. It does not test billing, an actual full volume or a family’s preference for the result. Automatic calls in the separate trial used a local substitute.
