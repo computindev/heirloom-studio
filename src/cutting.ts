@@ -10,6 +10,7 @@ import {
 } from "./arrange";
 import { editableFrames } from "./photo-time";
 import { momentAt } from "./kept-moment";
+import { pausedSource } from "./mix";
 import type { KeptMoment } from "./schemas/contracts";
 import type { Project } from "./schemas/commands";
 import type { Catalog } from "./schemas/contracts";
@@ -50,12 +51,16 @@ export function handles(cuts: Piece[], i: number, frames: number) {
   return { before: cut.inFrame - first, after: last - cut.outFrame };
 }
 
-export function rollLimits(cuts: Piece[], i: number, frames: number) {
+export function rollLimits(
+  cuts: Piece[],
+  i: number,
+  frames: number,
+): { min: number; max: number; musicPauseLimited?: true } {
   const a = cuts[i],
     b = cuts[i + 1];
   if (!b) return { min: 0, max: 0 };
   const continuous = a.clipId === b.clipId && a.outFrame === b.inFrame;
-  return {
+  const limits = {
     min: -Math.min(
       lengthOf(a) - (a.cutawayPhotoId ? 60 : 15),
       continuous ? Infinity : handles(cuts, i + 1, 0).before,
@@ -65,6 +70,35 @@ export function rollLimits(cuts: Piece[], i: number, frames: number) {
       continuous ? Infinity : handles(cuts, i, frames).after,
     ),
   };
+  if (!continuous || (!a.musicPause && !b.musicPause)) return limits;
+
+  // A roll transfers source frames between these two mix decisions. Compare
+  // both pauses over the full recording interval, including their trimmed
+  // handles. Stop at the first frame that would gain or lose score silence.
+  const seam = a.outFrame;
+  const left = pausedSource({ ...a, outFrame: b.outFrame });
+  const right = pausedSource({ ...b, inFrame: a.inFrame });
+  const edges = new Set([a.inFrame, seam, b.outFrame]);
+  for (const span of [left, right]) {
+    if (span) {
+      edges.add(span.inFrame);
+      edges.add(span.outFrame);
+    }
+  }
+  const points = [...edges].sort((a, b) => a - b);
+  const quiet = (span: typeof left, frame: number) =>
+    !!span && span.inFrame <= frame && frame < span.outFrame;
+  const { min, max } = limits;
+  for (let j = 1; j < points.length; j++) {
+    const from = points[j - 1],
+      to = points[j];
+    if (quiet(left, from) === quiet(right, from)) continue;
+    if (to <= seam) limits.min = Math.max(limits.min, to - seam);
+    else limits.max = Math.min(limits.max, from - seam);
+  }
+  return limits.min !== min || limits.max !== max
+    ? { ...limits, musicPauseLimited: true }
+    : limits;
 }
 export function roll(acts: Sequence, i: number, delta: number, frames: number) {
   const cuts = acts.flat(),

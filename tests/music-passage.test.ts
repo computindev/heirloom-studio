@@ -1,8 +1,8 @@
 import { plainLook } from "../src/agent/types";
 import { readDraftFile, writeDraftFile } from "../src/draft-file";
 import { expect, test } from "vitest";
-import { clean } from "../src/arrange";
-import { roll } from "../src/cutting";
+import { clean, move } from "../src/arrange";
+import { roll, rollLimits } from "../src/cutting";
 import { answerChoices, keepShot, momentAt } from "../src/kept-moment";
 import { firstReturnShot, musicPauses, setMusicPassage } from "../src/mix";
 import { changedAnswerPhoto } from "../src/proposal-answer";
@@ -124,3 +124,73 @@ test("editing a range preserves a neighbouring pause after independently edited 
     joined[1],
   );
 });
+
+test("a roll cannot erase either pause after independently edited recordings are joined", () => {
+  const separated = move(baseline, 0, 1);
+  const left = setMusicPassage(separated, 0, { inFrame: 66, outFrame: 73 });
+  const both = setMusicPassage(left, 2, { inFrame: 79, outFrame: 90 });
+  const joined = move(both, 0, 1);
+  const windows = [
+    { start: 76, end: 83 },
+    { start: 89, end: 100 },
+  ];
+  expect(musicPauses(joined.flat())).toEqual(windows);
+  expect(rollLimits(joined.flat(), 1, 300)).toEqual({
+    min: -2,
+    max: 4,
+    musicPauseLimited: true,
+  });
+  for (const delta of [-9, -3, 5, 15])
+    expect(roll(joined, 1, delta, 300)).toBe(joined);
+  for (const delta of [-2, -1, 1, 4]) {
+    const next = roll(joined, 1, delta, 300);
+    expect(next[1][0].outFrame).toBe(75 + delta);
+    expect(
+      musicPauses(compile({ acts: next }, catalog, 4).acts.flat()),
+    ).toEqual(windows);
+  }
+});
+
+test.each([
+  {
+    name: "overlapping source ranges",
+    left: { musicPause: { inFrame: 68, outFrame: 81 } },
+    right: { musicPause: { inFrame: 70, outFrame: 84 } },
+    min: -5,
+    max: 6,
+  },
+  {
+    name: "a pause in a trimmed handle",
+    left: { musicPause: { inFrame: 78, outFrame: 81 } },
+    right: {},
+    min: -25,
+    max: 3,
+  },
+  {
+    name: "a whole-shot pause adjoining a partial pause",
+    left: { muteMusic: true },
+    right: { musicPause: { inFrame: 70, outFrame: 80 } },
+    min: -5,
+    max: 5,
+  },
+])(
+  "rolling across $name preserves every scored frame",
+  ({ left, right, min, max }) => {
+    const acts = [
+      baseline[0],
+      [{ ...baseline[1][0], ...left }],
+      [{ ...baseline[2][0], ...right }],
+    ];
+    const windows = musicPauses(acts.flat());
+    expect(rollLimits(acts.flat(), 1, 300)).toEqual({
+      min,
+      max,
+      musicPauseLimited: true,
+    });
+    for (const delta of [min, max]) {
+      const next = roll(acts, 1, delta, 300);
+      expect(next[1][0].outFrame).toBe(75 + delta);
+      expect(musicPauses(next.flat())).toEqual(windows);
+    }
+  },
+);
