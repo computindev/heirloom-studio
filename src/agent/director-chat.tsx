@@ -21,7 +21,7 @@ import { CompareEdits } from "../compare";
 import { albumPhotos, canIllustrate } from "../cutaway";
 import { clean } from "../arrange";
 import { closingPhotos, photoRuns } from "../music-bridge";
-import { firstReturnShot } from "../mix";
+import { answerAudioCuts, firstReturnShot } from "../mix";
 import { review } from "../cutting";
 import type { Project } from "../schemas/commands";
 import { configured } from "../schemas/google";
@@ -100,6 +100,7 @@ export function DirectorChat({
   const candidate = outdated ? undefined : log[candidateIndex]?.candidate;
   const mix = candidate?.finish ?? p.finish;
   const cuts = (candidate?.acts ?? p.edl!.acts).flat();
+  const recordings = answerAudioCuts(cuts, p.edl!.keptMoment);
   const selected = Math.min(shot, cuts.length);
   const clip = p.catalog!.clips.find(
     (c) => c.clipId === cuts[selected - 1].clipId,
@@ -422,7 +423,7 @@ export function DirectorChat({
                             ? [
                                 ...(!mix.photoEnding &&
                                 closingPhotos(
-                                  cuts,
+                                  recordings,
                                   p.catalog!.clips,
                                   mix.duckDb,
                                 )
@@ -441,7 +442,7 @@ export function DirectorChat({
                           ...(mix?.musicBridge
                             ? ["Recupera la música habitual entre las tomas"]
                             : mix?.duckDb !== 0 &&
-                                photoRuns(cuts, p.catalog!.clips).length
+                                photoRuns(recordings, p.catalog!.clips).length
                               ? ["Suaviza la música entre las tomas"]
                               : []),
                         ]),

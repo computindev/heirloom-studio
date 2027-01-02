@@ -8,6 +8,20 @@ export const searchLibrary = createServerFn({ method: "POST" })
     const api = await import("./finder.server");
     return api.searchOwnerLibrary(data);
   });
+export const screenTwoRecordings = createServerFn({ method: "POST" })
+  .validator(
+    (input: {
+      clue: FinderInput;
+      first: string;
+      second: string;
+      prepared?: string;
+    }) => input,
+  )
+  .handler(async ({ data }) => {
+    const { readTwoRecordings } = await import("./two-recordings.server");
+    return readTwoRecordings(data);
+  });
+
 export const voiceIdea = createServerFn({ method: "POST" }).handler(
   async () => {
     const api = await import("./unheard.server");

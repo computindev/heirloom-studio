@@ -29,6 +29,38 @@ export const albumTradition = createServerFn({ method: "POST" })
     return api.privateResponse(() => api.firstAlbumTradition(data));
   });
 
+export const albumAnotherYear = createServerFn({ method: "POST" })
+  .validator(
+    (input: {
+      projectId: string;
+      peer: string;
+      id: string;
+      review: string;
+      after?: string;
+    }) => input,
+  )
+  .handler(async ({ data }) => {
+    const api = await import("./years.server");
+    return api.privateResponse(() => api.anotherAlbumYear(data));
+  });
+
+type AlbumFilm = import("./album-film.server").Approval;
+export const checkAlbumSelection = createServerFn({ method: "POST" })
+  .validator((input: AlbumFilm) => input)
+  .handler(async ({ data }) => {
+    const { privateResponse } = await import("./years.server");
+    const { checkAlbumFilm } = await import("./album-film.server");
+    return privateResponse((signal) => checkAlbumFilm(data, signal));
+  });
+
+export const makeAlbumFilm = createServerFn({ method: "POST" })
+  .validator((input: AlbumFilm) => input)
+  .handler(async ({ data }) => {
+    const { privateResponse } = await import("./years.server");
+    const { saveAlbumFilm } = await import("./album-film.server");
+    return privateResponse((signal) => saveAlbumFilm(data, signal));
+  });
+
 export const reviewYearDates = createServerFn({ method: "POST" })
   .validator((input: { projectId: string; after?: string }) => input)
   .handler(async ({ data }) => {

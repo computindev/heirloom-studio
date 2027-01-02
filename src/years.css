@@ -382,6 +382,7 @@
   width: fit-content;
 }
 .yearTradition {
+  overflow-wrap: anywhere;
   max-width: 54rem;
   background: #eeeee7;
   border-radius: 14px;
@@ -398,6 +399,13 @@
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 14px;
   margin-block: 14px;
+}
+.yearThreeSources {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 175px), 1fr));
+}
+.yearTradition .actions button {
+  max-inline-size: 100%;
+  white-space: normal;
 }
 .yearAlbumSources img {
   width: 100%;
@@ -481,4 +489,69 @@
 }
 .oneDayPhotos span {
   white-space: nowrap;
+}
+
+.voiceMark {
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  margin: 10px 0;
+  background: white;
+}
+.voiceMark form {
+  max-width: 36rem;
+  gap: 12px;
+  margin-top: 12px;
+}
+.voiceMark video {
+  width: 100%;
+  max-height: min(45vh, 22rem);
+  border-radius: 9px;
+  background: #171717;
+}
+.voiceMarkTime {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.voiceMark label,
+.voiceMark input,
+.voiceMark .yearFields > * {
+  min-width: 0;
+}
+.voiceMark .actions {
+  flex-wrap: wrap;
+}
+
+.threeYearFilm {
+  margin-block: 12px 18px;
+  padding: 12px 14px;
+  background: #fff;
+  border-radius: 12px;
+}
+.threeYearFilm summary {
+  cursor: pointer;
+  font-weight: 650;
+}
+.threeYearWatch {
+  display: grid;
+  gap: 10px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.threeYearStill {
+  display: grid;
+  place-items: center;
+  border-radius: 8px;
+  overflow: hidden;
+  background: #1d1d1a;
+}
+.threeYearStill img {
+  grid-area: 1 / 1;
+  display: block;
+  width: 100%;
+  max-height: 50dvh;
+  object-fit: contain;
+}
+.threeYearStill img[aria-hidden="true"] {
+  visibility: hidden;
 }

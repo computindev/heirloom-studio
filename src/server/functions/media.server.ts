@@ -24,6 +24,7 @@ import type { PassageInput } from "../media/passage";
 import type { Project } from "../../schemas/commands";
 import { local } from "./local.server";
 import { currentVoicePassage } from "./unheard.server";
+import { currentYearPassage } from "./finder.server";
 // Return the audibility or ordinary-ambience decision for a catalogued proxy. The stereo
 // source WAV stays local, including when the shot is a user's temporary trim.
 export async function measureMic(
@@ -130,6 +131,7 @@ export async function listenMoment(
     const reviewed = params.get("reviewed");
     const still = params.get("still");
     const home = params.get("homeVoice");
+    const years = params.get("yearReview");
     const run = params.get("recording");
     const wind = params.get("wind");
     const mastered = run !== null || wind !== null;
@@ -157,6 +159,13 @@ export async function listenMoment(
       );
       if (
         !clip ||
+        (years !== null &&
+          (still ||
+            reviewed ||
+            mastered ||
+            home !== null ||
+            params.getAll("yearReview").length !== 1 ||
+            !currentYearPassage(years, projectId, clipId, frame, outFrame))) ||
         (home !== null &&
           (still ||
             reviewed ||

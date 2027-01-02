@@ -6,6 +6,7 @@ export type Tone = typeof Intent.Type;
 const overlap = (a: Span, b: Span) =>
   a.inFrame < b.outFrame && b.inFrame < a.outFrame;
 export const exchangePauseFrames = 48;
+export const exchangeContext = { lead: 30, tail: 27 } as const;
 // A pause is part of the exchange. Join overlapping transcript / VAD evidence
 // and nearby replies before deciding whether the conversation fits.
 function groupSpans(events: Span[], frames: number, pause?: number) {

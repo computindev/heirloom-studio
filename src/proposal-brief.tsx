@@ -187,7 +187,7 @@ export function ProposalBrief({
   onReview: (side: ReviewSide) => void;
 }) {
   const saved = useMemo(
-    () => reviewVersion(clean(p.edl!), p.catalog!, p.finish),
+    () => reviewVersion(clean(p.edl!), p.catalog!, p.finish, p.edl!.keptMoment),
     [p.edl, p.catalog, p.finish],
   );
   const finish =
@@ -195,8 +195,9 @@ export function ProposalBrief({
       ? p.proposalFinish
       : (p.proposalFinish ?? p.finish);
   const proposal = useMemo(
-    () => reviewVersion(clean(p.proposal!), p.catalog!, finish),
-    [p.proposal, p.catalog, finish],
+    () =>
+      reviewVersion(clean(p.proposal!), p.catalog!, finish, p.edl!.keptMoment),
+    [p.proposal, p.catalog, finish, p.edl],
   );
   const changes = finishChanges(saved, proposal);
   const { recordingLevelChanges: levels, separateRecordingLevels: separate } =

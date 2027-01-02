@@ -24,6 +24,7 @@ import {
 } from "./year-date";
 import type { YearIdea, YearNote, YearUpdate } from "./server/editorial/years";
 import {
+  albumAnotherYear,
   albumTradition,
   approveYearFilm,
   changeYears,
@@ -42,6 +43,9 @@ import {
   announceNotebookChange,
   useNotebookChanges,
 } from "./notebook-notifications";
+import { VoiceMarkEditor } from "./voice-mark-editor";
+import type { VoiceMark } from "./server/editorial/years";
+import { AlbumFilm } from "./album-film";
 import "./years.css";
 
 type Clip = Catalog["clips"][number];
@@ -913,11 +917,15 @@ type DraftEditor = {
 function NoteForm({
   p,
   entries,
+  voiceMarks,
+  voiceKeys,
   editor,
   editing,
 }: {
   p: Project;
   entries: readonly YearNote[];
+  voiceMarks: readonly VoiceMark[];
+  voiceKeys: Record<string, string>;
   editor: DraftEditor;
   editing: Editing;
 }) {
@@ -930,6 +938,7 @@ function NoteForm({
     clips[0];
   const { sourceHash } = current;
   const note = notes.get(sourceHash);
+  const voiceMark = voiceMarks.find((m) => m.sourceHash === sourceHash);
   const saved = noteFields(note);
   const savedKey = JSON.stringify(saved);
   const draft = drafts.get(sourceHash);
@@ -961,7 +970,7 @@ function NoteForm({
       return next;
     });
   }
-  return (
+  const noteForm = (
     <form
       className="yearNote"
       autoComplete="off"
@@ -985,6 +994,13 @@ function NoteForm({
           ...(fields.exclude && { exclude: true }),
           evidence: fields.evidence.trim(),
         };
+        if (
+          voiceMark &&
+          !window.confirm(
+            "Si modificas esta nota se quitará la frase marcada. ¿Guardar los cambios?",
+          )
+        )
+          return;
         if (await edit({ kind: "save", entry }, "Nota guardada.")) discard();
       }}
     >
@@ -1220,7 +1236,9 @@ function NoteForm({
                 onClick={() => {
                   if (
                     window.confirm(
-                      "¿Eliminar esta nota y quitar el original de la idea?",
+                      voiceMark
+                        ? "¿Eliminar la nota junto con su frase marcada?"
+                        : "¿Eliminar esta nota y quitar el original de la idea?",
                     )
                   )
                     void edit(
@@ -1237,6 +1255,30 @@ function NoteForm({
       </div>
     </form>
   );
+  return (
+    <>
+      {noteForm}
+      {!draft &&
+        note &&
+        isConfirmedNote(note) &&
+        current.hasAudio &&
+        !current.photo &&
+        !current.reservedVoice?.length &&
+        p.mode !== "fixture" &&
+        p.evidence?.[current.clipId]?.provider !== "fixture" &&
+        !Object.hasOwn(p.indexErrors ?? {}, current.clipId) && (
+          <VoiceMarkEditor
+            key={[voiceKeys[sourceHash], current.frames].join("/")}
+            clip={current}
+            saved={voiceMark}
+            projectId={p.id}
+            year={note.year}
+            busy={busy}
+            edit={edit}
+          />
+        )}
+    </>
+  );
 }
 
 function AlbumComparison({
@@ -1250,41 +1292,119 @@ function AlbumComparison({
   editing: Editing;
   correct: (hash: string) => void;
 }) {
-  const query = useQuery({
+  const [lookup, setLookup] = useState<{
+    peer: string;
+    id: string;
+    review: string;
+    after?: string;
+  } | null>(null);
+  const resultTarget = useRef<HTMLElement | null>(null);
+  const trackResult = (element: HTMLElement | null) => {
+    resultTarget.current = element;
+  };
+  const focusResult = useRef(false);
+  const query = useQuery<Awaited<ReturnType<typeof albumAnotherYear>>>({
     ...privateQuery,
-    queryKey: ["albumTradition", projectId, revision],
-    queryFn: ({ signal }) => albumTradition({ data: projectId, signal }),
+    queryKey: ["albumTradition", projectId, revision, lookup],
+    queryFn: ({ signal }) =>
+      lookup
+        ? albumAnotherYear({ data: { projectId, ...lookup }, signal })
+        : albumTradition({ data: projectId, signal }),
   });
-  if (query.isError || query.data?.ok === false)
+  useEffect(() => {
+    if (focusResult.current && !query.isFetching && resultTarget.current) {
+      if (document.activeElement === document.body)
+        resultTarget.current.focus();
+      focusResult.current = false;
+    }
+  }, [query.isFetching, query.data, query.isError]);
+  function search(next: typeof lookup) {
+    focusResult.current = true;
+    setLookup(next);
+  }
+  const back = (
+    <button type="button" onClick={() => search(null)}>
+      Volver a comparar dos álbumes
+    </button>
+  );
+  if (query.isFetching)
+    return <small role="status">Comparando las notas autorizadas…</small>;
+  if (query.isError || !query.data?.ok)
     return (
-      <p role="alert">
+      <p role="alert" ref={trackResult} tabIndex={-1}>
         No se pudo consultar el otro álbum.{" "}
-        <button onClick={() => void query.refetch()}>
+        <button
+          onClick={() => {
+            focusResult.current = true;
+            void query.refetch();
+          }}
+        >
           Reintentar comparación
         </button>
+        {lookup && back}
       </p>
     );
-  if (query.isFetching || !query.data)
-    return <small role="status">Comparando las notas autorizadas…</small>;
   const idea = query.data.value;
   if (!idea)
     return (
-      <p role="status">
-        No hay comparaciones disponibles con las notas marcadas.
-      </p>
+      <div>
+        <p role="status" ref={trackResult} tabIndex={-1}>
+          {lookup
+            ? "Las notas de la comparación original han cambiado."
+            : "No hay comparaciones disponibles con las notas marcadas."}
+        </p>
+        {lookup && back}
+      </div>
     );
+  const looking = Boolean(lookup);
+  const noThirdYear = looking && idea.sources.length === 2;
+  const pairYears = idea.sources
+    .filter((s) => s.projectId === projectId || s.projectId === idea.peer)
+    .map((s) => s.year)
+    .join(" y ");
+  const nextAfter =
+    "nextAfter" in idea && typeof idea.nextAfter === "string"
+      ? idea.nextAfter
+      : undefined;
+  const dismissPair = async () => {
+    const saved = await editing.edit(
+      {
+        kind: "dismissAlbumEvent",
+        id: idea.id,
+        peer: idea.peer,
+        review: idea.review,
+      },
+      `Comparación de ${pairYears} descartada. Puedes restaurarla desde este álbum.`,
+    );
+    if (saved && lookup) search(null);
+    else if (!saved) await query.refetch();
+  };
   return (
     <section
       className="yearTradition"
       aria-label="Posible tradición entre álbumes"
     >
       <small>Posible tradición entre álbumes</small>
-      <h3>{idea.label}</h3>
+      <h3 tabIndex={-1} ref={noThirdYear ? undefined : trackResult}>
+        {idea.label}
+      </h3>
       <p>
-        Estas dos notas nombran el mismo evento en años distintos. ¿Reconoces
+        Las notas usan el mismo nombre en{" "}
+        {idea.sources.length === 3 ? "tres" : "dos"} años distintos. ¿Podría ser
         una tradición?
       </p>
-      <div className="yearAlbumSources">
+      <p>
+        Las fechas proceden de las notas. En una foto escaneada, la fecha de
+        cámara puede corresponder a la digitalización. Revisa la fuente de cada
+        año.
+      </p>
+      <div
+        className={
+          idea.sources.length === 3
+            ? "yearAlbumSources yearThreeSources"
+            : "yearAlbumSources"
+        }
+      >
         {idea.sources.map((source) => (
           <figure key={source.projectId}>
             {source.thumbnail && (
@@ -1319,24 +1439,60 @@ function AlbumComparison({
           </figure>
         ))}
       </div>
-      <button
-        type="button"
-        disabled={editing.busy}
-        onClick={async () => {
-          const saved = await editing.edit(
-            {
-              kind: "dismissAlbumEvent",
-              id: idea.id,
-              peer: idea.peer,
-              review: idea.review,
-            },
-            "Comparación descartada en ambos álbumes. Puedes restaurarla desde este álbum.",
-          );
-          if (!saved) await query.refetch();
-        }}
-      >
-        Descartar esta comparación
-      </button>
+      {idea.film && lookup && (
+        <AlbumFilm
+          key={idea.film.filmReview}
+          stamp={{
+            projectId,
+            peer: idea.peer,
+            id: idea.id,
+            review: idea.review,
+            ...idea.film,
+          }}
+          sources={idea.sources}
+          busy={editing.busy}
+        />
+      )}
+      {noThirdYear && (
+        <p role="status" ref={trackResult} tabIndex={-1}>
+          {nextAfter
+            ? "No se encontró otro año en este grupo de álbumes."
+            : "No se encontró otro año en los álbumes consultados."}
+        </p>
+      )}
+      <div className="actions">
+        {lookup ? (
+          <>
+            {nextAfter && (
+              <button
+                type="button"
+                onClick={() => search({ ...lookup, after: nextAfter })}
+              >
+                Buscar en más álbumes
+              </button>
+            )}
+            {back}
+          </>
+        ) : (
+          <button
+            type="button"
+            onClick={() =>
+              search({ peer: idea.peer, id: idea.id, review: idea.review })
+            }
+          >
+            Buscar un tercer año
+          </button>
+        )}
+        <button
+          type="button"
+          disabled={editing.busy}
+          onClick={() => void dismissPair()}
+        >
+          {lookup
+            ? `Descartar solo la comparación de ${pairYears}`
+            : "Descartar esta comparación"}
+        </button>
+      </div>
     </section>
   );
 }
@@ -1700,6 +1856,8 @@ function YearNotebook({
         <NoteForm
           p={p}
           entries={entries}
+          voiceMarks={data.voiceMarks}
+          voiceKeys={data.voiceKeys}
           editing={editing}
           editor={draftEditor}
         />
@@ -1757,6 +1915,13 @@ function YearNotebook({
           indica la fuente en evidence. Omite month, day y approximate en ese
           caso.
         </p>
+        {!!data.voiceMarks.length && (
+          <p>
+            Las frases marcadas se guardan solo en este estudio. El JSON y la
+            copia del proyecto no incluyen ese texto. El audio original puede
+            escucharse en las grabaciones y las películas.
+          </p>
+        )}
         {revision > 0 && (
           <button
             disabled={busy}

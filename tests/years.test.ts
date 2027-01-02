@@ -576,3 +576,182 @@ test("una tercera ficha tiene su propio permiso y un descarte afecta solo a los 
   expect(years.firstAlbumTradition(p.id)).toBeNull();
   expect(years.getYearNotes(third.id).albumEvents).toEqual([]);
 });
+
+test("an owner can mark a missed line without changing the recording, dated notes or library exports", async () => {
+  const { read, change, p, db, years, path } = await setup();
+  const before = db.get(p.id);
+  const note = entry(1, 1989);
+  const mark = {
+    sourceHash: hash(1),
+    inFrame: 8,
+    outFrame: 90,
+    words: "Palabras de casa",
+  };
+  const pin = { kind: "markVoice", mark };
+  expect(() => change(pin)).toThrow(/confirmada/);
+  change({ kind: "import", json: json(note, entry(2, 1990), entry(3, 2001)) });
+  const saved = read();
+  for (const bad of [
+    { sourceHash: hash(2) },
+    { sourceHash: hash(4) },
+    { inFrame: 90 },
+    { inFrame: -1 },
+    { inFrame: 5.1 },
+    { outFrame: 181 },
+    { outFrame: 9 },
+    { words: "  " },
+    { words: "..." },
+    { words: "no me grabes" },
+    { words: "A\nB" },
+    { words: "x".repeat(141) },
+    { extra: "HIDDEN" },
+  ])
+    expect(() =>
+      change({ kind: "markVoice", mark: { ...mark, ...bad } }),
+    ).toThrow();
+  expect(read()).toEqual(saved);
+  expect(() => change(pin, saved.revision - 1)).toThrow(/otra pestaña/);
+  change(pin);
+  expect(read().voiceMarks).toEqual([mark]);
+  const markedKey = read().voiceKeys[mark.sourceHash];
+  expect(markedKey).toMatch(/^[a-f0-9]{64}$/);
+  expect(markedKey).not.toBe(saved.voiceKeys[mark.sourceHash]);
+  expect(read().entries).toEqual(saved.entries);
+  expect(
+    JSON.stringify([
+      read().entries,
+      read().ideas,
+      years.featuredYearIdea(),
+      db.get(p.id),
+    ]),
+  ).not.toContain(mark.words);
+  expect(() => readSidecar(json({ ...note, voiceMarks: [mark] }))).toThrow();
+  expect(db.get(p.id)).toEqual(before);
+  change({ kind: "markVoice", mark: { ...mark, words: "Hablamos temprano" } });
+  expect(read().voiceMarks).toEqual([{ ...mark, words: "Hablamos temprano" }]);
+  expect(read().voiceKeys[mark.sourceHash]).not.toBe(markedKey);
+  change({ kind: "unmarkVoice", sourceHash: hash(1) });
+  expect(read().voiceMarks).toEqual([]);
+  for (const action of [
+    { kind: "save", entry: { ...note, year: 1991 } },
+    { kind: "save", entry: { ...note, approximate: true } },
+    { kind: "save", entry: { ...note, exclude: true } },
+    { kind: "remove", sourceHash: hash(1) },
+    { kind: "clear" },
+  ]) {
+    change({ kind: "save", entry: note });
+    change(pin);
+    change({ kind: "save", entry: entry(3, 1988) });
+    expect(read().voiceMarks).toEqual([mark]);
+    change(action);
+    expect(read().voiceMarks).toEqual([]);
+    expect(readFileSync(path).includes(Buffer.from(mark.words))).toBe(false);
+    if (action.kind === "save" && action.entry?.year === 1989)
+      expect(() => change(pin)).toThrow(/confirmada/);
+  }
+});
+
+test("un tercer año necesita tres notas vigentes y respeta los descartes de cada pareja", async () => {
+  const { p, other, years, addProject } = await setup();
+  const third = addProject("C");
+  const edit = (projectId: string, action: unknown) =>
+    years.editYears({
+      projectId,
+      expectedRevision: years.getYearNotes(projectId).revision,
+      action,
+    });
+  const allow = (id: string, n: number, enabled = true) =>
+    edit(id, { kind: "albumEvent", sourceHash: hash(n), enabled });
+  for (const [i, project] of [p, other, third].entries()) {
+    edit(project.id, {
+      kind: "save",
+      entry: entry(i + 1, [1991, 2005, 1998][i]),
+    });
+    if (i < 2) allow(project.id, i + 1);
+  }
+  const pair = years.firstAlbumTradition(p.id)!;
+  const input = {
+    projectId: p.id,
+    peer: other.id,
+    id: pair.id,
+    review: pair.review,
+  };
+  const compare = () => years.anotherAlbumYear(input);
+  const dates = () => compare()?.sources.map((s) => s.year);
+  expect(dates()).toEqual([1991, 2005]);
+  allow(third.id, 3);
+  expect(dates()).toEqual([1991, 1998, 2005]);
+  expect(compare()?.sources[1].evidence).toBe("Ficha privada 3");
+  expect(years.firstAlbumTradition(p.id)!.sources).toHaveLength(2);
+  expect(years.featuredYearIdea()).toBeNull();
+  edit(third.id, {
+    kind: "save",
+    entry: { ...entry(3, 1997), evidence: "Dorso corregido" },
+  });
+  expect(dates()).toEqual([1991, 2005]);
+  allow(third.id, 3);
+  expect(compare()?.sources[1]).toMatchObject({
+    year: 1997,
+    evidence: "Dorso corregido",
+  });
+  edit(third.id, { kind: "save", entry: entry(1, 2001) });
+  allow(third.id, 1);
+  expect(dates()).toEqual([1991, 2005]);
+  allow(third.id, 1, false);
+  const declined = years.firstAlbumTradition(third.id)!;
+  edit(third.id, {
+    kind: "dismissAlbumEvent",
+    id: declined.id,
+    peer: declined.peer,
+    review: declined.review,
+  });
+  expect(dates()).toEqual([1991, 2005]);
+  edit(third.id, { kind: "restore" });
+  expect(dates()).toEqual([1991, 1997, 2005]);
+  allow(other.id, 2, false);
+  expect(compare()).toBeNull();
+  allow(other.id, 2);
+  expect(compare()).toBeNull();
+});
+
+test("una búsqueda parcial continúa sin confundir otro evento o una fecha repetida", async () => {
+  const { p, other, years, addProject } = await setup();
+  const albums = Array.from({ length: 13 }, (_, i) =>
+    addProject("adicional-" + i),
+  ).sort((a, b) => (a.id < b.id ? -1 : 1));
+  const mark = (id: string, note: ReturnType<typeof entry>) => {
+    const edit = (action: unknown) =>
+      years.editYears({
+        projectId: id,
+        expectedRevision: years.getYearNotes(id).revision,
+        action,
+      });
+    edit({ kind: "save", entry: note });
+    edit({ kind: "albumEvent", sourceHash: note.sourceHash, enabled: true });
+  };
+  mark(p.id, entry(1, 1934));
+  mark(other.id, entry(2, 1939));
+  const base = years.firstAlbumTradition(p.id)!;
+  for (const [i, album] of albums.entries()) {
+    const item =
+      i === 12
+        ? entry(3, 1937)
+        : i % 2 === 0
+          ? entry(4, 1934)
+          : { ...entry(4, 1937), event: "Otro evento" };
+    mark(album.id, item);
+  }
+  const lookup = {
+    projectId: p.id,
+    peer: other.id,
+    id: base.id,
+    review: base.review,
+  };
+  const first = years.anotherAlbumYear(lookup);
+  expect(first?.sources.map((s) => s.year)).toEqual([1934, 1939]);
+  expect(first?.nextAfter).toBe(albums[11].id);
+  const second = years.anotherAlbumYear({ ...lookup, after: first!.nextAfter });
+  expect(second?.sources.map((s) => s.year)).toEqual([1934, 1937, 1939]);
+  expect(second?.sources[1].projectId).toBe(albums[12].id);
+  expect(years.anotherAlbumYear({ ...lookup, id: hash("wrong") })).toBeNull();
+});

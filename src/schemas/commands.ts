@@ -4,6 +4,7 @@ import { familyLimit } from "../family-contribution";
 import { Schema as S } from "effect";
 import {
   Draft,
+  KeptMoment,
   type BeatGrid,
   type Catalog,
   type Edl,
@@ -110,7 +111,9 @@ export const AgentCommand = S.Union([
     ...base,
     action: S.Literal("save"),
     expectedCatalogHash: S.optionalKey(Id),
-    // One-based in the submitted draft. Omission preserves the current choice.
+    // A source-anchored answer can span several shots in the submitted draft.
+    keepAnswer: S.optionalKey(KeptMoment),
+    // One-based in the submitted draft. Omit both fields to retain the choice.
     keepShot: S.optionalKey(S.NullOr(S.Int.check(S.isGreaterThan(0)))),
     draft: Draft,
     finish: S.optional(Finish),

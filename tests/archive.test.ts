@@ -30,7 +30,7 @@ import {
   readManifest,
   recovered,
 } from "../src/server/archive/format";
-import { keepShot } from "../src/kept-moment";
+import { answerChoices, keepShot, momentAt } from "../src/kept-moment";
 import { Catalog } from "../src/schemas/contracts";
 import { Schema } from "effect";
 import type { Project } from "../src/schemas/commands";
@@ -324,6 +324,48 @@ test("redaction preserves protection without carrying the words or accepting a d
         revisions: [{ ...revision, edl: { ...revision.edl, keptMoment } }],
       }),
     ).toThrow();
+});
+
+test("a protected answer survives a word-free archive and still requires its original audible range", () => {
+  const edl = approved.edl!;
+  const cuts = edl.acts.flat();
+  const at = cuts.findIndex((cut) => cut.keepOriginalAudio);
+  const source = approved.catalog!.clips.find(
+    (clip) => clip.clipId === cuts[at].clipId,
+  )!;
+  const [mark] = answerChoices(cuts, at, source);
+  expect(mark.answer).toBeDefined();
+  const revision = captureRevision(
+    { ...approved, edl: { ...edl, keptMoment: mark } },
+    new Set(),
+  );
+  const copy = readManifest({
+    ...read(bundle),
+    includeTranscripts: false,
+    captionRevisions: [],
+    revisions: [revision],
+  });
+  expect(JSON.stringify(copy)).not.toContain(privateLine);
+  const restored = recovered(copy, copy.revisions[0]);
+  expect(restored.edl?.keptMoment).toEqual(mark);
+  expect(momentAt(restored.edl!.acts.flat(), mark)).toBe(at);
+  expect(() =>
+    readManifest({
+      ...copy,
+      revisions: [
+        {
+          ...revision,
+          edl: {
+            ...revision.edl,
+            keptMoment: {
+              ...mark,
+              answer: { ...mark.answer!, outFrame: mark.answer!.outFrame - 1 },
+            },
+          },
+        },
+      ],
+    }),
+  ).toThrow();
 });
 
 test.each([
@@ -1245,6 +1287,14 @@ test("private notes require separate consent, matching project and bytes, and re
     ...emptyNotes,
     entries: [...entries, foreign],
     albumEvents: [entries[0].sourceHash],
+    voiceMarks: [
+      {
+        sourceHash: entries[0].sourceHash,
+        inFrame: 5,
+        outFrame: 17,
+        words: "PRIVATE-PHRASE",
+      },
+    ],
     home: true,
     dismissed: [hash("dismissed")],
     opened: [hash("opened")],
@@ -1294,7 +1344,7 @@ test("private notes require separate consent, matching project and bytes, and re
   expect(m.notes).toEqual(entries);
   const json = readFileSync(join(withNotes, "project.json"), "utf8");
   expect(json).not.toMatch(
-    /OTHER-|albumEvents|dismissed|opened|"home"|PRIVATE-PROVIDER|Una línea de prueba/,
+    /OTHER-|albumEvents|voiceMarks|PRIVATE-PHRASE|dismissed|opened|"home"|PRIVATE-PROVIDER|Una línea de prueba/,
   );
   expect(readFileSync(join(withNotes, "RECUPERAR.txt"), "utf8")).toContain(
     "notas privadas sin cifrar (2)",

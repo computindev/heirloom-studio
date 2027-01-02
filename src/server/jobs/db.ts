@@ -1,3 +1,4 @@
+import { canUseOriginalAudio } from "../../dialogue";
 import {
   compatibleFinish,
   checkWind,
@@ -23,7 +24,7 @@ import {
 } from "../family/source";
 import { storyPhotoGroups, storyWithPhotos } from "../../story-photos";
 import { choosingFirstFilm } from "../../year-film";
-import { keepShot, momentConflict } from "../../kept-moment";
+import { answerConflict, keepShot, momentConflict } from "../../kept-moment";
 import {
   withRecoveryNotes,
   readStore,
@@ -701,6 +702,47 @@ function queued(): Run {
     progress: 0,
   };
 }
+export function albumFilmReceipt(identity: string) {
+  const prev = db
+    .prepare("SELECT receipt,signature FROM commands WHERE id=?")
+    .get("album-film/" + identity);
+  if (!prev) return;
+  if (prev.signature !== identity) throw Error("La propuesta cambió.");
+  return JSON.parse(String(prev.receipt)) as { projectId: string };
+}
+
+// Registration is the last step of a cross-album review. The caller holds
+// the read transaction on the three notebooks through this commit. Store a
+// receipt only, so retrying after a lost response cannot queue a second copy.
+export function registerAlbumFilm(
+  p: Project,
+  identity: string,
+  verify: () => void,
+  protect: (sql: DatabaseSync) => void,
+) {
+  return tx(() => {
+    verify();
+    const previous = albumFilmReceipt(identity);
+    if (previous) return previous;
+    const key = "album-film/" + identity;
+    if (findProject(p.id)) throw Error("El proyecto ya existe.");
+    save(p);
+    const receipt = { projectId: p.id };
+    db.prepare("INSERT INTO revisions VALUES(?,?,?)").run(
+      p.id,
+      p.revision,
+      JSON.stringify(p),
+    );
+    db.prepare("INSERT INTO commands VALUES(?,?,?)").run(
+      key,
+      identity,
+      JSON.stringify(receipt),
+    );
+    protect(db);
+    return receipt;
+  });
+}
+
 export function command(raw: unknown, albumVersion?: string) {
   return executeCommand(raw, { albumVersion });
 }
@@ -1044,13 +1086,29 @@ function runCommand(
           else {
             let mark = p.edl?.keptMoment;
             if (
-              (a.keepShot !== undefined ||
+              (a.keepAnswer !== undefined ||
+                a.keepShot !== undefined ||
                 a.expectedCatalogHash !== undefined) &&
               (!a.expectedCatalogHash ||
                 a.expectedCatalogHash !== p.edl?.catalogHash)
             )
               throw Error("El catálogo cambió. Vuelve a revisar el montaje.");
-            if (a.keepShot === null) mark = undefined;
+            if (a.keepAnswer) {
+              const clip = p.catalog.clips.find(
+                (c) => c.clipId === a.keepAnswer!.clipId,
+              );
+              if (
+                a.keepShot !== undefined ||
+                !a.keepAnswer.answer ||
+                p.mode === "fixture" ||
+                !clip ||
+                p.evidence?.[clip.clipId]?.provider === "fixture" ||
+                !!p.indexErrors?.[clip.clipId] ||
+                !canUseOriginalAudio(clip, a.keepAnswer)
+              )
+                throw Error(answerConflict);
+              mark = a.keepAnswer;
+            } else if (a.keepShot === null) mark = undefined;
             else if (a.keepShot !== undefined) {
               const shot = a.draft.acts.flat()[a.keepShot - 1];
               if (!shot)

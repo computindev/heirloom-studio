@@ -161,3 +161,88 @@ test("hear the quiet return, undo it and compare the same entrance against the s
     rmSync(join(WORKSPACE_ROOT, project.id), { recursive: true, force: true });
   }
 });
+
+test("meter a pause between two protected words as part of the recording in Montaje and comparison", async ({
+  page,
+}) => {
+  const { IMPORT_ROOT } = JSON.parse(process.env.HS_TEST_ENV!);
+  const p = captionProject(
+    [
+      { inFrame: 40, outFrame: 60, text: "¿Vienes?" },
+      { inFrame: 91, outFrame: 105, text: "Sí." },
+    ],
+    { voice: [] },
+  );
+  const [first, middle, last] = p.edl!.acts.flat();
+  p.edl = {
+    ...p.edl!,
+    acts: [
+      [{ ...first, muteMusic: true }],
+      [
+        { ...middle, outFrame: 60 },
+        { ...middle, cutId: "pause", inFrame: 60, outFrame: 91 },
+      ],
+      [{ ...last, inFrame: 91 }],
+    ],
+    keptMoment: {
+      clipId: "voice",
+      sourceHash: "original",
+      inFrame: 40,
+      outFrame: 105,
+      keepOriginalAudio: true,
+      muteMusic: false,
+      answer: { inFrame: 40, outFrame: 105, mixChanges: [] },
+    },
+  };
+  p.musicFrames = 120;
+  p.grid = {
+    musicHash: "piano",
+    method: "none",
+    beats: [],
+    onsets: [],
+    confidence: null,
+  };
+  await page.route("**/api/media/demo/proxy", (r) =>
+    r.fulfill({
+      path: join(IMPORT_ROOT, "Prueba", "B.mp4"),
+      contentType: "video/mp4",
+    }),
+  );
+  await page.route("**/api/media/demo/piano", (r) =>
+    r.fulfill({
+      path: "public/music/walzer-tender.m4a",
+      contentType: "audio/mp4",
+    }),
+  );
+  const probes: string[] = [];
+  await page.route("**/api/media/demo/proxy?micIn=**", (r) => {
+    const range = new URL(r.request().url()).search;
+    probes.push(range);
+    return r.fulfill({ json: { audible: range !== "?micIn=60&micOut=91" } });
+  });
+  await page.goto("/");
+  await page.evaluate(async ({ entry, p }) => (await import(entry)).mount(p), {
+    entry: "/tests/quiet-return-screen.tsx",
+    p,
+  });
+  const bench = page.locator(".bench");
+  await bench.locator(".filmstrip a").nth(2).click();
+  const meter = "?micIn=35&micOut=110";
+  await expect.poll(() => probes[0], { timeout: 3000 }).toBe(meter);
+  await expect(bench.getByLabel("Posición del montaje")).toHaveValue("70");
+  await bench.getByText("Ajuste fino y sonido de la toma").click();
+  await bench
+    .getByRole("checkbox", { name: "Suavizar la vuelta de la música" })
+    .check();
+  await bench.getByRole("button", { name: "Guardar y exportar" }).click();
+  await page.getByText(/Comparar cortes y sonido/).click();
+  const compare = page.getByRole("region", { name: "Comparación de montaje" });
+  const cursor = compare.getByLabel("Posición del montaje");
+  await cursor.fill("70");
+  await expect(cursor).toHaveValue("70");
+  await expect.poll(() => probes.length).toBeGreaterThanOrEqual(2);
+  await compare.getByRole("button", { name: "Versión guardada" }).click();
+  await expect(cursor).toHaveValue("70");
+  await expect.poll(() => probes.length).toBeGreaterThanOrEqual(3);
+  expect([...new Set(probes)]).toEqual([meter]);
+});
