@@ -6,6 +6,8 @@ import {
   finalImageFrames,
   retitle,
 } from "../../credit";
+import { replaceDraftPhoto } from "../../draft-photo";
+import { indexTimeline } from "../../comparison";
 import { formats } from "../../schemas/formats";
 import { editableFrames } from "../../photo-time";
 import type { Project } from "../../schemas/commands";
@@ -52,7 +54,14 @@ import { momentAt, momentConflict } from "../../kept-moment";
 import { EditRequestError } from "../../edit-request-error";
 import { cutawayWindow } from "../../cutaway";
 import { editFrameLimit } from "../../scores";
-import { edgeRequest, localPlan, normalize, shotOps, windScope } from "./local";
+import {
+  edgeRequest,
+  localPlan,
+  normalize,
+  shotOps,
+  windScope,
+  photoScope,
+} from "./local";
 import { edit } from "../editorial/bounds";
 import { suggestScene } from "../editorial/story";
 import {
@@ -63,9 +72,19 @@ import {
 } from "../../agent/types";
 import { addPhotographs, selectedImage } from "./photographs";
 import { tighterCut } from "./tighter-cut";
-import { editSnapshot, proposedEdit, savedEditNotice } from "./proposal";
+import {
+  editSnapshot,
+  proposedEdit,
+  savedEditNotice,
+  checkedPhotoEditHash,
+} from "./proposal";
 import { findOtherCut } from "../editorial/other-cut";
-import { reviewVersion, selectionChange } from "../../proposal-review";
+import {
+  reviewVersion,
+  selectionChange,
+  reviewPhotoReplacement,
+  photoReplacementLabel,
+} from "../../proposal-review";
 import { Schema as S } from "effect";
 
 function voicesOverPhoto(
@@ -329,6 +348,13 @@ export function applyPlan(
 ): AssistantReply {
   if (!p.edl || !p.catalog) return { answer: report(p), changes: [] };
   const catalog = p.catalog;
+  let expectedEditHash = previous?.expectedEditHash;
+  if (expectedEditHash) checkedPhotoEditHash(p, expectedEditHash);
+  if (
+    plan.actions.some((a) => a.op === "replacePhoto") &&
+    plan.actions.length !== 1
+  )
+    throw new EditRequestError(photoScope, "clarify_request");
   const archival = p.musicId === archivalSilence;
   const tightening = plan.actions.filter(
     ({ op }) => op === "deduplicate" || op === "shorterFilm",
@@ -938,6 +964,35 @@ export function applyPlan(
         );
         break;
       }
+      case "replacePhoto": {
+        if (text || !Number.isSafeInteger(amount) || amount < 1)
+          throw new EditRequestError(photoScope, "clarify_request");
+        const chosen = catalog.clips[amount - 1];
+        if (!chosen?.photo || chosen.hasAudio)
+          throw new EditRequestError(
+            "Indica el número de una foto del álbum.",
+            "clarify_request",
+          );
+        expectedEditHash ??= checkedPhotoEditHash(p);
+        const next = replaceDraftPhoto(
+          p,
+          { acts, keptMoment: edl.keptMoment, finish },
+          i,
+          chosen,
+        );
+        if (!next)
+          throw new EditRequestError(
+            "Elige una toma con una foto sin proteger y otra foto disponible del álbum que todavía no aparezca en el montaje.",
+          );
+        const change = reviewPhotoReplacement(
+          indexTimeline(cuts),
+          indexTimeline(next.flat()),
+          catalog.clips,
+        )!;
+        changes.push(photoReplacementLabel(change));
+        acts = next;
+        break;
+      }
       case "photos":
       case "cutaway": {
         if (op === "cutaway" && text === "voz") {
@@ -1399,6 +1454,7 @@ export function applyPlan(
     };
   const candidate = {
     acts,
+    ...(expectedEditHash && { expectedEditHash }),
     ...(uncovered.length ? { uncovered } : {}),
     finish: S.decodeUnknownSync(Finish, { onExcessProperty: "error" })(finish),
   };

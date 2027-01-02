@@ -21,6 +21,7 @@ export const operations = [
   "musicBridge",
   "photos",
   "cutaway",
+  "replacePhoto",
   "move",
   "shorten",
   "deduplicate",
@@ -56,6 +57,7 @@ export const plainLook: Look = {
   dissolve: false,
 };
 export type Candidate = {
+  expectedEditHash?: string;
   acts: Sequence;
   finish: Look;
   uncovered?: readonly Pick<

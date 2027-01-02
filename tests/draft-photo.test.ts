@@ -1,3 +1,7 @@
+import { applyPlan } from "../src/server/agent/apply";
+import { localPlan } from "../src/server/agent/local";
+import { numberedAlbum } from "./numbered-album";
+
 import { expect, test } from "vitest";
 import { clean } from "../src/arrange";
 import { draftPhotoChoices, replaceDraftPhoto } from "../src/draft-photo";
@@ -133,10 +137,6 @@ test("uses long-still capacity only for compatible masters and checks the whole 
   edit.acts[0][0] = { ...edit.acts[0][0], outFrame: 500 };
   expect(replaceDraftPhoto(p, edit, 2, near)).toBeUndefined();
 });
-
-import { applyPlan } from "../src/server/agent/apply";
-import { localPlan } from "../src/server/agent/local";
-import { numberedAlbum } from "./numbered-album";
 
 test.each([
   "Cambia la foto de la toma 3 por la foto 4",

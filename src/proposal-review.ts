@@ -1,4 +1,5 @@
-import { lengthOf, type Sequence } from "./arrange";
+import { lengthOf, type Piece, type Sequence } from "./arrange";
+import { previewClock } from "./clip-search";
 import { indexTimeline } from "./comparison";
 import { creditTiming, finalImageFrames } from "./credit";
 import {
@@ -72,7 +73,85 @@ export function reviewVersion(
 }
 type Version = ReturnType<typeof reviewVersion>;
 
+type PhotoReplacement = {
+  shot: number;
+  beforePhoto: number;
+  afterPhoto: number;
+  startFrame: number;
+  endFrame: number;
+  muteMusic: boolean;
+};
+
+function sameShotSettings(a: Piece, b: Piece) {
+  return (
+    a.inFrame === b.inFrame &&
+    a.outFrame === b.outFrame &&
+    a.keepOriginalAudio === b.keepOriginalAudio &&
+    a.originalReduction === b.originalReduction &&
+    !!a.muteMusic === !!b.muteMusic &&
+    sameMusicPause(a, b) &&
+    a.cutawayPhotoId === b.cutawayPhotoId
+  );
+}
+
+// Catalogue numbers are shared by the album picker and the agent catalogue.
+// Describe one substitution only when the picture is the sole shot edit.
+export function reviewPhotoReplacement(
+  saved: Version["timeline"],
+  proposal: Version["timeline"],
+  clips: Iterable<Catalog["clips"][number]>,
+): PhotoReplacement | undefined {
+  if (saved.shots.length !== proposal.shots.length) return;
+  let changed: number | undefined;
+  for (const { cut, index } of saved.shots) {
+    const next = proposal.shots[index].cut;
+    if (!sameShotSettings(cut, next)) return;
+    if (cut.clipId === next.clipId) continue;
+    if (
+      changed !== undefined ||
+      cut.keepOriginalAudio ||
+      cut.cutawayPhotoId ||
+      cut.musicPause
+    )
+      return;
+    changed = index;
+  }
+  if (changed === undefined) return;
+  const { cut, start, end } = saved.shots[changed];
+  const album = [...clips];
+  const number = (id: string) =>
+    album.findIndex((c) => c.clipId === id && c.photo && !c.hasAudio) + 1;
+  const beforePhoto = number(cut.clipId),
+    afterPhoto = number(proposal.shots[changed].cut.clipId);
+  if (
+    !beforePhoto ||
+    !afterPhoto ||
+    album[beforePhoto - 1].sourceHash === album[afterPhoto - 1].sourceHash
+  )
+    return;
+  return {
+    shot: changed + 1,
+    beforePhoto,
+    afterPhoto,
+    startFrame: start,
+    endFrame: end,
+    muteMusic: !!cut.muteMusic,
+  };
+}
+
+export function photoReplacementLabel(change: PhotoReplacement) {
+  const { shot, beforePhoto, afterPhoto, startFrame, endFrame, muteMusic } =
+    change;
+  return `Toma ${shot} · De la foto ${beforePhoto} a la foto ${afterPhoto}. ${previewClock(startFrame, endFrame)} · ${muteMusic ? "Sigue sin música." : "Se conserva el sonido de la toma."}`;
+}
+
 export function selectionChange(saved: Version, proposal: Version) {
+  const photo = reviewPhotoReplacement(
+    saved.timeline,
+    proposal.timeline,
+    saved.clips.values(),
+  );
+  if (photo) return photoReplacementLabel(photo);
   const added = [...proposal.sourceIds].filter(
     (id) => !saved.sourceIds.has(id),
   ).length;
@@ -104,18 +183,9 @@ export function selectionChange(saved: Version, proposal: Version) {
     );
     const other = changed[1];
     const shots = saved.timeline.shots;
-    const sameTiming = shots.every(({ cut }, i) => {
-      const b = proposal.timeline.shots[i].cut;
-      return (
-        cut.inFrame === b.inFrame &&
-        cut.outFrame === b.outFrame &&
-        cut.keepOriginalAudio === b.keepOriginalAudio &&
-        cut.originalReduction === b.originalReduction &&
-        sameMusicPause(cut, b) &&
-        !!cut.muteMusic === !!b.muteMusic &&
-        cut.cutawayPhotoId === b.cutawayPhotoId
-      );
-    });
+    const sameTiming = shots.every(({ cut }, i) =>
+      sameShotSettings(cut, proposal.timeline.shots[i].cut),
+    );
     if (
       sameTiming &&
       changed.length === 2 &&
@@ -412,6 +482,18 @@ export function reviewStops(
       side: version === proposal ? "proposal" : "saved",
       frame,
     });
+  const photo = reviewPhotoReplacement(
+    saved.timeline,
+    proposal.timeline,
+    saved.clips.values(),
+  );
+  if (photo)
+    add(
+      "photo",
+      `Toma ${photo.shot} · Foto ${photo.beforePhoto} a foto ${photo.afterPhoto}`,
+      proposal,
+      photo.startFrame,
+    );
   const missing = removedAudioFrame(saved, proposal);
   if (missing !== undefined)
     add("removedAudio", "Original que se retira", saved, missing);

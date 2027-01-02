@@ -428,6 +428,7 @@ export const shotOps: readonly Operation[] = [
   "hold",
   "photos",
   "cutaway",
+  "replacePhoto",
 ];
 export const returnScope =
   "La vuelta suave se aplica a todas las pausas de música. Para probarla en toda la película, pide «Suaviza la vuelta de la música».";
@@ -436,6 +437,31 @@ export const reviewMovement =
 
 export const windScope =
   "Para comparar la grabación completa, pide solo «Reduce el viento» o «Deja el sonido original sin filtro». Pide los demás cambios en otro mensaje.";
+
+export const photoScope =
+  "Indica una sola foto y una toma, por ejemplo «Cambia la foto de la toma 3 por la foto 4» o «Termina con la foto 4». Pide los demás cambios en otro mensaje.";
+
+function numberedReplacement(input: string, count: number): Action | undefined {
+  const s = normalize(input).replace(/\s+/g, " ");
+  const swap =
+    /^(?:cambia|sustituye|reemplaza) la foto de la toma (\d+) por (?:la )?foto (?:c|#)?(\d+)$/.exec(
+      s,
+    ) ??
+    /^(?:replace|change|swap) (?:the )?photo (?:in|of) shot (\d+) (?:with|for|to) (?:the )?photo (?:c|#)?(\d+)$/.exec(
+      s,
+    );
+  const end =
+    /^(?:(?:termina|cierra|acaba) con (?:la )?foto|(?:end|finish|close) (?:with|on) (?:the )?photo) (?:c|#)?(\d+)$/.exec(
+      s,
+    );
+  if (swap || end)
+    return {
+      op: "replacePhoto",
+      shot: swap ? Number(swap[1]) : count,
+      amount: Number(swap?.[2] ?? end![1]),
+      text: "",
+    };
+}
 
 export function localPlan(raw: string, focus: number, count: number): Plan {
   const normalized = normalize(raw).replace(/\s+/g, " ");
@@ -455,6 +481,21 @@ export function localPlan(raw: string, focus: number, count: number): Plan {
       ],
     };
   const parts = clauses(raw.trim());
+  for (const { input } of parts) {
+    const replacement = numberedReplacement(input, count);
+    if (replacement)
+      return parts.length === 1 &&
+        replacement.shot > 0 &&
+        replacement.amount > 0
+        ? { reply: "", actions: [replacement] }
+        : { reply: photoScope, actions: [] };
+    if (
+      /^(?:(?:cambia|sustituye|reemplaza|replace|change|swap) (?:la |the )?(?:foto|photo)\b|(?:end|finish|close|termina|acaba|cierra) (?:on|with|con) (?:la |the )?(?:foto|photo)\b)/.test(
+        normalize(input),
+      )
+    )
+      return { reply: photoScope, actions: [] };
+  }
   if (
     parts.some(
       ({ input }) =>

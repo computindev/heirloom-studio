@@ -11,7 +11,7 @@ type Clip = Catalog["clips"][number];
 
 export function draftPhotoChoices(
   p: Project,
-  edit: DraftEdit,
+  edit: Pick<DraftEdit, "acts" | "keptMoment">,
   at: number,
 ): Clip[] {
   const catalog = p.catalog;
@@ -67,7 +67,7 @@ export function draftPhotoChoices(
 
 export function replaceDraftPhoto(
   p: Project,
-  edit: DraftEdit,
+  edit: Pick<DraftEdit, "acts" | "keptMoment" | "finish">,
   at: number,
   choice: Clip,
 ) {

@@ -1,3 +1,4 @@
+import { Array as Arr } from "effect";
 import { test, expect, vi, onTestFinished } from "vitest";
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
@@ -10,6 +11,8 @@ import { assemble, compile, hash } from "../src/server/editorial/bounds";
 import type { Project } from "../src/schemas/commands";
 import { ownerDestination, readOwnerReview } from "../src/agent/owner-review";
 import { keepShot } from "../src/kept-moment";
+import { DatabaseSync } from "node:sqlite";
+import { numberedAlbum } from "./numbered-album";
 import { captionProject } from "./caption-project";
 
 const entry = ["--import", "tsx", "scripts/agent.ts"];
@@ -2336,12 +2339,23 @@ test("CLI proposes a pause inside a shot and exposes it only in the approved rev
   expect(db.get(projectId).edl?.acts[0][0].musicPause).toEqual(musicPause);
 });
 
-import { numberedAlbum } from "./numbered-album";
-
 test("a numbered still swap passes from CLI director to proposal-only MCP and explicit acceptance", async () => {
   const { db, p, projectId, env, publish } = await workspace();
   numberedAlbum(p);
+  p.edl = {
+    ...p.edl!,
+    acts: p.edl!.acts.map((act, i) =>
+      Arr.map(act, (cut) => ({ ...cut, locked: i === 2, cutId: "owner-" + i })),
+    ),
+  };
   publish();
+  const sql = new DatabaseSync(join(env.WORKSPACE_ROOT, "jobs.sqlite"));
+  onTestFinished(() => sql.close());
+  function changeProject(next: Project) {
+    sql
+      .prepare("UPDATE projects SET data=? WHERE id=?")
+      .run(JSON.stringify(next), projectId);
+  }
   const base = {
     projectId,
     expectedRevision: p.revision,
@@ -2372,9 +2386,21 @@ test("a numbered still swap passes from CLI director to proposal-only MCP and ex
   expect(
     await call("director", { ...request, expectedCatalogHash: "viejo" }),
   ).toMatchObject(rejected("catalog_changed"));
+  const saved = db.get(projectId);
+  changeProject({ ...saved, indexErrors: { "still-4": "análisis pendiente" } });
+  expect(await send(prepared.command)).toMatchObject(
+    rejected("stale_revision"),
+  );
+  expect(db.get(projectId).proposalId).toBeUndefined();
+  changeProject(saved);
   expect(await send(prepared.command)).toMatchObject({ ok: true });
   const staged = db.get(projectId);
   expect(staged.edl).toEqual(p.edl);
+  expect(staged.proposal!.acts).toEqual([
+    p.edl!.acts[0],
+    p.edl!.acts[1],
+    [{ ...p.edl!.acts[2][0], clipId: "still-4" }],
+  ]);
   expect(await call("project", { projectId })).toMatchObject({
     proposal: { photoReplacement: comparison },
   });
@@ -2388,13 +2414,27 @@ test("a numbered still swap passes from CLI director to proposal-only MCP and ex
   expect(await send(accept)).toMatchObject(rejected("proposal_only"));
   expect(
     cli(env, ["command", "--write"], {
-      command: { ...accept, proposalId: "stale" },
+      ...accept,
+      proposalId: "stale",
     }),
   ).toMatchObject(rejected("stale_proposal"));
-  expect(cli(env, ["command", "--write"], { command: accept })).toMatchObject({
+  changeProject({
+    ...staged,
+    catalog: {
+      ...staged.catalog!,
+      clips: Arr.reverse(staged.catalog!.clips),
+    },
+  });
+  expect(cli(env, ["command", "--write"], accept)).toMatchObject(
+    rejected("catalog_changed"),
+  );
+  expect(db.get(projectId).proposalId).toBe(staged.proposalId);
+  changeProject(staged);
+  expect(cli(env, ["command", "--write"], accept)).toMatchObject({
     ok: true,
   });
   expect(db.get(projectId)).toMatchObject({
+    run: { operation: "save" },
     edl: staged.proposal,
     finish: p.finish,
   });

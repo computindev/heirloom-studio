@@ -42,6 +42,7 @@ const propose = S.Struct({
   draft: Draft,
   finish: S.optional(Finish),
   expectedCatalogHash: Id,
+  expectedEditHash: S.optionalKey(Id),
 });
 export const ProposalCommand = S.Union([propose, restoreVersion]);
 export const AgentCommand = S.Union([
@@ -281,6 +282,7 @@ export type Project = {
   proposalChanges?: Project["changes"];
   proposal?: Edl;
   proposalId?: string;
+  proposalEditHash?: string;
   proposalSource?: "scene" | "director" | "agent" | "history";
   proposalFinish?: typeof Finish.Type;
   proposalFromRevision?: number;

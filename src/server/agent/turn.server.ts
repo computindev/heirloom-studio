@@ -12,7 +12,7 @@ import { localPlan } from "./local";
 import { local } from "../functions/local.server";
 import { agentSetting } from "../google/credentials";
 import { EdlValidationError } from "../effect/services";
-import { proposedEdit } from "./proposal";
+import { checkedPhotoEditHash, proposedEdit } from "./proposal";
 
 export function agentConnections(req: Request) {
   local(req);
@@ -136,7 +136,12 @@ export async function askStudio(
     )
       return { ...failure(changed), tokens };
     const result = yield* Effect.try({
-      try: () => applyPlan(p, plan, turn.previous),
+      try: () => {
+        const reply = applyPlan(p, plan, turn.previous);
+        if (reply.candidate?.expectedEditHash)
+          checkedPhotoEditHash(latest, reply.candidate.expectedEditHash);
+        return reply;
+      },
       catch: (e) => {
         const reason =
           e instanceof EdlValidationError
