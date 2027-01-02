@@ -101,7 +101,14 @@ for (const scope of ["history", "edition"] as const) {
             });
         }
         const disclosure = page.getByText("Guardar una copia privada");
-        await disclosure.click();
+        if (scope === "edition") {
+          // The summary can be the last visible row when reached by keyboard.
+          await disclosure.focus();
+          await disclosure.evaluate((el) =>
+            el.scrollIntoView({ block: "end" }),
+          );
+          await disclosure.press("Enter");
+        } else await disclosure.click();
         const panel = page.getByRole("region", { name: "Copia privada" });
         await expect(panel).toContainText(
           "Última película verificada · " + edition,

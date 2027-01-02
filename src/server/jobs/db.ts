@@ -1,3 +1,4 @@
+import type { PhotoAccountRecord } from "../../photo-accounts";
 import { canUseOriginalAudio } from "../../dialogue";
 import {
   compatibleFinish,
@@ -737,6 +738,7 @@ export function registerRecovery(
   notes?: readonly YearNote[],
   beforeCommit?: (db: DatabaseSync) => void,
   contributions?: readonly FamilyEntry[],
+  photoAccounts?: readonly PhotoAccountRecord[],
 ) {
   withRecoveryNotes(
     root,
@@ -749,7 +751,7 @@ export function registerRecovery(
         insertRecovery(db, versions);
         beforeCommit?.(db);
       }),
-    contributions,
+    { contributions, photoAccounts },
   );
 }
 export function flushNewWorkspace() {
@@ -973,7 +975,7 @@ function executeCommand(raw: unknown, context?: CommandContext) {
         id,
         undefined,
         (insertNotes) => runCommand(a, context, { id, files, insertNotes }),
-        entries,
+        { contributions: entries },
         (attached) => {
           // This creation reviewed a named speaker just now. Folder defaults
           // belong to the separate family-folder selection flow.

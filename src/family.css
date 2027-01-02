@@ -144,6 +144,40 @@
   white-space: normal;
 }
 
+.photoAccounts {
+  margin: 1rem 0 0.25rem;
+}
+.photoAccounts h4 {
+  margin: 0 0 0.35rem;
+  font:
+    1.45rem/1.2 "Instrument Serif",
+    Georgia,
+    serif;
+}
+.photoAccounts blockquote {
+  margin: 0.8rem 0;
+  padding: 0.25rem 0.85rem;
+  border-inline-start: 2px solid var(--line, #b9b4aa);
+}
+.photoAccounts footer {
+  font-weight: 600;
+}
+.photoAccounts blockquote button {
+  font-size: 0.85rem;
+}
+.familyPanel .accountWithdrawal {
+  min-height: 44px;
+  margin: 0;
+  padding: 0.35rem 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 0.18em;
+  font-weight: 400;
+}
+
 .storyFrame {
   display: grid;
   width: 100%;

@@ -530,6 +530,29 @@ test("reject altered metadata and mismatched editions even with regenerated chec
   );
   rewrite(nestedIndex, text(bad, nestedIndex));
   await expect(verifyStory(bad)).rejects.toThrow(/datos privados/);
+  const photo = manifest.revisions[0].catalog.clips.find(
+    (c: { photo?: boolean }) => c.photo,
+  );
+  rewrite(
+    "project.json",
+    JSON.stringify({
+      ...manifest,
+      familyLocal: true,
+      photoAccounts: [
+        {
+          id: "7".repeat(64),
+          sourceHash: photo.sourceHash,
+          withdrawn: true,
+        },
+      ],
+    }),
+    nested,
+  );
+  rewrite(nestedIndex, text(bad, nestedIndex));
+  await expect(verifyProject(nested)).resolves.toMatchObject({
+    photoAccounts: { active: 0, withdrawn: 1 },
+  });
+  await expect(verifyStory(bad)).rejects.toThrow(/datos privados/);
 });
 
 test.each([
@@ -896,6 +919,13 @@ test.each(["failed", "cancelled"] as const)(
     await expect(
       exportProject(p.id, target, { ...opts, lastVerified: pin, notes: true }),
     ).rejects.toThrow(/solo el material de edición/);
+    await expect(
+      exportProject(p.id, target, {
+        ...opts,
+        lastVerified: pin,
+        photoAccounts: true,
+      }),
+    ).rejects.toThrow(/solo el material de edición/);
     const created = await saveBackup({ projectId: p.id, lastVerified: pin });
     if (!("folder" in created)) throw Error(created.error);
     expect(created.folder).toContain("-v" + p.revision + "-");
@@ -910,6 +940,7 @@ test.each(["failed", "cancelled"] as const)(
     expect(manifest.captionRevisions).toEqual([]);
     expect(manifest.notes).toBeUndefined();
     expect(manifest.contributions).toBeUndefined();
+    expect(manifest.photoAccounts).toBeUndefined();
     expect(manifest.revisions.map((r) => r.edl.revision)).toEqual([1, 2]);
     expect(manifest.revisions.at(-1)!.edl.acts).toEqual(p.edl!.acts);
     const archivedFilms = [
