@@ -77,6 +77,11 @@ test("audition a measured bridge on the photo and compare the saved entrance at 
       p,
     });
   await page.goto("/");
+  // Mount only after Home is listening. A shelf must never silence a
+  // separate edit monitor, which mixes more than one source on purpose.
+  await expect(
+    page.getByRole("heading", { name: "Mis proyectos" }),
+  ).toBeVisible();
   await mount();
   const bench = page.locator(".bench");
   await bench.getByText("Ajuste fino y sonido de la toma").click();
