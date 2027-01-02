@@ -44,6 +44,7 @@ import {
   answerAudioCuts,
   musicPauses,
   sameMusicPause,
+  restoreScore,
   hasScoredEnding,
   firstReturnShot,
 } from "../../mix";
@@ -394,7 +395,8 @@ export function applyPlan(
       const cut = cuts[i];
       if (
         cut.keepOriginalAudio === previous.keepOriginalAudio &&
-        !!cut.muteMusic === !!previous.muteMusic
+        !!cut.muteMusic === !!previous.muteMusic &&
+        sameMusicPause(cut, previous)
       ) {
         acts = replaceAt(acts, i, previous);
         continue;
@@ -407,6 +409,13 @@ export function applyPlan(
         );
       if (!!cut.muteMusic !== !!previous.muteMusic)
         changes.push(prefix + (cut.muteMusic ? "sin música" : "con música"));
+      else if (!sameMusicPause(cut, previous))
+        changes.push(
+          prefix +
+            (cut.muteMusic
+              ? "pausa del fragmento retirada"
+              : "música en toda la toma"),
+        );
     }
     edl = proposedEdit(p, { acts });
     staged.clear();
@@ -502,7 +511,12 @@ export function applyPlan(
         }
         if (!staged.has(i)) staged.set(i, cut);
         mixed.add(windowKey(cut));
-        acts = replaceAt(acts, i, { ...cut, ...mix });
+        const next = { ...cut, ...mix };
+        acts = replaceAt(
+          acts,
+          i,
+          mix.muteMusic === false ? restoreScore(next) : next,
+        );
         continue;
       }
     }

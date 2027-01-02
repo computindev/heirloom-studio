@@ -102,6 +102,11 @@ export function sameMusicPause(a: Piece, b: Piece) {
   );
 }
 
+export function restoreScore(cut: Piece): Piece {
+  const { musicPause, ...rest } = cut;
+  return { ...rest, muteMusic: false };
+}
+
 export function validMusicPause(cut: Piece, clip: Catalog["clips"][number]) {
   const range = cut.musicPause;
   return (

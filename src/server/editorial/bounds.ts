@@ -130,7 +130,8 @@ export function edit(
         if (x.cutawayPhotoId)
           fail("Quita la foto de la toma antes de sustituir la grabación.");
         if (next.clipId !== a.clipId) delete next.originalReduction;
-        delete next.musicPause;
+        if (x.clipId !== a.clipId || x.inFrame !== a.start)
+          delete next.musicPause;
         next.clipId = a.clipId;
         next.inFrame = a.start;
         next.outFrame = a.start + x.outFrame - x.inFrame;

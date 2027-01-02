@@ -1,3 +1,4 @@
+import { pausedSource, restoreScore } from "./mix";
 import { archivalSilence } from "./archival-silence";
 import {
   candidate,
@@ -405,7 +406,7 @@ export function ideas(
       );
       return acts.map((act) =>
         act.map((c) => ({
-          ...c,
+          ...(muteMusic === false ? restoreScore(c) : c),
           keepOriginalAudio: false,
           // "Sin voz" keeps deliberate rests. Only "solo música" or
           // "con música" explicitly puts the score back under every shot.
@@ -427,7 +428,11 @@ export function ideas(
       (muteMusic && !framed.flat().some((c) => c.keepOriginalAudio))
     )
       return framed;
-    return framed.map((act) => act.map((c) => ({ ...c, muteMusic })));
+    return framed.map((act) =>
+      act.map((c) =>
+        muteMusic === false ? restoreScore(c) : { ...c, muteMusic },
+      ),
+    );
   };
   // A phrasing pass can move a shot, complete a conversation or silence it.
   // Confirm the requested moments against the final edit, including its mix.
@@ -462,7 +467,7 @@ export function ideas(
             .some(
               (c) => byId.get(c.clipId)?.hasAudio && !c.keepOriginalAudio,
             )) ||
-        (muteMusic === false && acts.flat().some((c) => c.muteMusic)))
+        (muteMusic === false && acts.flat().some((c) => pausedSource(c))))
     )
       missing.push("cambio de sonido · se conserva la mezcla de cada toma");
     if (

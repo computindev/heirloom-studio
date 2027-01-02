@@ -1,12 +1,20 @@
 import { plainLook } from "../src/agent/types";
 import { readDraftFile, writeDraftFile } from "../src/draft-file";
 import { expect, test } from "vitest";
-import { clean, move } from "../src/arrange";
+import { clean, ideas, move } from "../src/arrange";
 import { roll, rollLimits } from "../src/cutting";
-import { answerChoices, keepShot, momentAt } from "../src/kept-moment";
+import {
+  answerChoices,
+  keepShot,
+  momentAt,
+  momentConflict,
+} from "../src/kept-moment";
 import { firstReturnShot, musicPauses, setMusicPassage } from "../src/mix";
 import { changedAnswerPhoto } from "../src/proposal-answer";
 import { compile, edit } from "../src/server/editorial/bounds";
+import { applyPlan } from "../src/server/agent/apply";
+import { localPlan } from "../src/server/agent/local";
+import { suggestScene } from "../src/server/editorial/story";
 import { captionProject } from "./caption-project";
 
 const project = captionProject();
@@ -194,3 +202,88 @@ test.each([
     }
   },
 );
+
+test("reselecting the same source and start preserves the existing music decision", () => {
+  const piece = {
+    ...baseline[1][0],
+    keepOriginalAudio: false,
+    musicPause: { inFrame: 63, outFrame: 70 },
+  };
+  const edl = compile(
+    { acts: [baseline[0], [piece], baseline[2]] },
+    catalog,
+    4,
+  );
+  const next = edit(edl, catalog, {
+    projectId: project.id,
+    expectedRevision: 4,
+    commandId: "same",
+    action: "edit",
+    cutId: "1-0",
+    change: { op: "replace", clipId: piece.clipId, start: piece.inFrame },
+  });
+  expect(next.acts).toEqual(edl.acts);
+});
+
+function sharedPauseProject() {
+  const p = captionProject(null, { voice: [] });
+  p.musicFrames = p.targetFrames;
+  p.edl = compile(
+    { acts: setMusicPassage(baseline, 1, pause) },
+    p.catalog!,
+    p.revision,
+  );
+  return p;
+}
+
+test.each(["con música", "solo música"])(
+  "the selected shot regains its score through both director entry points: %s",
+  (request) => {
+    const p = sharedPauseProject();
+    const before = clean(p.edl!);
+    const proposal = applyPlan(p, localPlan(request + " en la toma 2", 1, 3));
+    const direct = suggestScene(p.edl!, p.catalog!, "1-0", request);
+    expect(proposal.candidate).toBeDefined();
+    for (const acts of [proposal.candidate!.acts, clean(direct)]) {
+      expect(acts[0]).toEqual(before[0]);
+      expect(acts[2]).toEqual(before[2]);
+      expect(acts[1][0]).not.toHaveProperty("musicPause");
+      expect(acts[1][0].keepOriginalAudio).toBe(request === "con música");
+      expect(musicPauses(acts.flat())).toEqual([{ start: 85, end: 97 }]);
+    }
+    expect(clean(p.edl!)).toEqual(before);
+  },
+);
+
+test.each(["con música", "solo música"])(
+  "a film-wide recipe restores the score in all partial pauses: %s",
+  (request) => {
+    const p = sharedPauseProject();
+    const versions = ideas(p, request);
+    expect(versions.length).toBeGreaterThan(0);
+    for (const version of versions) {
+      expect(musicPauses(version.acts.flat())).toEqual([]);
+      expect(version.missing).toEqual([]);
+    }
+  },
+);
+
+test("explicit score restoration respects the saved protected mix and reports an unapplied whole-film request", () => {
+  const p = sharedPauseProject();
+  const mark = keepShot(p.edl!.acts[1][0], p.catalog!);
+  p.edl = { ...p.edl!, keptMoment: mark };
+  expect(() =>
+    applyPlan(p, localPlan("con música en la toma 2", 1, 3)),
+  ).toThrow(expect.objectContaining({ reason: momentConflict }));
+  expect(() => suggestScene(p.edl!, p.catalog!, "1-0", "con música")).toThrow(
+    expect.objectContaining({ reason: momentConflict }),
+  );
+  const versions = ideas(p, "con música");
+  expect(versions.length).toBeGreaterThan(0);
+  for (const version of versions) {
+    expect(momentAt(version.acts.flat(), mark)).toBeGreaterThanOrEqual(0);
+    expect(version.missing).toContain(
+      "cambio de sonido · se conserva la mezcla de cada toma",
+    );
+  }
+});
