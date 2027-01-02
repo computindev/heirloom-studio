@@ -37,4 +37,3 @@ pnpm exec playwright test tests/phrase-transfer.spec.ts --workers=1
 ```
 
 Tests cover a changed year, a stale review after editing, duplicate approval, a source with different playback bytes, excerpts with reserved audio, individually selected phrases and a real project recovery. The real listening trial used approved public-domain material. No family has assessed the wording or granted access to their own files for this check.
-
