@@ -16,6 +16,7 @@ import { momentUrl } from "../src/clip-search";
 import { capturePassage } from "./passage-capture";
 import { hash } from "../src/server/editorial/bounds";
 import { readStore, writeStore } from "../src/server/editorial/year-store";
+import { editingDigest, editingFiles } from "../src/server/media/editing-files";
 import { emptyNotes } from "../src/server/editorial/years";
 
 const privateWords =
@@ -1565,6 +1566,174 @@ test("la misma frase en distintos años se escucha por separado y caduca al camb
   } finally {
     setProject.run(previous, id);
     setYear(String(savedNote.data));
+    db.close();
+  }
+});
+
+test("dos grabaciones marcadas salen con una pausa y dejan de ofrecerse tras retirar una frase", async ({
+  page,
+}) => {
+  const { WORKSPACE_ROOT: root } = JSON.parse(process.env.HS_TEST_ENV!);
+  const db = new DatabaseSync(join(root, "jobs.sqlite"), { timeout: 5000 });
+  const ids = [1, 2].map((n) => "20200000-0000-4000-8000-00000000000" + n);
+  const read = db.prepare("SELECT data FROM projects WHERE id=?");
+  const save = db.prepare("UPDATE projects SET data=? WHERE id=?");
+  const before = ids.map((id) => String(read.get(id)!.data));
+  const notes = ids.map(
+    (id) =>
+      readStore(root, (n) =>
+        n!.prepare("SELECT data FROM memories WHERE project=?").get(id)!,
+      ).data,
+  );
+  const update = (i: number, contents: string) =>
+    writeStore(root, (n) =>
+      n
+        .prepare("UPDATE memories SET data=? WHERE project=?")
+        .run(contents, ids[i]),
+    );
+  const tmp: string[] = [];
+  try {
+    for (const [i, id] of ids.entries()) {
+      const p: Project = JSON.parse(before[i]);
+      const c = { ...p.catalog!.clips[0], reservedVoice: null };
+      p.catalog = { ...p.catalog!, clips: [c] };
+      const file = (name: string) => join(root, id, "artifacts", name);
+      const picture = file(c.clipId + ".mov"),
+        sound = file(c.clipId + ".wav");
+      copyFileSync(file(c.proxyId), picture);
+      tmp.push(picture, sound);
+      execFileSync("ffmpeg", [
+        "-v",
+        "error",
+        "-i",
+        file(c.proxyId),
+        "-vn",
+        "-ar",
+        "48000",
+        "-ac",
+        "2",
+        sound,
+      ]);
+      const sums = new Map(
+        editingFiles(c).map((name) => [
+          name,
+          createHash("sha256")
+            .update(readFileSync(file(name)))
+            .digest("hex"),
+        ]),
+      );
+      p.editingDigests = { [c.clipId]: editingDigest(c, (n) => sums.get(n)!) };
+      save.run(JSON.stringify(p), id);
+      const notebook = JSON.parse(String(notes[i]));
+      notebook.entries[0].year = i ? 2007 : 1998;
+      notebook.voiceMarks = [
+        {
+          sourceHash: c.sourceHash,
+          words: "Ya llegó el tren",
+          inFrame: i ? 12 : 32,
+          outFrame: i ? 42 : 68,
+        },
+      ];
+      update(i, JSON.stringify(notebook));
+    }
+    await page.setViewportSize({ width: 320, height: 710 });
+    await page.goto("/");
+    await page
+      .getByRole("button", { name: "Buscar recuerdos en mis proyectos" })
+      .click();
+    const form = page.getByRole("search", {
+      name: "Buscar en la biblioteca local",
+    });
+    const box = form.getByRole("searchbox");
+    await box.fill("llegó el tren");
+    await form.getByLabel(/Escuchar la misma frase/).check();
+    await box.press("Enter");
+    const screen = page.getByRole("region", {
+      name: "Dos grabaciones, dos años",
+    });
+    const start = screen.getByRole("button", { name: /Ver juntos/ });
+    const player = screen.locator("video");
+    const saveMovie = screen.getByRole("button", {
+      name: /Descargar estos fragmentos/,
+    });
+    await expect(start).toBeVisible();
+    await expect(player).toHaveCount(0);
+    const marked = String(read.get(ids[0])!.data);
+    const older = JSON.parse(marked);
+    delete older.editingDigests;
+    save.run(JSON.stringify(older), ids[0]);
+    await box.press("Enter");
+    await expect(
+      page.getByText(/Falta la verificación de origen/),
+    ).toBeVisible();
+    await expect(start).toHaveCount(0);
+    await expect(
+      page.getByText("Frase marcada por ti", { exact: true }),
+    ).toHaveCount(2);
+    save.run(marked, ids[0]);
+    await box.press("Enter");
+    await expect(start).toBeVisible();
+    const waiting = page.waitForResponse(
+      (r) => r.request().postData()?.includes('"first"') ?? false,
+    );
+    await start.focus();
+    await page.keyboard.press("Enter");
+    const reviewed = await waiting;
+    expect(reviewed.status()).toBe(200);
+    expect(reviewed.headers()["cache-control"]).toContain("no-store");
+    await expect(player).toHaveAttribute(
+      "controlslist",
+      "nodownload noremoteplayback",
+    );
+    await expect(player).toHaveJSProperty("disablePictureInPicture", true);
+    await expect(player).toHaveJSProperty("disableRemotePlayback", true);
+    expect(reviewed.url()).not.toMatch(/tren|1998|2007/);
+    await expect
+      .poll(() => player.evaluate((v: HTMLVideoElement) => v.readyState))
+      .toBeGreaterThan(0);
+    await player.evaluate((v: HTMLVideoElement) => {
+      v.currentTime = v.duration - 0.4;
+      return v.play();
+    });
+    await expect(screen.getByText(/Quedó una parte sin ver/)).toBeVisible();
+    await expect(saveMovie).toHaveCount(0);
+    await screen
+      .getByRole("button", { name: "Volver a ver desde el principio" })
+      .click();
+    await expect(screen.getByText("Pausa · Otra grabación")).toBeVisible();
+    await page.evaluate(() => window.dispatchEvent(new Event("pagehide")));
+    await expect(player).toHaveJSProperty("paused", true);
+    await expect(saveMovie).toHaveCount(0);
+    await player.evaluate((v: HTMLVideoElement) => v.play());
+    await expect(saveMovie).toHaveCount(0);
+    await expect(saveMovie).toBeVisible();
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth),
+    ).toBe(320);
+    const event = page.waitForEvent("download");
+    await saveMovie.click();
+    const download = await event;
+    expect(download.suggestedFilename()).toBe("Dos-grabaciones.mp4");
+    const bytes = readFileSync(await download.path());
+    expect(bytes.equals(await reviewed.body())).toBe(true);
+    expect(streamFrames(bytes)).toContainEqual({
+      codec_type: "video",
+      nb_read_frames: "111",
+    });
+    update(1, String(notes[1]));
+    const blocked = page.waitForResponse(
+      (r) => r.request().postData()?.includes("prepared") ?? false,
+    );
+    await saveMovie.click();
+    expect((await blocked).status()).toBe(409);
+    await expect(screen).toHaveCount(0);
+    await expect(page.getByText(/Vuelve a buscar la frase/)).toBeVisible();
+  } finally {
+    ids.forEach((id, i) => {
+      save.run(before[i], id);
+      update(i, String(notes[i]));
+    });
+    for (const path of tmp) unlinkSync(path);
     db.close();
   }
 });

@@ -680,6 +680,21 @@ test("only the owner comparison can find a privately marked phrase and it respec
     },
   ];
   const got = findMemories([a, b], compare, notes);
+  // When the page is limited to one recording per year, a deliberate owner
+  // mark takes priority over a transcript-only hit from the same year.
+  const auto = datedRecording("other");
+  const ordered = findMemories([auto, a, b], compare, (id) =>
+    id === "other" ? [datedNote(id, 1990)] : notes(id),
+  );
+  expect(ordered.matches.map((m) => m.projectId)).toEqual(["a", "b"]);
+  const pinned = { ...b, editingDigests: { "original-b": "private-digest" } };
+  const verified = findMemories([auto, a, pinned], compare, notes);
+  expect(verified.matches).toMatchObject([
+    { projectId: "a" },
+    { projectId: "b", canJoinMovie: true },
+  ]);
+  expect(verified.matches[0]).not.toHaveProperty("canJoinMovie");
+  expect(JSON.stringify(verified)).not.toContain("private-digest");
   expect(got.matches).toMatchObject(
     [1970, 1990].map((documentedYear) => ({
       documentedYear,

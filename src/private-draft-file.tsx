@@ -118,6 +118,12 @@ export function PrivateDraftFile({
   const request = useRef(0);
   const opener = useRef<HTMLInputElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
+  // Do this in the same commit that mounts the review. A later frame can
+  // otherwise interrupt a selection or paste in a field the owner has moved to.
+  useLayoutEffect(() => {
+    if (copy && document.activeElement === opener.current)
+      heading.current?.focus();
+  }, [copy]);
   const signal = projectSignal(p);
   const blocked = pendingRecovery || disabled;
   // Clear private review data on a different local decision, changed subject,
@@ -189,7 +195,6 @@ export function PrivateDraftFile({
       if (latest !== signal) throw new DraftFileError(staleDraftFile);
       if (file) {
         offer(next);
-        requestAnimationFrame(() => heading.current?.focus());
       } else {
         offer(undefined);
         restore(next);
