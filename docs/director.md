@@ -135,3 +135,9 @@ Si prefieres la cámara, **Probar sin la foto** cambia esa toma en el borrador. 
 En **Montaje**, elige la toma y comprueba que se oiga **Sonido original**. Abre **Ajuste fino y sonido de la toma → Pausar la música en un fragmento**. Sitúa el cursor en el primer fotograma y pulsa **Marcar inicio**. Avanza hasta el último que quieras dejar sin música y pulsa **Pausar hasta aquí**. Los dos extremos quedan incluidos.
 
 Pulsa **Escuchar la pausa con contexto** para oír la entrada y la vuelta de la música. La pausa sigue a la grabación aunque muevas el corte. Si quitas la música de toda la toma, la pausa queda guardada para cuando la vuelvas a activar. Cada tramo continuo admite una pausa. Puedes reemplazarla, quitarla o deshacer el cambio. Si protegiste una respuesta, comprueba que la pausa respete también el principio y el final de sus palabras. [Prueba con una grabación real](validation/music-passage.md).
+
+## Volver a oír la voz de la primera película
+
+Si el primer montaje conservó las imágenes y dejó la voz fuera, abre el aviso de **Clips** y escucha el original. Si aparece **Probar el sonido en Montaje**, revisa el tramo y cuánto se alargará la película. Pulsa **Escuchar la prueba** y reproduce con sonido. La propuesta mantiene la grabación continua y quita la música de ese tramo.
+
+Con **Usar en el borrador** puedes probarlo y deshacerlo. La primera película se conserva al exportar la nueva. Si ya hay otra decisión pendiente, falta una parte de la grabación o la voz es privada, la prueba puede quedar fuera de las opciones. [Ensayo con dos ediciones](validation/first-recording.md).

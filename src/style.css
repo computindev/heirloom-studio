@@ -2038,3 +2038,19 @@ details.usage small {
   padding: 0.55rem;
   font-variant-numeric: tabular-nums;
 }
+
+.recordingTrial > div {
+  flex: 1 0 min(100%, 22rem);
+}
+.recordingTrial p {
+  margin: 0.35rem 0;
+  line-height: 1.45;
+}
+.recordingTrial video {
+  max-height: min(48vh, 25rem);
+  flex-basis: 100%;
+  min-width: 0;
+}
+.recordingTrial button {
+  min-height: 44px;
+}
