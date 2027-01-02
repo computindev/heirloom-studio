@@ -1,6 +1,8 @@
 import type { Project } from "./schemas/commands";
 import { archivalSilence } from "./archival-silence";
 
+export const recordingBreakFrames = 45;
+
 export const finderLimits = {
   query: 140,
   projects: 48,
@@ -45,6 +47,7 @@ export type YearPhraseMatch = Omit<MemoryMatch, "clipId"> & {
   clipId?: never;
   documentedYear: number;
   yearReview?: string;
+  canJoinMovie?: true;
   outFrame: number;
 };
 export type FinderResult = {

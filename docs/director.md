@@ -36,6 +36,14 @@ Si un cambio afecta a la toma, usa **Deshacer**, elige **Proteger esta en su lug
 
 Si una versión anterior cambia la toma, aún puedes verla en **Vista previa** mientras esté en la lista de exportaciones. Para volver a proponerla o reimportar, quita la protección y guarda. Al recuperar un borrador de una versión anterior, prevalece la protección guardada en la versión actual.
 
+### Proteger la respuesta y cambiar la imagen
+
+En **Montaje**, elige la toma donde se oye la voz. Si hay una conversación detectada y completa, pulsa **Oír original** y reproduce el fragmento. Comprueba que la pregunta, la pausa y el final están ahí. **Incluir el contexto audible antes y después** puede añadir hasta un segundo antes y nueve décimas después, siempre que estén en el montaje. El indicador usa minutos, segundos y fotogramas a 30 fps.
+
+Pulsa **Proteger respuesta completa** para conservar esa grabación aunque cambies la foto. Puedes probar otra imagen en **Ajuste fino y sonido de la toma → Foto sobre la voz**, acortar los extremos libres o cambiar el orden. Las tomas que forman la respuesta quedan señaladas. La protección conserva el micrófono, su nivel por toma y las pausas de música durante ese intervalo. Mover la escena puede cambiar qué parte de la canción suena. Comprueba el resultado final en **Vista previa**.
+
+Hay una sola protección activa. Elegir otra reemplaza la anterior. Si la voz se corta o cambia su mezcla, usa **Deshacer**. Si la detección se saltó una palabra, vuelve a escuchar con contexto. Cuando falte una parte o no aparezca la opción, puedes ajustar los cortes y proteger la toma entera. Guarda y exporta solo cuando estés conforme.
+
 ## Una foto mientras sigue hablando
 
 En una película con grabaciones y fotos sin usar, escribe «Hazla más íntima, incluye más fotos y conserva la voz original en la segunda escena». También funciona “Make it more intimate, include more photographs and keep the original voice in the second scene.”
