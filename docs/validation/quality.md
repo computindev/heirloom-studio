@@ -140,6 +140,17 @@ This is a new assessment of all 18 definitions above, using the last reported sc
 | Television usability | 6 | 6 | M+A · medium in Chromium. Opening overlays concealed the new title in both films. Rechecking after the fix showed no obstruction at four times on each. | Screen size, physical input and family use remain open. |
 | Performance | 5 | 5 | M · high for this host. Both standalone films finished. A 38 ms wait and 109 dropped frames in the longer one warrant another trial under less load. | Compare on the intended viewing device. |
 
+## Update · [The picture over an answer](whole-answer.md)
+
+| Dimension | Before | Now | Evidence and confidence | Next check |
+| --- | ---: | ---: | --- | --- |
+| Authenticity | 8 | 8 | M+A · medium. The whole reply survives. The silhouette from another visit could imply the wrong speaker. I prefer the uninterrupted view. | Ask who a viewer thinks is speaking before giving any context. |
+| Photo integration | 7 | 7 | M+A · medium. All 65 intended frames matched. The photo has scale and light but competes with the exclamation. | Try the photo earlier in the wait. |
+| Audio preservation | 8 | 8 | M+A · high on this excerpt. Matched the whole AAC and heard the same two phrases. The independently measured trim loss is corrected. | Test precise edges on domestic speech with a changing score. |
+| Creative control | 8 | 8 | M+A · high for the tested choices. Reversible mark, two photographs, optional context, one blocked reduction and recovery in a new library. | Try several alternatives without first committing a mark. |
+| Recovery | 8 | 8 | M · high for the current format. Five editions rebuilt and every file verified. | Move between hardware and software versions. |
+| Emotional relevance | — | — | H · pending. Public footage cannot tell us which response a family would choose. | Obtain an unprompted preference from willing viewers. |
+
 ## What to ask a family
 
 With consent, let the family choose a scene and a viewer. Have them try the controls without prompts. Ask what felt missing, what they would take out, whether the voice sounded right and what should stay private. Invite them to keep a copy. Record voluntary replay or a request for another chapter only if they choose to tell us. No background analytics or automatic messages.
