@@ -21,3 +21,21 @@ Run `pnpm exec vitest run tests/answer-sound.test.ts --maxWorkers=1`. The test g
 ## Listening limits
 
 The music follows movie time. Moving the answer can put a different chord underneath it, and neighboring music pauses can reach into it during the usual 10-frame approach or 18-frame return. Whole-film level adjustment, limiting and AAC encoding follow the source mix. They can change the level or samples in a final export when the surrounding film changes. Trimming directly against a nonzero source sample can make a hard cut audible. This regression measures timing and levels with synthetic signals. Intelligibility with family speech requires a listening check.
+
+## The same speech on two FFmpeg releases
+
+The mobile journey originally required one correlation above 0.98 over the complete 4.1-second question and reply. On the first run of PR 97 this failed in CI. I reproduced the exact result using the Ubuntu 24.04 FFmpeg 6.1.1-3ubuntu5 and flite packages alongside the local Debian FFmpeg 7.1.5 installation. They synthesized different PCM for the same words. Comparing each AAC export against its own input at 12 kHz gave the following measurements.
+
+| Measurement | FFmpeg 6.1 | FFmpeg 7.1 |
+| --- | --- | --- |
+| Full 49,200 samples | 0.972973 | 0.986221 |
+| Best offset in a full cross-correlation | 0 samples | 0 samples |
+| Lowest similarity in any of the 108 spoken frames | 0.98571 | 0.98944 |
+| Gain over those frames | +2.74 to +11.62 dB | +4.19 to +11.13 dB |
+| Largest RMS in any of the 15 silent frames | 0.0000064 | 0.000032 |
+
+The two-pass master can change gain during a line. A single four-second ratio responded to that variation and let a strong word outweigh the loss of a quiet one. The browser test now compares each 400-sample speech frame separately at its unshifted timestamp with the same 0.98 requirement. In this calibrated example its amplitude must also stay between 0.8 and 5 times the original. Check every frame of the pause for RMS below 0.0001. The level bounds only apply to this fixture. The separate PCM tests retain sample-level checks before mastering. No render path or delivery threshold changed in response to the CI failure.
+
+Reproduce with `pnpm exec playwright test tests/whole-answer.spec.ts --workers=1` and FFmpeg plus ffprobe from the same release on PATH.
+
+Both releases also rejected four deliberately damaged decoded signals in the local analysis. A one-sample shift failed at the first frame. A 98% level cut at source frame 60 or 181 failed at that frame. Adding a 233 Hz tone of amplitude 0.00025 to frame 129 failed the pause check.
