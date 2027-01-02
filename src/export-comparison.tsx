@@ -442,8 +442,10 @@ export function ExportComparison({
           </div>
           <small>
             Entrega el visor junto al MP4 elegido para que tu familia pueda
-            marcar momentos sin conexión. Solo comparte una copia si quienes
-            aparecen están de acuerdo. Una vez entregada, no podrás retirarla.
+            marcar momentos sin conexión. Si te devuelven una respuesta para la
+            versión actual, ábrela en Montaje → Respuesta familiar. Solo
+            comparte una copia si quienes aparecen están de acuerdo. Una vez
+            entregada, no podrás retirarla.
           </small>
         </div>
       )}
