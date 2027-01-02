@@ -186,6 +186,9 @@ export async function pictureAudition(
   if (req.method !== "POST") return unavailable(405);
   if (preparing) return unavailable(429);
   preparing = true;
+  // A failure preparing this optional preview need not invalidate a
+  // response from the family. Only invalidate it for a lost edition.
+  let failure = 503;
   try {
     const signal = AbortSignal.any([req.signal, AbortSignal.timeout(120000)]);
     signal.throwIfAborted();
@@ -203,6 +206,7 @@ export async function pictureAudition(
     )
       return unavailable(400);
     projectId(data.projectId);
+    failure = 409;
     const copy = currentCopy(data.projectId);
     if (
       data.movieId !== copy.movieId ||
@@ -216,14 +220,16 @@ export async function pictureAudition(
     const clip = p.catalog!.clips.find((c) => c.clipId === window.clipId)!;
     const receipt = p.editingDigests?.[clip.clipId];
     const viewing = preparedDelivery(copy.file, copy.masterSha256);
-    if (!receipt || copy.editionDigests?.[clip.clipId] !== receipt || !viewing)
-      return unavailable(409);
+    if (!receipt || copy.editionDigests?.[clip.clipId] !== receipt)
+      return unavailable(422);
+    if (!viewing) return unavailable(412);
     const movie = viewing();
     if (
       data.sha256 !==
       (movie === copy.file ? copy.masterSha256 : await sha256(movie, signal))
     )
       return unavailable(409);
+    failure = 422;
     const path = (name: string) => inside(artifact(p, ""), artifact(p, name));
     const checks = [];
     const sums = new Map<string, string>();
@@ -233,8 +239,9 @@ export async function pictureAudition(
       sums.set(name, await sha256(file, signal));
     }
     if (editingDigest(clip, (id) => sums.get(id)!) !== receipt)
-      return unavailable(409);
+      return unavailable(422);
     checks.forEach((check) => check());
+    failure = 503;
     const bytes = await comparison(
       movie,
       path(masterId(clip)),
@@ -243,14 +250,16 @@ export async function pictureAudition(
       copy.frames,
       signal,
     );
+    failure = 409;
     const latest = currentCopy(data.projectId);
+    if (latest.snapshot !== copy.snapshot) return unavailable(409);
+    viewing();
+    failure = 422;
     if (
-      latest.snapshot !== copy.snapshot ||
       latest.editionDigests?.[clip.clipId] !== receipt ||
       latest.project.editingDigests?.[clip.clipId] !== receipt
     )
-      return unavailable(409);
-    viewing();
+      return unavailable(422);
     checks.forEach((check) => check());
     signal.throwIfAborted();
     return new Response(new Uint8Array(bytes), {
@@ -262,7 +271,7 @@ export async function pictureAudition(
       },
     });
   } catch {
-    return unavailable(409);
+    return unavailable(failure);
   } finally {
     preparing = false;
   }

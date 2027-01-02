@@ -201,6 +201,66 @@ export async function returnedMarks(page: Page, p: Project, frame: number) {
   await load(json);
   await keep.click();
   await expect(trial).toBeEnabled();
+  // The verified viewing copy can still be used when only the camera is unavailable.
+  for (const [status, text] of [
+    [503, "volver a intentarlo"],
+    [422, "grabación original"],
+  ] as const) {
+    await page.route(
+      response.url(),
+      (route) =>
+        route.fulfill({
+          status,
+          body: "",
+          headers: { "x-tss-raw": response.headers()["x-tss-raw"]! },
+        }),
+      { times: 1 },
+    );
+    await compare.click();
+    await expect(panel.getByRole("alert")).toContainText(text, {
+      timeout: 4000,
+    });
+    await expect(keep).toHaveAttribute("aria-pressed", "true");
+    await expect(delivered).toHaveJSProperty("paused", true);
+    await expect(compare).toBeFocused();
+  }
+  await expect(trial).toBeDisabled();
+  // Reuse the successful response after cancelling a blocked comparison,
+  // exactly as a delayed local media read could finish after the user moved on.
+  const receipt = await response.body();
+  let resume!: () => void, started!: () => void, finished!: () => void;
+  const paused = new Promise<void>((r) => (resume = r));
+  const requested = new Promise<void>((r) => (started = r));
+  const complete = new Promise<void>((r) => (finished = r));
+  await page.route(
+    response.url(),
+    async (route) => {
+      started();
+      await paused;
+      try {
+        await route.fulfill({
+          body: receipt,
+          status: 200,
+          headers: response.headers(),
+        });
+      } finally {
+        finished();
+      }
+    },
+    { times: 1 },
+  );
+  await compare.click();
+  await requested;
+  await panel.getByRole("button", { name: "Cancelar comparación" }).click();
+  await expect(compare).toBeEnabled();
+  await skip.click();
+  await expect(skip).toHaveAttribute("aria-pressed", "true");
+  resume();
+  await complete;
+  await expect(near).toHaveCount(0);
+  await expect(trial).toHaveCount(0);
+  await keep.click();
+  await expect(trial).toBeEnabled();
   expect(
     await page.evaluate(
       () => document.documentElement.scrollWidth - innerWidth,

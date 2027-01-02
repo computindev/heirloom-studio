@@ -45,6 +45,7 @@ export function ReturnedPicture({
   const eligible = span && p.editingDigests?.[span.clipId];
   const [audition, change] = useState<string>();
   const [building, prepare] = useState(false);
+  const [unverified, block] = useState(false);
   const [camera, choose] = useState(false);
   const [error, fail] = useState("");
   const [notice, report] = useState("");
@@ -100,6 +101,17 @@ export function ReturnedPicture({
         onUnavailable();
         return;
       }
+      if (response.status === 412) {
+        fail("Para comprobar de nuevo la película, vuelve a elegir la marca.");
+        return;
+      }
+      if (response.status === 422) {
+        block(true);
+        fail(
+          "No pude comprobar la grabación original. Puedes seguir viendo la película. Recupera los archivos de edición para cambiar la imagen.",
+        );
+        return;
+      }
       if (
         !response.ok ||
         response.headers.get("Content-Type") !== "video/mp4" ||
@@ -110,6 +122,7 @@ export function ReturnedPicture({
       const bytes = await response.blob();
       if (request.signal.aborted || !active()) return;
       if (!bytes.size || bytes.size > 12 * 1024 * 1024) throw Error();
+      block(false);
       media.current?.pause();
       focus.current = document.activeElement === compare.current;
       onReady(false);
@@ -234,7 +247,11 @@ export function ReturnedPicture({
                 role="group"
                 aria-label="Imagen sobre la respuesta"
                 onKeyDown={(e) => {
-                  if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+                  if (
+                    pending ||
+                    (e.key !== "ArrowLeft" && e.key !== "ArrowRight")
+                  )
+                    return;
                   e.preventDefault();
                   const raw = e.key === "ArrowRight";
                   pick(raw);
@@ -244,6 +261,7 @@ export function ReturnedPicture({
                 <button
                   type="button"
                   ref={photo}
+                  disabled={pending}
                   aria-pressed={!camera}
                   onClick={() => pick(false)}
                 >
@@ -252,6 +270,7 @@ export function ReturnedPicture({
                 <button
                   type="button"
                   ref={original}
+                  disabled={pending}
                   aria-pressed={camera}
                   onClick={() => pick(true)}
                 >
@@ -271,9 +290,22 @@ export function ReturnedPicture({
                 </button>
               </div>
               <small role="status">
-                {notice ||
-                  "Cambia la imagen mientras escuchas. El borrador sigue igual."}
+                {pending
+                  ? "Comprobando la toma antes de quitar la foto del borrador…"
+                  : notice ||
+                    "Cambia la imagen mientras escuchas. El borrador sigue igual."}
               </small>
+              {camera &&
+                (p.finish?.title ||
+                  p.finish?.credit ||
+                  p.finish?.dissolve ||
+                  p.finish?.crossfade) && (
+                  <small>
+                    La vista de cámara muestra la grabación sin textos ni
+                    transiciones durante la foto. Al exportar se mantienen los
+                    del montaje.
+                  </small>
+                )}
               <button type="button" disabled={pending} onClick={close}>
                 Volver a la película
               </button>
@@ -309,7 +341,11 @@ export function ReturnedPicture({
           {error && <small role="alert">{error}</small>}
           {(!audition || camera) && (
             <>
-              <button type="button" disabled={!enabled} onClick={onTry}>
+              <button
+                type="button"
+                disabled={!enabled || unverified}
+                onClick={onTry}
+              >
                 Probar sin la foto
               </button>
               <small>Solo cambia el borrador. Puedes deshacerlo.</small>
