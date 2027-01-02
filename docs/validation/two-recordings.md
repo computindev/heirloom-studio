@@ -38,3 +38,15 @@ pnpm exec vitest run tests/two-recordings.test.ts tests/finder.test.ts --maxWork
 pnpm exec playwright test tests/finder.spec.ts --workers=1
 pnpm typecheck
 ```
+
+## Other projects finishing during review
+
+CI reported HTTP 409 during the first preview with two workers. Running the case alone succeeded. Inserting a new catalog with distinct sources and no notes after the owner saw both years reproduced the same failure in isolation. Moving an unrelated project in the recent list also changed both review IDs. These are reproducible failure modes. The runner did not record the other worker's exact database write.
+
+The server still follows the same bounded search. It includes every scanned notebook with its contents, revision and scanned clip state. It counts original identities before checking eligibility across the entire scanned set, including unmarked copies. It sorts the project fingerprints and records which notebook sources have duplicates. An ordinary export changing only the recent order therefore leaves the review valid. A duplicate with no notes still blocks the other partner, as does a same-revision withdrawal in the other profile. A change to the notebook, the dated candidates that fit within 48 projects and 4,000 clips, or which result wins a year can still require another lookup. This conservatively includes changes to other notes in the scanned library.
+
+The regression runs the two recordings and first-film journeys together under FFmpeg 6.1. A separate server test reordered a third album while the first source was being read, checked both IDs, then added a duplicate and rejected playback and download. I also introduced a copy of a real five-clip Yellowstone catalog between finding both radio calls and requesting the film. I moved the catalog in the list during review. The MP4 matched the NASA trial byte for byte, playback finished at 8.867 s with three reported frame drops, and withdrawing the second mark in another browser still returned 409. No outside request occurred.
+
+```sh
+pnpm exec playwright test tests/finder.spec.ts tests/first-film.spec.ts --workers=2
+```
