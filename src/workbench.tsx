@@ -1215,9 +1215,13 @@ export function Workbench({
                         ·{" "}
                         {mark.answer?.mixChanges.length
                           ? "con cambios de mezcla"
-                          : mark.muteMusic
+                          : mark.muteMusic ||
+                              (pausedSource(mark)?.inFrame === mark.inFrame &&
+                                pausedSource(mark)?.outFrame === mark.outFrame)
                             ? "sin música"
-                            : "con música"}
+                            : pausedSource(mark)
+                              ? "pausa parcial de música"
+                              : "con música"}
                       </>
                     )}
                   </small>
