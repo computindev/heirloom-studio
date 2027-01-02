@@ -1,7 +1,7 @@
 import { chatAnswerCut } from "../proposal-answer";
 import { canCompareWind } from "../wind";
 import { archivalSilence } from "../archival-silence";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import {
@@ -20,6 +20,7 @@ import {
 import type { ReviewSide } from "../comparison";
 import { CompareEdits } from "../compare";
 import { albumPhotos, canIllustrate } from "../cutaway";
+import { draftPhotoChoices } from "../draft-photo";
 import { clean } from "../arrange";
 import { closingPhotos, photoRuns } from "../music-bridge";
 import { answerAudioCuts, firstReturnShot, pausedSource } from "../mix";
@@ -61,6 +62,7 @@ export function DirectorChat({
   stage,
 }: ChatProps) {
   useDirectorTools();
+  const albumDescription = useId();
   const modal = useRef<HTMLDialogElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);
   const bottom = useRef<HTMLDivElement>(null);
@@ -116,9 +118,21 @@ export function DirectorChat({
   );
   const photos = albumPhotos(p.catalog!);
   const target = cuts[selected - 1];
-  const showPhotos =
+  const stillChoices = useMemo(() => {
+    if (!open || provider !== "local" || unrelated || outdated || !clip?.photo)
+      return [];
+    const edit = {
+      acts: candidate?.acts ?? clean(p.edl!),
+      keptMoment: p.edl!.keptMoment,
+    };
+    const numbers = new Map(p.catalog!.clips.map((c, i) => [c.clipId, i + 1]));
+    return draftPhotoChoices(p, edit, selected - 1).map((c) => ({
+      c,
+      index: numbers.get(c.clipId)!,
+    }));
+  }, [p, selected, candidate, clip, open, provider, unrelated, outdated]);
+  const showOverlay =
     !unrelated &&
-    !!target &&
     provider === "local" &&
     !outdated &&
     photos.length > 0 &&
@@ -671,43 +685,62 @@ export function DirectorChat({
                 </select>
               </label>
             </div>
-            {showPhotos && (
+            {(showOverlay || stillChoices.length > 0) && (
               <details className="chatAlbum">
                 <summary>
-                  {target.cutawayPhotoId
-                    ? "Cambiar la foto"
-                    : "Elegir una foto"}{" "}
-                  sobre la toma {selected}
+                  {showOverlay
+                    ? (target.cutawayPhotoId
+                        ? "Cambiar la foto"
+                        : "Elegir una foto") +
+                      " sobre la toma " +
+                      selected
+                    : "Cambiar la foto de la toma " + selected}
                 </summary>
                 <small>
-                  La grabación seguirá sonando. Revisa la foto antes de aplicar
-                  el cambio.
+                  {showOverlay
+                    ? "La grabación seguirá sonando. Revisa la foto antes de aplicar el cambio."
+                    : "Elige otra foto del álbum para el mismo intervalo."}
                 </small>
                 <div
                   className="chatAlbumStrip"
                   aria-label="Fotos del álbum"
                   role="group"
                 >
-                  {photos.map(({ c, index }) => (
+                  {(showOverlay ? photos : stillChoices).map(({ c, index }) => (
                     <button
                       key={c.clipId}
                       type="button"
                       disabled={blocked || !!message.trim()}
+                      aria-describedby={
+                        c.description ? albumDescription + index : undefined
+                      }
                       aria-pressed={target.cutawayPhotoId === c.clipId}
                       onClick={(e) => {
                         const section = e.currentTarget.closest("details");
                         if (section) section.open = false;
                         example(
-                          "Pon la foto " + index + " en la toma " + selected,
+                          showOverlay
+                            ? "Pon la foto " + index + " en la toma " + selected
+                            : `Cambia la foto de la toma ${selected} por la foto ${index}`,
                         );
                       }}
                     >
                       <img
                         loading="lazy"
-                        src={"/api/media/" + p.id + "/" + c.keyframeIds[1]}
+                        src={
+                          "/api/media/" +
+                          p.id +
+                          "/" +
+                          c.keyframeIds[showOverlay ? 1 : 0]
+                        }
                         alt=""
                       />
                       Foto {index}
+                      {c.description && (
+                        <span id={albumDescription + index} hidden>
+                          {c.description}
+                        </span>
+                      )}
                     </button>
                   ))}
                 </div>

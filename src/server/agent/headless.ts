@@ -4,7 +4,10 @@ import { ownerDestination } from "../../agent/owner-review";
 import { windOption } from "../../wind";
 import { archivalSilence } from "../../archival-silence";
 import { EditRequestError } from "../../edit-request-error";
-import { reviewRecordingLevels } from "../../proposal-review";
+import {
+  reviewRecordingLevels,
+  reviewPhotoReplacement,
+} from "../../proposal-review";
 import { indexTimeline } from "../../comparison";
 import { editableFrames } from "../../photo-time";
 import { answerConflict, momentAt, momentConflict } from "../../kept-moment";
@@ -54,7 +57,7 @@ import {
 import { applyPlan, DirectorEditError } from "./apply";
 import { savedEditNotice } from "./proposal";
 import { readPlan } from "./contract";
-import { localPlan, returnScope, windScope } from "./local";
+import { localPlan, returnScope, windScope, photoScope } from "./local";
 
 export type Permissions = Readonly<{
   write: boolean;
@@ -154,7 +157,7 @@ export const descriptions: Record<Method, string> = {
   captions:
     "Extrae subtítulos audibles de la exportación actual verificada en JSON, SRT o WebVTT. Los tiempos corresponden a la película.",
   director:
-    "Prepara sin conexión una orden propose o un enlace al cuaderno de lugares. Usa la revisión y catalogHash de project. Numera las tomas desde 1. Consulta recovery.next y pide confirmación antes de continuar.",
+    "Prepara sin conexión una orden propose o un enlace al cuaderno de lugares. Usa la revisión y catalogHash de project. Numera las tomas desde 1. Para sustituir una foto del álbum, indica «Cambia la foto de la toma 3 por la foto 4» o «Termina con la foto 4». Consulta recovery.next y pide confirmación antes de continuar.",
   wait: "Espera un cambio de estado con after igual al stateToken anterior. Máximo 30 segundos.",
   command:
     "Ejecuta una orden local. Repite el mismo commandId solo para la misma orden. Si falla, consulta recovery.next.",
@@ -552,6 +555,14 @@ function project(p: Project, permissions: Permissions) {
                 indexTimeline(p.edl.acts.flat()),
                 indexTimeline(p.proposal.acts.flat()),
               )),
+            ...(p.edl &&
+              p.catalog && {
+                photoReplacement: reviewPhotoReplacement(
+                  indexTimeline(p.edl.acts.flat()),
+                  indexTimeline(p.proposal.acts.flat()),
+                  p.catalog.clips,
+                ),
+              }),
             keptMoment: protection(p.proposal),
             finish: mix(
               p.proposalSource === "history"
@@ -794,7 +805,9 @@ function director(
   if (!candidate)
     throw new Problem(
       "no_change",
-      local.reply === returnScope || local.reply === windScope
+      local.reply === returnScope ||
+        local.reply === windScope ||
+        local.reply === photoScope
         ? local.reply
         : plan.actions[0]?.op === "reduceWind"
           ? savedEditNotice
@@ -837,6 +850,13 @@ function director(
       "unchanged",
       p,
     ),
+    ...(candidate.expectedEditHash && {
+      photoReplacement: reviewPhotoReplacement(
+        indexTimeline(p.edl.acts.flat()),
+        indexTimeline(candidate.acts.flat()),
+        p.catalog.clips,
+      ),
+    }),
     operations: plan.actions.map(({ op }) => op),
     command: decode(Command, {
       action: "propose",
@@ -845,6 +865,9 @@ function director(
       expectedRevision,
       expectedCatalogHash,
       draft: { acts: candidate.acts },
+      ...(candidate.expectedEditHash && {
+        expectedEditHash: candidate.expectedEditHash,
+      }),
       ...(finish ? { finish } : {}),
     }),
   };

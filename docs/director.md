@@ -147,3 +147,5 @@ Con **Usar en el borrador** puedes probarlo y deshacerlo. La primera película s
 En **Montaje**, selecciona una foto y pulsa **Comparar fotos**. Mira ambas expresiones a tamaño completo. **Esc** conserva la que tenías. **Usar en esta toma** deja la alternativa en el borrador. Puedes deshacerla antes de guardar. Escucha de nuevo la llegada a la foto para decidir si quieres conservar el cambio.
 
 Studio ofrece fotos que caben en el mismo tiempo y que aún no aparecen en el montaje. Si la imagen está protegida, atraviesa una división entre actos o acompaña una voz como plano de recurso, la comparación individual no está disponible. Consulta [la prueba del cierre](validation/choose-ending.md).
+
+También puedes pedir **«Termina con la foto 3»** o **«Cambia la foto de la toma 3 por la foto 4»**. El número de foto corresponde al álbum. El de toma indica su lugar en la película. Compara las dos imágenes y escucha el mismo pasaje antes de aceptar. El Director respeta las protecciones. Al volver a la foto inicial, una propuesta que ya no cambia la película deja de estar disponible para aprobación.

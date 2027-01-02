@@ -16,6 +16,9 @@ const turn = S.Struct({
   previous: S.optionalKey(
     S.Struct({
       acts: Draft.fields.acts,
+      expectedEditHash: S.optionalKey(
+        S.String.check(S.isPattern(/^[0-9a-f]{64}$/)),
+      ),
       finish: Finish,
       uncovered: S.optionalKey(
         S.Array(

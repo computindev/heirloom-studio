@@ -57,7 +57,13 @@ import { finishHere, rememberLocalAudio } from "./finish-here";
 import "dotenv/config";
 import { geminiSetting } from "../google/credentials";
 import { suggestScene } from "../editorial/story";
-import { editSnapshot, proposedEdit, savedEditNotice } from "../agent/proposal";
+import {
+  checkPhotoDraft,
+  editSnapshot,
+  proposedEdit,
+  savedEditNotice,
+  checkedPhotoEditHash,
+} from "../agent/proposal";
 import { rememberOtherCut, reorderedShots } from "../editorial/other-cut";
 import { DatabaseSync } from "node:sqlite";
 import { initializeJobs } from "./initialize";
@@ -75,7 +81,7 @@ import {
 } from "node:fs";
 import { join, resolve, sep } from "node:path";
 import { randomUUID } from "node:crypto";
-import { Schema as S } from "effect";
+import { Array as Arr, Schema as S } from "effect";
 import {
   AgentCommand,
   Command,
@@ -665,7 +671,10 @@ function save(p: Project, checkpoint = false) {
     p.proposalSource = undefined;
     p.proposalChanges = undefined;
   }
-  if (p.proposalSource !== "agent") p.proposalReviewAnswerFor = undefined;
+  if (p.proposalSource !== "agent") {
+    p.proposalReviewAnswerFor = undefined;
+    p.proposalEditHash = undefined;
+  }
   if (p.proposalSource !== "history") {
     p.proposalFromRevision = undefined;
     // A scene or local recut inherits the existing look. Recompute the
@@ -1304,11 +1313,35 @@ function runCommand(
             throw Error("Revisa o descarta la propuesta pendiente.");
           if (p.edl?.catalogHash !== a.expectedCatalogHash)
             throw Error("El catálogo cambió. Vuelve a revisar el montaje.");
+          if (a.expectedEditHash) checkedPhotoEditHash(p, a.expectedEditHash);
+          p.proposalEditHash = a.expectedEditHash;
+          p.proposalChanges = undefined;
           if (a.reviewAnswerFor) {
             p.proposal = requestedPhotoEdit(p, a, a.reviewAnswerFor);
             p.proposalFinish = p.finish;
           } else {
             p.proposal = proposedEdit(p, a.draft);
+            // A still substitution keeps the original technical cuts, including
+            // unlocked shots and IDs used by existing review notes.
+            if (a.expectedEditHash && p.edl) {
+              const saved = p.edl;
+              checkPhotoDraft(p, p.proposal.acts);
+              if (
+                editSnapshot(p.proposal.acts, a.finish ?? p.finish) ===
+                editSnapshot(saved.acts, p.finish)
+              )
+                throw Error(savedEditNotice);
+              p.proposal = {
+                ...p.proposal,
+                acts: p.proposal.acts.map((act, i) =>
+                  Arr.map(act, (cut, j) => ({
+                    ...saved.acts[i][j],
+                    clipId: cut.clipId,
+                  })),
+                ),
+              };
+              p.proposalChanges = p.changes;
+            }
             // Comparing the same microphone must preserve the saved cut locks.
             if (
               p.edl &&
@@ -1330,7 +1363,6 @@ function runCommand(
           p.proposalReviewAnswerFor = a.reviewAnswerFor;
           p.proposalId = randomUUID();
           p.proposalSource = "agent";
-          p.proposalChanges = undefined;
         }
         if (a.action === "shorterTarget") {
           if (
@@ -1453,6 +1485,7 @@ function runCommand(
             throw Error("No hay propuesta vigente.");
           if (p.proposalReviewAnswerFor && !("keepAnswer" in a))
             throw Error(ownerAnswerRequired);
+          if (p.proposalEditHash) checkedPhotoEditHash(p, p.proposalEditHash);
           const mark =
             "keepAnswer" in a ? approvedAnswer(p, a) : p.edl?.keptMoment;
           if (p.proposalSource === "history") {
@@ -1504,7 +1537,11 @@ function runCommand(
             operation = "restoreVersion";
           // A photo and answer reviewed together are a manual edit. Keep
           // unrelated unlocked cuts in place during automatic-project QA.
-          if (a.action === "accept" && "keepAnswer" in a) operation = "save";
+          if (
+            a.action === "accept" &&
+            ("keepAnswer" in a || p.proposalEditHash)
+          )
+            operation = "save";
           // Only an explicit alternative may skip the cached director and
           // return a proposal. A first cut can already exist on disk when a
           // worker resumes after a checkpoint or the user retries the export.

@@ -1,3 +1,7 @@
+import { applyPlan } from "../src/server/agent/apply";
+import { localPlan } from "../src/server/agent/local";
+import { numberedAlbum } from "./numbered-album";
+
 import { expect, test } from "vitest";
 import { clean } from "../src/arrange";
 import { draftPhotoChoices, replaceDraftPhoto } from "../src/draft-photo";
@@ -132,4 +136,89 @@ test("uses long-still capacity only for compatible masters and checks the whole 
   expect(replaceDraftPhoto(p, edit, 2, near)).toBeDefined();
   edit.acts[0][0] = { ...edit.acts[0][0], outFrame: 500 };
   expect(replaceDraftPhoto(p, edit, 2, near)).toBeUndefined();
+});
+
+test.each([
+  "Cambia la foto de la toma 3 por la foto 4",
+  "Replace the photo in shot 3 with photo 4",
+  "Termina con la foto 4",
+  "End with photo 4",
+])("the director replaces exactly one still for %s", (message) => {
+  const p = numberedAlbum();
+  const initial = clean(p.edl!);
+  const prior = applyPlan(p, localPlan("Título: Río", 1, 3)).candidate!;
+  const result = applyPlan(p, localPlan(message, 1, 3), prior);
+  expect(result.candidate?.acts).toEqual([
+    initial[0],
+    initial[1],
+    [{ ...initial[2][0], clipId: "still-4" }],
+  ]);
+  expect(result.candidate?.finish.title).toBe("Río");
+  expect(result.changes.join(" ")).toMatch(/Toma 3.*foto 3.*foto 4/i);
+  expect(clean(p.edl!)).toEqual(initial);
+});
+
+test("numbered still requests require one target and never fall back to covering a recording", () => {
+  const p = numberedAlbum();
+  const ask = (s: string) => applyPlan(p, localPlan(s, 1, 3));
+  for (const s of [
+    "Cambia la foto por la foto 4",
+    "End with photo 4 and shorten shot 2 by 3 frames",
+    "Replace the photo in shot 3 with photo 4 or photo 5",
+    "End with photo 4 and end with photo 5",
+  ])
+    expect(ask(s).candidate).toBeUndefined();
+  expect(() => ask("Replace the photo in shot 1 with photo 4")).toThrow();
+  expect(ask("Pon la foto 4 en la toma 1").candidate?.acts[0][0]).toMatchObject(
+    {
+      clipId: "voice",
+      cutawayPhotoId: "still-4",
+      keepOriginalAudio: true,
+    },
+  );
+  expect(() => ask("Termina con la foto 2")).toThrow();
+  p.edl = {
+    ...p.edl!,
+    keptMoment: keepShot(p.edl!.acts[2][0], p.catalog!, p.edl!.acts.flat()),
+  };
+  expect(() => ask("Termina con la foto 4")).toThrow();
+});
+
+test("changing back to the saved photograph clears the preview, unless another finish is pending", () => {
+  const p = numberedAlbum();
+  const initial = applyPlan(
+    p,
+    localPlan("Termina con la foto 4", 1, 3),
+  ).candidate!;
+  const back = localPlan("Termina con la foto 3", 1, 3);
+  const undo = applyPlan(p, back, initial);
+  expect(undo.candidate).toBeUndefined();
+  expect(undo.restoredSaved).toBe(true);
+  const titled = applyPlan(
+    p,
+    localPlan("Título: Río", 1, 3),
+    initial,
+  ).candidate!;
+  const same = applyPlan(p, back, titled);
+  expect(same.candidate?.finish.title).toBe("Río");
+  expect(same.candidate?.acts).toEqual(clean(p.edl!));
+  expect(same.restoredSaved).toBeUndefined();
+});
+test("a cumulative still request can change the same photo but keeps the review to one interval", () => {
+  const p = numberedAlbum();
+  const initial = applyPlan(
+    p,
+    localPlan("Termina con la foto 4", 1, 3),
+  ).candidate!;
+  const replace = applyPlan(
+    p,
+    localPlan("Termina con la foto 5", 1, 3),
+    initial,
+  );
+  expect(replace.candidate?.acts[2][0].clipId).toEqual("still-5");
+  const swap = localPlan("Cambia la foto de la toma 2 por la foto 5", 1, 3);
+  expect(() => applyPlan(p, swap, initial)).toThrow(/revisa|revisión/i);
+  expect(() =>
+    applyPlan(p, localPlan("Acorta la toma 2 en 3 fotogramas", 1, 3), initial),
+  ).toThrow(/revisa|revisión/i);
 });

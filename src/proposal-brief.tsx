@@ -7,6 +7,7 @@ import { CompareEdits, type InspectMoment } from "./compare";
 import type { ReviewSide } from "./comparison";
 import {
   reviewVersion,
+  reviewPhotoReplacement,
   recordingDb,
   reviewRecordingLevels,
   finishChanges,
@@ -263,6 +264,15 @@ export function ProposalBrief({
       () => reviewRecordingLevels(saved.timeline, proposal.timeline),
       [saved, proposal],
     );
+  const photo = useMemo(
+    () =>
+      reviewPhotoReplacement(
+        saved.timeline,
+        proposal.timeline,
+        saved.clips.values(),
+      ),
+    [saved, proposal],
+  );
   const stops = useMemo(
     () => reviewStops(saved, proposal, levels),
     [saved, proposal, levels],
@@ -278,6 +288,29 @@ export function ProposalBrief({
         <RequestedPhoto p={p} saved={saved} proposal={proposal} />
       ) : (
         <p className="reviewLead">{selectionChange(saved, proposal)}</p>
+      )}
+      {photo && (
+        <div className="replacementPhotos">
+          {(
+            [
+              ["Guardada", photo.beforePhoto],
+              ["Propuesta", photo.afterPhoto],
+            ] as const
+          ).map(([side, number]) => {
+            const source = p.catalog!.clips[number - 1];
+            return (
+              <figure key={side}>
+                <img
+                  src={"/api/media/" + p.id + "/" + source.keyframeIds[0]}
+                  alt={source.description ?? ""}
+                />
+                <figcaption>
+                  {side} · Foto {number}
+                </figcaption>
+              </figure>
+            );
+          })}
+        </div>
       )}
       <div className="reviewColumns">
         <div>

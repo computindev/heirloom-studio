@@ -7,7 +7,13 @@ import {
   geminiSetting,
   parseAgentKey,
 } from "../google/credentials";
-import { localPlan, reviewMovement, returnScope, windScope } from "./local";
+import {
+  localPlan,
+  reviewMovement,
+  returnScope,
+  windScope,
+  photoScope,
+} from "./local";
 import { proposedEdit } from "./proposal";
 
 const instructions = [
@@ -27,6 +33,7 @@ const instructions = [
   "intimate suaviza las transiciones y deja espacio a la grabación, sin reordenar la película. Para pedir más intimidad junto a fotos o voz utiliza intimate, no arrange.",
   "photos añade fotografías del álbum sobre grabaciones conservando el audio original. shot indica la toma preferida. No eliges nombres ni archivos. cutaway muestra una foto en una sola toma con audio original, o la retira si text es quitar. Si se pide conservar la voz de una escena concreta, usa scene con audio para esa toma antes de photos y usa el mismo número en ambas.",
   "Para una foto numerada indica cutaway con text foto y en amount el número de catálogo que la persona indique explícitamente. Nunca inventes el número. Para añadir fotos dentro de una secuencia de fotos usa photos con text serie como última acción.",
+  "Para sustituir una foto de una toma por otra foto numerada o terminar con ella, usa solo replacePhoto con shot igual a la toma indicada (total para el cierre), amount igual al número de foto del álbum y text vacío. Si falta un número, pide aclaración.",
   "Si pide conservar la voz original mientras se muestran fotos, usa cutaway con text voz para ilustrar solo la toma indicada, dejando la grabación que ya se oye. No añadas scene.",
   "scene cambia una toma con una orden breve en español en text. Ejemplos válidos son sin música, con música, solo voz, sin voz, solo música, otra toma, abrazo, sonrisa, más movimiento, calma.",
   "passage desplaza la grabación completa. Solo para la orden única «Empieza la grabación en 1:09,40» o «Start the recording at 1:09.40». Usa el inicio indicado en text con formato minutos:ss,cc y amount 0. Nunca para una toma individual.",
@@ -200,7 +207,11 @@ export async function remotePlan(
       turn.shot,
       (turn.previous?.acts ?? p.edl!.acts).flat().length,
     );
-    if (expected.reply === returnScope || expected.reply === windScope)
+    if (
+      expected.reply === returnScope ||
+      expected.reply === windScope ||
+      expected.reply === photoScope
+    )
       return { plan: expected, tokens };
     if (plan.actions.length && expected.reply === reviewMovement)
       throw Error("unconfirmed move target");
@@ -209,6 +220,7 @@ export async function remotePlan(
     const scopeSensitive = (actions: typeof plan.actions) =>
       actions.some(
         (a) =>
+          a.op === "replacePhoto" ||
           a.op === "reduceWind" ||
           a.op === "passage" ||
           a.op === "deduplicate" ||

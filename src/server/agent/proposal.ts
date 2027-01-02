@@ -2,10 +2,64 @@ import { plainLook, type Look } from "../../agent/types";
 import type { Project } from "../../schemas/commands";
 import type { Draft } from "../../schemas/contracts";
 import { completeAudioAt, exchanges, sensitiveAudio } from "../../dialogue";
-import type { Piece } from "../../arrange";
+import { clean, type Piece } from "../../arrange";
+import { draftPhotoChoices } from "../../draft-photo";
+import { indexTimeline } from "../../comparison";
+import { reviewPhotoReplacement } from "../../proposal-review";
 import { EditRequestError } from "../../edit-request-error";
 import { editFrameLimit } from "../../scores";
-import { compile, withMoment } from "../editorial/bounds";
+import { compile, withMoment, hash } from "../editorial/bounds";
+
+// Numbered choices depend on the saved timeline, album order and failed
+// index entries. These can change while another client is reviewing a draft.
+export function checkedPhotoEditHash(p: Project, expected?: string) {
+  if (
+    !p.catalog ||
+    !p.edl ||
+    p.catalog.projectId !== p.id ||
+    hash(p.catalog) !== p.edl.catalogHash
+  )
+    throw Error("El catálogo cambió. Vuelve a revisar el montaje.");
+  const current = hash([
+    p.edl,
+    p.finish,
+    p.musicId,
+    p.musicFrames,
+    p.run.id,
+    Object.keys(p.indexErrors ?? {}).sort(),
+  ]);
+  if (p.edl.revision !== p.revision || (expected && current !== expected))
+    throw Error("La edición cambió. Recarga el proyecto.");
+  return current;
+}
+
+// A numbered change must remain reviewable against the saved film, even
+// after several chat turns. A title or other finish can accompany it.
+export function checkPhotoDraft(p: Project, acts: (typeof Draft.Type)["acts"]) {
+  const saved = p.edl!,
+    catalog = p.catalog!;
+  if (editSnapshot(saved.acts) === editSnapshot(acts)) return;
+  const change =
+    saved.acts.length === acts.length &&
+    saved.acts.every((act, i) => act.length === acts[i].length) &&
+    reviewPhotoReplacement(
+      indexTimeline(saved.acts.flat()),
+      indexTimeline(acts.flat()),
+      catalog.clips,
+    );
+  if (
+    !change ||
+    !draftPhotoChoices(
+      p,
+      { acts: clean(saved), keptMoment: saved.keptMoment },
+      change.shot - 1,
+    ).some((c) => c.clipId === catalog.clips[change.afterPhoto - 1].clipId)
+  )
+    throw new EditRequestError(
+      "Revisa primero el cambio de foto o deshaz la prueba antes de cambiar otra toma.",
+      "clarify_request",
+    );
+}
 
 // The local planner, BYOK providers, CLI and MCP all have the same boundaries.
 // A proposal is data only. It can never enqueue a render or change an original.

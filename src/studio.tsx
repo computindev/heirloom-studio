@@ -1637,6 +1637,9 @@ export function ProjectView({
                 expectedCatalogHash: p.edl!.catalogHash,
                 commandId: crypto.randomUUID(),
                 draft: { acts: draft.acts },
+                ...(draft.expectedEditHash && {
+                  expectedEditHash: draft.expectedEditHash,
+                }),
                 ...(reviewAnswerFor
                   ? { reviewAnswerFor }
                   : { finish: draft.finish }),
