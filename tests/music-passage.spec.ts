@@ -79,3 +79,46 @@ test("mark a laugh through an act boundary, listen to its original track, undo a
   await expect(compare.getByLabel("Posición del montaje")).toHaveValue("60");
   await expect(compare).toContainText("Con música");
 });
+
+test("the words and pin describe the music that the audience will actually hear", async ({page})=>{
+  const p=captionProject([
+    {inFrame:40,outFrame:74,text:"Te quiero, mamá.",intent:"tender"},
+    {inFrame:80,outFrame:105,text:"Y yo también.",intent:"tender"}
+  ]);
+  p.interpretDialogue=true;
+  const acts=p.edl!.acts;
+  p.edl={...p.edl!,acts:[acts[0],[{...acts[1][0],muteMusic:true}],[{...acts[2][0],muteMusic:true}]]}
+  await page.setViewportSize({width:390,height:844})
+  await page.goto("/")
+  await page.evaluate(async ({entry,p})=>(await import(entry)).mount(p),{entry:"/tests/quiet-return-screen.tsx",p});
+  const bench=page.locator('.bench');
+  const position=bench.getByLabel("Posición del montaje");
+  const click=async(name:string)=>bench.getByRole("button",{ name,exact:true }).click();
+  const cue=bench.locator('.cueMix')
+  await position.fill('50')
+  await bench.getByText("Ajuste fino y sonido de la toma").click()
+  await bench.getByText("Pausar la música en un fragmento").click()
+  await expect(bench.getByText(/Toda la grabación está sin música/)).toBeVisible({timeout:5000})
+  await expect(bench.getByRole("button",{name:"Marcar inicio"})).toHaveCount(0)
+  await click("Música en toma 2")
+  await expect(cue).toHaveText("Voz con pausa musical")
+  await expect(bench.getByText(/Hay tomas sin música/)).toBeVisible()
+  await click("Música en toma 3")
+  await expect(cue).toHaveText("Voz + Pista propia")
+  await position.fill('50')
+  await click("Marcar inicio")
+  await position.fill("114")
+  await click("Pausar hasta aquí")
+  await expect(cue).toHaveText("Solo voz y ambiente")
+  await click("Proteger esta toma")
+  await expect(bench.locator('.keptPosition')).toContainText("pausa parcial de música")
+  await click("Música en toma 2")
+  await click("Música en toma 3")
+  await expect(bench.getByText(/Toda la grabación está sin música/)).toBeVisible({timeout:5000})
+  await expect(bench.getByText(/La pausa guardada volverá/)).toBeVisible()
+  await expect(bench.getByRole('button',{name:"Escuchar la pausa con contexto"})).toHaveCount(0)
+  await expect(bench.getByRole("button",{name:"Guardar y exportar"})).toBeDisabled()
+  await click("Deshacer")
+  await click("Deshacer")
+  await expect(bench.getByRole("button",{name:"Guardar y exportar"})).toBeEnabled()
+});
