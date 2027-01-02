@@ -61,3 +61,7 @@ From an isolated copy of **Hora de dormir**, I selected a deliberately unreadabl
 | Choose **Solo esta exportación y su montaje** and verify | One film, 25 checksummed entries, 27,885,182 bytes across all files. A second new project opened at revision 4, with no earlier edits. |
 
 Both copies passed an independent check of every entry in `SHA256SUMS`. In both projects the film played through, with SHA-256 `211c46d7c485fbd8dad21328cf16f47bc7f58490b4e929a2d21866d92226c485`. The earlier project remained in its failed state. The separate approved story and its earlier edition continued to play. The browser issued no off-device requests. All four input files retained their preparation hashes. These runs used a local test volume. A disconnected external drive and review with a family remain open.
+
+## Reach the first choice
+
+I opened **Guardar una copia privada** with Enter when it was the last visible line. The newly available choices were below the window. This reproduced on the version that already handled a width change. Studio now reveals the first choice on open if it would fall below the window and keeps keyboard focus on the disclosure. The two backup journeys passed twice in Chromium with FFmpeg 6.1. One starts at the bottom by keyboard and the other uses a pointer. Both exercise changes in viewport width.
