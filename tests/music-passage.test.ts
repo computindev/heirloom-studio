@@ -7,11 +7,12 @@ import {
   answerChoices,
   keepShot,
   momentAt,
+  sameMoment,
   momentConflict,
 } from "../src/kept-moment";
 import { firstReturnShot, musicPauses, setMusicPassage } from "../src/mix";
 import { changedAnswerPhoto } from "../src/proposal-answer";
-import { compile, edit } from "../src/server/editorial/bounds";
+import { compile, edit, withMoment } from "../src/server/editorial/bounds";
 import { applyPlan } from "../src/server/agent/apply";
 import { localPlan } from "../src/server/agent/local";
 import { suggestScene } from "../src/server/editorial/story";
@@ -286,4 +287,55 @@ test("explicit score restoration respects the saved protected mix and reports an
       "cambio de sonido · se conserva la mezcla de cada toma",
     );
   }
+});
+
+test("a new pause either side of a protected voice cannot fade music inside it", () => {
+  const [mark] = answerChoices(baseline.flat(), 1, catalog.clips[0]);
+  const edgeCases = [
+    { inFrame: 35, outFrame: 40 },
+    { inFrame: 105, outFrame: 109 },
+  ];
+  for (const near of edgeCases) {
+    const edited = setMusicPassage(baseline, 1, near);
+    expect(momentAt(edited.flat(), mark)).toBe(-1);
+    expect(() =>
+      withMoment(compile({ acts: edited }, catalog, 4), catalog, mark),
+    ).toThrow();
+    const [preserveFade] = answerChoices(edited.flat(), 1, catalog.clips[0]);
+    expect(momentAt(edited.flat(), preserveFade)).toBe(1);
+    expect(momentAt(baseline.flat(), preserveFade)).toBe(-1);
+    expect(momentAt(roll(edited, 1, 3, 300).flat(), preserveFade)).toBe(1);
+  }
+});
+
+test("a whole shot tracks the return of music from an adjacent recording", () => {
+  const pieces = baseline.flat();
+  const cleanMark = keepShot(pieces[1], catalog);
+  const outside = setMusicPassage(baseline, 0, {inFrame:63,outFrame:81});
+  const shifted = setMusicPassage(baseline, 0, {inFrame:63,outFrame:80});
+  expect(momentAt(outside.flat(), cleanMark)).toBe(-1);
+  expect(momentAt(shifted.flat(), cleanMark)).toBe(1);
+  const marked=keepShot(outside[1][0],catalog,outside.flat());
+  expect(momentAt(outside.flat(),marked)).toBe(1);
+  expect(momentAt(shifted.flat(),marked)).toBe(-1);
+  expect(sameMoment(marked,cleanMark)).toBe(false);
+});
+
+test("only the score fade near the saved words matters, even with a legacy pin", () => {
+  const pieces=baseline.flat();
+  const [mark] = answerChoices(pieces,1,catalog.clips[0]);
+  const legacy = {...mark};
+  Reflect.deleteProperty(legacy,'scoreEdges');
+  const wholeIntro=[{...pieces[0],muteMusic:true},...pieces.slice(1)];
+  // Earlier releases allowed full-shot music choices next to a pin.
+  expect(momentAt(wholeIntro,legacy)).toBe(1);
+  const partial=setMusicPassage(baseline,1,{inFrame:35,outFrame:40});
+  expect(momentAt(partial.flat(),legacy)).toBe(-1);
+  const quieter=setMusicPassage(baseline,1,{inFrame:37,outFrame:109});
+  const [onlyVoice]=answerChoices(quieter.flat(),1,catalog.clips[0]);
+  const dry=pieces.map(c=>({...c,muteMusic:true}));
+  expect(momentAt(dry,onlyVoice)).toBe(1);
+  const moreTime=pieces.map((c,i)=>i===2?{...c,outFrame:130}:c);
+  expect(momentAt(moreTime.map((c,i)=>i===2?{...c,musicPause:{inFrame:115,outFrame:122}}:c),mark)).toBe(-1);
+  expect(momentAt(moreTime.map((c,i)=>i===2?{...c,musicPause:{inFrame:116,outFrame:122}}:c),mark)).toBe(1);
 });
