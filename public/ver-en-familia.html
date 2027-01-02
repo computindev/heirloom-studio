@@ -1,0 +1,633 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; media-src blob:; connect-src 'none'; base-uri 'none'; form-action 'none'"
+    />
+    <title>Ver en familia · Heirloom Studio</title>
+    <style>
+      :root {
+        color-scheme: light;
+        font:
+          100%/1.5 system-ui,
+          sans-serif;
+        color: #292c25;
+        background: #f7f4ec;
+        --ink: #264638;
+        --line: #c8c7b9;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+      }
+      main {
+        max-width: 78rem;
+        margin: auto;
+        padding: clamp(1rem, 4vw, 3rem);
+      }
+      header {
+        padding-bottom: 1.4rem;
+        border-bottom: 1px solid var(--line);
+        margin-bottom: 1.4rem;
+      }
+      h1,
+      h2 {
+        font-family: Georgia, serif;
+        font-weight: 400;
+        letter-spacing: -0.035em;
+        line-height: 1.12;
+      }
+      h1 {
+        font-size: clamp(2.5rem, 7vw, 4rem);
+        margin: 0;
+      }
+      h2 {
+        font-size: 1.85rem;
+        margin: 0 0 0.65rem;
+      }
+      p {
+        margin: 0.45rem 0 0.9rem;
+      }
+      button,
+      .picker,
+      select {
+        font: inherit;
+        color: var(--ink);
+        background: transparent;
+        border: 1px solid #7c897d;
+        border-radius: 0.55rem;
+        padding: 0.65rem 1rem;
+        min-height: 44px;
+        cursor: pointer;
+      }
+      button:hover,
+      .picker:hover,
+      select:hover {
+        background: #e7e9df;
+      }
+      .primary {
+        color: white;
+        background: var(--ink);
+        border-color: var(--ink);
+      }
+      .primary:hover {
+        background: #365a47;
+      }
+      :disabled,
+      .picker:has(:disabled) {
+        opacity: 0.6;
+        cursor: default;
+      }
+      :focus-visible,
+      .picker:focus-within {
+        outline: 3px solid #a84c19;
+        outline-offset: 3px;
+      }
+      [hidden] {
+        display: none !important;
+      }
+      .picker {
+        position: relative;
+        display: inline-flex;
+        align-items: center;
+        overflow: hidden;
+      }
+      .picker input {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        opacity: 0;
+        cursor: pointer;
+      }
+      .bar {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 0.65rem;
+      }
+      .filename {
+        min-width: 0;
+        overflow-wrap: anywhere;
+        font-weight: 600;
+      }
+      video {
+        display: block;
+        width: 100%;
+        max-height: 65vh;
+        background: #141812;
+        border-radius: 0.65rem;
+        margin-top: 1rem;
+      }
+      .viewer {
+        min-width: 0;
+      }
+      .welcome {
+        padding: clamp(1.25rem, 4vw, 3rem);
+        overflow: hidden;
+        border-radius: 0.9rem;
+        background: #e7e9df;
+      }
+      .welcome p {
+        max-width: 32rem;
+        margin: 0 0 1rem;
+      }
+      @media (min-width: 58rem),
+        (min-width: 36rem) and (max-height: 32rem) and (orientation: landscape) {
+        .layout:has(#notes:not([hidden])) {
+          display: grid;
+          grid-template-columns: minmax(0, 1.8fr) minmax(18rem, 1fr);
+          align-items: start;
+          gap: clamp(1.5rem, 3vw, 3rem);
+        }
+        .layout .notes {
+          margin: 0;
+          border-top: 0;
+          border-left: 1px solid var(--line);
+          padding: 0 0 0 1.5rem;
+        }
+      }
+      @media (min-width: 36rem) and (max-height: 32rem) and (orientation: landscape) {
+        main:has(video) {
+          padding: 0.75rem;
+        }
+        main:has(video) header {
+          margin-bottom: 0.75rem;
+          padding-bottom: 0.5rem;
+        }
+        main:has(video) header h1 {
+          font-size: 1.8rem;
+        }
+        main:has(video) header p {
+          display: none;
+        }
+        .layout:has(#notes:not([hidden])) {
+          grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr);
+          gap: 0.75rem;
+        }
+        .layout .notes {
+          padding-left: 0.75rem;
+        }
+        .viewer:has(video) {
+          display: flex;
+          flex-direction: column;
+        }
+        #screen {
+          order: -1;
+        }
+        video {
+          margin: 0 0 0.65rem;
+        }
+      }
+      section {
+        margin: 1.5rem 0;
+      }
+      fieldset {
+        padding: 0;
+        margin: 0;
+        border: 0;
+        min-width: 0;
+      }
+      .notes {
+        border-top: 1px solid var(--line);
+        padding-top: 1.4rem;
+      }
+      ol {
+        list-style: none;
+        padding: 0;
+        margin: 0.65rem 0 1.1rem;
+      }
+      li {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 0.4rem;
+        border-bottom: 1px solid var(--line);
+        padding: 0.4rem 0;
+      }
+      li button {
+        border: 0;
+        text-align: left;
+      }
+      li button:first-child {
+        font-weight: 600;
+        font-variant-numeric: tabular-nums;
+      }
+      select {
+        max-width: 100%;
+        background-color: #fffdf7;
+      }
+      .preference {
+        display: grid;
+        gap: 0.4rem;
+        justify-items: start;
+        margin: 1rem 0;
+      }
+      .status {
+        color: #444d42;
+        margin: 0.5rem 0;
+      }
+      small {
+        display: block;
+        margin-top: 0.65rem;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <header>
+        <h1>Ver en familia</h1>
+        <p>Abre la película que te han dado. Puedes verla sin responder.</p>
+      </header>
+      <div class="layout">
+        <div class="viewer">
+          <div class="welcome" id="welcome">
+            <p id="instructions">
+              Elige un MP4 de este dispositivo. Si te apetece comentar un
+              momento, podrás guardar tus marcas para quien hizo la película.
+            </p>
+            <div class="bar">
+              <label class="picker primary"
+                ><span>Elegir película MP4</span
+                ><input id="film" type="file" accept=".mp4,video/mp4"
+              /></label>
+              <span id="filename" class="filename"></span>
+            </div>
+          </div>
+          <p role="status" id="film-status" class="status"></p>
+          <div id="screen"></div>
+        </div>
+        <section class="notes" id="notes" hidden aria-labelledby="notes-title">
+          <h2 id="notes-title">Tu respuesta</h2>
+          <p>
+            Marca el instante que conservarías o saltarías. La película quedará
+            en pausa.
+          </p>
+          <fieldset id="actions" disabled aria-label="Anotar y revisar">
+            <div class="bar">
+              <button id="keep" type="button">Conservar este momento</button>
+              <button id="skip" type="button">Saltaría este momento</button>
+            </div>
+            <ol id="marks" aria-label="Momentos marcados"></ol>
+            <label class="preference"
+              >Si has visto varias versiones
+              <select id="preference">
+                <option value="">Sin preferencia</option>
+                <option value="this">Prefiero esta versión</option>
+                <option value="other">Prefiero otra versión</option>
+              </select>
+            </label>
+            <p class="status" id="withdrawal" hidden>
+              Has retirado todas tus elecciones. Si quieres comunicarlo, guarda
+              esta respuesta y entrégala como reemplazo de la anterior.
+            </p>
+            <div class="bar">
+              <button class="primary" id="save" type="button" disabled>
+                Guardar mi respuesta
+              </button>
+              <label class="picker"
+                ><span>Abrir respuesta</span
+                ><input
+                  id="response"
+                  type="file"
+                  accept=".json,application/json"
+              /></label>
+            </div>
+            <small
+              >Se guarda un archivo con tus elecciones y una huella de esta
+              edición. Tú decides si lo entregas. Quien tenga la misma película
+              podrá abrirlo aquí.</small
+            >
+          </fieldset>
+          <p role="status" id="note-status" class="status"></p>
+        </section>
+      </div>
+    </main>
+    <script>
+      "use strict";
+      const el = (id) => document.getElementById(id);
+      const maxFilmBytes = 256 * 1024 * 1024;
+      const maxMarks = 100;
+      const format = "heirloom.screening-response.v1";
+      let video,
+        filmURL,
+        fingerprint,
+        marks = [],
+        saved = null;
+      const state = () => JSON.stringify([el("preference").value, marks]);
+      const hasResponse = () => Boolean(marks.length || el("preference").value);
+      const withdrawal = () => saved !== null && !hasResponse();
+      const dirty = () => (saved === null ? hasResponse() : state() !== saved);
+      const mayReplace = () =>
+        !dirty() ||
+        confirm(
+          "Tu respuesta tiene cambios sin guardar. ¿Descartarlos y continuar?",
+        );
+      const say = (message) => {
+        el("note-status").textContent = message;
+      };
+      function clock(seconds) {
+        const tenths = Math.floor(seconds * 10);
+        // Keep ordinary labels short. Within one displayed tenth, distinguish
+        // each marked playhead using its exact saved time in seconds.
+        if (
+          marks.some(
+            (mark) =>
+              mark.seconds !== seconds &&
+              Math.floor(mark.seconds * 10) === tenths,
+          )
+        )
+          return String(seconds).replace(".", ",") + " s";
+        return (
+          Math.floor(tenths / 600) +
+          ":" +
+          String(Math.floor(tenths / 10) % 60).padStart(2, "0") +
+          "," +
+          (tenths % 10)
+        );
+      }
+      function showMarks() {
+        const list = el("marks");
+        list.replaceChildren();
+        marks.forEach((mark, index) => {
+          const row = document.createElement("li");
+          const go = document.createElement("button");
+          const label = mark.choice === "keep" ? "Conservar" : "Saltar";
+          go.textContent = clock(mark.seconds) + " · " + label;
+          go.setAttribute("aria-label", "Ir a " + go.textContent);
+          go.onclick = () => {
+            video.pause();
+            video.currentTime = mark.seconds;
+            say("En pausa en " + clock(mark.seconds) + ".");
+          };
+          const remove = document.createElement("button");
+          remove.textContent = "Quitar";
+          remove.setAttribute("aria-label", "Quitar " + go.textContent);
+          remove.onclick = () => {
+            marks.splice(index, 1);
+            showMarks();
+            (
+              list.children[Math.min(index, marks.length - 1)]?.lastChild ||
+              el("keep")
+            ).focus();
+            say("Marca quitada.");
+          };
+          row.append(go, remove);
+          list.append(row);
+        });
+        el("save").disabled = saved === null && !hasResponse();
+        el("save").textContent = withdrawal()
+          ? "Guardar respuesta retirada"
+          : "Guardar mi respuesta";
+        el("withdrawal").hidden = !(withdrawal() && dirty());
+      }
+      function mark(choice) {
+        video.pause();
+        if (video.seeking)
+          return say("Espera a que aparezca el fotograma y vuelve a marcarlo.");
+        const seconds = video.currentTime;
+        const existing = marks.find((item) => item.seconds === seconds);
+        if (existing) existing.choice = choice;
+        else {
+          if (marks.length >= maxMarks)
+            return say("Hay 100 marcas. Quita una para añadir otra.");
+          marks.push({ seconds, choice });
+          marks.sort((a, b) => a.seconds - b.seconds);
+        }
+        showMarks();
+        say(
+          (choice === "keep" ? "Conservar" : "Saltar") +
+            " en " +
+            clock(seconds) +
+            ".",
+        );
+      }
+      el("keep").onclick = () => mark("keep");
+      el("skip").onclick = () => mark("skip");
+      el("preference").onchange = () => {
+        showMarks();
+        say("");
+      };
+      window.addEventListener("beforeunload", (event) => {
+        if (dirty()) {
+          event.preventDefault();
+          event.returnValue = "";
+        }
+      });
+      function loadVideo(url) {
+        const player = document.createElement("video");
+        player.disableRemotePlayback = true;
+        player.controls = true;
+        player.playsInline = true;
+        player.preload = "metadata";
+        player.setAttribute("aria-label", "Película");
+        return new Promise((resolve, reject) => {
+          const timer = setTimeout(() => finish(false), 30000);
+          function finish(ok) {
+            clearTimeout(timer);
+            player.onloadedmetadata = player.onerror = null;
+            if (
+              ok &&
+              Number.isFinite(player.duration) &&
+              player.duration > 0 &&
+              player.videoWidth > 0
+            )
+              resolve(player);
+            else {
+              player.removeAttribute("src");
+              player.load();
+              reject(new Error());
+            }
+          }
+          player.onloadedmetadata = () => finish(true);
+          player.onerror = () => finish(false);
+          player.src = url;
+        });
+      }
+      el("film").onchange = async (event) => {
+        const input = event.target,
+          file = input.files[0];
+        input.value = "";
+        if (!file) return;
+        const status = el("film-status");
+        if (!/\.mp4$/i.test(file.name)) {
+          status.textContent = "Elige una película en formato MP4.";
+          return;
+        }
+        input.disabled = true;
+        el("response").disabled = true;
+        const finishSelection = () => {
+          input.disabled = false;
+          el("response").disabled = false;
+        };
+        const url = URL.createObjectURL(file);
+        let player;
+        try {
+          player = await loadVideo(url);
+        } catch {
+          status.textContent = "El navegador no pudo abrir este MP4.";
+          URL.revokeObjectURL(url);
+          finishSelection();
+          return;
+        }
+        if (!mayReplace()) {
+          player.removeAttribute("src");
+          player.load();
+          URL.revokeObjectURL(url);
+          finishSelection();
+          return;
+        }
+        if (video) {
+          video.pause();
+          video.removeAttribute("src");
+          video.load();
+          URL.revokeObjectURL(filmURL);
+        }
+        el("welcome").classList.remove("welcome");
+        el("instructions").hidden = true;
+        video = player;
+        filmURL = url;
+        fingerprint = null;
+        el("screen").replaceChildren(video);
+        el("filename").textContent = file.name;
+        marks = [];
+        el("preference").value = "";
+        saved = null;
+        showMarks();
+        el("notes").hidden = false;
+        el("actions").disabled = true;
+        say("");
+        try {
+          if (file.size > maxFilmBytes) {
+            status.textContent =
+              "Puedes ver la película. Para anotar, elige una edición de hasta 256 MiB.";
+            return;
+          }
+          status.textContent =
+            "Puedes empezar a ver la película. Estamos comprobando la edición para tus marcas.";
+          const digest = await crypto.subtle.digest(
+            "SHA-256",
+            await file.arrayBuffer(),
+          );
+          fingerprint = Array.from(new Uint8Array(digest), (b) =>
+            b.toString(16).padStart(2, "0"),
+          ).join("");
+          el("actions").disabled = false;
+          status.textContent = "";
+        } catch {
+          status.textContent =
+            "Puedes ver la película. Este navegador no pudo comprobar la edición para las marcas.";
+        } finally {
+          finishSelection();
+        }
+      };
+      function keys(value, names) {
+        return (
+          value !== null &&
+          typeof value === "object" &&
+          !Array.isArray(value) &&
+          Object.keys(value).length === names.length &&
+          names.every((name) => Object.hasOwn(value, name))
+        );
+      }
+      function validate(data) {
+        if (
+          !keys(data, ["format", "sha256", "preference", "marks"]) ||
+          data.format !== format ||
+          typeof data.sha256 !== "string" ||
+          !/^[a-f0-9]{64}$/.test(data.sha256) ||
+          ![null, "this", "other"].includes(data.preference) ||
+          !Array.isArray(data.marks) ||
+          data.marks.length > maxMarks
+        )
+          throw new Error("El archivo no contiene una respuesta válida.");
+        if (data.sha256 !== fingerprint)
+          throw new Error(
+            "Esta respuesta pertenece a otra edición. Elige el MP4 con el que se guardó.",
+          );
+        const times = new Set();
+        for (const item of data.marks) {
+          if (
+            !keys(item, ["seconds", "choice"]) ||
+            !["keep", "skip"].includes(item.choice) ||
+            !Number.isFinite(item.seconds) ||
+            item.seconds < 0 ||
+            item.seconds > video.duration ||
+            times.has(item.seconds)
+          )
+            throw new Error(
+              "La respuesta contiene marcas que no se pueden abrir.",
+            );
+          times.add(item.seconds);
+        }
+      }
+      el("response").onchange = async (event) => {
+        const input = event.target,
+          file = input.files[0];
+        input.value = "";
+        if (!file) return;
+        input.disabled = true;
+        el("film").disabled = true;
+        try {
+          if (file.size > 32768)
+            throw new Error("La respuesta supera el tamaño permitido.");
+          let data;
+          try {
+            data = JSON.parse(await file.text());
+          } catch {
+            throw new Error("Elige un archivo JSON de respuesta familiar.");
+          }
+          validate(data);
+          if (!mayReplace()) return;
+          marks = data.marks.sort((a, b) => a.seconds - b.seconds);
+          el("preference").value = data.preference || "";
+          saved = state();
+          showMarks();
+          say(
+            marks.length
+              ? "Respuesta abierta. Elige una marca para ver ese momento y conversar sobre el montaje."
+              : data.preference
+                ? "Respuesta abierta. Puedes ver la preferencia de versión."
+                : "Respuesta retirada. Quien la guardó dejó esta edición sin marcas ni preferencia.",
+          );
+        } catch (error) {
+          say(error.message);
+        } finally {
+          input.disabled = false;
+          el("film").disabled = false;
+        }
+      };
+      el("save").onclick = () => {
+        if (!fingerprint || el("save").disabled) return;
+        const data = {
+          format,
+          sha256: fingerprint,
+          preference: el("preference").value || null,
+          marks,
+        };
+        const download = document.createElement("a");
+        const url = URL.createObjectURL(
+          new Blob([JSON.stringify(data, null, 2)], {
+            type: "application/json",
+          }),
+        );
+        download.href = url;
+        download.download = "respuesta-familiar.json";
+        document.body.append(download);
+        download.click();
+        download.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 30000);
+        saved = state();
+        el("withdrawal").hidden = true;
+        say(
+          "Descarga solicitada. Comprueba que tienes el archivo antes de cerrar. Puedes entregarlo en mano o por el medio que elijas.",
+        );
+      };
+    </script>
+  </body>
+</html>
