@@ -7,6 +7,7 @@ import {
   type PairPin,
 } from "../server/media/private-pairs";
 import type { Publication, Screen } from "./contract";
+import { validPairTitle } from "./selection";
 
 function verified(root: string, pin: PairPin) {
   const pair = readPair(root, pin.id);
@@ -62,9 +63,9 @@ export class StudioPairs {
     }
   }
 
-  grant(choice: string, expires: number): Publication {
+  grant(choice: string, expires: number, title: string): Publication {
     const pin = this.choices.get(choice);
-    if (!pin) throw Error();
+    if (!pin || !validPairTitle(title)) throw Error();
     // Consume before publishing. A delayed click from another tab cannot
     // reauthorize this copy after withdrawal, expiry or a service restart.
     this.choices.delete(choice);
@@ -77,7 +78,7 @@ export class StudioPairs {
       film: {
         id: randomUUID(),
         revision: 1,
-        title: "Dos grabaciones",
+        title,
         position: 0,
         frames: pin.frames,
         cover: 0,
@@ -96,7 +97,7 @@ export class StudioPairs {
         grant.rendition ||
         grant.revision !== 1 ||
         grant.film.revision !== 1 ||
-        grant.film.title !== "Dos grabaciones" ||
+        !validPairTitle(grant.film.title) ||
         grant.film.chapters.length ||
         grant.film.cover !== 0 ||
         grant.film.subtitles ||
@@ -136,8 +137,13 @@ export class StudioPairs {
         this.checked.add(grant.film.id);
       }
       return true;
-    } catch {
-      return false;
+    } catch (error) {
+      // Another local owner may be writing a large film. Deny this read,
+      // but never mistake a transient SQLite BUSY/LOCKED result for removal.
+      const code = (error as { errcode?: number })?.errcode;
+      return code !== undefined && [5, 6].includes(code & 255)
+        ? ("busy" as const)
+        : false;
     }
   }
 

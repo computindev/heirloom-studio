@@ -173,7 +173,7 @@ export async function start(
         });
       case "show-pair":
         if (!studio) throw Error();
-        house.showPair(input.screen, input.choice);
+        house.showPair(input.screen, input.choice, input.title);
         break;
       case "revoke":
         house.revoke(input.screen);

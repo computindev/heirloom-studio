@@ -2280,16 +2280,19 @@ test("a kept pair stays private until the owner chooses one family screen", asyn
     const choose = owner.getByLabel("Película privada en este Mac");
     await expect(choose).toHaveValue("");
     await choose.selectOption({ index: 1 });
+    const title = owner.getByLabel("Título visible en esta TV");
+    await title.fill("Prueba descartada");
     await button(owner, "Salón privado").click();
     await expect(choose).toHaveValue("");
     await choose.selectOption({ index: 1 });
     expect(
       await owner.evaluate(() => document.documentElement.scrollWidth),
     ).toBeLessThanOrEqual(390);
+    await expect(title).toHaveValue("Dos grabaciones");
     await capture(owner, "private-choice");
     const offer = button(
       owner,
-      "Mostrar Copia 1 en Salón privado durante 24 horas",
+      "Mostrar Copia 1 en Salón privado hasta 24 horas",
     );
     const show = owner.waitForRequest(
       (r) =>
@@ -2348,7 +2351,11 @@ test("a kept pair stays private until the owner chooses one family screen", asyn
       ).ok(),
     ).toBe(false);
     await choose.selectOption({ index: 1 });
+    await title.fill("   ");
+    await expect(offer).toBeDisabled();
+    await title.fill("Un eco");
     await offer.click();
+    await expect(a.getByRole("heading", { name: "Un eco" })).toBeVisible();
     await expect(button(a, "Ver juntos")).toBeFocused();
     await a.keyboard.press("Enter");
     await expect.poll(async () => (await state(a)).frames).toBeGreaterThan(0);

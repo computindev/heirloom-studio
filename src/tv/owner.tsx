@@ -30,7 +30,13 @@ import type {
   VoiceReplay,
 } from "./contract";
 import { Arrivals, Folder, PermissionDays, type Admit } from "./arrivals";
-import { sameExport, uniqueScreen } from "./selection";
+import {
+  defaultPairTitle,
+  matchName,
+  validPairTitle,
+  sameExport,
+  uniqueScreen,
+} from "./selection";
 import { CaptionChoice } from "./caption-choice";
 import { Brand, clock, localDate, post, RequestError } from "./client";
 import "./owner.css";
@@ -454,6 +460,7 @@ function PrivateChoice({
   send: Send;
 }) {
   const [chosen, choose] = useState("");
+  const [title, setTitle] = useState(defaultPairTitle);
   if (screen.guest || data.pairs === undefined) return null;
   if (data.pairs === null)
     return (
@@ -467,6 +474,8 @@ function PrivateChoice({
   );
   if (!data.pairs.length && !elsewhere.length) return null;
   const current = data.pairs.find((p) => p.choice === chosen);
+  const name = title.trim();
+  const collision = screen.grants.some((g) => matchName(g.film.title, name));
   return (
     <>
       <hr />
@@ -493,7 +502,10 @@ function PrivateChoice({
             Película privada en este Mac
             <select
               value={current?.choice ?? ""}
-              onChange={(e) => choose(e.target.value)}
+              onChange={(e) => {
+                choose(e.target.value);
+                setTitle(defaultPairTitle);
+              }}
             >
               <option value="">Elige una copia guardada</option>
               {data.pairs.map((p) => (
@@ -505,12 +517,30 @@ function PrivateChoice({
           </label>
           {current && (
             <>
+              <label>
+                Título visible en esta TV
+                <input
+                  required
+                  maxLength={64}
+                  autoComplete="off"
+                  value={title}
+                  onChange={(e) => setTitle(e.target.value)}
+                  aria-invalid={!validPairTitle(name) || collision}
+                  aria-describedby="pairTitleHelp"
+                />
+              </label>
+              <small id="pairTitleHelp">
+                {collision
+                  ? "Ya hay una película con ese título en esta TV. Escribe otro para distinguirlas."
+                  : !validPairTitle(name)
+                    ? "Escribe un título breve para la TV."
+                    : "Elige un título que quieras compartir con quienes vean esta pantalla."}
+              </small>
               <p className="consent">
                 Esta TV podrá ver y oír ambos fragmentos, incluidos los nombres
-                y las fechas que aparezcan en ellos. En pantalla se verá «Dos
-                grabaciones». El permiso termina antes si quitas la copia del
-                Mac o termina la vinculación de la TV. No podrás recuperar lo
-                que alguien guarde fuera de Heirloom.
+                y las fechas que aparezcan en ellos. El permiso termina antes si
+                quitas la copia del Mac o termina la vinculación de la TV. No
+                podrás recuperar lo que alguien guarde fuera de Heirloom.
               </p>
               <button
                 type="button"
@@ -520,10 +550,12 @@ function PrivateChoice({
                     action: "show-pair",
                     screen: screen.id,
                     choice: current.choice,
+                    title: name,
                   })
                 }
+                disabled={collision || !validPairTitle(name)}
               >
-                Mostrar Copia {current.number} en {screen.name} durante 24 horas
+                Mostrar Copia {current.number} en {screen.name} hasta 24 horas
               </button>
             </>
           )}

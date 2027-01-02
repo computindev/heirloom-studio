@@ -80,7 +80,12 @@ export const ownerAction = S.Union([
     guest: S.Boolean,
   }),
   S.Struct({ action: S.Literal("revoke"), screen: uuid }),
-  S.Struct({ action: S.Literal("show-pair"), screen: uuid, choice: uuid }),
+  S.Struct({
+    action: S.Literal("show-pair"),
+    screen: uuid,
+    choice: uuid,
+    title: S.optionalKey(label),
+  }),
   S.Struct({ action: S.Literal("withdraw"), screen: uuid, film: uuid }),
   S.Struct({
     action: S.Literal("voice-replay"),
