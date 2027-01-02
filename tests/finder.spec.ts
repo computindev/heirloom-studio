@@ -1795,6 +1795,40 @@ test("una frase marcada abre el original y la película actual en su fotograma",
   mkdirSync(dir, { recursive: true });
   const source = join(root, lakeId, "artifacts", clip.proxyId);
   copyFileSync(source, join(dir, clip.proxyId));
+  copyFileSync(source, join(dir, clip.clipId + ".mov"));
+  for (const frame of new Set(clip.keyframeIds))
+    copyFileSync(join(root, lakeId, "artifacts", frame), join(dir, frame));
+  const wav = join(dir, clip.clipId + ".wav");
+  execFileSync("ffmpeg", [
+    "-v",
+    "error",
+    "-i",
+    source,
+    "-vn",
+    "-ac",
+    "2",
+    "-ar",
+    "48000",
+    wav,
+  ]);
+  const pin = editingDigest(clip, (name) =>
+    createHash("sha256")
+      .update(readFileSync(join(dir, name)))
+      .digest("hex"),
+  );
+  p.editingDigests = { [clip.clipId]: pin };
+  const otherWav = join(dir, "other.wav");
+  execFileSync("ffmpeg", [
+    "-v",
+    "error",
+    "-f",
+    "lavfi",
+    "-i",
+    "sine=frequency=330:r=48000:d=4",
+    "-ac",
+    "2",
+    otherWav,
+  ]);
   const movieId = hash(id + "film") + ".mp4";
   const movieFile = join(dir, movieId);
   // Remove the first 15 source frames from the picture and matching sound.
@@ -1908,10 +1942,29 @@ test("una frase marcada abre el original y la película actual en su fotograma",
     await expect(list).toContainText(words);
     await expect(page.getByText("Ficha privada del colibrí")).toHaveCount(0);
     await expect(page.locator("video")).toHaveCount(0);
+    const listening = page.waitForRequest((r) =>
+      new URL(r.url()).searchParams.has("yearReview"),
+    );
     await list.getByRole("button", { name: "Escuchar el original" }).click();
+    const played = await listening;
+    const again = () =>
+      request.get(played.url(), {
+        headers: {
+          "X-Heirloom-Selection": played.headers()["x-heirloom-selection"],
+        },
+      });
     const video = list.locator("video");
     await expect(video).toHaveAttribute("src", /^blob:/);
     const oldVideo = await video.elementHandle();
+    const savedWav = readFileSync(wav);
+    copyFileSync(otherWav, wav);
+    expect.soft((await again()).status()).toBe(404);
+    writeFileSync(wav, savedWav);
+    // A different, fully playable proxy must also fail.
+    copyFileSync(movieFile, join(dir, clip.proxyId));
+    expect.soft((await again()).status()).toBe(404);
+    copyFileSync(source, join(dir, clip.proxyId));
+    expect((await again()).status()).toBe(200);
     const movie = list.getByRole("button", { name: "Ver en la película" });
     await movie.focus();
     await page.keyboard.press("Enter");
@@ -1994,6 +2047,16 @@ test("una frase marcada abre el original y la película actual en su fotograma",
     await expect(list).toContainText(words);
     await list.getByRole("button", { name: "Escuchar el original" }).click();
     await expect(video).toHaveAttribute("src", /^blob:/);
+    await query.press("Enter");
+    await expect(movie).toBeEnabled();
+    copyFileSync(otherWav, wav);
+    await movie.click();
+    await expect(list).toHaveCount(0, { timeout: 5000 });
+    await expect(query).toHaveValue("");
+    writeFileSync(wav, savedWav);
+    await query.fill("vuelve el colibrí");
+    await query.press("Enter");
+    await expect(list).toContainText(words);
     writeFileSync(movieFile, movieBytes);
     live.run(
       JSON.stringify({ ...p, revision: p.revision + 1, history: [p.output] }),
@@ -2037,6 +2100,23 @@ test("una frase marcada abre el original y la película actual en su fotograma",
     await query.fill("vuelve el colibrí");
     await query.press("Enter");
     await expect(list).toContainText(words);
+    const legacy = { ...p };
+    delete legacy.editingDigests;
+    live.run(JSON.stringify(legacy), id);
+    checkpoint.run(JSON.stringify(legacy), id, p.revision);
+    await query.press("Enter");
+    await expect(
+      list.getByRole("button", { name: "Escuchar el original" }),
+    ).toBeDisabled();
+    await expect(movie).toBeEnabled();
+    await movie.click();
+    await expect
+      .poll(() =>
+        video.evaluate((v) =>
+          v instanceof HTMLVideoElement && v.paused ? v.currentTime : -1,
+        ),
+      )
+      .toBeCloseTo(21 / 30, 3);
     await consent.uncheck();
     await expect(list).toHaveCount(0);
     await expect(query).toHaveValue("");

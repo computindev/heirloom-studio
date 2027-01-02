@@ -1,4 +1,7 @@
-import { test, expect } from "vitest";
+import { test, expect, vi } from "vitest";
+import { momentUrl } from "../src/clip-search";
+import { listenMoment } from "../src/server/functions/media.server";
+import * as passage from "../src/server/media/passage";
 import { DatabaseSync } from "node:sqlite";
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -159,6 +162,40 @@ test("two separate recordings keep only the marked sound and picture, across a s
   };
   const request = choices();
   const old = db.projects();
+  // A pinned cross-year audition rechecks the files after encoding. Simulate
+  // replacement in the interval between reading the receipt and returning bytes.
+  const clip = db.get(a.projectId).catalog!.clips[0];
+  const url =
+    momentUrl(
+      "/api/media/" + a.projectId + "/" + clip.proxyId,
+      a.clipId,
+      40,
+      71,
+    ) +
+    "&yearReview=" +
+    request.first;
+  const oldWav = readFileSync(a.file(".wav"));
+  const changedDuringRead = vi
+    .spyOn(passage, "renderPassage")
+    .mockImplementationOnce(async () => {
+      writeFileSync(a.file(".wav"), readFileSync(b.file(".wav")));
+      return Buffer.from("prepared synthetic bytes");
+    });
+  try {
+    const stale = await listenMoment(
+      new Request("http://localhost" + url, {
+        headers: { "X-Heirloom-Selection": hash([url, hash(clip)]) },
+      }),
+      a.projectId,
+      clip.proxyId,
+    );
+    expect(changedDuringRead).toHaveBeenCalledOnce();
+    expect(stale.status).toBe(404);
+  } finally {
+    changedDuringRead.mockRestore();
+    writeFileSync(a.file(".wav"), oldWav);
+  }
+
   const run = (data: unknown) =>
     twoRecordings(data, new AbortController().signal);
   // An unrelated edit touches another notebook-bearing project's timestamp
