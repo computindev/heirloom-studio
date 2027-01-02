@@ -129,3 +129,11 @@ Un agente externo que solicite cualquiera de estas dos propuestas necesita `--la
 En **Montaje → Respuesta familiar**, abre la respuesta que te enviaron junto a la edición correspondiente. Si la marca **Conservar** cae en una foto que cubre parte de la respuesta protegida, elige **Comparar imágenes → Oír la respuesta**. Alterna entre **Con la foto** y **Solo cámara** con las flechas. La voz sigue sonando. Para volver al instante que te señalaron, pulsa **Pausar en la marca**.
 
 Si prefieres la cámara, **Probar sin la foto** cambia esa toma en el borrador. Puedes deshacerlo. Si la comparación exigiría más de 15 segundos, puedes probar el cambio directamente. Consulta la [prueba con las dos imágenes](validation/picture-audition.md).
+
+## Probar otra foto sin cambiar la duración
+
+En **Montaje**, selecciona una foto y pulsa **Comparar fotos**. Mira ambas expresiones a tamaño completo. **Esc** conserva la que tenías. **Usar en esta toma** deja la alternativa en el borrador. Puedes deshacerla antes de guardar. Escucha de nuevo la llegada a la foto para decidir si quieres conservar el cambio.
+
+Studio ofrece fotos que caben en el mismo tiempo y que aún no aparecen en el montaje. Si la imagen está protegida, atraviesa una división entre actos o acompaña una voz como plano de recurso, la comparación individual no está disponible. Consulta [la prueba del cierre](validation/choose-ending.md).
+
+También puedes pedir **«Termina con la foto 3»** o **«Cambia la foto de la toma 3 por la foto 4»**. El número de foto corresponde al álbum. El de toma indica su lugar en la película. Compara las dos imágenes y escucha el mismo pasaje antes de aceptar. El Director respeta las protecciones. Al volver a la foto inicial, una propuesta que ya no cambia la película deja de estar disponible para aprobación.
