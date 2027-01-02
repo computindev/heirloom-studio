@@ -72,6 +72,7 @@ export async function returnedMarks(page: Page, p: Project, frame: number) {
       buffer: Buffer.from(str),
     });
   const trial = panel.getByRole("button", { name: "Probar sin la foto" });
+  const compare = panel.getByRole("button", { name: "Comparar imágenes" });
   await load(JSON.stringify({ ...data, sha256: "1".repeat(64) }));
   await expect(panel.getByRole("alert")).toContainText("otra copia");
   await expect(trial).toHaveCount(0);
@@ -85,6 +86,7 @@ export async function returnedMarks(page: Page, p: Project, frame: number) {
   const delivered = panel.locator("video");
   await expect(delivered).toHaveJSProperty("paused", true);
   await expect(trial).toHaveCount(0);
+  await expect(compare).toHaveCount(0);
   const checking = page.waitForResponse(
     async (r) =>
       r.request().method() === "POST" &&
@@ -102,6 +104,60 @@ export async function returnedMarks(page: Page, p: Project, frame: number) {
       ),
     )
     .toBe(frame);
+  await expect(compare).toBeEnabled({ timeout: 3000 });
+  const queued = page.waitForResponse((r) => !!r.headers()["x-heirloom-from"]);
+  await compare.press("Enter");
+  const response = await queued;
+  expect(response.ok()).toBe(true);
+  expect(response.headers()["cache-control"]).toContain("no-store");
+  const from = Number(response.headers()["x-heirloom-from"]);
+  const photo = panel.getByRole("button", { name: "Con la foto", exact: true });
+  const raw = panel.getByRole("button", { name: "Solo cámara", exact: true });
+  const near = panel.getByLabel("Comparar la foto con la cámara");
+  await expect(near).toHaveJSProperty("paused", true);
+  await expect(photo).toBeFocused();
+  await photo.press("ArrowRight");
+  await expect(raw).toBeFocused();
+  await expect(raw).toHaveAttribute("aria-pressed", "true");
+  const clock = () =>
+    near.evaluate((v: HTMLVideoElement) => ({
+      time: v.currentTime,
+      paused: v.paused,
+      source: v.src,
+      muted: v.muted,
+      position: getComputedStyle(v).objectPosition,
+    }));
+  const marked = await clock();
+  expect(Math.floor(marked.time * 30) + from).toBe(frame);
+  expect(marked.position).toBe("100% 50%");
+  await panel.getByRole("button", { name: "Oír la respuesta" }).click();
+  await expect(near).toHaveJSProperty("paused", false);
+  const a = await clock();
+  await raw.press("ArrowLeft");
+  await expect(photo).toBeFocused();
+  const b = await clock();
+  expect(b).toMatchObject({
+    source: marked.source,
+    paused: false,
+    muted: false,
+    position: "0% 50%",
+  });
+  expect(b.time).toBeGreaterThanOrEqual(a.time);
+  await panel.getByRole("button", { name: "Pausar en la marca" }).click();
+  await expect(near).toHaveJSProperty("paused", true);
+  await expect
+    .poll(async () => Math.floor((await clock()).time * 30) + from)
+    .toBe(frame);
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth - innerWidth,
+    ),
+  ).toBe(0);
+  await expect(
+    bench.getByRole("button", { name: "Deshacer", exact: true }),
+  ).toBeDisabled();
+  await raw.click();
+  await expect(trial).toBeEnabled();
   // The owner asks to try the camera, but opens the withdrawal before
   // the copy check completes. A late successful reply cannot apply the edit.
   let unblock!: () => void, checked!: () => void, done!: () => void;
@@ -132,6 +188,7 @@ export async function returnedMarks(page: Page, p: Project, frame: number) {
   await released;
   await expect(panel).toContainText("Respuesta retirada");
   await expect(keep).toHaveCount(0);
+  await expect(near).toHaveCount(0);
   await expect(delivered).toHaveCount(0);
   await expect(
     bench.getByRole("button", { name: "Guardar y exportar" }),

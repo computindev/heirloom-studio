@@ -276,7 +276,7 @@ test("picture comparison includes the entire answer, centers the camera on the s
   expect(
     pictureWindow({ ...p, edl: { ...e, keptMoment: undefined } }, 1),
   ).toBeUndefined();
-  const again = {
+  const again: typeof p = {
     ...p,
     edl: {
       ...e,
