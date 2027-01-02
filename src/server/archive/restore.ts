@@ -329,7 +329,7 @@ export async function duplicateProject(directory: string, digest: string) {
   );
   const db = await import("../jobs/db");
   reclaimRecoveries(db);
-  const prepared = await stageCopy(db, record);
+  const prepared = await stageCopy(db, record, hash(record.m.id));
   try {
     record.recheck();
     prepared.recheck();
@@ -360,10 +360,16 @@ export async function nestedProject(directory: string, expectedIndex: string) {
   };
 }
 export type PreparedRecovery = Awaited<ReturnType<typeof stageCopy>>;
-async function stageCopy(db: Library, record: Inventory) {
+async function stageCopy(
+  db: Library,
+  record: Inventory,
+  sourceProjectHash?: string,
+) {
   const { m, sums } = record;
   const id = randomUUID();
   const versions = assemble(m, sums, { id, folder: sourceFolder + " " + id });
+  if (sourceProjectHash)
+    versions.at(-1)!.archive!.sourceProjectHash = sourceProjectHash;
   const stage = beginRecovery(db, id);
   try {
     const artifacts = join(stage.work, "artifacts");

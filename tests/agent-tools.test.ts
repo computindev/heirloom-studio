@@ -2288,3 +2288,50 @@ test("one photo proposal can invite a private owner review from CLI or MCP", asy
   );
   expect(await reviewer.send(accept)).toMatchObject(rejected("stale_proposal"));
 }, 30000);
+
+test("CLI proposes a pause inside a shot and exposes it only in the approved revision after acceptance", async () => {
+  const { db, p, env, projectId, publish } = await workspace();
+  const acts = ["alpha", "beta", "alpha"].map((clipId, i) => [
+    {
+      clipId,
+      inFrame: i === 2 ? 30 : 0,
+      outFrame: i === 2 ? 60 : 30,
+      keepOriginalAudio: true,
+    },
+  ]);
+  p.edl = compile({ acts }, p.catalog!, p.revision);
+  publish();
+  const musicPause = { inFrame: 16, outFrame: 22 };
+  const draft = { acts: [[{ ...acts[0][0], musicPause }], acts[1], acts[2]] };
+  const base = {
+    projectId,
+    expectedRevision: p.revision,
+    expectedCatalogHash: p.edl.catalogHash,
+  };
+  const propose = {
+    ...base,
+    action: "propose",
+    commandId: "music-passage",
+    draft,
+  };
+  expect(cli(env, ["command", "--propose-only"], propose)).toMatchObject({
+    ok: true,
+  });
+  const pending = db.get(projectId);
+  expect(pending.edl).toEqual(p.edl);
+  const read = cli(env, ["project"], { projectId });
+  expect(read.proposal.acts[0][0].musicPause).toEqual(musicPause);
+  expect(read.acts[0][0].musicPause).toBeUndefined();
+  const accept = {
+    projectId,
+    expectedRevision: p.revision,
+    action: "accept",
+    commandId: "approve-pause",
+    proposalId: pending.proposalId,
+  };
+  expect(cli(env, ["command", "--propose-only"], accept)).toMatchObject(
+    rejected("proposal_only"),
+  );
+  expect(cli(env, ["command", "--write"], accept)).toMatchObject({ ok: true });
+  expect(db.get(projectId).edl?.acts[0][0].musicPause).toEqual(musicPause);
+});

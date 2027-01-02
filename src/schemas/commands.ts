@@ -249,6 +249,8 @@ export type Project = {
   format?: import("./formats").Format;
   history?: NonNullable<Project["output"]>[];
   archive?: {
+    // Local provenance of a Studio recovery. Portable archives omit this field.
+    sourceProjectHash?: string;
     originals: boolean;
     originalHashes?: string[];
     films: NonNullable<Project["output"]>[];

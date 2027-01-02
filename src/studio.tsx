@@ -31,12 +31,21 @@ import { scoreFor } from "./scores";
 import { OneDayReview } from "./one-day-review";
 import { FollowupCard, FollowupBookmark } from "./notebook-followup";
 import { FamilyCredits, ProjectYears, ReturnIdea } from "./years";
+import {
+  earlierVoice,
+  firstVoiceCue,
+  FirstVoiceNotice,
+  voiceEvidence,
+  voiceScope,
+} from "./first-voice";
+import { previewClock } from "./clip-search";
 import { StoryPicker } from "./story-picker";
 import { StoryChapters } from "./story-chapters";
 import { Portable, RecoverCopy } from "./portable";
 import { ExportComparison } from "./export-comparison";
 import { recordingCheck } from "./recording-check";
 import type { ListeningSuggestion } from "./recording-suggestion";
+import { firstRecording } from "./first-recording";
 import { Workbench } from "./workbench";
 import { VersionHistory } from "./version-history";
 import { ProposalDecision } from "./proposal-decision";
@@ -45,6 +54,7 @@ import { clean } from "./arrange";
 import { laughterEvents } from "./dialogue";
 import { ImportPanel } from "./import-panel";
 import { clipForCue } from "./library-finder-contract";
+import { PrivatePairs } from "./private-pairs";
 import { LibraryFinder } from "./library-finder";
 import { takeMemoryCue } from "./library-finder-handoff";
 import { formats, type Format } from "./schemas/formats";
@@ -1251,6 +1261,21 @@ function Thumb({ p }: { p: Project }) {
 }
 export function Home() {
   const { data, isError, refetch, isFetching } = useLibrary();
+  // The Finder, first listening suggestion and private films share one room.
+  useEffect(() => {
+    function listen(event: Event) {
+      const next = event.target;
+      if (!(next instanceof HTMLMediaElement) || next.paused) return;
+      if (document.hidden) return next.pause();
+      for (const media of document.querySelectorAll<HTMLMediaElement>(
+        "main audio,main video",
+      )) {
+        if (media !== next && !media.paused) media.pause();
+      }
+    }
+    document.addEventListener("play", listen, true);
+    return () => document.removeEventListener("play", listen, true);
+  }, []);
   const [connections, setConnections] = useState(false);
   const [pendingGoogle, signing] = useState<GoogleAction>();
   const settings = () => setConnections(true);
@@ -1290,6 +1315,7 @@ export function Home() {
       )}
       {p && <FollowupCard projects={data.projects} />}
       {p && <LibraryFinder projects={data.projects} />}
+      <PrivatePairs />
       {p ? (
         <section className="hero">
           {poster(p) && <img src={poster(p)} alt="" />}
@@ -1492,11 +1518,15 @@ export function ProjectView({
   id,
   view,
   listen = false,
+  voiceStory,
+  voiceOrigin,
   ownerReview,
 }: {
   id: string;
   view: string;
   listen?: boolean;
+  voiceStory?: number;
+  voiceOrigin?: string;
   ownerReview?: OwnerReview;
 }) {
   const { data, isError, refetch, isFetching } = useLibrary();
@@ -1545,6 +1575,8 @@ export function ProjectView({
       </section>
     );
   const choosing = hasStoryChoice(p);
+  const savedVoiceCue =
+    view === "index" && !choosing && !drafting ? firstVoiceCue(p) : undefined;
   const receipt = p.output?.receipt;
   const sameRevision = p.output && p.output.revision === p.revision;
   const legacyQa = sameRevision && p.qa?.final?.passed ? p.qa : undefined;
@@ -1872,6 +1904,7 @@ export function ProjectView({
                   ? "Sin música"
                   : data?.music.find((x) => x.id === p.musicId)?.label}
             </small>
+            {savedVoiceCue && <FirstVoiceNotice cue={savedVoiceCue} p={p} />}
             {p.evidence && (
               <small>
                 {Object.values(p.evidence).filter((x) => x.transfer).length}{" "}
@@ -2068,9 +2101,20 @@ export function ProjectView({
           />
         </section>
       )}
-      {view === "catalog" && p.catalog && (
-        <ClipTable key={id + String(listen)} p={p} listen={listen} />
-      )}
+      {view === "catalog" &&
+        (voiceStory ? (
+          <OriginalVoiceReview
+            key={JSON.stringify([id, voiceStory, voiceOrigin])}
+            p={p}
+            story={voiceStory}
+            origin={voiceOrigin}
+            drafting={drafting}
+          />
+        ) : (
+          p.catalog && (
+            <ClipTable key={id + String(listen)} p={p} listen={listen} />
+          )
+        ))}
       {reviewHeading === "savedEditReview" && (
         <section>
           <h2 id="savedEditReview" tabIndex={-1}>
@@ -2091,6 +2135,7 @@ export function ProjectView({
             p={p}
             drafting={drafting}
             setDrafting={setDrafting}
+            voiceOrigin={voiceOrigin}
             listening={listening}
           />
         </div>
@@ -2226,6 +2271,116 @@ export function ProjectView({
   );
 }
 type Clip = Catalog["clips"][number];
+function OriginalVoiceReview({
+  p,
+  story,
+  origin,
+  drafting,
+}: {
+  p: Project;
+  drafting: boolean;
+  story: number;
+  origin?: string;
+}) {
+  const cue =
+    origin === voiceScope(p, story) ? firstVoiceCue(p, story) : undefined;
+  const [selected, select] = useState<{
+    clip: Clip;
+    inFrame: number;
+    outFrame: number;
+  }>();
+  const play = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    play.current?.focus();
+  }, []);
+  const clip = cue && p.catalog?.clips[cue.clipNumber - 1];
+  const earlier = cue && clip && earlierVoice(clip, cue);
+  // A proposal or a retry can temporarily hide the cue. Closing also
+  // forgets the play request so that its return never starts audio.
+  useLayoutEffect(() => {
+    if (selected && selected.clip !== clip) select(undefined);
+  }, [clip, selected]);
+  return (
+    <section
+      className="act stack"
+      id="voz-original"
+      aria-label="Revisar el original"
+    >
+      <h2>Revisar el original</h2>
+      {cue && clip ? (
+        <>
+          <p>
+            {voiceEvidence(cue)} Escucha unos segundos de la grabación en este
+            equipo.
+          </p>
+          <small>
+            Fragmento del original · {previewClock(cue.inFrame, cue.outFrame)}
+          </small>
+          <button
+            ref={play}
+            type="button"
+            onClick={() => select({ clip, ...cue })}
+          >
+            <Play aria-hidden /> Escuchar el clip {cue.clipNumber}
+          </button>
+          {earlier && (
+            <>
+              <small>
+                También hay indicios de voz antes del salto ·{" "}
+                {previewClock(earlier.inFrame, earlier.outFrame)}
+              </small>
+              <button
+                type="button"
+                onClick={() => select({ clip, ...earlier })}
+              >
+                <Play aria-hidden />
+                Escuchar antes del salto
+              </button>
+            </>
+          )}
+          {p.edl && drafting && (
+            <a className="btn" href={url(p, "director")}>
+              Volver a mi borrador
+            </a>
+          )}
+          {p.edl && !drafting && firstRecording(p) && (
+            <a
+              className="btn"
+              href={
+                url(p, "director") +
+                "?" +
+                new URLSearchParams({ sonido: voiceScope(p, 1) }) +
+                "#sonido-original"
+              }
+            >
+              Probar el sonido en Montaje
+            </a>
+          )}
+          {selected?.clip === clip && (
+            <Modal
+              label={"Grabación original · Clip " + cue.clipNumber}
+              close={() => select(undefined)}
+            >
+              <h2>Grabación original · Clip {cue.clipNumber}</h2>
+              <ClipPreview
+                src={media(p, clip.proxyId)}
+                clip={clip}
+                frame={selected.inFrame}
+                outFrame={selected.outFrame}
+              />
+            </Modal>
+          )}
+        </>
+      ) : (
+        <p>Este fragmento ya no está disponible para revisar.</p>
+      )}
+      <a href={url(p)}>
+        {p.edl ? "Volver al resumen" : "Volver a las historias"}
+      </a>
+      <a href={url(p, "catalog")}>Ver todos los clips</a>
+    </section>
+  );
+}
 function ClipTable({ p, listen }: { p: Project; listen: boolean }) {
   const [selected, set] = useState<{
     clip: Clip;
@@ -2453,7 +2608,9 @@ function Director({
   drafting,
   setDrafting,
   listening,
+  voiceOrigin,
 }: {
+  voiceOrigin?: string;
   listening?: ListeningSuggestion;
   p: Project;
   drafting: boolean;
@@ -2510,6 +2667,7 @@ function Director({
         p={p}
         disabled={busy || pending(p)}
         dirty={setDrafting}
+        voiceOrigin={voiceOrigin}
         listening={listening}
         save={({ acts, finish, keptMoment }) => {
           const key = recoveryKey(p);

@@ -4,7 +4,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { statSync } from "node:fs";
 import { getRequest, setResponseHeader } from "@tanstack/react-start/server";
 import { hash } from "../editorial/bounds";
-import { unheard } from "../editorial/unheard";
+import { unheard, type DismissedPassage } from "../editorial/unheard";
 import { readStore, writeStore, readRow } from "../editorial/year-store";
 import {
   findProject,
@@ -34,23 +34,38 @@ const Change = S.Union([
     version: S.Natural,
   }),
   S.Struct({
-    kind: S.Literals(["dismiss", "restore"]),
+    kind: S.Literals(["dismiss", "restore", "another"]),
     version: S.Natural,
     key: digest,
   }),
 ]);
 export type VoiceChange = typeof Change.Type;
+// Keep only the passages declined in the current opt-in. At the limit the
+// family can undo its last dismissal or clear the preference.
+const dismissalLimit = 32;
+const Dismissals = S.Struct({
+  hidden: S.NullOr(digest),
+  passages: S.Array(
+    S.Struct({
+      sourceHash: S.NonEmptyString,
+      inFrame: S.Natural,
+      outFrame: S.Natural,
+    }),
+  ).check(S.isMaxLength(dismissalLimit)),
+});
 type Preference = {
   version: number;
   project: string | null;
   catalog: string | null;
-  dismissed: string | null;
+  hidden: string | null;
+  passages: readonly DismissedPassage[];
 };
 const initial: Preference = {
   version: 0,
   project: null,
   catalog: null,
-  dismissed: null,
+  hidden: null,
+  passages: [],
 };
 function preference(db?: DatabaseSync) {
   if (
@@ -66,16 +81,26 @@ function preference(db?: DatabaseSync) {
       "SELECT version,project,catalog,dismissed FROM voice_suggestion WHERE id=1",
     )
     .get();
-  return row
-    ? S.decodeUnknownSync(
-        S.Struct({
-          version: S.Natural,
-          project: S.Union([ProjectId, S.Null]),
-          catalog: S.Union([digest, S.Null]),
-          dismissed: S.Union([digest, S.Null]),
-        }),
-      )(row)
-    : initial;
+  if (!row) return initial;
+  const { dismissed, ...scope } = S.decodeUnknownSync(
+    S.Struct({
+      version: S.Natural,
+      project: S.NullOr(ProjectId),
+      catalog: S.NullOr(digest),
+      dismissed: S.NullOr(S.String),
+    }),
+  )(row);
+  // The original preference stored just the opaque passage key.
+  if (dismissed === null || S.is(digest)(dismissed))
+    return { ...scope, hidden: dismissed, passages: [] };
+  try {
+    return {
+      ...scope,
+      ...S.decodeUnknownSync(Dismissals)(JSON.parse(dismissed)),
+    };
+  } catch {
+    throw Error("No se pudo leer la preferencia de voz guardada.");
+  }
 }
 
 function available(
@@ -103,6 +128,7 @@ function available(
   };
   library(root, false, (store) => published(store, film));
   const catalog = p.catalog.clips;
+  const cuts = p.edl.acts.flat();
   const excluded = new Set(
     readRow(projectId, db)
       .state.entries.filter((n) => n.exclude)
@@ -115,56 +141,99 @@ function available(
     )
       excluded.add(c.sourceHash);
   }
-  const moment = unheard(catalog, p.edl.acts.flat(), excluded, (clip) => {
-    try {
-      const path = mediaFile(p, clip.proxyId);
-      if (!path || !path.endsWith(".mp4")) return false;
-      const stat = statSync(path);
-      return stat.isFile() && stat.size > 0;
-    } catch {
-      return false;
-    }
-  });
-  if (!moment) return;
-  const index = catalog.findIndex((c) => c.clipId === moment.clipId);
-  const clip = catalog[index];
-  // A change to the film title should expire an old player without
-  // bringing back the same recording the owner already dismissed.
-  const key = hash([
-    projectId,
-    clip.sourceHash,
-    moment.inFrame,
-    moment.outFrame,
-  ]);
-  const clipSnapshot = hash(clip);
-  return {
-    ...moment,
-    ...film,
-    key,
-    playback: hash([film, key, clipSnapshot]),
-    clipSnapshot,
-    clipNumber: index + 1,
+  return (dismissed: readonly DismissedPassage[]) => {
+    const moment = unheard(
+      catalog,
+      cuts,
+      excluded,
+      (clip) => {
+        try {
+          const path = mediaFile(p, clip.proxyId);
+          if (!path || !path.endsWith(".mp4")) return false;
+          const stat = statSync(path);
+          return stat.isFile() && stat.size > 0;
+        } catch {
+          return false;
+        }
+      },
+      dismissed,
+    );
+    if (!moment) return;
+    const index = catalog.findIndex((c) => c.clipId === moment.clipId);
+    const clip = catalog[index];
+    // A change to the film title should expire an old player without
+    // bringing back the same recording the owner already dismissed.
+    const key = hash([
+      projectId,
+      clip.sourceHash,
+      moment.inFrame,
+      moment.outFrame,
+    ]);
+    const clipSnapshot = hash(clip);
+    return {
+      passage: {
+        sourceHash: clip.sourceHash,
+        inFrame: moment.inFrame,
+        outFrame: moment.outFrame,
+      },
+      hit: {
+        ...moment,
+        ...film,
+        key,
+        playback: hash([film, key, clipSnapshot]),
+        clipSnapshot,
+        clipNumber: index + 1,
+      },
+    };
   };
 }
-function view(db: DatabaseSync | undefined, pref: Preference, p?: Project) {
-  const { version, project } = pref;
-  let current;
+function selection(
+  db: DatabaseSync | undefined,
+  pref: Preference,
+  p?: Project,
+) {
+  const { version, project, catalog, hidden } = pref;
+  let passages = pref.passages;
+  let restorable: string | null = null;
+  let candidate;
   try {
-    if (db && project && pref.catalog)
-      current = available(project, pref.catalog, db, p);
+    if (db && project && catalog) {
+      const pick = available(project, catalog, db, p);
+      if (pick && hidden) {
+        // Reversing a dismissal may only reveal that very passage. A new
+        // edit, proxy or exclusion can change the winner under the old key.
+        const old = pick(passages.slice(0, -1));
+        if (old?.hit.key === hidden) {
+          restorable = hidden;
+          // A legacy digest can only advance after identifying its frames.
+          if (!passages.length) passages = [old.passage];
+        }
+      }
+      if (pick && passages.length < dismissalLimit) {
+        if (!hidden || passages.length) candidate = pick(passages);
+      }
+    }
   } catch {
     // A missing recording or damaged publication must leave the off switch usable.
   }
-  const hidden = current && pref.dismissed === current.key;
+  const hit = candidate?.hit;
   return {
-    version,
-    project,
-    catalog: pref.catalog,
-    suggestion:
-      current && !hidden
-        ? { ...current, playback: hash([version, current.playback]) }
-        : null,
-    hidden: current && hidden ? current.key : null,
+    passages,
+    passage: candidate?.passage,
+    candidateToken: hit?.playback,
+    view: {
+      version,
+      project,
+      catalog,
+      hidden: restorable,
+      paused: !!hidden,
+      suggestion:
+        hit && !hidden
+          ? { ...hit, playback: hash([version, hit.playback]) }
+          : null,
+      another:
+        hit && hidden ? hash(["another", version, hidden, hit.playback]) : null,
+    },
   };
 }
 function owner() {
@@ -173,7 +242,7 @@ function owner() {
 }
 export function readVoiceIdea() {
   owner();
-  return readStore(root, (db) => view(db, preference(db)));
+  return readStore(root, (db) => selection(db, preference(db)).view);
 }
 export function changeVoiceIdea(input: unknown) {
   owner();
@@ -201,27 +270,48 @@ export function changeVoiceIdea(input: unknown) {
       }
       next.project = album?.projectId ?? null;
       next.catalog = album?.catalog ?? null;
-      if (next.project !== before.project || next.catalog !== before.catalog)
-        next.dismissed = null;
+      if (next.project !== before.project || next.catalog !== before.catalog) {
+        next.hidden = null;
+        next.passages = [];
+      }
     } else {
-      const current = view(db, before);
+      const current = selection(db, before);
       if (action.kind === "restore") {
-        if (current.hidden !== action.key) return null;
-        next.dismissed = null;
+        if (current.view.hidden !== action.key) return null;
+        next.hidden = null;
+        next.passages = current.passages.slice(0, -1);
+      } else if (action.kind === "another") {
+        if (current.view.another !== action.key) return null;
+        next.hidden = null;
+        next.passages = current.passages;
       } else {
-        if (current.suggestion?.key !== action.key) return null;
-        next.dismissed = action.key;
+        if (current.view.suggestion?.key !== action.key || !current.passage)
+          return null;
+        next.hidden = action.key;
+        next.passages = [...current.passages, current.passage];
       }
     }
+    const { view: result, candidateToken } = selection(db, next);
+    if (action.kind === "restore" && result.suggestion?.key !== action.key)
+      return null;
+    if (
+      action.kind === "another" &&
+      (!candidateToken ||
+        hash(["another", before.version, before.hidden, candidateToken]) !==
+          action.key)
+    )
+      return null;
     db.exec(`CREATE TABLE IF NOT EXISTS voice_suggestion (
       id INTEGER PRIMARY KEY CHECK (id=1), version INTEGER NOT NULL, project TEXT, catalog TEXT, dismissed TEXT)`);
     db.prepare("INSERT OR REPLACE INTO voice_suggestion VALUES(1,?,?,?,?)").run(
       next.version,
       next.project,
       next.catalog,
-      next.dismissed,
+      next.passages.length
+        ? JSON.stringify({ hidden: next.hidden, passages: next.passages })
+        : next.hidden,
     );
-    return view(db, next);
+    return result;
   });
 }
 // A Home preview must still be the authorized selection after encoding.
@@ -234,7 +324,7 @@ export function currentVoicePassage(
   to: number,
 ) {
   return readStore(root, (db) => {
-    const hit = view(db, preference(db)).suggestion;
+    const hit = selection(db, preference(db)).view.suggestion;
     return (
       !!hit &&
       hit.playback === playback &&
@@ -252,7 +342,7 @@ export async function reviewVoiceReply(input: unknown) {
   owner();
   const playback = S.decodeUnknownSync(digest)(input);
   const current = (p?: Project) =>
-    readStore(root, (db) => view(db, preference(db), p).suggestion);
+    readStore(root, (db) => selection(db, preference(db), p).view.suggestion);
   const before = current();
   if (before?.playback !== playback) return null;
   try {

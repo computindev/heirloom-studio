@@ -43,6 +43,8 @@ import {
   setOriginalReduction,
   answerAudioCuts,
   musicPauses,
+  sameMusicPause,
+  restoreScore,
   hasScoredEnding,
   firstReturnShot,
 } from "../../mix";
@@ -189,6 +191,8 @@ function placeMoment(
       !sameWindow(c, old) ||
       c.keepOriginalAudio !== old.keepOriginalAudio ||
       c.originalReduction !== old.originalReduction ||
+      c.musicPause ||
+      !sameMusicPause(c, old) ||
       !!c.muteMusic !== !!old.muteMusic
     )
       continue;
@@ -241,22 +245,32 @@ function retainDraftMix(
     const music = !!c.muteMusic !== !!saved[i].muteMusic;
     const level =
       c.originalReduction || c.originalReduction !== saved[i].originalReduction;
-    if (!mic && !music && !level && !mixed.has(windowKey(c))) continue;
+    if (
+      !mic &&
+      !music &&
+      !level &&
+      !c.musicPause &&
+      sameMusicPause(c, saved[i]) &&
+      !mixed.has(windowKey(c))
+    )
+      continue;
     const cuts = next.flat();
     let index = cuts.findIndex((x) => sameWindow(c, x));
     if (index < 0) {
       const matches = cuts.filter((x) => x.clipId === c.clipId);
       if (
         matches.length !== 1 ||
+        c.musicPause ||
         c.keepOriginalAudio ||
         current.filter((x) => x.clipId === c.clipId).length !== 1
       )
         fail(conflict);
       index = cuts.indexOf(matches[0]);
     }
-    const { originalReduction, ...rest } = cuts[index];
+    const { originalReduction, musicPause, ...rest } = cuts[index];
     next = replaceAt(next, index, {
       ...rest,
+      ...(c.musicPause && { musicPause: c.musicPause }),
       ...(c.originalReduction
         ? { originalReduction: c.originalReduction }
         : {}),
@@ -291,7 +305,7 @@ export function report(p: Project) {
     cuts.reduce((t, c) => t + (c.keepOriginalAudio ? lengthOf(c) : 0), 0),
   );
   const unscored = seconds(
-    cuts.reduce((t, c) => t + (c.muteMusic ? lengthOf(c) : 0), 0),
+    musicPauses(cuts).reduce((t, w) => t + w.end - w.start, 0),
   );
   return (
     cuts.length +
@@ -381,7 +395,8 @@ export function applyPlan(
       const cut = cuts[i];
       if (
         cut.keepOriginalAudio === previous.keepOriginalAudio &&
-        !!cut.muteMusic === !!previous.muteMusic
+        !!cut.muteMusic === !!previous.muteMusic &&
+        sameMusicPause(cut, previous)
       ) {
         acts = replaceAt(acts, i, previous);
         continue;
@@ -394,6 +409,13 @@ export function applyPlan(
         );
       if (!!cut.muteMusic !== !!previous.muteMusic)
         changes.push(prefix + (cut.muteMusic ? "sin música" : "con música"));
+      else if (!sameMusicPause(cut, previous))
+        changes.push(
+          prefix +
+            (cut.muteMusic
+              ? "pausa del fragmento retirada"
+              : "música en toda la toma"),
+        );
     }
     edl = proposedEdit(p, { acts });
     staged.clear();
@@ -489,7 +511,12 @@ export function applyPlan(
         }
         if (!staged.has(i)) staged.set(i, cut);
         mixed.add(windowKey(cut));
-        acts = replaceAt(acts, i, { ...cut, ...mix });
+        const next = { ...cut, ...mix };
+        acts = replaceAt(
+          acts,
+          i,
+          mix.muteMusic === false ? restoreScore(next) : next,
+        );
         continue;
       }
     }
