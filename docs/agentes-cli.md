@@ -82,7 +82,11 @@ Consulta `project.keptMoment` y `project.proposal.keptMoment` si existen. El cam
 
 Una selección de 60 a 150 con `keepOriginalAudio: true` y `muteMusic: true` exige los 90 fotogramas seguidos con micrófono y sin música. Si propones empezar en 61, recibirás `kept_moment`. Conserva el pasaje y recorta una toma vecina. Una revisión con `versions[].protectedConflict: true` se puede ver, pero recuperarla como propuesta alteraría la selección.
 
-Solo se puede cambiar la protección al [guardar en Studio](director.md#proteger-una-toma) o mediante `save` con `--write` y permiso del propietario. Incluye `"keepShot": 2` para proteger la segunda toma de `draft.acts`, contando desde el primer acto. Usa `"keepShot": null` para liberarla. En ambos casos pasa también `expectedCatalogHash`, la revisión y el identificador de la orden. Si omites `keepShot`, se conserva la elección actual. Estos campos van fuera de `draft`. El servidor calcula la huella del original y la mezcla. Una propuesta por sí sola conserva la protección y deja la exportación pendiente.
+Solo se puede cambiar la protección al [guardar en Studio](director.md#proteger-una-toma) o mediante `save` con `--write` y permiso del propietario. Incluye `"keepShot": 2` para proteger la segunda toma de `draft.acts`, contando desde el primer acto. Usa `"keepShot": null` para liberarla. En ambos casos pasa también `expectedCatalogHash`, la revisión y el identificador de la orden. Si omites tanto `keepShot` como `keepAnswer`, se conserva la elección actual. Estos campos van fuera de `draft`. El servidor calcula la huella del original y la mezcla. Una propuesta por sí sola conserva la protección y deja la exportación pendiente.
+
+Cuando el propietario protege [la respuesta completa](director.md#proteger-la-respuesta-y-cambiar-la-imagen), `keptMoment.answer` contiene los límites de la conversación y `mixChanges` registra los cambios de nivel y de pausa musical. La protección exterior puede abarcar algo más de tiempo. Conserva todo el intervalo en orden, con sus cambios de mezcla. Puedes sustituir la foto sobre la voz. Si recibes `kept_moment`, deja intacto el sonido y vuelve a proponer los cambios visuales.
+
+La lectura de la protección elegida muestra tiempos de edición. Omite palabras y huellas de los originales. `keepAnswer` en una orden `save` requiere la selección completa vinculada a la fuente y al catálogo, y excluye `keepShot`. No deduzcas la huella a partir de los identificadores. Para elegir otra respuesta, usa la escucha local en Studio.
 
 ### Pedir a la persona que elija la voz
 

@@ -37,6 +37,7 @@ function comparisonState(db: DatabaseSync, projects: readonly Project[]) {
           c,
           p.indexErrors?.[c.clipId],
           p.evidence?.[c.clipId]?.provider,
+          p.editingDigests?.[c.clipId],
         ]),
         lookup.get(p.id) ?? null,
       ]),
@@ -88,6 +89,10 @@ export function currentYearPassage(
 export function searchOwnerLibrary(raw: unknown) {
   local(getRequest());
   setResponseHeader("Cache-Control", "private, no-store");
+  return lookupLibrary(raw);
+}
+
+export function lookupLibrary(raw: unknown) {
   const input = finderInput(raw);
   if (!input) return null;
   const { projectId, ...clue } = input;
