@@ -19,7 +19,7 @@ const text = (max: number) =>
   S.NonEmptyString.check(S.isMaxLength(max), S.isPattern(/\S/u));
 const number = (minimum: number, maximum: number) =>
   S.Int.check(S.isBetween({ minimum, maximum }));
-const VoiceMark = S.Struct({
+export const VoiceMark = S.Struct({
   sourceHash: digest,
   words: text(markLimits.words).check(S.makeFilter(safeMarkWords)),
   inFrame: S.Natural,
@@ -101,7 +101,7 @@ export function readSidecar(json: string) {
 const State = S.Struct({
   version: S.Literal(1),
   entries: YearEntries,
-  // Keep these out of sidecars, album events and even opt-in note exports.
+  // Only the separate, owner-reviewed phrase file can carry these marks.
   voiceMarks: S.optionalKey(
     S.Array(VoiceMark).check(
       S.isMaxLength(mixedAlbumLimit),

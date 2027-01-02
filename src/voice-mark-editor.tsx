@@ -237,8 +237,9 @@ export function VoiceMarkEditor({
         <small>
           Una frase privada por original. Se consulta al elegir «Escuchar la
           misma frase en distintos años». El texto no se añade al vídeo ni a las
-          copias de notas o proyectos. El audio original se conserva. Si cambias
-          o eliminas la nota, se borra la frase.
+          copias de notas o proyectos. Puedes llevarte las frases que elijas en
+          «Copiar o recuperar frases marcadas». Si cambias o eliminas la nota,
+          se borra la frase.
         </small>
         {!heard && !unchanged && (
           <small>Reproduce el fragmento con sonido para guardar.</small>

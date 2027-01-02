@@ -853,3 +853,385 @@ test("una carpeta incompatible con el montaje no se envía ni sustituye los recu
     vi.restoreAllMocks();
   }
 });
+
+function filmTransport() {
+  const shot = (inFrame: number) => [
+    { clipId: "c1", inFrame, outFrame: inFrame + 30, keepOriginalAudio: false },
+  ];
+  return vi.fn(async (_url: unknown, init: RequestInit) => {
+    const prompt = JSON.parse(String(init.body)).contents[0].parts[0].text;
+    const response = prompt.startsWith("Describe")
+      ? { description: "Patrón", visualQuality: 0.8, emotionScore: 0.4 }
+      : { opening: shot(0), middle: shot(30), closing: shot(60) };
+    return Response.json({
+      candidates: [
+        {
+          content: {
+            role: "model",
+            parts: [{ text: JSON.stringify(response) }],
+          },
+          finishReason: "STOP",
+        },
+      ],
+      usageMetadata: { promptTokenCount: 1, candidatesTokenCount: 1 },
+    });
+  });
+}
+
+test("el primer álbum se detiene antes de preparar medios y explica en qué disco liberar espacio", async () => {
+  const db = await import("../src/server/jobs/db");
+  const { processJob } = await import("../src/server/effect/pipeline/run");
+  const { invoke } = await import("../src/server/agent/headless");
+  const score = await import("../src/server/media/score");
+  vi.stubEnv("GOOGLE_GENERATIVE_AI_API_KEY", "test-only");
+  const name = "Álbum privado";
+  const dir = join(root, name);
+  mkdirSync(dir);
+  writeFileSync(join(dir, "01.png"), png);
+  const { projectId } = db.command({
+    action: "create",
+    commandId: "space-preflight",
+    name,
+    photos: true,
+    mode: "automatic",
+    consent: true,
+    folderId: db.sources().folders.find((f) => f.label === name)!.id,
+    musicId: "walzer-tender",
+    targetFrames: 90,
+  });
+  const free = vi.spyOn(fs.promises, "statfs").mockResolvedValue({
+    blocks: 10000n,
+    bsize: 4096n,
+    bavail: 1n,
+  } as fs.BigIntStatsFs);
+  syncBuiltinESMExports();
+  const write = vi.spyOn(score, "writeScore");
+  const send = filmTransport();
+  vi.stubGlobal("fetch", send);
+  try {
+    await processJob(db.claim(projectId)!);
+    const failed = db.get(projectId);
+    expect(write).not.toHaveBeenCalled();
+    expect(send).not.toHaveBeenCalled();
+    expect(failed.run.error).toMatch(
+      /4.096 bytes.*disco del proyecto.*Libera/s,
+    );
+    const status = await invoke(
+      "project",
+      { projectId },
+      {
+        write: false,
+        allowExternal: false,
+        labels: false,
+        transcripts: false,
+      },
+    );
+    expect(JSON.stringify(status)).toContain(failed.run.error);
+    expect(JSON.stringify(status)).not.toContain(name);
+    expect(readFileSync(join(dir, "01.png"))).toEqual(png);
+
+    free.mockRejectedValue(Error("unavailable /private/volume"));
+    db.command({
+      action: "retry",
+      projectId,
+      expectedRevision: 1,
+      runId: failed.run.id,
+      commandId: "space-unknown",
+    });
+    await processJob(db.claim(projectId)!);
+    expect(write).toHaveBeenCalledOnce();
+    const recovered = db.get(projectId);
+    expect(recovered.catalog?.clips).toHaveLength(1);
+    expect(recovered.run.status, recovered.run.error).toBe("succeeded");
+    expect(recovered.output?.frames).toBe(90);
+    expect(recovered.run.space).toBeUndefined();
+    expect(send).toHaveBeenCalledTimes(2);
+
+    // A missing publication receipt forces a new mix without deleting the approved film.
+    const receipt = db.artifact(
+      recovered,
+      recovered.run.renderKey + ".export.json",
+    );
+    const held = join(sandbox, "published-export.json");
+    const render = async () => {
+      db.command({
+        action: "render",
+        commandId: crypto.randomUUID(),
+        projectId,
+        expectedRevision: 1,
+      });
+      await processJob(db.claim(projectId)!);
+      return db.get(projectId);
+    };
+    free.mockResolvedValue({
+      bsize: 4096n,
+      blocks: 10000n,
+      bavail: 0n,
+    } as fs.BigIntStatsFs);
+    fs.renameSync(receipt, held);
+    const fresh = await render();
+    expect(fresh.run.status).toBe("failed");
+    expect(fresh.run.space).toEqual({
+      purpose: "mix",
+      neededBytes: 1152000,
+      availableBytes: 0,
+    });
+    expect(fresh.output).toEqual(recovered.output);
+    fs.renameSync(held, receipt);
+    const reused = await render();
+    expect(reused.run.status, reused.run.error).toBe("succeeded");
+    expect(reused.run.reuse).toBe(true);
+    expect(reused.output?.id).toBe(recovered.output?.id);
+    expect(send).toHaveBeenCalledTimes(2);
+  } finally {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+    syncBuiltinESMExports();
+  }
+});
+
+test("un nuevo montaje con una exportación anterior comprueba la mezcla antes de repetir un envío", async () => {
+  const db = await import("../src/server/jobs/db");
+  const { processJob } = await import("../src/server/effect/pipeline/run");
+  vi.stubEnv("GOOGLE_GENERATIVE_AI_API_KEY", "test-only");
+  const name = "Nueva selección";
+  const dir = join(root, name);
+  mkdirSync(dir);
+  const photo = join(dir, "01.png");
+  writeFileSync(photo, png);
+  const { projectId } = db.command({
+    action: "create",
+    commandId: "film-before-reimport",
+    name,
+    photos: true,
+    mode: "automatic",
+    consent: true,
+    folderId: db.sources().folders.find((f) => f.label === name)!.id,
+    musicId: "walzer-tender",
+    targetFrames: 90,
+  });
+  let available = 4096000n;
+  vi.spyOn(fs.promises, "statfs").mockImplementation(
+    async () =>
+      ({
+        blocks: 4096000n,
+        bsize: 1n,
+        bavail: available,
+      }) as fs.BigIntStatsFs,
+  );
+  syncBuiltinESMExports();
+  const send = filmTransport();
+  vi.stubGlobal("fetch", send);
+  try {
+    await processJob(db.claim(projectId)!);
+    const first = db.get(projectId);
+    expect(first.run.status, first.run.error).toBe("succeeded");
+    expect(first.output?.frames).toBe(90);
+    expect(send).toHaveBeenCalledTimes(2);
+
+    available = 4096n;
+    db.command({
+      action: "direct",
+      commandId: "propose-only",
+      projectId,
+      expectedRevision: first.revision,
+    });
+    await processJob(db.claim(projectId)!);
+    const proposal = db.get(projectId);
+    expect(proposal.run.status, proposal.run.error).toBe("succeeded");
+    expect(proposal.output).toEqual(first.output);
+    expect(send).toHaveBeenCalledTimes(3);
+
+    available = 4096000n;
+    writeFileSync(
+      photo,
+      Buffer.concat([png, Buffer.from("new synthetic source")]),
+    );
+    db.command({
+      action: "ingest",
+      commandId: "replace-selection",
+      projectId,
+      expectedRevision: proposal.revision,
+    });
+    const replacement = db.claim(projectId)!;
+    expect(replacement.edl).toBeUndefined();
+    expect(replacement.output).toEqual(first.output);
+    send.mockClear();
+    send.mockImplementationOnce(async () => {
+      available = 4096n;
+      return Response.json(
+        { error: { code: 503, message: "fixture" } },
+        { status: 503 },
+      );
+    });
+    await processJob(replacement);
+    const failed = db.get(projectId);
+    expect(failed.run.space).toEqual({
+      purpose: "mix",
+      neededBytes: 1152000,
+      availableBytes: 4096,
+    });
+    expect(failed.run.status).toBe("failed");
+    expect(failed.output).toEqual(first.output);
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(failed.usage).toEqual(proposal.usage);
+  } finally {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+    syncBuiltinESMExports();
+  }
+});
+
+test("una copia entre discos mide solo la copia pendiente y deja pasar un clon en el mismo disco", async () => {
+  const { Effect } = await import("effect");
+  const { MediaProbe } = await import("../src/server/effect/services");
+  const { MediaProbeLive } = await import("../src/server/media/ingest");
+  const db = await import("../src/server/jobs/db");
+  const dir = join(root, "Volúmenes");
+  mkdirSync(dir);
+  writeFileSync(join(dir, "01.png"), png);
+  const { projectId } = db.command({
+    action: "create",
+    commandId: "volumes",
+    name: "Volúmenes",
+    photos: true,
+    folderId: db.sources().folders.find((f) => f.label === "Volúmenes")!.id,
+    musicId: "walzer-tender",
+    targetFrames: 90,
+  });
+  const project = db.get(projectId);
+  mkdirSync(db.artifact(project, ""), { recursive: true });
+  const tmp = mkdtempSync(join(db.folder(project), "staging-test-"));
+  const ingest = () =>
+    Effect.runPromise(
+      Effect.gen(function* () {
+        return yield* (yield* MediaProbe).ingest("01.png");
+      }).pipe(Effect.provide(MediaProbeLive(project, dir, tmp))),
+    );
+  const copy = vi
+    .spyOn(fs.promises, "copyFile")
+    .mockRejectedValueOnce(
+      Object.assign(Error("cross volume"), { code: "EXDEV" }),
+    );
+  const free = vi.spyOn(fs.promises, "statfs").mockResolvedValue({
+    bsize: 1n,
+    blocks: 10000n,
+    bavail: BigInt(png.length - 1),
+  } as fs.BigIntStatsFs);
+  syncBuiltinESMExports();
+  try {
+    await expect(ingest()).rejects.toMatchObject({
+      _tag: "StorageError",
+      shortfall: {
+        purpose: "original",
+        availableBytes: png.length - 1,
+        neededBytes: png.length,
+      },
+    });
+    expect(free).toHaveBeenLastCalledWith(tmp, { bigint: true });
+    expect(readdirSync(tmp)).toEqual([]);
+    expect(readFileSync(join(dir, "01.png"))).toEqual(png);
+    copy.mockImplementationOnce(async (source, destination) =>
+      fs.copyFileSync(source, destination),
+    );
+    expect(await ingest()).toMatchObject({ photo: true, frames: 120 });
+    expect(free).toHaveBeenCalledTimes(1);
+  } finally {
+    vi.restoreAllMocks();
+    syncBuiltinESMExports();
+  }
+});
+
+test("una pista importada que supera la mezcla solo exige una copia completa si no se puede clonar", async () => {
+  const db = await import("../src/server/jobs/db");
+  const { processJob } = await import("../src/server/effect/pipeline/run");
+  const { execFileSync } = await import("node:child_process");
+  const dir = join(root, "Con pista");
+  mkdirSync(dir);
+  writeFileSync(join(dir, "01.png"), png);
+  const trackName = "Audio de prueba.wav";
+  const track = join(root, trackName);
+  execFileSync("ffmpeg", [
+    "-v",
+    "error",
+    "-f",
+    "lavfi",
+    "-i",
+    "sine=f=240:r=48000:d=7",
+    "-ac",
+    "2",
+    "-c:a",
+    "pcm_s16le",
+    track,
+  ]);
+  const original = readFileSync(track);
+  const freeBytes = original.length - 1;
+  expect(freeBytes).toBeGreaterThan(1152000);
+  const { folders, music } = db.sources();
+  vi.stubEnv("GOOGLE_GENERATIVE_AI_API_KEY", "fixture-only");
+  const { projectId } = db.command({
+    action: "create",
+    commandId: "track-shortfall",
+    name: "Con pista",
+    photos: true,
+    mode: "automatic",
+    consent: true,
+    folderId: folders.find((f) => f.label === "Con pista")!.id,
+    musicId: music.find((m) => m.label === trackName)!.id,
+    targetFrames: 90,
+  });
+  const copy = vi
+    .spyOn(fs.promises, "copyFile")
+    .mockRejectedValueOnce(
+      Object.assign(Error("cross volume"), { code: "EXDEV" }),
+    );
+  vi.spyOn(fs.promises, "statfs").mockResolvedValue({
+    bsize: 1n,
+    blocks: 3000000n,
+    bavail: BigInt(freeBytes),
+  } as fs.BigIntStatsFs);
+  const stream = vi.spyOn(fs, "createWriteStream");
+  syncBuiltinESMExports();
+  const send = filmTransport();
+  vi.stubGlobal("fetch", send);
+  try {
+    await processJob(db.claim(projectId)!);
+    const failed = db.get(projectId);
+    expect(failed.run.status).toBe("failed");
+    expect(failed.run.space).toEqual({
+      purpose: "score",
+      neededBytes: original.length,
+      availableBytes: freeBytes,
+    });
+    expect(stream).not.toHaveBeenCalled();
+    expect(send).not.toHaveBeenCalled();
+    expect(readdirSync(db.artifact(failed, ""))).toEqual([]);
+    expect(readFileSync(track).equals(original)).toBe(true);
+
+    // The same reported space can carry the project if the volume clones the track.
+    copy.mockImplementationOnce(async (source, destination) =>
+      fs.copyFileSync(source, destination),
+    );
+    db.command({
+      action: "retry",
+      projectId,
+      commandId: "track-clone",
+      runId: failed.run.id,
+      expectedRevision: 1,
+    });
+    await processJob(db.claim(projectId)!);
+    const recovered = db.get(projectId);
+    expect(recovered.run.status, recovered.run.error).toBe("succeeded");
+    expect(recovered.output?.frames).toBe(90);
+    expect(
+      readFileSync(db.artifact(recovered, recovered.grid!.musicHash)).equals(
+        original,
+      ),
+    ).toBe(true);
+    expect(send).toHaveBeenCalledTimes(2);
+  } finally {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+    syncBuiltinESMExports();
+  }
+});
