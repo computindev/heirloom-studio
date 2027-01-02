@@ -798,7 +798,7 @@ export function Preview({
     </div>
   );
 }
-function HearAnswer({
+export function HearAnswer({
   p,
   answer,
   original,
@@ -842,6 +842,7 @@ function HearAnswer({
             src={media(p, original.proxyId)}
             frame={answer.inFrame}
             outFrame={answer.outFrame}
+            captions
             excerptOnly
           />
         </div>
