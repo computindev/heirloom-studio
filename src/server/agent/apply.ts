@@ -1,6 +1,5 @@
 import { canCompareWind, canReduceWind, fieldMix, withWind } from "../../wind";
 import { archivalSilence, archivalSoundNotice } from "../../archival-silence";
-import { setOriginalReduction } from "../../mix";
 import {
   creditLayout,
   creditTiming,
@@ -40,7 +39,13 @@ import {
   reading,
 } from "../../dialogue";
 import { photoRuns, closingPhotos } from "../../music-bridge";
-import { musicPauses, hasScoredEnding, firstReturnShot } from "../../mix";
+import {
+  setOriginalReduction,
+  answerAudioCuts,
+  musicPauses,
+  hasScoredEnding,
+  firstReturnShot,
+} from "../../mix";
 import { momentAt, momentConflict } from "../../kept-moment";
 import { EditRequestError } from "../../edit-request-error";
 import { cutawayWindow } from "../../cutaway";
@@ -704,7 +709,9 @@ export function applyPlan(
           );
         if (
           amount === 1 &&
-          (!photoRuns(cuts, catalog.clips).length || finish.duckDb === 0)
+          (!photoRuns(answerAudioCuts(cuts, edl.keptMoment), catalog.clips)
+            .length ||
+            finish.duckDb === 0)
         ) {
           unconfirmed = true;
           notices.push(
@@ -757,7 +764,12 @@ export function applyPlan(
           break;
         }
         const hold =
-          amount === 1 && closingPhotos(cuts, catalog.clips, finish.duckDb);
+          amount === 1 &&
+          closingPhotos(
+            answerAudioCuts(cuts, edl.keptMoment),
+            catalog.clips,
+            finish.duckDb,
+          );
         if (text === "foto" && !hold) {
           notices.push(
             "Para mantener la música baja, el cierre necesita una foto después de una toma con ambiente analizado y música.",
@@ -821,7 +833,10 @@ export function applyPlan(
             `Toma ${index + 1} · La foto permanece ${seconds} s en pantalla para verla con calma (+${extra} f).`,
           );
         }
-        const protectedMix = mark?.keepOriginalAudio && !mark.muteMusic;
+        const protectedMix =
+          mark?.keepOriginalAudio &&
+          (!mark.muteMusic ||
+            mark.answer?.mixChanges.some((change) => !change.muteMusic));
         const duck = finish.duckDb ?? 14;
         if (
           !protectedMix &&
@@ -917,6 +932,7 @@ export function applyPlan(
           }
           const mark = edl.keptMoment;
           const protectedCut =
+            !mark?.answer &&
             mark?.clipId === cut.clipId &&
             cut.inFrame < mark.outFrame &&
             mark.inFrame < cut.outFrame;

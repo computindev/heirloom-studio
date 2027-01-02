@@ -1,8 +1,13 @@
 import { lengthOf, type Sequence } from "./arrange";
 import { indexTimeline } from "./comparison";
 import { creditTiming, finalImageFrames } from "./credit";
-import { endingRamp, hasScoredEnding, musicPauses } from "./mix";
-import type { Catalog } from "./schemas/contracts";
+import {
+  answerAudioCuts,
+  endingRamp,
+  hasScoredEnding,
+  musicPauses,
+} from "./mix";
+import type { Catalog, KeptMoment } from "./schemas/contracts";
 import {
   bridgeAudition,
   photoRuns,
@@ -23,6 +28,7 @@ export function reviewVersion(
   acts: Sequence,
   catalog: Catalog,
   finish: Look = natural,
+  mark?: KeptMoment,
 ) {
   const clips = new Map(catalog.clips.map((c) => [c.clipId, c]));
   const cuts = acts.flat();
@@ -45,6 +51,7 @@ export function reviewVersion(
     acts,
     clips,
     timeline,
+    recordings: answerAudioCuts(cuts, mark),
     finish,
     audio,
     pauseWindows: pauses,
@@ -306,7 +313,7 @@ export function finishChanges(saved: Version, proposal: Version) {
       "Nivel del original": recordingDb(f.sourceReduction ?? 0),
       "Ambiente suave": yes(f.softenAmbience),
       "Reducir viento": yes(f.reduceWind),
-      "Cierre tranquilo": closingMix(f, v.acts.flat(), [...v.clips.values()])
+      "Cierre tranquilo": closingMix(f, v.recordings, [...v.clips.values()])
         ? "Sí, también al pasar a las fotos"
         : yes(f.quietEnding),
       "Vuelta suave de la música": yes(f.quietReturn),
@@ -512,7 +519,7 @@ export function reviewStops(
           "ending",
           "Música del cierre",
           version,
-          closingCue(version.finish, version.acts.flat(), [
+          closingCue(version.finish, version.recordings, [
             ...version.clips.values(),
           ]) ?? Math.max(scored.start, ramp),
         );
@@ -520,7 +527,7 @@ export function reviewStops(
   }
   if (!!saved.finish.musicBridge !== !!proposal.finish.musicBridge) {
     const version = proposal.finish.musicBridge ? proposal : saved;
-    const cuts = version.acts.flat();
+    const cuts = version.recordings;
     const cue = bridgeAudition(
       cuts,
       photoRuns(cuts, [...version.clips.values()]),

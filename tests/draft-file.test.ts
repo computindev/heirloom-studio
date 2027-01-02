@@ -8,8 +8,8 @@ import {
   staleDraftFile,
   draftFileLimit,
 } from "../src/draft-file";
-import type { EditStep } from "../src/draft";
-import { keepShot } from "../src/kept-moment";
+import { recover, type EditStep } from "../src/draft";
+import { answerChoices, keepShot } from "../src/kept-moment";
 import { captionProject } from "./caption-project";
 
 function fixture() {
@@ -161,6 +161,29 @@ test("no imported draft step may introduce a microphone filter on other recordin
       invalidDraftFile,
     );
   }
+});
+
+test("a shortened reply retains its protection in tab recovery and the private file", () => {
+  const { p, current } = fixture();
+  p.musicFrames = 120;
+  const shorter = structuredClone(current);
+  shorter.edit.acts[2][0] = { ...shorter.edit.acts[2][0], outFrame: 105 };
+  const [answer] = answerChoices(
+    current.edit.acts.flat(),
+    1,
+    p.catalog!.clips[0],
+  );
+  expect(answer?.answer).toBeDefined();
+  shorter.edit.keptMoment = answer;
+  const checkpoint = {
+    ...shorter.edit,
+    durationFrames: 115,
+    revision: p.revision,
+    catalogHash: p.edl!.catalogHash,
+  };
+  expect(recover(p, JSON.stringify(checkpoint))?.keptMoment).toEqual(answer);
+  const reopened = readDraftFile(p, writeDraftFile(p, shorter, current));
+  expect(reopened.current.edit.keptMoment).toEqual(answer);
 });
 
 test("a shorter copy retains its undo and respects the score limit on the same revision", () => {

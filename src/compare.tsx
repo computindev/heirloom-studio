@@ -15,7 +15,12 @@ import {
   useRef,
   useState,
 } from "react";
-import { endingRamp, musicPauses, firstReturnShot } from "./mix";
+import {
+  answerAudioCuts,
+  endingRamp,
+  musicPauses,
+  firstReturnShot,
+} from "./mix";
 import {
   changedRanges,
   comparisonSide,
@@ -135,7 +140,25 @@ export function CompareEdits({
   const endingChanged =
     !!finish?.quietEnding !== !!openFinish?.quietEnding ||
     !!finish?.photoEnding !== !!openFinish?.photoEnding;
-  const pauses = useMemo(() => musicPauses(acts.flat()), [acts]);
+  const openMark = savedPreview
+    ? undefined
+    : fileReview
+      ? fileReview.open.keptMoment
+      : p.edl?.keptMoment;
+  const newMark = savedPreview
+    ? undefined
+    : fileReview
+      ? fileReview.keptMoment
+      : p.edl?.keptMoment;
+  const openMic = useMemo(
+    () => answerAudioCuts(current.flat(), openMark),
+    [current, openMark],
+  );
+  const newMic = useMemo(
+    () => answerAudioCuts(acts.flat(), newMark),
+    [acts, newMark],
+  );
+  const pauses = useMemo(() => musicPauses(newMic), [newMic]);
   const firstReturn =
     !!finish?.quietReturn !== !!openFinish?.quietReturn
       ? firstReturnShot(acts.flat())
@@ -147,8 +170,7 @@ export function CompareEdits({
       : undefined;
   const bridgeCue =
     !!finish?.musicBridge !== !!openFinish?.musicBridge
-      ? bridgeAudition(acts.flat(), photoRuns(acts.flat(), p.catalog!.clips))
-          ?.frame
+      ? bridgeAudition(newMic, photoRuns(newMic, p.catalog!.clips))?.frame
       : undefined;
   const first =
     changed[0] ??
@@ -157,8 +179,8 @@ export function CompareEdits({
     (creditOnly
       ? after.shots.at(-1)!.start
       : endingChanged
-        ? (closingCue(finish, acts.flat(), p.catalog!.clips) ??
-          closingCue(openFinish, current.flat(), p.catalog!.clips) ??
+        ? (closingCue(finish, newMic, p.catalog!.clips) ??
+          closingCue(openFinish, openMic, p.catalog!.clips) ??
           endingRamp(after.frames, pauses).start)
         : 0);
   const [open, setOpen] = useState(false);
@@ -256,16 +278,18 @@ export function CompareEdits({
   });
   const sequence = useNew ? acts : current;
   const cuts = sequence.flat();
-  const mark = fileReview
-    ? useNew
-      ? fileReview.keptMoment
-      : fileReview.open.keptMoment
-    : p.edl?.keptMoment;
-  const protectedAt = mark && !savedPreview ? momentAt(cuts, mark) : -1;
+  const mark = useNew ? newMark : openMark;
+  const protectedAt = mark ? momentAt(cuts, mark) : -1;
+  const protectedFrame =
+    mark && protectedAt >= 0
+      ? timeline.shots[protectedAt].start +
+        mark.inFrame -
+        cuts[protectedAt].inFrame
+      : -1;
   const look = (useNew ? finish : openFinish) ?? base;
   const draft = useMemo(
-    () => ({ acts: sequence, finish: look }),
-    [sequence, look],
+    () => ({ acts: sequence, finish: look, keptMoment: mark }),
+    [sequence, look, mark],
   );
   const selected = Math.min(position, cuts.length - 1);
   const seconds = (timeline.frames / 30).toFixed(1);
@@ -329,10 +353,12 @@ export function CompareEdits({
             {protectedAt >= 0 && (
               <button
                 type="button"
-                onClick={() => visit(useNew, timeline.shots[protectedAt].start)}
+                onClick={() => visit(useNew, protectedFrame)}
               >
-                Ir a la toma protegida ·{" "}
-                {timecode(timeline.shots[protectedAt].start)}
+                {mark?.answer
+                  ? "Ir a la respuesta protegida"
+                  : "Ir a la toma protegida"}{" "}
+                · {timecode(protectedFrame)}
               </button>
             )}
           </div>
@@ -426,7 +452,7 @@ export function CompareEdits({
             {finishDescription(
               look,
               onlyPhotos || archival,
-              !!closingMix(look, cuts, p.catalog!.clips),
+              !!closingMix(look, useNew ? newMic : openMic, p.catalog!.clips),
               field,
             )}
           </small>
