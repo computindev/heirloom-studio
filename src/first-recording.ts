@@ -62,6 +62,7 @@ export function firstRecording(p: Project) {
     run.some(
       (c) =>
         c.originalReduction ||
+        c.musicPause ||
         c.cutawayPhotoId ||
         !validClipRange(clip, c) ||
         lengthOf(c) < 15,

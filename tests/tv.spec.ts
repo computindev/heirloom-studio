@@ -710,6 +710,43 @@ test("Back focuses the new position before the next session response, including 
   }
 });
 
+test("a deliberate rewind before video metadata reaches Home, but Back alone preserves the prior position", async ({
+  page: tv,
+}) => {
+  await screening(tv, "Rebobinar durante la espera");
+  await select(tv);
+  await expect.poll(async () => (await state(tv)).time).toBeGreaterThan(0.1);
+  const player = tv.locator("video");
+  await player.evaluate((v: HTMLVideoElement) => {
+    v.pause();
+    v.currentTime = 4;
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+  });
+  await expect(button(tv, "Continuar")).toBeFocused();
+  const hold = gate();
+  await tv.route("**/film.mp4", async (route) => {
+    await hold.wait;
+    await route.abort();
+  });
+  try {
+    for (const rewind of [false, true]) {
+      await select(tv);
+      await expect.poll(async () => (await state(tv)).time).toBe(4);
+      await expect(player).toHaveJSProperty("readyState", 0);
+      if (rewind) {
+        await tv.keyboard.press("ArrowLeft");
+        await expect.poll(async () => (await state(tv)).time).toBe(0);
+      }
+      await tv.keyboard.press("Escape");
+      await expect(button(tv, rewind ? "Ver juntos" : "Continuar")).toBeFocused(
+        { timeout: 1800 },
+      );
+    }
+  } finally {
+    hold.release();
+  }
+});
+
 test("exiting a guest blanks immediately and recovers from a lost unlink acknowledgement", async ({
   page: tv,
 }) => {
