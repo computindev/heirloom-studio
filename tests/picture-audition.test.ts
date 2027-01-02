@@ -298,12 +298,15 @@ test("refuses remote, stale, extra, unverified and concurrent requests without p
   expect((await pictureAudition(owner(), input)).status).toBe(429);
   save({ ...p, proposal: p.edl });
   expect((await pending).ok).toBe(false);
-  await reject(owner(), input);
+  expect((await pictureAudition(owner(), input)).status).toBe(409);
   save({ ...p, editingDigests: {} });
-  await reject(owner(), input);
+  expect((await pictureAudition(owner(), input)).status).toBe(422);
   save(p);
   writeFileSync(path("proxy"), "replaced");
-  await reject(owner(), input);
+  expect((await pictureAudition(owner(), input)).status).toBe(422);
+  expect(await readScreeningCopy(owner(), p.id)).toMatchObject({
+    sha256: input.sha256,
+  });
   const replacement = editingDigest(p.catalog!.clips[0], (name) =>
     digest(readFileSync(path(name))),
   );

@@ -182,6 +182,8 @@ export async function returnedMarks(page: Page, p: Project, frame: number) {
   await trial.click();
   await ready;
   await expect(trial).toBeDisabled();
+  await expect(photo).toBeDisabled({ timeout: 1500 });
+  await expect(raw).toHaveAttribute("aria-pressed", "true");
   await load(JSON.stringify({ ...data, preference: null, marks: [] }));
   await expect(panel).toContainText("Respuesta retirada");
   unblock();
