@@ -1,7 +1,7 @@
 import { chatAnswerCut } from "../proposal-answer";
 import { canCompareWind } from "../wind";
 import { archivalSilence } from "../archival-silence";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import {
@@ -62,6 +62,7 @@ export function DirectorChat({
   stage,
 }: ChatProps) {
   useDirectorTools();
+  const albumDescription = useId();
   const modal = useRef<HTMLDialogElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);
   const bottom = useRef<HTMLDivElement>(null);
@@ -710,6 +711,9 @@ export function DirectorChat({
                       key={c.clipId}
                       type="button"
                       disabled={blocked || !!message.trim()}
+                      aria-describedby={
+                        c.description ? albumDescription + index : undefined
+                      }
                       aria-pressed={target.cutawayPhotoId === c.clipId}
                       onClick={(e) => {
                         const section = e.currentTarget.closest("details");
@@ -732,6 +736,11 @@ export function DirectorChat({
                         alt=""
                       />
                       Foto {index}
+                      {c.description && (
+                        <span id={albumDescription + index} hidden>
+                          {c.description}
+                        </span>
+                      )}
                     </button>
                   ))}
                 </div>

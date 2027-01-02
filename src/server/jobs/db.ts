@@ -57,9 +57,8 @@ import { finishHere, rememberLocalAudio } from "./finish-here";
 import "dotenv/config";
 import { geminiSetting } from "../google/credentials";
 import { suggestScene } from "../editorial/story";
-import { indexTimeline } from "../../comparison";
-import { reviewPhotoReplacement } from "../../proposal-review";
 import {
+  checkPhotoDraft,
   editSnapshot,
   proposedEdit,
   savedEditNotice,
@@ -1324,20 +1323,14 @@ function runCommand(
             p.proposal = proposedEdit(p, a.draft);
             // A still substitution keeps the original technical cuts, including
             // unlocked shots and IDs used by existing review notes.
-            if (
-              a.expectedEditHash &&
-              p.edl &&
-              p.catalog &&
-              p.edl.acts.every(
-                (act, i) => act.length === p.proposal!.acts[i]?.length,
-              ) &&
-              reviewPhotoReplacement(
-                indexTimeline(p.edl.acts.flat()),
-                indexTimeline(p.proposal.acts.flat()),
-                p.catalog.clips,
-              )
-            ) {
+            if (a.expectedEditHash && p.edl) {
               const saved = p.edl;
+              checkPhotoDraft(p, p.proposal.acts);
+              if (
+                editSnapshot(p.proposal.acts, a.finish ?? p.finish) ===
+                editSnapshot(saved.acts, p.finish)
+              )
+                throw Error(savedEditNotice);
               p.proposal = {
                 ...p.proposal,
                 acts: p.proposal.acts.map((act, i) =>

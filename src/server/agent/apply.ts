@@ -77,6 +77,7 @@ import {
   proposedEdit,
   savedEditNotice,
   checkedPhotoEditHash,
+  checkPhotoDraft,
 } from "./proposal";
 import { findOtherCut } from "../editorial/other-cut";
 import {
@@ -1443,7 +1444,7 @@ export function applyPlan(
     };
   if (
     previous &&
-    fieldMix(p) &&
+    (fieldMix(p) || expectedEditHash) &&
     editSnapshot(acts, finish) === editSnapshot(p.edl.acts, p.finish)
   )
     return {
@@ -1452,6 +1453,7 @@ export function applyPlan(
       changes: [],
       restoredSaved: true,
     };
+  if (expectedEditHash) checkPhotoDraft(p, acts);
   const candidate = {
     acts,
     ...(expectedEditHash && { expectedEditHash }),

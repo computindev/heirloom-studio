@@ -302,7 +302,7 @@ export function ProposalBrief({
               <figure key={side}>
                 <img
                   src={"/api/media/" + p.id + "/" + source.keyframeIds[0]}
-                  alt=""
+                  alt={source.description ?? ""}
                 />
                 <figcaption>
                   {side} · Foto {number}
