@@ -519,7 +519,26 @@ export async function listenClosing(
       const cuts = p.edl.acts.flat();
       checkCarriedSound(p, p.edl);
       checkCarriedSound(p, p.proposal);
-      const saved = carried(cuts);
+      // A restored revision may have a different recording than the open
+      // film. Use it only on its own side while this exact proposal is pending.
+      const history = url.searchParams.get("restoring");
+      let staged;
+      if (history !== null) {
+        if (
+          !history ||
+          history !== p.proposalId ||
+          p.proposalSource !== "history" ||
+          !p.proposal
+        )
+          throw Error();
+        staged = p.proposal.acts.flat().at(-1);
+        if (
+          !staged?.closingSound ||
+          staged.clipId !== p.catalog.clips[photo].clipId
+        )
+          throw Error();
+      }
+      const saved = staged?.closingSound ?? carried(cuts);
       const choice = saved ? undefined : closingChoice(p);
       const sound = saved ?? choice!.sound;
       if (

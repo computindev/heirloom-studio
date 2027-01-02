@@ -171,6 +171,7 @@ export type PreviewCursor = { frame: number; mute: boolean; loop: boolean };
 export function Preview({
   p,
   draft,
+  restoring,
   at,
   jump,
   auditionRef,
@@ -184,6 +185,7 @@ export function Preview({
 }: {
   p: Project;
   draft: Pick<Revision, "acts" | "finish" | "keptMoment" | "closingReview">;
+  restoring?: string;
   onWindReady?: (ready: boolean) => void;
   preserveStillPosition?: boolean;
   at: number;
@@ -292,6 +294,7 @@ export function Preview({
       "?" +
       new URLSearchParams({
         closing: tail.clipId,
+        ...(restoring && { restoring }),
         from: String(tail.inFrame),
         to: String(tail.outFrame),
       });
@@ -1193,6 +1196,8 @@ export function Workbench({
       return;
     }
     setClosingIssue("");
+    if (sound && !remove && active.closingReview)
+      next = { ...next, closingReview: active.closingReview };
     append([{ edit: next, selection: target }]);
   }
   const finishWith = (patch: Partial<Finish>) =>

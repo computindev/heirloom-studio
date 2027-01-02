@@ -437,6 +437,14 @@ export function CompareEdits({
             key={seekNumber}
             p={p}
             draft={draft}
+            restoring={
+              useNew &&
+              !fileReview &&
+              !savedPreview &&
+              p.proposalSource === "history"
+                ? p.proposalId
+                : undefined
+            }
             at={selected}
             jump={jump}
             memory={memory}

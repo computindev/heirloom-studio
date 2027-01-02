@@ -146,9 +146,11 @@ function ActDetails({
                             {seconds(shot.end - shot.start)}
                           </small>
                           <small>
-                            {cut.keepOriginalAudio
-                              ? "Audio original"
-                              : "Sin audio original"}
+                            {cut.closingSound
+                              ? "Continúa la grabación"
+                              : cut.keepOriginalAudio
+                                ? "Audio original"
+                                : "Sin audio original"}
                             {cut.keepOriginalAudio &&
                               cut.originalReduction &&
                               " −" + cut.originalReduction + " dB"}{" "}

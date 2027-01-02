@@ -2805,12 +2805,18 @@ function Director({
                         save(x, { op: "audio", keep: !x.keepOriginalAudio })
                       }
                     >
-                      {x.keepOriginalAudio ? <Volume2 /> : <VolumeX />}
-                      {!clip.hasAudio
-                        ? "Sin audio"
-                        : x.keepOriginalAudio
-                          ? "Quitar audio"
-                          : "Mantener audio"}
+                      {x.keepOriginalAudio || x.closingSound ? (
+                        <Volume2 />
+                      ) : (
+                        <VolumeX />
+                      )}
+                      {x.closingSound
+                        ? "Continúa la grabación"
+                        : !clip.hasAudio
+                          ? "Sin audio"
+                          : x.keepOriginalAudio
+                            ? "Quitar audio"
+                            : "Mantener audio"}
                     </button>
                     <button onClick={() => choose(x)}>
                       <Scissors /> Editar corte
