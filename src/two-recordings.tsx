@@ -1,4 +1,6 @@
+import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
+import { usePrivatePairs } from "./private-pairs";
 import { recordingBreakFrames } from "./library-finder-contract";
 import type {
   FinderInput,
@@ -145,7 +147,15 @@ function Screening({ first, second, clue, onUnavailable }: ScreeningProps) {
     first: first.yearReview,
     second: second.yearReview,
   }));
-  const [movie, set] = useState<{ url: string; prepared: string }>();
+  const client = useQueryClient();
+  const [movie, set] = useState<{
+    url: string;
+    prepared: string;
+    receipt: string;
+  }>();
+  const [savedId, markKept] = useState("");
+  const saved = usePrivatePairs();
+  const kept = savedId && saved.data?.some((film) => film.id === savedId);
   const [error, fail] = useState("");
   const [trial, retry] = useState(0);
   const [checking, check] = useState(false);
@@ -169,7 +179,9 @@ function Screening({ first, second, clue, onUnavailable }: ScreeningProps) {
         if (signal.aborted) return;
         if (response.status === 409) return unavailable.current();
         const prepared = response.headers.get("X-Heirloom-Review");
+        const receipt = response.headers.get("X-Heirloom-Pair");
         if (
+          !receipt ||
           !response.ok ||
           response.headers.get("Content-Type") !== "video/mp4" ||
           !prepared
@@ -178,7 +190,7 @@ function Screening({ first, second, clue, onUnavailable }: ScreeningProps) {
         const blob = await response.blob();
         if (signal.aborted) return;
         url = URL.createObjectURL(blob);
-        set({ url, prepared });
+        set({ url, prepared, receipt });
       })
       .catch(() => {
         if (!signal.aborted)
@@ -208,7 +220,7 @@ function Screening({ first, second, clue, onUnavailable }: ScreeningProps) {
     };
   }, []);
 
-  async function download() {
+  async function finish(action: "keep" | "download") {
     if (!movie || pending.current || !played) return;
     holder.current?.pause();
     const controller = new AbortController();
@@ -218,11 +230,31 @@ function Screening({ first, second, clue, onUnavailable }: ScreeningProps) {
     fail("");
     try {
       const response = await screenTwoRecordings({
-        data: { ...selection, prepared: movie.prepared },
+        data: {
+          ...selection,
+          prepared: movie.prepared,
+          ...(action === "keep" ? { keep: movie.receipt } : {}),
+        },
         signal,
       });
       if (signal.aborted) return;
       if (response.status === 409) return onUnavailable();
+      if (response.status === 410) {
+        confirm(false);
+        markKept("");
+        set(undefined);
+        fail(
+          "Caducó la vista previa. Vuelve a preparar y ver la película para guardarla.",
+        );
+        return;
+      }
+      if (action === "keep") {
+        if (response.status !== 200) throw Error();
+        const { id } = await response.json();
+        await client.invalidateQueries({ queryKey: ["privatePairs"] });
+        if (!signal.aborted) markKept(id);
+        return;
+      }
       if (response.status !== 204) throw Error();
       const a = document.createElement("a");
       a.href = movie.url;
@@ -231,7 +263,9 @@ function Screening({ first, second, clue, onUnavailable }: ScreeningProps) {
     } catch {
       if (!signal.aborted)
         fail(
-          "No se pudo comprobar la selección para descargarla. Inténtalo de nuevo.",
+          action === "keep"
+            ? "No se pudo guardar la película. Comprueba el espacio del Mac y vuelve a intentarlo."
+            : "No se pudo comprobar la selección para descargarla. Inténtalo de nuevo.",
         );
     } finally {
       if (!signal.aborted) check(false);
@@ -317,20 +351,41 @@ function Screening({ first, second, clue, onUnavailable }: ScreeningProps) {
         retirar una copia que ya hayas compartido.
       </p>
       {played ? (
-        <button
-          type="button"
-          onClick={() => void download()}
-          disabled={checking}
-        >
-          {checking
-            ? "Comprobando selección…"
-            : "Descargar estos fragmentos · MP4"}
-        </button>
+        <>
+          <p>
+            Esta copia contiene lo que se dice en ambos fragmentos. Queda
+            privada en este Mac aunque cambies las marcas después. Guardarla no
+            da acceso a la TV.
+          </p>
+          {kept ? (
+            <p role="status">
+              Guardada en{" "}
+              <a href="#peliculas-privadas">Películas privadas en este Mac</a>.
+            </p>
+          ) : (
+            <button
+              type="button"
+              disabled={checking}
+              onClick={() => void finish("keep")}
+            >
+              Guardar estos fragmentos en este Mac
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => void finish("download")}
+            disabled={checking}
+          >
+            {checking
+              ? "Comprobando selección…"
+              : "Descargar estos fragmentos · MP4"}
+          </button>
+        </>
       ) : (
         <small>
           {skipped
-            ? "Quedó una parte sin ver. Vuelve a reproducir la película completa para descargarla."
-            : "Reproduce la película completa antes de descargarla."}
+            ? "Quedó una parte sin ver. Vuelve a reproducir la película completa para guardarla o descargarla."
+            : "Reproduce la película completa antes de guardarla o descargarla."}
         </small>
       )}
       {skipped && !played && (

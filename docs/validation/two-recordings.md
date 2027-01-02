@@ -11,6 +11,30 @@ Someone remembers two occasions when the same words were spoken. They want to se
 3. Play through the two excerpts. The 45-frame silent card reads **Otro año** and **Otra grabación**. It gives the first speaker a distinct ending. The player shows the confirmed years beside the picture. The file includes neither year notes nor the text you entered. Any words, faces and dates already in the picture or sound remain there.
 4. After a partial viewing choose **Volver a ver desde el principio**. The Studio download action appears after the player reports full coverage. **Descargar estos fragmentos · MP4** rechecks the pair and offers the very bytes you reviewed. You can also close the film without downloading. Preparing this preview supplies the video to the local browser. The playback check helps a viewer review the material. Browser controls cannot enforce secrecy or recall a delivered copy.
 
+## Keep the reviewed pair on this Mac
+
+H133 · IMPLEMENTED · AUTOMATED_TESTS_PASSED · HUMAN_VALIDATION_PENDING
+
+1. Watch the entire preview and choose **Guardar estos fragmentos en este Mac**. The copy includes speech from both excerpts, including any names or dates already audible or visible in the recordings.
+2. Close Finder or restart Studio. Open **Mis proyectos → Películas privadas en este Mac** and choose **Ver película privada** beside the numbered copy. Press play. The shelf displays the copy number and duration. Opening the shelf requires neither the remembered phrase nor permission to search the notebook again.
+3. Choose **Quitar copia**. **Conservar copia** cancels the removal. **Sí, quitar esta copia** removes this saved film from Studio. Later changes to the marks have no effect on a copy already kept. Removing a saved film preserves the sources and notebook. Browser previews, independent downloads and system backups can outlive removal from Studio.
+
+The keep action accepts a server-issued preview receipt. Studio retains up to two rendered MP4s in memory for up to 30 minutes. A restart or a newer preview can retire a receipt sooner. Use **Reintentar película** and watch again when a receipt expires. Studio verifies the source editing files and the current marks again, reserves write access to the catalog and notebook for the final check and commits the checked bytes to an owner-only local shelf. The shelf stores the film, frame count, digest, random ID and copy number. Multiple approvals of the same bytes return the same existing copy.
+
+The private shelf lives in `private-pairs.sqlite` under Studio's workspace. Listing films reads just their display fields. Each playback checks the stored film digest. Studio project archives and the TV catalog omit this shelf. Removing a film enables SQLite's secure deletion for its row. SQLite can retain allocated space for reuse. No third party receives a copy through these actions.
+
+### Reproduce the acceptance check
+
+```sh
+pnpm exec vitest run tests/two-recordings.test.ts tests/years.test.ts tests/finder.test.ts --maxWorkers=1
+pnpm exec playwright test tests/finder.spec.ts -g "dos grabaciones marcadas" --workers=1
+pnpm typecheck
+```
+
+The generated fixture tests every selected picture and both tones across the silent card. A fresh process opens the kept bytes by copy ID and compares the digest with the preview. Concurrent keeps create one copy. Changing a WAV after validation but before commit rolls the operation back. Withdrawal, expiration, unknown receipts and attempts to supply replacement bytes fail. A deliberately damaged stored film fails playback and can still be removed.
+
+Chromium at 320 CSS pixels withholds the keep action after a seek, then plays from the beginning and keeps the film. After mark withdrawal and a reload, the shelf supplies the exact reviewed MP4. The browser plays it to the end and exercises both removal choices. The two [NASA recordings and source intervals](hear-the-years.md#two-radio-recordings) can be used for the same local workflow.
+
 ## Integrity and withdrawal
 
 The server repeats the permitted search and requires two matching owner selections from distinct originals in increasing years. A newer transcript-only hit in one year used to hide an eligible marked recording. Finder now prefers the eligible mark. An older library that has no digest for the editing files allows separate listening. Making the pair requires a verified editing copy.

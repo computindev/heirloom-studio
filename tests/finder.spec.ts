@@ -1666,6 +1666,14 @@ test("dos grabaciones marcadas salen con una pausa y dejan de ofrecerse tras ret
     const saveMovie = screen.getByRole("button", {
       name: /Descargar estos fragmentos/,
     });
+    const keep = screen.getByRole("button", {
+      name: "Guardar estos fragmentos en este Mac",
+    });
+    const shelf = page.getByRole("region", {
+      name: "Películas privadas en este Mac",
+    });
+    await expect(keep).toHaveCount(0);
+    await expect(shelf).toHaveCount(0);
     await expect(start).toBeVisible();
     await expect(player).toHaveCount(0);
     const marked = String(read.get(ids[0])!.data);
@@ -1725,6 +1733,7 @@ test("dos grabaciones marcadas salen con una pausa y dejan de ofrecerse tras ret
       return v.play();
     });
     await expect(screen.getByText(/Quedó una parte sin ver/)).toBeVisible();
+    await expect(keep).toHaveCount(0);
     await expect(saveMovie).toHaveCount(0);
     await screen
       .getByRole("button", { name: "Volver a ver desde el principio" })
@@ -1749,6 +1758,9 @@ test("dos grabaciones marcadas salen con una pausa y dejan de ofrecerse tras ret
       codec_type: "video",
       nb_read_frames: "111",
     });
+    await keep.click();
+    await expect(screen.getByRole("status")).toContainText("Guardada en");
+    await expect(shelf).toContainText("Dos grabaciones · Copia");
     update(1, String(notes[1]));
     const blocked = page.waitForResponse(
       (r) => r.request().postData()?.includes("prepared") ?? false,
@@ -1757,6 +1769,37 @@ test("dos grabaciones marcadas salen con una pausa y dejan de ofrecerse tras ret
     expect((await blocked).status()).toBe(409);
     await expect(screen).toHaveCount(0);
     await expect(page.getByText(/Vuelve a buscar la frase/)).toBeVisible();
+    await page.reload();
+    await expect(form).toHaveCount(0);
+    await expect(shelf).not.toContainText(/1998|2007|tren|Álbum|Índigo/);
+    const hidden = await page.request.get(
+      "/@fs" + join(root, "private-pairs.sqlite"),
+    );
+    expect([403, 404]).toContain(hidden.status());
+    const savedResponse = page.waitForResponse(
+      (r) =>
+        r.headers()["content-type"] === "video/mp4" &&
+        r.request().method() === "POST",
+    );
+    await shelf.getByRole("button", { name: "Ver película privada" }).click();
+    const response = await savedResponse;
+    expect(response.headers()["cache-control"]).toContain("no-store");
+    expect(await response.body()).toEqual(bytes);
+    const savedPlayer = shelf.getByLabel("Película privada guardada");
+    await expect(savedPlayer).toHaveJSProperty("paused", true);
+    await savedPlayer.evaluate((v: HTMLVideoElement) => v.play());
+    await expect(savedPlayer).toHaveJSProperty("ended", true);
+    await shelf.getByRole("button", { name: "Quitar copia" }).click();
+    await shelf.getByRole("button", { name: "Conservar copia" }).click();
+    await expect(savedPlayer).toHaveCount(1);
+    await shelf.getByRole("button", { name: "Quitar copia" }).click();
+    await shelf.getByRole("button", { name: "Sí, quitar esta copia" }).click();
+    await expect(shelf).toHaveCount(0);
+    await page.reload();
+    await expect(
+      page.getByRole("heading", { name: "Mis proyectos" }),
+    ).toBeVisible();
+    await expect(shelf).toHaveCount(0);
   } finally {
     db.prepare("DELETE FROM projects WHERE id=?").run(background);
     ids.forEach((id, i) => {
