@@ -44,6 +44,7 @@ import { Portable, RecoverCopy } from "./portable";
 import { ExportComparison } from "./export-comparison";
 import { recordingCheck } from "./recording-check";
 import type { ListeningSuggestion } from "./recording-suggestion";
+import { firstRecording } from "./first-recording";
 import { Workbench } from "./workbench";
 import { VersionHistory } from "./version-history";
 import { ProposalDecision } from "./proposal-decision";
@@ -2105,6 +2106,7 @@ export function ProjectView({
             p={p}
             drafting={drafting}
             setDrafting={setDrafting}
+            voiceOrigin={voiceOrigin}
             listening={listening}
           />
         </div>
@@ -2304,6 +2306,19 @@ function OriginalVoiceReview({
                 Escuchar antes del salto
               </button>
             </>
+          )}
+          {p.edl && firstRecording(p) && (
+            <a
+              className="btn"
+              href={
+                url(p, "director") +
+                "?" +
+                new URLSearchParams({ sonido: voiceScope(p, 1) }) +
+                "#sonido-original"
+              }
+            >
+              Probar el sonido en Montaje
+            </a>
           )}
           {selected?.clip === clip && (
             <Modal
@@ -2557,7 +2572,9 @@ function Director({
   drafting,
   setDrafting,
   listening,
+  voiceOrigin,
 }: {
+  voiceOrigin?: string;
   listening?: ListeningSuggestion;
   p: Project;
   drafting: boolean;
@@ -2614,6 +2631,7 @@ function Director({
         p={p}
         disabled={busy || pending(p)}
         dirty={setDrafting}
+        voiceOrigin={voiceOrigin}
         listening={listening}
         save={({ acts, finish, keptMoment }) => {
           const key = recoveryKey(p);

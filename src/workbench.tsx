@@ -1,3 +1,6 @@
+import { firstRecording } from "./first-recording";
+import { voiceScope } from "./first-voice";
+import { RecordingTrial } from "./recording-trial";
 import { ClipPreview } from "./clip-explorer";
 import { VoiceReplyReview } from "./voice-reply-review";
 import { insertReply } from "./keep-reply";
@@ -863,7 +866,9 @@ export function Workbench({
   disabled,
   dirty,
   listening,
+  voiceOrigin,
 }: {
+  voiceOrigin?: string;
   listening?: ListeningSuggestion;
   p: Project;
   save: (draft: Revision) => void;
@@ -988,6 +993,14 @@ export function Workbench({
   const unscored = cuts
     .filter((c) => c.muteMusic)
     .reduce((n, c) => n + lengthOf(c), 0);
+  const recording = useMemo(
+    () =>
+      voiceOrigin && voiceOrigin === voiceScope(p, 1)
+        ? firstRecording(p)
+        : undefined,
+    [voiceOrigin, p],
+  );
+  const [checked, finishCheck] = useState(false);
   const [saved, offer] = useState<Revision>();
   const [older, setOlder] = useState<string>();
   const [reviewingFile, setReviewingFile] = useState(false);
@@ -997,6 +1010,7 @@ export function Workbench({
   const edited = useRef(false);
   useEffect(() => {
     try {
+      finishCheck(true);
       const raw = sessionStorage.getItem(key);
       if (raw) {
         const found = recover(p, raw);
@@ -1091,6 +1105,43 @@ export function Workbench({
     index = 0;
   return (
     <section className="bench">
+      {voiceOrigin &&
+        checked &&
+        !changed &&
+        !saved &&
+        !older &&
+        !reviewingFile &&
+        !storageError &&
+        !disabled && (
+          <div id="sonido-original">
+            {recording ? (
+              <RecordingTrial
+                key={projectSignal(p)}
+                p={p}
+                plan={recording}
+                origin={voiceOrigin}
+                focusOnOpen={stack.length === 1}
+                apply={() => {
+                  audition.current?.(recording.first, 0, false);
+                  commit(
+                    {
+                      ...active,
+                      name: "Sonido original",
+                      acts: recording.acts,
+                    },
+                    recording.first,
+                  );
+                  transport.current?.focus();
+                }}
+              />
+            ) : (
+              <p role="status">
+                La prueba ya no está disponible para esta versión. Vuelve al
+                resumen para ver las opciones actuales.
+              </p>
+            )}
+          </div>
+        )}
       <VoiceReplyReview
         p={p}
         blocked={
@@ -1414,7 +1465,7 @@ export function Workbench({
       {total > p.edl!.durationFrames && (
         <small className="draftStatus">
           Versión ampliada · {seconds(total)}
-          {scoreFor(p.musicId)
+          {unscored !== total && scoreFor(p.musicId)
             ? " · Walzer adapta la música a la nueva duración en la prueba y al exportar."
             : ""}
         </small>
