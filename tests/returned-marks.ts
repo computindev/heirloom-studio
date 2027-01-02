@@ -143,7 +143,18 @@ export async function returnedMarks(page: Page, p: Project, frame: number) {
   await expect(
     bench.getByRole("button", { name: "Rehacer", exact: true }),
   ).toBeEnabled();
-  await expect(input).toHaveCount(0);
+  await expect(title).toBeVisible({ timeout: 3000 });
+  await title.click();
+  await expect(keep).toHaveCount(0);
+  await load(json);
+  await skip.click();
+  await expect(trial).toHaveCount(0);
+  await expect(delivered).toHaveJSProperty("paused", true);
+  await bench.getByRole("button", { name: "Rehacer", exact: true }).click();
+  await expect(panel).toHaveCount(0);
+  await expect.poll(local).toBe(trialRaw);
+  await bench.getByRole("button", { name: "Deshacer", exact: true }).click();
+  await expect.poll(local).toBeNull();
   expect(requests.join(" ")).not.toMatch(
     /heirloom.screening-response.v1|prueba-no-enviar|%22preference%22/,
   );

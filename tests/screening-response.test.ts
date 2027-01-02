@@ -190,6 +190,14 @@ test("only the photo over the selected protected answer may be tried in a draft"
   };
   expect(start.trial?.acts).toEqual(next);
   expect(keep(119).trial).toBeDefined();
+  const at = (seconds: number) =>
+    screeningPoint(p, { choice: "keep", seconds });
+  // Chromium displays a new frame at 4.1 but can save 4.099999.
+  expect(at(4.099999).frame).toBe(123);
+  expect(at(4.099998).frame).toBe(122);
+  expect(at(1.999999).trial).toBeDefined();
+  expect(at(3.999999).trial).toBeUndefined();
+  expect(at(3.999998).trial).toBeDefined();
   for (const at of [0, 30, 59, 120, 121, 149, 150, 179, 180])
     expect(keep(at).trial).toBeUndefined();
   expect(
