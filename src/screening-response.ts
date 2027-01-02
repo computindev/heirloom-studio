@@ -5,7 +5,8 @@ import { indexTimeline } from "./comparison";
 import { albumPhotos } from "./cutaway";
 import { replaceAt } from "./cutting";
 import { exportStatus } from "./export-state";
-import { momentAt, validMoment } from "./kept-moment";
+import { momentAt } from "./kept-moment";
+import { answerOverlay } from "./picture-window";
 
 export type ScreeningMark = { seconds: number; choice: "keep" | "skip" };
 export type ScreeningResponse = {
@@ -132,44 +133,22 @@ export function screeningPoint(p: Project, mark: ScreeningMark) {
   const frame = screeningFrame(mark.seconds);
   const at = film.locate(frame);
   const view = { ...at, trial: undefined };
-  const pin = edl.keptMoment;
   // The mux can outlast the picture by some AAC padding. We can show the
   // final frame for a mark at the end without attributing it to a shot.
-  if (
-    mark.choice !== "keep" ||
-    frame >= film.frames ||
-    !pin?.answer ||
-    !validMoment(pin, catalog)
-  )
+  if (mark.choice !== "keep" || frame >= film.frames) return view;
+  const active = answerOverlay(p, film, at.index);
+  if (!active) return view;
+  const { first, left, right, start, end } = active;
+  if (frame < Math.max(left, start) || frame >= Math.min(right, end))
     return view;
-  const { cut, overlay, start } = film.shots[at.index];
-  if (
-    !cut.keepOriginalAudio ||
-    !cut.cutawayPhotoId ||
-    !photos.has(cut.cutawayPhotoId) ||
-    !overlay ||
-    at.offset < overlay.start ||
-    at.offset >= overlay.end
-  )
-    return view;
-  const first = momentAt(cuts, pin);
-  if (first < 0) return view;
-  // Anchor to this occurrence of the protected reply. The same movie
-  // can reuse a recording, and a pin may include air around the words.
-  const offset = film.shots[first].start - cuts[first].inFrame;
-  if (
-    frame < offset + pin.answer.inFrame ||
-    frame >= offset + pin.answer.outFrame
-  )
-    return view;
-  const { cutawayPhotoId, ...recording } = cut;
+  const { cutawayPhotoId, ...recording } = cuts[at.index];
   const next = replaceAt(acts, at.index, recording);
-  if (momentAt(next.flat(), pin) !== first) return view;
+  if (momentAt(next.flat(), edl.keptMoment!) !== first) return view;
   return {
     ...at,
     trial: {
       acts: next,
-      range: { start: start + overlay.start, end: start + overlay.end },
+      range: { start, end },
     },
   };
 }

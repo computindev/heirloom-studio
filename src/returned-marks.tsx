@@ -16,6 +16,7 @@ import {
   type ScreeningMark,
   type ScreeningResponse,
 } from "./screening-response";
+import { ReturnedPicture } from "./returned-picture";
 import "./returned-marks.css";
 
 type ResponseFile = { copy: ScreeningCopy; result: ScreeningResponse };
@@ -228,67 +229,23 @@ export function ReturnedMarks({
                       <strong>
                         Toma {point.index + 1} · {timecode(point.frame)}
                       </strong>
-                      <video
-                        ref={media}
-                        controls
-                        playsInline
-                        preload="metadata"
-                        aria-label="Copia que vio tu familia"
-                        src={
-                          "/api/media/" +
-                          p.id +
-                          "/" +
-                          review.copy.movieId +
-                          "?view=1"
-                        }
-                        onLoadedMetadata={(e) => {
-                          e.currentTarget.pause();
-                          e.currentTarget.currentTime =
-                            (point.frame + 0.25) / 30;
-                        }}
-                        onSeeked={() => setReady(true)}
-                        onError={() => {
+                      <ReturnedPicture
+                        key={point.frame}
+                        p={p}
+                        copy={review.copy}
+                        point={point}
+                        media={media}
+                        pending={pending}
+                        ready={ready}
+                        onReady={setReady}
+                        onUnavailable={() => {
                           clear();
                           warn(unavailable);
                         }}
-                        onPlay={(e) => {
-                          document.dispatchEvent(
-                            new CustomEvent("heirloom:pause", {
-                              detail: e.currentTarget,
-                            }),
-                          );
-                        }}
+                        onTry={() =>
+                          point.trial && void inspect({ trial: point.trial })
+                        }
                       />
-                      {point.trial && (
-                        <>
-                          <p>
-                            Quien respondió quiere conservar este momento. Tú
-                            decides qué imagen mostrar. Puedes comparar la foto
-                            con la grabación original durante{" "}
-                            {(
-                              (point.trial.range.end -
-                                point.trial.range.start) /
-                              30
-                            ).toLocaleString("es-ES", {
-                              maximumFractionDigits: 2,
-                            })}{" "}
-                            s. Se mantiene la voz.
-                          </p>
-                          <button
-                            type="button"
-                            disabled={pending || !ready}
-                            onClick={() =>
-                              point.trial &&
-                              void inspect({ trial: point.trial })
-                            }
-                          >
-                            Probar sin la foto
-                          </button>
-                          <small>
-                            Solo cambia el borrador. Puedes deshacerlo.
-                          </small>
-                        </>
-                      )}
                     </div>
                   )}
                 </div>

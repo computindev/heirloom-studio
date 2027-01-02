@@ -83,3 +83,31 @@
     max-height: 9.7rem;
   }
 }
+.marksLayout .picturePair {
+  width: min(100%, 74.666667vh);
+  max-height: none;
+  aspect-ratio: 16/9;
+  object-fit: cover;
+  object-position: left center;
+  justify-self: center;
+}
+.marksLayout .picturePair[data-format="portrait"] {
+  width: min(100%, 23.625vh);
+  aspect-ratio: 9/16;
+}
+.marksLayout .picturePair[data-view="camera"] {
+  object-position: right center;
+}
+.pictureDecision {
+  display: grid;
+  gap: 12px;
+}
+.pictureChoices {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.pictureChoices button {
+  padding: 7px;
+  line-height: 1.3;
+}

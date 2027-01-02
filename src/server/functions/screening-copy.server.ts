@@ -14,12 +14,13 @@ import type { ScreeningCopy } from "./screening-copy";
 const runIdPattern =
   /^(?:[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}|[a-f0-9]{64})$/;
 
-function currentCopy(id: string) {
+export function currentCopy(id: string) {
   return library(root, false, (db) => {
     db.exec("BEGIN");
     const row = db
       .prepare(
-        `SELECT p.data FROM projects p JOIN revisions r ON r.project=p.id
+        `SELECT p.data, json_extract(r.data, '$.editingDigests') AS pins
+       FROM projects p JOIN revisions r ON r.project=p.id
        AND r.rev=json_extract(p.data, '$.revision')
        WHERE p.id=? AND json_extract(r.data, '$.run.status')='succeeded'`,
       )
@@ -51,6 +52,10 @@ function currentCopy(id: string) {
     const file = mediaFile(p, movieId);
     if (!file) throw Error();
     return {
+      project: p,
+      editionDigests: row.pins
+        ? (JSON.parse(String(row.pins)) as Project["editingDigests"])
+        : undefined,
       movieId,
       frames,
       revision,
