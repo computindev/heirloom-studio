@@ -37,6 +37,7 @@ const restoreVersion = S.Struct({
 const propose = S.Struct({
   ...base,
   action: S.Literal("propose"),
+  reviewAnswerFor: S.optionalKey(Id),
   draft: Draft,
   finish: S.optional(Finish),
   expectedCatalogHash: Id,
@@ -154,9 +155,16 @@ export const AgentCommand = S.Union([
   }),
 ]);
 export type AgentCommand = typeof AgentCommand.Type;
-// The permanent project privacy choice belongs to the owner in Studio.
+// These decisions belong to the project owner in Studio.
 export const Command = S.Union([
   ...AgentCommand.members,
+  S.Struct({
+    ...base,
+    action: S.Literal("accept"),
+    proposalId: Id,
+    expectedCatalogHash: Id,
+    keepAnswer: KeptMoment,
+  }),
   S.Struct({ ...base, action: S.Literal("finishHere"), runId: Id }),
 ]);
 export type Command = typeof Command.Type;
@@ -274,6 +282,7 @@ export type Project = {
   proposalSource?: "scene" | "director" | "agent" | "history";
   proposalFinish?: typeof Finish.Type;
   proposalFromRevision?: number;
+  proposalReviewAnswerFor?: string;
   engine?: "bloodshot" | "ffmpeg";
   mode?: "manual" | "automatic" | "fixture";
   consent?: boolean;

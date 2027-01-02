@@ -64,6 +64,16 @@ Al comparar, se conserva el instante de la película, aunque cambie el número d
 
 Para dejar que el sonido del lugar cierre la película, prueba «Un final más tranquilo». La música baja poco a poco antes de una pausa musical en los últimos segundos. Si todo el cierre ya está sin música, se mantienen los niveles de las escenas anteriores. La grabación continúa sola. «Recupera la música del final» quita ese ajuste. El mismo control está en **Montaje**. La normalización de la película completa puede cambiar ligeramente el nivel de las voces.
 
+## Elegir la respuesta al revisar una foto
+
+Pide «Pon la foto c89 en la toma 15» con los números de tu proyecto. Si el único cambio es añadir, sustituir o quitar la foto sobre una grabación y se detectó una respuesta completa sin otra protección activa, elige **Elegir la respuesta al revisar**. **Pasar a revisión** sigue disponible para probar solo el cambio de foto.
+
+En **Propuesta pendiente**, mira la foto y comprueba si se tomó el mismo día. ¿Podría parecer que habla la persona que aparece en ella? Usa **Ir al momento** para comparar esa imagen con la grabación. Pulsa **Oír original** y elige una respuesta. Activa **Incluir el contexto audible antes y después** si también quieres conservar ese margen. Al cambiar el margen, vuelve a elegir. En la comparación puedes ir al principio de la respuesta elegida.
+
+**Proteger y exportar** guarda la foto y la voz juntas en una sola versión. Si estás viendo la versión guardada, vuelve a **Propuesta** antes de aprobar. Puedes **Descartar** sin tocar la película anterior. Si no hay ninguna respuesta completa disponible para esta revisión, descártala y escucha el vídeo en **Montaje**.
+
+[Ensayo con una foto de otra visita](validation/answer-review.md)
+
 ## Frases para probar
 
 El modo local reconoce instrucciones concretas. Para combinar hasta ocho, separa los cambios con punto y coma. Entrecomilla un título si contiene esa puntuación.
