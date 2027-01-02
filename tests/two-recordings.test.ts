@@ -1,10 +1,17 @@
 import { test, expect, vi } from "vitest";
 import { momentUrl } from "../src/clip-search";
 import { listenMoment } from "../src/server/functions/media.server";
+import * as space from "../src/server/archive/files";
 import * as passage from "../src/server/media/passage";
 import { DatabaseSync } from "node:sqlite";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  mkdtempSync,
+  mkdirSync,
+  readFileSync,
+  writeFileSync,
+  statSync,
+} from "node:fs";
 import { join } from "node:path";
 import * as db from "../src/server/jobs/db";
 import { editYears, getYearNotes } from "../src/server/functions/years.server";
@@ -219,6 +226,9 @@ test("two separate recordings keep only the marked sound and picture, across a s
   expect(film.headers.get("Content-Type")).toBe("video/mp4");
   const prepared = film.headers.get("X-Heirloom-Review");
   expect(prepared).toMatch(/^[0-9a-f]{64}$/);
+  const receipt = film.headers.get("X-Heirloom-Pair");
+  expect(receipt).toMatch(/^[0-9a-f-]{36}$/);
+  const keep = { ...request, prepared, keep: receipt };
   const record = Buffer.from(await film.arrayBuffer());
   const tmp = mkdtempSync(join(db.root, "play-")),
     movie = join(tmp, "test.mp4");
@@ -259,6 +269,63 @@ test("two separate recordings keep only the marked sound and picture, across a s
     else expect(peak).toBeLessThan(15);
   }
   expect((await run({ ...request, prepared })).status).toBe(204);
+  const { listPairs, readPair, removePair } =
+    await import("../src/server/media/private-pairs");
+  expect(listPairs(db.root)).toEqual([]);
+  for (const wrong of [
+    { ...keep, keep: "61a00000-0000-4000-8000-000000000001" },
+    { ...keep, prepared: hash(23) },
+    { ...keep, prepared: undefined },
+    { ...keep, bytes: record.toString("base64") },
+  ])
+    expect((await run(wrong)).ok).toBe(false);
+  expect(listPairs(db.root)).toEqual([]);
+  const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 31 * 60_000);
+  try {
+    expect((await run(keep)).status).toBe(410);
+  } finally {
+    clock.mockRestore();
+  }
+  const changedBeforeCommit = vi
+    .spyOn(space, "enoughSpace")
+    .mockImplementationOnce(async () => {
+      writeFileSync(a.file(".wav"), readFileSync(b.file(".wav")));
+    });
+  try {
+    expect((await run(keep)).status).toBe(409);
+    expect(changedBeforeCommit).toHaveBeenCalledOnce();
+    expect(listPairs(db.root)).toEqual([]);
+  } finally {
+    changedBeforeCommit.mockRestore();
+    writeFileSync(a.file(".wav"), oldWav);
+  }
+  const results = await Promise.all([run(keep), run(keep)]);
+  expect(results.map((r) => r.status)).toEqual([200, 200]);
+  const [{ id }, duplicate] = await Promise.all(results.map((r) => r.json()));
+  expect(duplicate.id).toBe(id);
+  expect(statSync(join(db.root, "private-pairs.sqlite")).mode & 0o777).toBe(
+    0o600,
+  );
+  const { candidates } = await import("../src/tv/library");
+  expect(candidates()).toEqual([]);
+  expect(listPairs(db.root)).toEqual([{ id, number: 1, frames: 137 }]);
+  const digest = createHash("sha256").update(record).digest("hex");
+  expect(readPair(db.root, id)?.sha256).toBe(digest);
+  expect(Buffer.from(readPair(db.root, id)!.bytes)).toEqual(record);
+  // A fresh process reopens the saved film with no Finder receipt or search.
+  const restarted = execFileSync(process.execPath, [
+    "--import",
+    "tsx",
+    "--input-type=module",
+    "-e",
+    `import { readPair } from "./src/server/media/private-pairs.ts";
+     import { createHash } from "node:crypto";
+     const pair = readPair(process.argv[1], process.argv[2]);
+     process.stdout.write(createHash("sha256").update(pair.bytes).digest("hex"));`,
+    db.root,
+    id,
+  ]);
+  expect(restarted.toString()).toBe(digest);
   // A background copy with no notes is still a conflicting source. It
   // invalidates even the unmodified partner when viewed in another tab.
   const copyId = "62930000-0000-4000-8000-000000000001";
@@ -302,14 +369,78 @@ test("two separate recordings keep only the marked sound and picture, across a s
   writeFileSync(path, readFileSync(b.file(".wav")));
   expect((await run(request)).ok).toBe(false);
   expect((await run({ ...request, prepared })).ok).toBe(false);
+  expect((await run(keep)).status).toBe(409);
   writeFileSync(path, original);
   const loading = run(request);
   b.remove();
   expect((await loading).ok).toBe(false);
   expect((await run({ ...request, prepared })).ok).toBe(false);
+  expect((await run(keep)).status).toBe(409);
+  expect(Buffer.from(readPair(db.root, id)!.bytes)).toEqual(record);
+  const shelf = new DatabaseSync(join(db.root, "private-pairs.sqlite"));
+  shelf
+    .prepare("UPDATE pairs SET film=? WHERE id=?")
+    .run(Buffer.alloc(record.length), id);
+  shelf.close();
+  expect(() => readPair(db.root, id)).toThrow();
+  removePair(db.root, id);
+  removePair(db.root, id);
+  expect(listPairs(db.root)).toEqual([]);
+  expect(readPair(db.root, id)).toBeUndefined();
   b.mark();
   expect((await run(request)).ok).toBe(false);
   expect(choices()).not.toEqual(request);
+  const again = choices();
+  const receiptFor = async () => {
+    const preview = await run(again);
+    expect(preview.status).toBe(200);
+    return {
+      ...again,
+      prepared: preview.headers.get("X-Heirloom-Review"),
+      keep: preview.headers.get("X-Heirloom-Pair"),
+    };
+  };
+  const retry = await receiptFor();
+  const duplicateReceipt = await receiptFor();
+  const keptId = (await (await run(retry)).json()).id;
+  expect(keptId).not.toBe(id);
+  expect((await (await run(duplicateReceipt)).json()).id).toBe(keptId);
+  let arrive!: () => void, release!: () => void;
+  const arrived = new Promise<void>((r) => (arrive = r));
+  const allow = new Promise<void>((r) => (release = r));
+  const paused = vi
+    .spyOn(space, "enoughSpace")
+    .mockImplementationOnce(async () => {
+      arrive();
+      await allow;
+    });
+  try {
+    const pending = run(retry);
+    await arrived;
+    // Another owner can remove the copy on a separate Studio process.
+    execFileSync(process.execPath, [
+      "--import",
+      "tsx",
+      "--input-type=module",
+      "-e",
+      'import { removePair } from "./src/server/media/private-pairs.ts"; removePair(process.argv[1], process.argv[2])',
+      db.root,
+      keptId,
+    ]);
+    expect(listPairs(db.root)).toEqual([]);
+    release();
+    expect((await pending).status).toBe(410);
+    expect((await run(duplicateReceipt)).status).toBe(410);
+    expect(listPairs(db.root)).toEqual([]);
+    const fresh = await run(await receiptFor());
+    expect(fresh.status).toBe(200);
+    const nextId = (await fresh.json()).id;
+    expect(nextId).not.toBe(keptId);
+    removePair(db.root, nextId);
+  } finally {
+    release();
+    paused.mockRestore();
+  }
   const abort = new AbortController();
   abort.abort();
   expect((await twoRecordings(choices(), abort.signal)).ok).toBe(false);

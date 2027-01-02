@@ -54,6 +54,7 @@ import { clean } from "./arrange";
 import { laughterEvents } from "./dialogue";
 import { ImportPanel } from "./import-panel";
 import { clipForCue } from "./library-finder-contract";
+import { PrivatePairs } from "./private-pairs";
 import { LibraryFinder } from "./library-finder";
 import { takeMemoryCue } from "./library-finder-handoff";
 import { formats, type Format } from "./schemas/formats";
@@ -1277,7 +1278,20 @@ export function Home() {
     x.name.toLowerCase().includes(term.toLowerCase()),
   );
   return (
-    <>
+    <div
+      onPlayCapture={(event) => {
+        // Coordinate the library players only. The editing monitor plays
+        // picture and score together, even when both surfaces are mounted.
+        const next = event.target;
+        if (!(next instanceof HTMLMediaElement) || next.paused) return;
+        if (document.hidden) return next.pause();
+        for (const media of event.currentTarget.querySelectorAll<HTMLMediaElement>(
+          "audio, video",
+        )) {
+          if (media !== next && !media.paused) media.pause();
+        }
+      }}
+    >
       <div className="row heading">
         <h1>Mis proyectos</h1>
         <div className="actions homeActions">
@@ -1299,6 +1313,7 @@ export function Home() {
       )}
       {p && <FollowupCard projects={data.projects} />}
       {p && <LibraryFinder projects={data.projects} />}
+      <PrivatePairs />
       {p ? (
         <section className="hero">
           {poster(p) && <img src={poster(p)} alt="" />}
@@ -1453,7 +1468,7 @@ export function Home() {
           />
         </Modal>
       )}
-    </>
+    </div>
   );
 }
 function Usage({ p }: { p: Project }) {

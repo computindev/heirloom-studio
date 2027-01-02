@@ -1,13 +1,5 @@
-import {
-  closeSync,
-  constants,
-  fchmodSync,
-  lstatSync,
-  openSync,
-  realpathSync,
-} from "node:fs";
 import { familyCredit, type FamilyEntry } from "../../family-contribution";
-import { join } from "node:path";
+import { privateDatabaseFile } from "../private-database";
 import { DatabaseSync } from "node:sqlite";
 import { Schema as S } from "effect";
 import { decodeNotes, emptyNotes, NoteError, type YearNote } from "./years";
@@ -15,26 +7,11 @@ import { decodeNotes, emptyNotes, NoteError, type YearNote } from "./years";
 // This module is also used by the offline archive tool. Never initialize a
 // library or load the web server when inspecting an existing notebook.
 function privateFile(root: string, write: boolean) {
-  const path = join(root, "private-years.sqlite");
-  const stat = lstatSync(path, { throwIfNoEntry: false });
-  if (!stat && !write) return;
-  if (stat && (!stat.isFile() || stat.nlink !== 1))
+  try {
+    return privateDatabaseFile(root, "private-years.sqlite", write);
+  } catch {
     throw new NoteError("El archivo de notas no es válido.");
-  if (write) {
-    const fd = openSync(
-      path,
-      constants.O_CREAT | constants.O_RDWR | constants.O_NOFOLLOW,
-      0o600,
-    );
-    try {
-      fchmodSync(fd, 0o600);
-    } finally {
-      closeSync(fd);
-    }
   }
-  if (realpathSync(path) !== path)
-    throw new NoteError("La ruta de notas no es válida.");
-  return path;
 }
 
 const columns =

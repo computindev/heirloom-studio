@@ -1666,6 +1666,14 @@ test("dos grabaciones marcadas salen con una pausa y dejan de ofrecerse tras ret
     const saveMovie = screen.getByRole("button", {
       name: /Descargar estos fragmentos/,
     });
+    const keep = screen.getByRole("button", {
+      name: "Guardar estos fragmentos en este Mac",
+    });
+    const shelf = page.getByRole("region", {
+      name: "Películas privadas en este Mac",
+    });
+    await expect(keep).toHaveCount(0);
+    await expect(shelf).toHaveCount(0);
     await expect(start).toBeVisible();
     await expect(player).toHaveCount(0);
     const marked = String(read.get(ids[0])!.data);
@@ -1725,6 +1733,7 @@ test("dos grabaciones marcadas salen con una pausa y dejan de ofrecerse tras ret
       return v.play();
     });
     await expect(screen.getByText(/Quedó una parte sin ver/)).toBeVisible();
+    await expect(keep).toHaveCount(0);
     await expect(saveMovie).toHaveCount(0);
     await screen
       .getByRole("button", { name: "Volver a ver desde el principio" })
@@ -1749,6 +1758,31 @@ test("dos grabaciones marcadas salen con una pausa y dejan de ofrecerse tras ret
       codec_type: "video",
       nb_read_frames: "111",
     });
+    await keep.click();
+    await expect(screen.getByRole("status")).toContainText("Guardada en");
+    await expect(shelf).toContainText("Dos grabaciones · Copia");
+    await shelf.getByRole("button", { name: "Ver película privada" }).click();
+    const stored = shelf.getByLabel("Película privada guardada");
+    await stored.evaluate((v: HTMLVideoElement) => v.play());
+    await player.evaluate((v: HTMLVideoElement) => v.play());
+    await expect(stored).toHaveJSProperty("paused", true, { timeout: 2000 });
+    await expect(player).toHaveJSProperty("paused", false);
+    await stored.evaluate((v: HTMLVideoElement) => v.play());
+    await expect(player).toHaveJSProperty("paused", true, { timeout: 2000 });
+    await page.evaluate(() => window.dispatchEvent(new Event("pagehide")));
+    await expect(stored).toHaveJSProperty("paused", true);
+    await stored.evaluate(async (v: HTMLVideoElement) => {
+      Object.defineProperty(document, "hidden", {
+        configurable: true,
+        get: () => true,
+      });
+      try {
+        await v.play().catch(() => {});
+      } finally {
+        Reflect.deleteProperty(document, "hidden");
+      }
+    });
+    await expect(stored).toHaveJSProperty("paused", true, { timeout: 2000 });
     update(1, String(notes[1]));
     const blocked = page.waitForResponse(
       (r) => r.request().postData()?.includes("prepared") ?? false,
@@ -1757,6 +1791,57 @@ test("dos grabaciones marcadas salen con una pausa y dejan de ofrecerse tras ret
     expect((await blocked).status()).toBe(409);
     await expect(screen).toHaveCount(0);
     await expect(page.getByText(/Vuelve a buscar la frase/)).toBeVisible();
+    await page.reload();
+    await expect(form).toHaveCount(0);
+    await expect(shelf).not.toContainText(/1998|2007|tren|Álbum|Índigo/);
+    const hidden = await page.request.get(
+      "/@fs" + join(root, "private-pairs.sqlite"),
+    );
+    expect([403, 404]).toContain(hidden.status());
+    const savedResponse = page.waitForResponse(
+      (r) =>
+        r.headers()["content-type"] === "video/mp4" &&
+        r.request().method() === "POST",
+    );
+    await shelf.getByRole("button", { name: "Ver película privada" }).click();
+    const response = await savedResponse;
+    expect(response.headers()["cache-control"]).toContain("no-store");
+    expect(await response.body()).toEqual(bytes);
+    const savedPlayer = shelf.getByLabel("Película privada guardada");
+    await expect(savedPlayer).toHaveJSProperty("paused", true);
+    await savedPlayer.evaluate((v: HTMLVideoElement) => v.play());
+    await expect(savedPlayer).toHaveJSProperty("ended", true);
+    await shelf.getByRole("button", { name: "Quitar copia" }).click();
+    await shelf.getByRole("button", { name: "Conservar copia" }).click();
+    await expect(savedPlayer).toHaveCount(1);
+    // Keep one live player in front while another owner tab removes that copy.
+    const other = await page.context().newPage();
+    try {
+      await other.goto("/");
+      await other.getByRole("button", { name: "Ver película privada" }).click();
+      const active = other.getByLabel("Película privada guardada");
+      await other.bringToFront();
+      await active.evaluate((v: HTMLVideoElement) => v.play());
+      const handle = await active.elementHandle();
+      await shelf
+        .getByRole("button", { name: "Quitar copia" })
+        .evaluate((b: HTMLButtonElement) => b.click());
+      await shelf
+        .getByRole("button", { name: "Sí, quitar esta copia" })
+        .evaluate((b: HTMLButtonElement) => b.click());
+      await expect(shelf).toHaveCount(0);
+      await expect(active).toHaveCount(0, { timeout: 4500 });
+      expect(
+        await handle!.evaluate((v) => (v as HTMLVideoElement).paused),
+      ).toBe(true);
+    } finally {
+      await other.close();
+    }
+    await page.reload();
+    await expect(
+      page.getByRole("heading", { name: "Mis proyectos" }),
+    ).toBeVisible();
+    await expect(shelf).toHaveCount(0);
   } finally {
     db.prepare("DELETE FROM projects WHERE id=?").run(background);
     ids.forEach((id, i) => {
