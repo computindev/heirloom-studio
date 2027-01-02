@@ -178,7 +178,7 @@ export function ReturnedMarks({
                 : result.preference === "other"
                   ? "Prefiere otra versión"
                   : result.marks.length
-                    ? "Sin preferencia entre versiones"
+                    ? "No indicó preferencia entre versiones"
                     : "Respuesta retirada"}
             </strong>
             {result.marks.length === 0 ? (
@@ -262,8 +262,9 @@ export function ReturnedMarks({
                       {point.trial && (
                         <>
                           <p>
-                            Una foto cubre esta parte de la respuesta. Prueba la
-                            imagen original durante{" "}
+                            Quien respondió quiere conservar este momento. Tú
+                            decides qué imagen mostrar. Puedes comparar la foto
+                            con la grabación original durante{" "}
                             {(
                               (point.trial.range.end -
                                 point.trial.range.start) /
