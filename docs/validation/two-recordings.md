@@ -21,7 +21,7 @@ H133 · IMPLEMENTED · AUTOMATED_TESTS_PASSED · HUMAN_VALIDATION_PENDING
 
 The keep action accepts a server-issued preview receipt. Studio retains up to two rendered MP4s in memory for up to 30 minutes. A restart or a newer preview can retire a receipt sooner. Use **Reintentar película** and watch again when a receipt expires. Studio verifies the source editing files and the current marks again, reserves write access to the catalog and notebook for the final check and commits the checked bytes to an owner-only local shelf. The shelf stores the film, frame count, digest, random ID and copy number. Multiple approvals of the same bytes return the same existing copy.
 
-The private shelf lives in `private-pairs.sqlite` under Studio's workspace. Listing films reads just their display fields. Each playback checks the stored film digest. Studio project archives and the TV catalog omit this shelf. Removing a film enables SQLite's secure deletion for its row. SQLite can retain allocated space for reuse. No third party receives a copy through these actions.
+The private shelf lives in `private-pairs.sqlite` under Studio's workspace. Listing films reads just their display fields. Each playback checks the stored film digest. Studio project archives and the TV export catalog omit this shelf. A separate [temporary permission](#show-one-saved-pair-on-one-tv) lets a single paired TV play one saved film. Removing a film enables SQLite's secure deletion for its row. SQLite can retain allocated space for reuse. No third party receives a copy through these actions.
 
 ### Reproduce the acceptance check
 
@@ -34,6 +34,31 @@ pnpm typecheck
 The generated fixture tests every selected picture and both tones across the silent card. A fresh process opens the kept bytes by copy ID and compares the digest with the preview. Concurrent keeps create one copy. Changing a WAV after validation but before commit rolls the operation back. Withdrawal, expiration, unknown receipts and attempts to supply replacement bytes fail. A deliberately damaged stored film fails playback and can still be removed.
 
 Chromium at 320 CSS pixels withholds the keep action after a seek, then plays from the beginning and keeps the film. After mark withdrawal and a reload, the shelf supplies the exact reviewed MP4. The browser plays it to the end and exercises both removal choices. The two [NASA recordings and source intervals](hear-the-years.md#two-radio-recordings) can be used for the same local workflow.
+
+## Show one saved pair on one TV
+
+H134 · Acceptance contract
+
+The owner wants to play a saved pair on a family screen without granting access to the notebook, either original or the other saved films. Keeping a film, opening the manager and pairing a screen must each leave the TV empty. Only explicit approval for a named TV allows playback.
+
+1. In **Mis proyectos → Películas privadas en este Mac**, play the saved film and note its copy number. Open **Ver en una TV**. If needed, choose **Activar Heirloom TV**, then **Gestionar pantallas**. Keep the Mac awake and the TV service running.
+2. Choose or pair a regular family screen with a distinct name. Check the six digits on the TV before pairing. Choose the numbered copy under **Dos grabaciones**. Check both the number and the destination on **Mostrar Copia N en [pantalla] durante 24 horas**. Switching screens clears the choice.
+3. On that TV, press OK on **Ver juntos**. Go back and choose **Continuar**. Expect a neutral cover and the title **Dos grabaciones**. The MP4 still contains both voices and everything visible in the two excerpts. The TV receives no private copy number, search, notes, chapters, captions or replay shortcut. A second TV must stay empty even if it requests the same movie URL.
+4. In the manager, choose **Retirar** while the film plays. Playback stops and the TV loses its position. Studio keeps the saved copy. To change screens, withdraw the old permission and make a fresh choice. Deleting the saved film in Studio also ends access. A later save of the same bytes starts private.
+
+The service stores a reference to the saved copy and a new random playback ID in its existing permission database. It creates no second MP4. A single-use manager choice binds the copy ID, number, frame count and SHA-256. At approval and on each movie request, including HEAD and Range, the host reads and checks the bounded film from the shelf. Session polls check the pin and recheck the bytes after a shelf change. Missing, locked or damaged storage can end the permission. The service checks active streams every second. A connected TV also needs a refresh to clear buffered playback.
+
+The earlier of 24 hours and the screen's expiry ends the grant. This action is unavailable for guests, permanent handoffs, receiving households and the relay. Anyone with access to the paired browser can watch while approved. Withdrawing access cannot recover bytes already delivered, recorded or saved elsewhere.
+
+### Verify the TV permission
+
+```sh
+pnpm exec vitest run tests/tv-pair.test.ts tests/tv.test.ts tests/tv-copy.test.ts tests/tv-voice-replay.test.ts tests/two-recordings.test.ts --maxWorkers=1
+pnpm exec playwright test --config tests/tv.config.ts tv.spec.ts -g "kept pair" --workers=1
+pnpm typecheck
+```
+
+The controlled browser check uses an isolated temporary Studio library, a 12-second synthetic video with tone and two Chromium profiles on loopback. It checks the owner's choice at 390 CSS pixels, compares the full movie digest, decodes the film and resumes it. Withdrawal rejects the old movie URL and delayed approval. A new approval followed by deletion clears the playing TV. Separate tests exercise restart, time limits, duplicate screen names, changes to the saved bytes and metadata, unavailable storage and interruption of stalled requests. Physical TVs and household feedback remain untested.
 
 ## Integrity and withdrawal
 

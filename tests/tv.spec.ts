@@ -2221,3 +2221,144 @@ test("withdrawing a focused TV shortcut returns remote focus to the film action"
   await expect(replay).toHaveCount(0);
   await expect(device).toBeFocused();
 });
+
+test("a kept pair stays private until the owner chooses one family screen", async ({
+  browser,
+  page: owner,
+}) => {
+  const { storePair, pairDigest, removePair } =
+    await import("../src/server/media/private-pairs");
+  const { DatabaseSync } = await import("node:sqlite");
+  const { readFileSync } = await import("node:fs");
+  const path = join(fixtureLibrary, "synthetic-pair.mp4");
+  execFileSync("ffmpeg", [
+    "-loglevel",
+    "error",
+    "-nostdin",
+    "-y",
+    "-f",
+    "lavfi",
+    "-i",
+    "testsrc2=s=480x270:r=30:d=12",
+    "-f",
+    "lavfi",
+    "-i",
+    "sine=frequency=600:r=48000:d=12",
+    "-c:v",
+    "libx264",
+    "-threads",
+    "1",
+    "-c:a",
+    "aac",
+    "-movflags",
+    "+faststart",
+    path,
+  ]);
+  new DatabaseSync(join(fixtureLibrary, "private-years.sqlite")).close();
+  const bytes = readFileSync(path);
+  const id = storePair(fixtureLibrary, bytes, pairDigest(bytes), 360, () => {});
+  const a = await browser.newPage(),
+    b = await browser.newPage();
+  try {
+    const check = await owner.request.head(manager);
+    await owner.setViewportSize({ width: 390, height: 844 });
+    await owner.goto(
+      manager + "/studio/" + check.headers()["x-heirloom-session"] + "/",
+    );
+    for (const [tv, name] of [
+      [a, "Salón privado"],
+      [b, "Despacho privado"],
+    ] as const) {
+      await tv.goto(receiver);
+      const code = (await tv.locator(".code").innerText()).replaceAll(" ", "");
+      await button(owner, "Vincular TV").click();
+      await owner.getByLabel("Código de la TV").fill(code);
+      await owner.getByLabel("Nombre de la pantalla").fill(name);
+      await button(owner, "Autorizar pantalla").click();
+      await expect(tv.getByText(/Todo listo/)).toBeVisible();
+    }
+    const choose = owner.getByLabel("Película privada en este Mac");
+    await expect(choose).toHaveValue("");
+    await choose.selectOption({ index: 1 });
+    await button(owner, "Salón privado").click();
+    await expect(choose).toHaveValue("");
+    await choose.selectOption({ index: 1 });
+    expect(
+      await owner.evaluate(() => document.documentElement.scrollWidth),
+    ).toBeLessThanOrEqual(390);
+    await capture(owner, "private-choice");
+    const offer = button(
+      owner,
+      "Mostrar Copia 1 en Salón privado durante 24 horas",
+    );
+    const show = owner.waitForRequest(
+      (r) =>
+        r.url().endsWith("/manage") && r.postDataJSON().action === "show-pair",
+    );
+    await offer.click();
+    const stale = (await show).postDataJSON();
+    await expect(button(a, "Ver juntos")).toBeFocused();
+    await expect(
+      a.getByRole("heading", { name: "Dos grabaciones" }),
+    ).toBeVisible();
+    await expect(a.getByText(/Copia 1|Volver a la voz|Subtítulos/)).toHaveCount(
+      0,
+    );
+    await expect
+      .poll(() =>
+        a
+          .locator(".poster")
+          .evaluate((img: HTMLImageElement) => img.naturalWidth),
+      )
+      .toBeGreaterThan(0);
+    await capture(a, "private-cover");
+    const url =
+      receiver +
+      (await a.locator(".poster").getAttribute("src"))!.replace(
+        "0.jpg",
+        "film.mp4",
+      );
+    expect((await b.request.get(url)).status()).toBe(404);
+    await button(owner, "Despacho privado").click();
+    await expect(choose).toHaveCount(0);
+    await expect(owner.getByText(/Para cambiar de pantalla/)).toContainText(
+      "Salón privado",
+    );
+    await button(owner, "Salón privado").click();
+    await expect(owner.locator(".grant")).toContainText("Copia 1");
+    await capture(owner, "private-grant");
+    await expect(
+      (await a.request.get(url)).body().then(pairDigest),
+    ).resolves.toEqual(pairDigest(bytes));
+    await a.keyboard.press("Enter");
+    await expect.poll(async () => (await state(a)).time).toBeGreaterThan(1);
+    await a.keyboard.press("Escape");
+    await expect(button(a, "Continuar")).toBeFocused();
+    await a.keyboard.press("Enter");
+    await expect.poll(async () => (await state(a)).time).toBeGreaterThan(1);
+    await button(owner, "Retirar").click();
+    await expect(a.getByText(/Todo listo/)).toBeVisible();
+    expect((await a.request.head(url)).status()).toBe(404);
+    expect(
+      (
+        await owner.request.post(manager + "/manage", {
+          headers: { Origin: manager },
+          data: stale,
+        })
+      ).ok(),
+    ).toBe(false);
+    await choose.selectOption({ index: 1 });
+    await offer.click();
+    await expect(button(a, "Ver juntos")).toBeFocused();
+    await a.keyboard.press("Enter");
+    await expect.poll(async () => (await state(a)).frames).toBeGreaterThan(0);
+    removePair(fixtureLibrary, id);
+    await expect(a.getByText(/Todo listo/)).toBeVisible();
+    await expect(a.locator("video,img")).toHaveCount(0);
+    await expect(b.getByText(/Todo listo/)).toBeVisible();
+  } finally {
+    removePair(fixtureLibrary, id);
+    await a.context().close();
+    await b.context().close();
+  }
+});

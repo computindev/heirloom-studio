@@ -1,6 +1,7 @@
 import { createReadStream, statSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { join } from "node:path";
+import { Readable } from "node:stream";
 import type { delivery } from "../server/media/delivery";
 import type { House } from "./house";
 import type { Relay } from "./relay";
@@ -13,6 +14,17 @@ export function range(header: string | undefined, size: number) {
   const end = m[1] && m[2] ? Math.min(size - 1, Number(m[2])) : size - 1;
   if (start > end || start >= size) return;
   return { start, end };
+}
+
+// A fixed abstract gradient. No still or filename from either recording.
+const neutralCover = Buffer.from(
+  "/9j/4AAQSkZJRgABAgAAAQABAAD//gAQTGF2YzYxLjE5LjEwMQD/2wBDAAgEBAQEBAUFBQUFBQYGBgYGBgYGBgYGBgYHBwcICAgHBwcGBgcHCAgICAkJCQgICAgJCQoKCgwMCwsODg4RERT/xABqAAACAwEBAAAAAAAAAAAAAAAEBQIBAwAHAQACAwEBAAAAAAAAAAAAAAAAAQQDAgUGEAABBQEBAQEBAAAAAAAAAAAABAMRAQIxIUFRMhEBAQACAwADAQAAAAAAAAAAAAEDAjERBDJBIRL/wAARCAAkAEADARIAAhIAAxIA/9oADAMBAAIRAxEAPwAs45Ad4B1W+kFd9LMUPEp9OzHp+wCrfTNXfSRi1PEhejflX6byBVOdMVd9L8WrWPhE9G6vN8gap+JB1mr9NBmQ9WLyqL6Aq3LqQI5GpBOVnvRa0o1e4GRfy1Ydp1M/QRJu7gYV2NV6mccYPUAIrrpqpxNFuKs46j+mct+jXuFCvPTVU30l4qxi2cv068rfRj5J1eOm6lnpMx38V493LzzqrvRiJFbd3IWpTzPhcJe0eFZdaRKU93IwdST8EbcrMpRhJGuDSkfvBG32z/TBKzdQHsJYjwAdrNr0E44weqCLlVeS3P5HryNeS3neo3+NAKc16Wp+l+O0saHn1h5y9RjPpaj6SMdpY0HPrP0832Bexn8LeL9LRoh5dNTyhdtYnhLfSyUoo2nVG/LOmsTwlXRggm03n8JNi2tLZrTWXk8b/9k=",
+  "base64",
+);
+
+function* chunks(data: Uint8Array, start: number, end: number) {
+  for (let p = start; p <= end; p += 65536)
+    yield data.subarray(p, Math.min(p + 65536, end + 1));
 }
 
 export class Streams {
@@ -54,6 +66,17 @@ export class Streams {
         !film.chapters.length)
     )
       throw Error();
+    if (grant.privatePair) {
+      if (
+        !this.house.pairs ||
+        this.relay ||
+        (name !== "film.mp4" && name !== "0.jpg")
+      )
+        throw Error();
+      const source =
+        name === "film.mp4" ? this.house.pairs.bytes(grant) : neutralCover;
+      return this.serve(req, res, screen.id, id, name, source);
+    }
     // The v1 file on disk has a historical name. It carries no language
     // information. The track's label comes from the approved edit.
     let file = this.relay
@@ -84,7 +107,18 @@ export class Streams {
         res.off("close", cancel);
       }
     }
-    const size = statSync(file).size;
+    return this.serve(req, res, screen.id, id, name, file);
+  }
+
+  private serve(
+    req: IncomingMessage,
+    res: ServerResponse,
+    screen: string,
+    id: string,
+    name: string,
+    file: string | Uint8Array,
+  ) {
+    const size = typeof file === "string" ? statSync(file).size : file.length;
     const bytes = range(req.headers.range, size);
     res.setHeader("Accept-Ranges", "bytes");
     if (!bytes) {
@@ -103,8 +137,11 @@ export class Streams {
       "Content-Length": end - start + 1,
     });
     if (req.method === "HEAD") return res.end();
-    const stream = createReadStream(file, bytes);
-    this.active.set(res, { screen: screen.id, film: id });
+    const stream =
+      typeof file === "string"
+        ? createReadStream(file, bytes)
+        : Readable.from(chunks(file, start, end), { objectMode: false });
+    this.active.set(res, { screen, film: id });
     res.once("close", () => {
       this.active.delete(res);
       stream.destroy();

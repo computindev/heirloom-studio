@@ -12,7 +12,8 @@ import {
   type Session,
   type VoiceReplay,
 } from "./contract";
-import { sameExport } from "./selection";
+import { sameExport, uniqueScreen } from "./selection";
+import type { StudioPairs } from "./studio-pairs";
 
 export const day = 86400000;
 const minute = 60000;
@@ -54,6 +55,7 @@ export class House {
     readonly root: string,
     private now = Date.now,
     state?: "initialize" | "resume",
+    readonly pairs?: StudioPairs,
   ) {
     if (state !== "resume")
       mkdirSync(root, { recursive: state !== "initialize", mode: 0o700 });
@@ -122,7 +124,11 @@ export class House {
   private available(screen: Screen) {
     return {
       ...screen,
-      grants: screen.grants.filter((g) => g.film.expires > this.now()),
+      grants: screen.grants.filter(
+        (g) =>
+          g.film.expires > this.now() &&
+          (!g.privatePair || (!screen.guest && this.pairs?.available(g))),
+      ),
     };
   }
 
@@ -145,9 +151,10 @@ export class House {
     return screen.name;
   }
 
-  dashboard(): Pick<Dashboard, "screens" | "requests"> {
+  dashboard(): Pick<Dashboard, "screens" | "requests" | "pairs"> {
     this.cleanup();
     return {
+      ...(this.pairs ? { pairs: this.pairs.list(this.screens) } : {}),
       screens: this.screens.map(({ digest: _, ...s }) => ({
         ...s,
         name: this.displayName(s),
@@ -289,6 +296,24 @@ export class House {
       this.remove(grant.film.id);
       throw error;
     }
+  }
+
+  showPair(id: string, choice: string) {
+    this.cleanup();
+    const screen = this.screen(id);
+    if (!this.pairs || screen.guest || !uniqueScreen(this.screens, screen.name))
+      throw Error();
+    const grant = this.pairs.grant(
+      choice,
+      Math.min(this.now() + day, screen.expires),
+    );
+    if (
+      this.screens.some((s) =>
+        s.grants.some((g) => g.privatePair && g.project === grant.project),
+      )
+    )
+      throw Error();
+    this.publish(id, grant);
   }
 
   withdraw(id: string, film: string) {

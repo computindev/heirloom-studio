@@ -37,6 +37,8 @@ const publication = S.Struct({
   ...selection,
   // Grants issued before artifact-specific selection still own their copied bytes.
   artifactId: S.optionalKey(artifactId),
+  // A private grant uses project as the saved pair UUID. Only the manager sees the copy number.
+  privatePair: S.optionalKey(S.Natural.check(S.isGreaterThan(0))),
   captionSha256: S.optionalKey(digest),
   replayRevision: S.optionalKey(S.Natural),
   rendition: S.optionalKey(
@@ -78,6 +80,7 @@ export const ownerAction = S.Union([
     guest: S.Boolean,
   }),
   S.Struct({ action: S.Literal("revoke"), screen: uuid }),
+  S.Struct({ action: S.Literal("show-pair"), screen: uuid, choice: uuid }),
   S.Struct({ action: S.Literal("withdraw"), screen: uuid, film: uuid }),
   S.Struct({
     action: S.Literal("voice-replay"),
@@ -167,6 +170,7 @@ export type Dashboard = {
   requests: string[];
   screens: (Omit<Screen, "digest"> & { awaitingGuest?: true })[];
   candidates: Candidate[];
+  pairs?: { choice: string; number: number; frames: number }[] | null;
   outbox?: string;
   shelf?: ReceivingShelf;
   preparing?: {

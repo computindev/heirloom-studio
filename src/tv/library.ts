@@ -56,6 +56,8 @@ import {
   type ViewingCopy,
 } from "./viewing-copy";
 
+export { StudioPairs } from "./studio-pairs";
+
 type Output = NonNullable<Project["output"]>;
 type Retained = {
   output: Output;

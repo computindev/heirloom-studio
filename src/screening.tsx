@@ -294,10 +294,12 @@ const tvInstructions = {
 export function TVManager({
   projectId,
   output,
-}: {
-  projectId: string;
-  output: NonNullable<Project["output"]>;
-}) {
+}:
+  | {
+      projectId: string;
+      output: NonNullable<Project["output"]>;
+    }
+  | { projectId?: never; output?: never }) {
   const [manager, setManager] = useState<Manager>({ state: "off" });
   const [pending, setPending] = useState<"checking" | "starting" | null>(
     "checking",
@@ -340,7 +342,11 @@ export function TVManager({
           ? "Heirloom TV está activo"
           : "Gestionar pantallas"}
       </strong>
-      <small>{tvInstructions[manager.state]}</small>
+      <small>
+        {!output && manager.state === "ready"
+          ? "Abrir el gestor no cambia los permisos. Elige una TV y busca Dos grabaciones."
+          : tvInstructions[manager.state]}
+      </small>
       {manager.state === "ready" && !pending ? (
         <>
           <a
@@ -348,13 +354,15 @@ export function TVManager({
             target="_blank"
             rel="noreferrer"
             href={
-              manager.address +
-              "#" +
-              projectId +
-              "/" +
-              output.revision +
-              "/" +
-              output.id
+              !output
+                ? manager.address
+                : manager.address +
+                  "#" +
+                  projectId +
+                  "/" +
+                  output.revision +
+                  "/" +
+                  output.id
             }
           >
             <Tv /> Gestionar pantallas

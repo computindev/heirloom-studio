@@ -14,13 +14,14 @@ function shelf<T>(
   write: boolean,
   empty: T,
   run: (db: DatabaseSync) => T,
+  timeout = 250,
 ): T {
   const path = privateDatabaseFile(root, "private-pairs.sqlite", write);
   if (!path) return empty;
-  // A playback lookup also serves future local receivers. Bound its lock wait.
+  // A playback lookup also serves local receivers. Bound its lock wait.
   const db = new DatabaseSync(path, {
     readOnly: !write,
-    timeout: write ? 5000 : 250,
+    timeout: write ? 5000 : timeout,
   });
   try {
     if (write) {
@@ -57,12 +58,32 @@ export function listPairs(root: string) {
   );
 }
 
+// The TV host reads only the pin when polling a permission. Never wait
+// behind a long Studio write while other screens are playing.
+export type PairPin = Summary & { sha256: string };
+export function pairPins(root: string, id?: string) {
+  return shelf<PairPin[]>(
+    root,
+    false,
+    [],
+    (db) => {
+      const select = "SELECT number,id,frames,sha256 FROM pairs ";
+      return (
+        id
+          ? db.prepare(select + "WHERE id=?").all(id)
+          : db.prepare(select + "ORDER BY number DESC").all()
+      ) as PairPin[];
+    },
+    10,
+  );
+}
+
 export function readPair(root: string, id: string) {
   if (!uuid.test(id)) throw Error();
   return shelf(root, false, undefined, (db) => {
     const row = db
       .prepare(
-        "SELECT id,sha256,frames,film FROM pairs WHERE id=? AND length(film) BETWEEN 1 AND ?",
+        "SELECT number,id,sha256,frames,film FROM pairs WHERE id=? AND length(film) BETWEEN 1 AND ?",
       )
       .get(id, maxPairBytes);
     if (!row) return;
@@ -74,7 +95,7 @@ export function readPair(root: string, id: string) {
       pairDigest(film) !== sha256
     )
       throw Error();
-    return { id, sha256, frames, bytes: film };
+    return { id, sha256, frames, number: row.number, bytes: film };
   });
 }
 

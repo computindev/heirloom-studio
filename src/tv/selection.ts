@@ -8,6 +8,7 @@ export function sameExport(
   >,
 ) {
   return (
+    !grant.privatePair &&
     grant.project === selection.project &&
     grant.revision === selection.revision &&
     grant.sha256 === selection.sha256 &&
@@ -20,4 +21,13 @@ export function sameVoiceReplay(
   actual?: VoiceReplay,
 ): actual is VoiceReplay {
   return expected.start === actual?.start && expected.end === actual.end;
+}
+
+export function uniqueScreen(
+  screens: readonly { name: string }[],
+  name: string,
+) {
+  const key = (s: string) =>
+    s.normalize("NFKC").trim().replace(/\s+/gu, " ").toLocaleLowerCase("es");
+  return screens.filter((s) => key(s.name) === key(name)).length === 1;
 }
