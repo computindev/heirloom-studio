@@ -101,6 +101,9 @@ export async function returnedMarks(page: Page, p: Project, frame: number) {
   await expect(delivered).toHaveCount(0);
   await expect(
     bench.getByRole("button", { name: "Guardar y exportar" }),
+  ).toHaveCount(0);
+  await expect(
+    bench.getByRole("button", { name: "Deshacer", exact: true }),
   ).toBeDisabled();
   await load(json);
   await keep.click();

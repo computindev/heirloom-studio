@@ -37,6 +37,9 @@ import {
   type EditStep,
 } from "./draft";
 import { PrivateDraftFile } from "./private-draft-file";
+import { ReturnedMarks } from "./returned-marks";
+import { projectSignal } from "./agent/project-signal";
+import { exportStatus } from "./export-state";
 import {
   answerChoices,
   answerConflict,
@@ -153,6 +156,7 @@ export function Preview({
   at,
   jump,
   auditionRef,
+  transportRef,
   initialOffset = 0,
   initialPassage,
   onPosition,
@@ -165,6 +169,7 @@ export function Preview({
   at: number;
   jump: (to: number) => void;
   auditionRef?: Ref<(shot: number, offset?: number, resume?: boolean) => void>;
+  transportRef?: Ref<HTMLButtonElement>;
   initialOffset?: number;
   initialPassage?: LevelPassage;
   onPosition?: (frame: number) => void;
@@ -741,6 +746,7 @@ export function Preview({
       )}
       <div className="transport">
         <button
+          ref={transportRef}
           aria-label={playing ? "Pausar montaje" : "Reproducir montaje"}
           onClick={() => {
             if (playing) return play(false);
@@ -985,6 +991,7 @@ export function Workbench({
   const [saved, offer] = useState<Revision>();
   const [older, setOlder] = useState<string>();
   const [reviewingFile, setReviewingFile] = useState(false);
+  const transport = useRef<HTMLButtonElement>(null);
   const [storageError, setStorageError] = useState(false);
   const key = recoveryKey(p);
   const edited = useRef(false);
@@ -1147,6 +1154,7 @@ export function Workbench({
         <Preview
           p={p}
           draft={active}
+          transportRef={transport}
           onWindReady={setWindReady}
           at={at}
           jump={jump}
@@ -1379,6 +1387,30 @@ export function Workbench({
           else append(previous ? [previous, current] : [current]);
         }}
       />
+      {p.catalog &&
+        !disabled &&
+        !reviewingFile &&
+        !saved &&
+        !older &&
+        !storageError &&
+        !p.stories?.length &&
+        !p.proposal &&
+        !p.proposalId &&
+        stack.length === 1 &&
+        exportStatus(p, false) === "Lista para ver" && (
+          <ReturnedMarks
+            key={projectSignal(p)}
+            p={p}
+            apply={(point, trial) => {
+              audition.current?.(point.index, point.offset, false);
+              commit(
+                { ...active, name: "Sin la foto", acts: trial.acts },
+                point.index,
+              );
+              transport.current?.focus();
+            }}
+          />
+        )}
       {total > p.edl!.durationFrames && (
         <small className="draftStatus">
           Versión ampliada · {seconds(total)}
