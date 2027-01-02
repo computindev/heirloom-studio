@@ -1,3 +1,7 @@
+import { readDraftFile, writeDraftFile } from "../src/draft-file";
+import { suggestScene } from "../src/server/editorial/story";
+import { applyPlan } from "../src/server/agent/apply";
+import { localPlan } from "../src/server/agent/local";
 import { expect, test } from "vitest";
 import { compile, validate, withMoment } from "../src/server/editorial/bounds";
 import { clean } from "../src/arrange";
@@ -177,7 +181,9 @@ test("do not extend a recording with missing, untrusted, incomplete, ambiguous o
       ...p,
       catalog: {
         ...start,
-        clips: start.clips.map((c) => (c === clip ? { ...c, ...patch } : c)),
+        clips: start.clips.map((c) =>
+          c === clip ? { ...c, ...patch } : c,
+        ) as unknown as typeof start.clips,
       },
     };
     expect(canCarry(q, acts.flat(), mark)).toBeUndefined();
@@ -245,8 +251,8 @@ test("no stale editing decision may change a later export or hit the remix cache
     version: 1 as const,
     musicId: "music",
     mixId: "mix",
-    width: 1920,
-    height: 1080,
+    width: 1920 as const,
+    height: 1080 as const,
   };
   for (const patch of [
     { muteMusic: false },
@@ -268,4 +274,51 @@ test("no stale editing decision may change a later export or hit the remix cache
   expect(() =>
     validateAudioPlan({ ...p, editingDigests: undefined }, attempt),
   ).toThrow();
+});
+
+test("keep the reviewed sound while changing a draft photo, saving a private draft and returning after a break", () => {
+  const { p, acts, mark, spare, clip } = family();
+  const next = carrySound(p, acts, mark)!;
+  const closingReview = "1".repeat(64);
+  const edit = {
+    acts: next,
+    keptMoment: mark,
+    closingReview,
+    finish: plainLook,
+    name: "Prueba",
+    missing: [],
+  };
+  const changed = replaceDraftPhoto(p, edit, 2, spare);
+  expect(changed?.[2][0].clipId).toBe(spare.clipId);
+  const previous = { edit, selection: 2 };
+  const raw = writeDraftFile(
+    p,
+    { edit: { ...edit, acts: changed! }, selection: 2 },
+    previous,
+  );
+  const copy = readDraftFile(p, raw);
+  expect(copy.current.edit.closingReview).toBe(closingReview);
+  expect(copy.previous?.edit.acts).toEqual(next);
+  expect(() =>
+    readDraftFile({ ...p, indexErrors: { [clip.clipId]: "falló" } }, raw),
+  ).toThrow();
+  expect(() =>
+    readDraftFile({ ...p, editingDigests: undefined }, raw),
+  ).toThrow();
+  expect(() => readDraftFile({ ...p, evidence: undefined }, raw)).toThrow();
+});
+test("a request to silence the final still must not report success while its recording is audible", () => {
+  const { p, acts, mark } = family();
+  const next = carrySound(p, acts, mark)!;
+  p.edl = withMoment(
+    compile({ acts: next }, p.catalog!, p.revision),
+    p.catalog!,
+    mark,
+  );
+  expect(() =>
+    suggestScene(p.edl!, p.catalog!, p.edl!.acts[2][0].cutId, "sin audio"),
+  ).toThrow(/continuación/);
+  expect(() =>
+    applyPlan(p, localPlan("Quita el sonido original de la toma 3", 3, 3)),
+  ).toThrow(/continuación/);
 });

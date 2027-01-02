@@ -2670,7 +2670,7 @@ function Director({
         dirty={setDrafting}
         voiceOrigin={voiceOrigin}
         listening={listening}
-        save={({ acts, finish, keptMoment }) => {
+        save={({ acts, finish, keptMoment, closingReview }) => {
           const key = recoveryKey(p);
           const unchanged = sameMoment(keptMoment, p.edl!.keptMoment);
           let checkpoint: string | null = null;
@@ -2681,6 +2681,7 @@ function Director({
             {
               ...base(),
               action: "save",
+              ...(closingReview && { closingReview }),
               expectedCatalogHash: p.edl!.catalogHash,
               ...(unchanged
                 ? {}

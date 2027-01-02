@@ -1,4 +1,5 @@
 import { spaceNotice } from "../../workspace-space";
+import { ownerCarry, carryConflict } from "../../closing-sound";
 import { ownerAnswerRequired } from "../../proposal-answer";
 import { ownerDestination } from "../../agent/owner-review";
 import { windOption } from "../../wind";
@@ -496,6 +497,7 @@ function project(p: Project, permissions: Permissions) {
         keepOriginalAudio: c.keepOriginalAudio,
         muteMusic: !!c.muteMusic,
         ...(c.musicPause && { musicPause: c.musicPause }),
+        ...(c.closingSound && { closingSound: c.closingSound }),
         ...(c.cutawayPhotoId
           ? {
               cutawayPhotoId: c.cutawayPhotoId,
@@ -1123,6 +1125,13 @@ export async function invoke(
     if (error instanceof Error) {
       const message =
         error instanceof EdlValidationError ? error.reason : error.message;
+      if (message === ownerCarry || message === carryConflict)
+        return editFailure(
+          "rejected",
+          message,
+          "review_in_studio",
+          "unchanged",
+        );
       const code = commandErrors.get(message);
       if (code) return editFailure(code, message);
       if (error instanceof EdlValidationError)

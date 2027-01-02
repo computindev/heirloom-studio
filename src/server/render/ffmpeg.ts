@@ -1,3 +1,4 @@
+import { recordingCuts } from "../../closing-sound";
 import { mixBytes } from "../../workspace-space";
 import { checkSpace } from "../media/space";
 import { privateTags, viewingTags } from "../media/metadata";
@@ -518,7 +519,7 @@ export function trackEncoder(p: Project, tmp: string) {
     const shots = plan.edl.acts.flat(),
       total = plan.edl.durationFrames;
     const mark = plan.edl.keptMoment;
-    const cuts = answerAudioCuts(shots, mark);
+    const cuts = answerAudioCuts(recordingCuts(shots), mark);
     if (plan.archivalSilence) {
       // Only the checked private PCM bed can enter this delivery. Keep its
       // exact sample endpoint in the MP4 edit list, including fractional seconds.

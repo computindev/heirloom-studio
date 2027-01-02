@@ -402,9 +402,11 @@ export function CompareEdits({
             ·{" "}
             {onlyPhotos
               ? ""
-              : cuts[selected].keepOriginalAudio
-                ? "Audio original"
-                : "Sin audio original"}{" "}
+              : cuts[selected].closingSound
+                ? "Continúa la grabación"
+                : cuts[selected].keepOriginalAudio
+                  ? "Audio original"
+                  : "Sin audio original"}{" "}
             {cuts[selected].keepOriginalAudio &&
               cuts[selected].originalReduction &&
               ` · −${cuts[selected].originalReduction} dB`}

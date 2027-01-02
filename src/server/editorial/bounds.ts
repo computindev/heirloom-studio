@@ -1,3 +1,4 @@
+import { validCarry, carryConflict } from "../../closing-sound";
 import { musicPauses, validMusicPause } from "../../mix";
 import { editableFrames } from "../../photo-time";
 import {
@@ -34,6 +35,7 @@ export function validate(e: Edl, c: Catalog) {
     hash(c) !== e.catalogHash
   )
     fail("El catálogo cambió.");
+  if (!validCarry(c, cuts, e.keptMoment)) fail(carryConflict);
   if (!respectsMoment(cuts, c, e.keptMoment))
     fail(e.keptMoment?.answer ? answerConflict : momentConflict);
   if (

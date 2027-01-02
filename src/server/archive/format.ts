@@ -1,3 +1,4 @@
+import { carried } from "../../closing-sound";
 import { auditionDigest } from "../media/editing-files";
 import { checkWind } from "../../wind";
 import { editingFiles } from "../media/editing-files";
@@ -48,6 +49,7 @@ const Revision = S.Struct({
     S.String,
     S.Struct({
       provider: S.Literals(["local", "fixture", "google"]),
+      audioModel: S.optionalKey(S.Literal("Silero VAD v6 · local")),
       sampling: S.String.check(S.isPattern(/^[a-zA-Z0-9._ -]{1,100}$/)),
       sampleFrames: S.Array(S.Natural),
       audioOffsetSamples: S.Int,
@@ -195,6 +197,15 @@ export function readManifest(value: unknown) {
         "La copia no corresponde a un proyecto local con originales sin audio.",
       );
     validate(edl, catalog);
+    const ending = carried(edl.acts.flat());
+    if (ending)
+      requireArchive(
+        !!r.protectVoices &&
+          !m.voiceNote &&
+          r.evidence[ending.clipId]?.provider === "local" &&
+          r.evidence[ending.clipId]?.audioModel === "Silero VAD v6 · local",
+        "Falta la revisión del sonido sobre la foto.",
+      );
     if (r.finish?.reduceWind) checkWind(recovered(m, r), edl);
     for (const c of catalog.clips) {
       requireArchive(
@@ -394,6 +405,11 @@ export function captureRevision(
     if (entry)
       evidence[clip.clipId] = {
         provider: entry.provider,
+        ...(entry.provider === "local" &&
+        entry.audioModel === "Silero VAD v6 · local" &&
+        !entry.localTranscriptionIssue
+          ? { audioModel: entry.audioModel }
+          : {}),
         sampling: entry.sampling,
         sampleFrames: entry.sampleFrames,
         audioOffsetSamples: entry.audioOffsetSamples,

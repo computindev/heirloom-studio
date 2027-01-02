@@ -112,6 +112,7 @@ export const AgentCommand = S.Union([
   S.Struct({
     ...base,
     action: S.Literal("save"),
+    closingReview: S.optionalKey(S.String.check(S.isPattern(/^[0-9a-f]{64}$/))),
     expectedCatalogHash: S.optionalKey(Id),
     // A source-anchored answer can span several shots in the submitted draft.
     keepAnswer: S.optionalKey(KeptMoment),

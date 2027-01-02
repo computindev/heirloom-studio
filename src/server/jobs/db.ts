@@ -1,3 +1,10 @@
+import { approveClosing } from "../editorial/closing";
+import {
+  carried,
+  sameCarry,
+  ownerCarry,
+  checkCarriedSound,
+} from "../../closing-sound";
 import type { PhotoAccountRecord } from "../../photo-accounts";
 import { canUseOriginalAudio } from "../../dialogue";
 import {
@@ -1176,6 +1183,8 @@ function runCommand(
           if (!p.catalog) throw Error("Falta el catálogo.");
           const first = !!reviewed && choosingFirstFilm(p);
           if (!p.edl && !first) throw Error("Falta el catálogo.");
+          const approved = p.edl;
+          const prior = { ...p };
           if (a.action === "save" && a.finish) p.finish = a.finish;
           const revision = first ? p.revision : p.revision + 1;
           if (a.action === "edit") p.edl = edit(p.edl!, p.catalog, a);
@@ -1218,6 +1227,20 @@ function runCommand(
               mark,
             );
           }
+          if (a.action === "save")
+            approveClosing(
+              prior,
+              p.edl,
+              !!context?.agent || !!reviewed,
+              a.closingReview,
+            );
+          else if (
+            !sameCarry(
+              carried(approved?.acts.flat() ?? []),
+              carried(p.edl.acts.flat()),
+            )
+          )
+            throw Error(ownerCarry);
           if (a.action === "edit" || !a.finish)
             p.finish = compatibleFinish(p, p.edl);
           if (p.edl.durationFrames > editFrameLimit(p))
@@ -1486,6 +1509,14 @@ function runCommand(
           if (p.proposalReviewAnswerFor && !("keepAnswer" in a))
             throw Error(ownerAnswerRequired);
           if (p.proposalEditHash) checkedPhotoEditHash(p, p.proposalEditHash);
+          if (
+            context?.agent &&
+            !sameCarry(
+              carried(p.edl?.acts.flat() ?? []),
+              carried(p.proposal.acts.flat()),
+            )
+          )
+            throw Error(ownerCarry);
           const mark =
             "keepAnswer" in a ? approvedAnswer(p, a) : p.edl?.keptMoment;
           if (p.proposalSource === "history") {
@@ -1520,6 +1551,10 @@ function runCommand(
         if (!p.edl && p.finish?.reduceWind)
           p.finish = withWind(p.finish, false);
         checkWind(p, p.edl);
+        if (a.action !== "discard") {
+          checkCarriedSound(p, p.edl);
+          checkCarriedSound(p, p.proposal);
+        }
         if (pending(p)) {
           transition(p.run, "cancelled");
           saveRun(p.run);

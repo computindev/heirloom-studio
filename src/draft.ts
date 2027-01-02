@@ -1,3 +1,9 @@
+import {
+  carried,
+  validCarry,
+  checkCarriedSound,
+  sameCarry,
+} from "./closing-sound";
 import { validMusicPause } from "./mix";
 import { canReduceWind, fieldMix } from "./wind";
 import { editableFrames } from "./photo-time";
@@ -11,6 +17,7 @@ import { lengthOf, type Sequence } from "./arrange";
 
 export type DraftEdit = {
   acts: Sequence;
+  closingReview?: string;
   keptMoment?: typeof KeptMoment.Type;
   finish: typeof Finish.Type;
   name: string;
@@ -31,6 +38,7 @@ export const sameDraftDecisions = S.toEquivalence(
 export const recoveryKey = (p: Project) => "heirloom:edit:" + p.id;
 const Checkpoint = S.Struct({
   revision: S.Natural,
+  closingReview: S.optionalKey(S.String.check(S.isPattern(/^[0-9a-f]{64}$/))),
   durationFrames: S.optional(S.Natural),
   catalogHash: S.String,
   acts: Draft.fields.acts,
@@ -109,6 +117,20 @@ export function checkedDraft(
       ? (value.keptMoment ?? undefined)
       : p.edl.keptMoment;
   if (keptMoment && !validMoment(keptMoment, p.catalog)) return;
+  const sound = carried(cuts);
+  if (!validCarry(p.catalog, cuts, keptMoment)) return;
+  if (sound) {
+    if (
+      !sameCarry(sound, carried(p.edl.acts.flat())) &&
+      (!value.closingReview || value.revision !== p.revision)
+    )
+      return;
+    try {
+      checkCarriedSound(p, p.edl);
+    } catch {
+      return;
+    }
+  }
   if (
     value.finish.reduceWind &&
     (!fieldMix(p) || !canReduceWind(p, acts, value.finish, !!keptMoment))
@@ -116,6 +138,9 @@ export function checkedDraft(
     return;
   return {
     acts,
+    ...(value.closingReview && sound
+      ? { closingReview: value.closingReview }
+      : {}),
     keptMoment,
     finish: value.finish,
     name: "Borrador recuperado",

@@ -1,3 +1,4 @@
+import { carried, recordingCuts, sameCarry } from "./closing-sound";
 import { lengthOf, type Piece, type Sequence } from "./arrange";
 import { previewClock } from "./clip-search";
 import { indexTimeline } from "./comparison";
@@ -40,7 +41,10 @@ export function reviewVersion(
       catalog.clips.filter((c) => c.photo).map((c) => [c.clipId, c.frames]),
     ),
   );
-  const audio = timeline.shots.filter((s) => s.cut.keepOriginalAudio);
+  const microphones = recordingCuts(cuts);
+  const audio = (
+    microphones === cuts ? timeline : indexTimeline(microphones)
+  ).shots.filter((s) => s.cut.keepOriginalAudio);
   const overlays = timeline.shots.filter((s) => s.overlay);
   const pauses = musicPauses(cuts);
   // A photograph over a recording adds a picture source, not another cut.
@@ -53,7 +57,7 @@ export function reviewVersion(
     acts,
     clips,
     timeline,
-    recordings: answerAudioCuts(cuts, mark),
+    recordings: answerAudioCuts(microphones, mark),
     finish,
     audio,
     pauseWindows: pauses,
@@ -90,6 +94,7 @@ function sameShotSettings(a: Piece, b: Piece) {
     a.originalReduction === b.originalReduction &&
     !!a.muteMusic === !!b.muteMusic &&
     sameMusicPause(a, b) &&
+    sameCarry(a.closingSound, b.closingSound) &&
     a.cutawayPhotoId === b.cutawayPhotoId
   );
 }
@@ -146,6 +151,16 @@ export function photoReplacementLabel(change: PhotoReplacement) {
 }
 
 export function selectionChange(saved: Version, proposal: Version) {
+  const beforeSound = carried(saved.acts.flat()),
+    afterSound = carried(proposal.acts.flat());
+  if (!sameCarry(beforeSound, afterSound))
+    return afterSound
+      ? "La grabación continúa sobre la última foto sin música durante " +
+          ((afterSound.outFrame - afterSound.inFrame) / 30)
+            .toFixed(2)
+            .replace(".", ",") +
+          " s."
+      : "La grabación termina antes de la última foto.";
   const photo = reviewPhotoReplacement(
     saved.timeline,
     proposal.timeline,
