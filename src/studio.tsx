@@ -1261,21 +1261,6 @@ function Thumb({ p }: { p: Project }) {
 }
 export function Home() {
   const { data, isError, refetch, isFetching } = useLibrary();
-  // The Finder, first listening suggestion and private films share one room.
-  useEffect(() => {
-    function listen(event: Event) {
-      const next = event.target;
-      if (!(next instanceof HTMLMediaElement) || next.paused) return;
-      if (document.hidden) return next.pause();
-      for (const media of document.querySelectorAll<HTMLMediaElement>(
-        "main audio,main video",
-      )) {
-        if (media !== next && !media.paused) media.pause();
-      }
-    }
-    document.addEventListener("play", listen, true);
-    return () => document.removeEventListener("play", listen, true);
-  }, []);
   const [connections, setConnections] = useState(false);
   const [pendingGoogle, signing] = useState<GoogleAction>();
   const settings = () => setConnections(true);
@@ -1293,7 +1278,20 @@ export function Home() {
     x.name.toLowerCase().includes(term.toLowerCase()),
   );
   return (
-    <>
+    <div
+      onPlayCapture={(event) => {
+        // Coordinate the library players only. The editing monitor plays
+        // picture and score together, even when both surfaces are mounted.
+        const next = event.target;
+        if (!(next instanceof HTMLMediaElement) || next.paused) return;
+        if (document.hidden) return next.pause();
+        for (const media of event.currentTarget.querySelectorAll<HTMLMediaElement>(
+          "audio, video",
+        )) {
+          if (media !== next && !media.paused) media.pause();
+        }
+      }}
+    >
       <div className="row heading">
         <h1>Mis proyectos</h1>
         <div className="actions homeActions">
@@ -1470,7 +1468,7 @@ export function Home() {
           />
         </Modal>
       )}
-    </>
+    </div>
   );
 }
 function Usage({ p }: { p: Project }) {
