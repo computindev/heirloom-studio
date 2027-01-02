@@ -14,7 +14,11 @@ type Review = {
   slip: PhotoSlip;
   author: string;
   text: string;
+  beforeArrival?: true;
 };
+
+const backupWarning =
+  "Las copias guardadas anteriormente conservan el relato. Si recuperas una, vuelve a aplicar la retirada.";
 
 function downloadInvitation(projectId: string, sourceHash: string) {
   // Both values come from the selected project. Encode only opaque references.
@@ -96,7 +100,9 @@ export function PhotoAccountsPanel({
       let author, text;
       if (slip.format === "heirloom-photo-account") {
         if (slip.projectId !== projectId)
-          throw Error("Esta invitación pertenece a otro proyecto.");
+          throw Error(
+            "La ficha pertenece a otro proyecto. Si recuperaste una copia, envía una nueva invitación desde aquí.",
+          );
         if (!hasOriginals)
           throw Error(
             "Para aceptar un relato nuevo se necesita la foto original.",
@@ -127,8 +133,21 @@ export function PhotoAccountsPanel({
           n.toString(16).padStart(2, "0"),
         ).join("");
         const account = records.find((r) => r.id === id);
-        if (!account)
-          throw Error("Esta retirada no corresponde a un relato de esta foto.");
+        if (!account) {
+          if (historical)
+            throw Error(
+              "Esta retirada no corresponde a un relato de esta foto anterior.",
+            );
+          if (started === generation.current)
+            setReview({
+              revision,
+              slip,
+              author: id.slice(0, 8),
+              text: "",
+              beforeArrival: true,
+            });
+          return;
+        }
         if ("withdrawn" in account) {
           if (started === generation.current)
             tell("El relato ya se retiró de este proyecto.");
@@ -166,8 +185,8 @@ export function PhotoAccountsPanel({
           {removal?.account.id === account.id ? (
             <div>
               <p>
-                Se retirarán el nombre y las palabras de este proyecto. Las
-                copias entregadas se conservan.
+                Se retirarán el nombre y las palabras de este proyecto.{" "}
+                {backupWarning}
               </p>
               <button
                 type="button"
@@ -244,7 +263,18 @@ export function PhotoAccountsPanel({
             {withdrawing ? "Petición de retirada" : "Relato recibido"} ·{" "}
             {review.author}
           </legend>
-          <p>{review.text}</p>
+          {review.beforeArrival ? (
+            <p>
+              Este relato aún no está guardado. Comprueba con quien te envió la
+              ficha que el código coincide. Si confirmas, guardaremos solo la
+              referencia para que el relato no se incorpore si llega después.
+            </p>
+          ) : (
+            <p>{review.text}</p>
+          )}
+          {withdrawing && !review.beforeArrival && (
+            <small>{backupWarning}</small>
+          )}
           {!withdrawing && (
             <small>
               Confirma con quien te entregó la ficha que reconoce estas
@@ -257,9 +287,11 @@ export function PhotoAccountsPanel({
               checked={approved}
               onChange={(e) => approve(e.target.checked)}
             />
-            {withdrawing
-              ? "Retirar estas palabras de este proyecto"
-              : "Guardar este relato en el proyecto privado"}
+            {review.beforeArrival
+              ? "He confirmado el código y quiero registrar la retirada"
+              : withdrawing
+                ? "Retirar estas palabras de este proyecto"
+                : "Guardar este relato en el proyecto privado"}
           </label>
           <button
             type="button"
@@ -267,10 +299,18 @@ export function PhotoAccountsPanel({
             onClick={async () => {
               if (
                 await edit(
-                  { kind: "photo-slip", slip: review.slip },
-                  withdrawing
-                    ? "Relato retirado de este proyecto."
-                    : "Relato guardado.",
+                  {
+                    kind: "photo-slip",
+                    slip: review.slip,
+                    ...(review.beforeArrival
+                      ? { beforeArrival: true as const }
+                      : {}),
+                  },
+                  review.beforeArrival
+                    ? "Retirada registrada para este proyecto."
+                    : withdrawing
+                      ? "Relato retirado de este proyecto."
+                      : "Relato guardado.",
                   review.revision,
                 )
               )

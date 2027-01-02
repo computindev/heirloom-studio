@@ -186,7 +186,11 @@ const Update = S.Struct({
   expectedRevision: S.Natural,
   action: S.Union([
     S.Struct({ kind: S.Literal("save"), entry: Entry }),
-    S.Struct({ kind: S.Literal("photo-slip"), slip: PhotoSlip }),
+    S.Struct({
+      kind: S.Literal("photo-slip"),
+      slip: PhotoSlip,
+      beforeArrival: S.optionalKey(S.Literal(true)),
+    }),
     S.Struct({
       kind: S.Literal("withdraw-photo-account"),
       sourceHash: digest,
@@ -308,12 +312,33 @@ export function applyYearChange(
     return withdrawPhotoAccount(state, action.sourceHash, action.id);
   if (action.kind === "photo-slip") {
     const slip = action.slip;
-    if (slip.format === "heirloom-photo-withdrawal")
-      return withdrawPhotoAccount(
-        state,
-        slip.sourceHash,
-        createHash("sha256").update(slip.key, "utf8").digest("hex"),
-      );
+    if (slip.format === "heirloom-photo-withdrawal") {
+      const id = createHash("sha256").update(slip.key, "utf8").digest("hex");
+      if (!action.beforeArrival)
+        return withdrawPhotoAccount(state, slip.sourceHash, id);
+      // The owner saw a text-free request. Never remove an account that
+      // wasn't displayed at confirmation, even if it shares this reference.
+      const records = state.photoAccounts ?? [];
+      const existing = records.find((record) => record.id === id);
+      if (existing) {
+        if (existing.sourceHash === slip.sourceHash && "withdrawn" in existing)
+          return state;
+        throw new NoteError(
+          "Vuelve a revisar la ficha junto al relato guardado.",
+        );
+      }
+      if (
+        !catalog?.clips.some((c) => c.photo && c.sourceHash === slip.sourceHash)
+      )
+        throw new NoteError("Elige una foto del catálogo de este proyecto.");
+      return addPhotoRecord(state, {
+        id,
+        sourceHash: slip.sourceHash,
+        withdrawn: true,
+      });
+    }
+    if (action.beforeArrival)
+      throw new NoteError("Se necesita la ficha de retirada.");
     if (
       !catalog?.clips.some((c) => c.photo && c.sourceHash === slip.sourceHash)
     )
@@ -503,6 +528,14 @@ function savePhotoSlip(
       "Esta ficha difiere de la que se guardó. Confírmala con quien contó el recuerdo.",
     );
   }
+  return addPhotoRecord(state, record);
+}
+
+function addPhotoRecord(
+  state: YearState,
+  record: PhotoAccountRecord,
+): YearState {
+  const records = state.photoAccounts ?? [];
   if (records.length >= photoAccountLimit)
     throw new NoteError(
       `Este proyecto ya conserva ${photoAccountLimit} fichas entre relatos y retiradas.`,

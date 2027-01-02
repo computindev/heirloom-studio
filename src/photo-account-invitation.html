@@ -110,7 +110,10 @@
         padding-top: 0.5rem;
         border-top: 1px solid #bab5a7;
       }
-      #withdraw {
+      #receipts button {
+        display: block;
+        margin: 0.6rem 0;
+        overflow-wrap: anywhere;
         background: transparent;
         color: #37382b;
       }
@@ -169,12 +172,14 @@
           tu ficha de retirada. Podrás enviarla más adelante para pedir que
           retire tus palabras.
         </p>
-        <button id="withdraw" type="button">
-          Guardar mi ficha de retirada
-        </button>
         <small
-          >También puedes pedir la retirada directamente. Las copias ya
-          entregadas quedan en manos de quien las recibió.</small
+          >Elige el código que aparece en el nombre de cada archivo de relato.
+          Guarda las fichas antes de cerrar o recargar esta página.</small
+        >
+        <div id="receipts"></div>
+        <small
+          >También puedes pedir la retirada directamente. Las copias guardadas
+          anteriormente conservan tus palabras.</small
         >
       </div>
     </main>
@@ -196,14 +201,13 @@
         ).join("");
       const digest = async (bytes) =>
         hex(await crypto.subtle.digest("SHA-256", bytes));
-      let generation = 0,
-        withdrawal,
-        saved;
+      let generation = 0;
+      // A correction must not strand the receipt of an earlier download.
+      // Keep pairs only for the life of this invitation tab.
+      const pairs = [];
       function changed() {
         consent.checked = false;
-        saved = undefined;
         status.textContent = "";
-        receipt.hidden = true;
       }
       input.onchange = async () => {
         const turn = ++generation;
@@ -270,6 +274,7 @@
         const turn = generation;
         byId("save").disabled = true;
         try {
+          let saved = pairs.find((s) => s.author === name && s.text === text);
           if (!saved) {
             const key = crypto.randomUUID();
             const id = await digest(new TextEncoder().encode(key));
@@ -290,27 +295,34 @@
               author: name,
               text,
             };
-            withdrawal = {
+            const withdrawal = {
               format: "heirloom-photo-withdrawal",
               version: 1,
               sourceHash: invitation.sourceHash,
               key,
             };
+            const code = id.slice(0, 8);
+            const button = document.createElement("button");
+            button.type = "button";
+            button.textContent = "Guardar mi ficha de retirada · " + code;
+            button.onclick = () => {
+              download(withdrawal, "retirada-" + code + ".json");
+              status.textContent =
+                "Ficha de retirada " + code + " preparada. Consérvala contigo.";
+            };
+            pairs.push(saved);
+            byId("receipts").prepend(button);
           }
           download(saved, "relato-" + saved.id.slice(0, 8) + ".json");
           receipt.hidden = false;
-          status.textContent = "Ficha del relato preparada.";
+          status.textContent =
+            "Ficha del relato " + saved.id.slice(0, 8) + " preparada.";
         } catch {
           status.textContent =
             "No pude preparar la ficha. Abre la invitación en un navegador de escritorio.";
         } finally {
           byId("save").disabled = false;
         }
-      };
-      byId("withdraw").onclick = () => {
-        if (!saved || receipt.hidden) return;
-        download(withdrawal, "retirada-" + saved.id.slice(0, 8) + ".json");
-        status.textContent = "Ficha de retirada preparada. Consérvala contigo.";
       };
     </script>
   </body>

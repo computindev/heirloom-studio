@@ -696,7 +696,12 @@ function RecoveryPanel() {
               </small>
               <small>
                 {info.photoAccounts && (
-                  <>{photoAccountSummary(info.photoAccounts)}. </>
+                  <>
+                    {photoAccountSummary(info.photoAccounts)}. Revisa si hubo
+                    retiradas después de guardar la copia. Para recibir relatos
+                    pendientes envía una nueva invitación desde el proyecto
+                    recuperado.{" "}
+                  </>
                 )}
                 {info.contributions > 0 && (
                   <>
