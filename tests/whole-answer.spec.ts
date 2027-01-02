@@ -5,6 +5,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { returnedMarks } from "./returned-marks";
 import { hash } from "../src/server/editorial/bounds";
 
 test("proteger una respuesta, cambiar la foto, recortar el plano y exportar desde el móvil", async ({
@@ -367,6 +368,8 @@ test("proteger una respuesta, cambiar la foto, recortar el plano y exportar desd
       yy += b[i] * b[i];
     }
     expect(xy / Math.sqrt(xx * yy)).toBeGreaterThan(0.98);
+    await returnedMarks(page, published, spans[0].inFrame + 3);
+    expect(db.get(projectId).revision).toBe(3);
   } finally {
     sql.close();
     rmSync(fixture, { recursive: true, force: true });

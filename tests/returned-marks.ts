@@ -1,0 +1,147 @@
+import { expect, type Page } from "@playwright/test";
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { pathToFileURL } from "node:url";
+import type { Project } from "../src/schemas/commands";
+
+// Use the real offline family viewer. The file reaching the owner must be
+// exactly the one the relative saved, including the seconds on its own clock.
+export async function returnedMarks(page: Page, p: Project, frame: number) {
+  const movie = p.output!;
+  const saved = await page.request.get(
+    "/api/media/" + p.id + "/" + movie.id + "?view=1",
+  );
+  expect(saved.ok()).toBe(true);
+  const bytes = await saved.body();
+  const household = await page
+    .context()
+    .browser()!
+    .newContext({ offline: true, viewport: { width: 390, height: 780 } });
+  const guest = await household.newPage();
+  const log: string[] = [];
+  guest.on("request", (r) => {
+    if (r.url().startsWith("http")) log.push(r.url());
+  });
+  await guest.goto(pathToFileURL(resolve("public/ver-en-familia.html")).href);
+  await guest
+    .locator("#film")
+    .setInputFiles({ name: "copia.mp4", mimeType: "video/mp4", buffer: bytes });
+  const player = guest.locator("video");
+  await expect(guest.locator("#keep")).toBeEnabled({ timeout: 10000 });
+  for (const [time, choice] of [
+    [(frame + 0.3) / 30, "keep"],
+    [0.2, "skip"],
+  ] as const) {
+    await player.evaluate(
+      (v: HTMLVideoElement, t) =>
+        new Promise<void>((resolve) => {
+          v.addEventListener("seeked", () => resolve(), { once: true });
+          v.currentTime = t;
+        }),
+      time,
+    );
+    await guest.locator("#" + choice).click();
+  }
+  await guest.locator("#preference").selectOption("this");
+  const result = guest.waitForEvent("download");
+  await guest.locator("#save").click();
+  const json = readFileSync(await (await result).path()!, "utf8");
+  expect(log).toEqual([]);
+  const data = JSON.parse(json);
+  expect(data.sha256).toBe(createHash("sha256").update(bytes).digest("hex"));
+  expect(data.marks).toHaveLength(2);
+  await household.close();
+
+  const requests: string[] = [];
+  page.on("request", (r) =>
+    requests.push(r.url() + " " + (r.postData() ?? "")),
+  );
+  await page.setViewportSize({ width: 320, height: 760 });
+  await page.goto("/projects/" + p.id + "/director");
+  const bench = page.locator(".bench");
+  const title = bench.getByText("Respuesta familiar", { exact: true });
+  await expect(title).toBeVisible({ timeout: 7000 });
+  await title.click();
+  const panel = bench.getByRole("region", { name: "Respuesta familiar" });
+  const input = panel.getByLabel("Abrir respuesta");
+  const load = (str: string) =>
+    input.setInputFiles({
+      name: "prueba-no-enviar.json",
+      mimeType: "application/json",
+      buffer: Buffer.from(str),
+    });
+  const trial = panel.getByRole("button", { name: "Probar sin la foto" });
+  await load(JSON.stringify({ ...data, sha256: "1".repeat(64) }));
+  await expect(panel.getByRole("alert")).toContainText("otra copia");
+  await expect(trial).toHaveCount(0);
+  await load(json);
+  await expect(panel).toContainText("Prefiere esta versión");
+  const keep = panel.getByRole("button", { name: /Conservar/ }),
+    skip = panel.getByRole("button", { name: /Saltar/ });
+  await expect(keep).toBeVisible();
+  await expect(panel.locator("video")).toHaveCount(0);
+  await skip.click();
+  const delivered = panel.locator("video");
+  await expect(delivered).toHaveJSProperty("paused", true);
+  await expect(trial).toHaveCount(0);
+  await keep.click();
+  await expect(trial).toBeEnabled();
+  await expect(delivered).toHaveJSProperty("paused", true);
+  await expect
+    .poll(() =>
+      delivered.evaluate((v: HTMLVideoElement) =>
+        Math.floor(v.currentTime * 30),
+      ),
+    )
+    .toBe(frame);
+  await load(JSON.stringify({ ...data, preference: null, marks: [] }));
+  await expect(panel).toContainText("Respuesta retirada");
+  await expect(keep).toHaveCount(0);
+  await expect(delivered).toHaveCount(0);
+  await expect(
+    bench.getByRole("button", { name: "Guardar y exportar" }),
+  ).toBeDisabled();
+  await load(json);
+  await keep.click();
+  await expect(trial).toBeEnabled();
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth - innerWidth,
+    ),
+  ).toBe(0);
+  await trial.click();
+  await expect(panel).toHaveCount(0);
+  await expect(
+    bench.getByRole("button", { name: "Reproducir montaje", exact: true }),
+  ).toBeFocused();
+  await expect(bench.getByLabel("Posición del montaje")).toHaveValue(
+    String(frame),
+  );
+  await expect(bench.locator(".monitor video")).toHaveJSProperty(
+    "paused",
+    true,
+  );
+  await expect(bench.locator(".monitor .cutawayStill")).toHaveCount(0);
+  await expect(bench.locator(".keptPosition")).toContainText(
+    "Respuesta protegida",
+  );
+  const local = () =>
+    page.evaluate((id) => sessionStorage.getItem("heirloom:edit:" + id), p.id);
+  await expect.poll(local).toBeTruthy();
+  const trialRaw = (await local())!;
+  expect(trialRaw).not.toContain("screening-response");
+  expect(trialRaw).not.toContain("preference");
+  expect(JSON.parse(trialRaw).keptMoment).toEqual(p.edl!.keptMoment);
+  expect(JSON.parse(trialRaw).acts.flat()[0].cutawayPhotoId).toBeUndefined();
+  await bench.getByRole("button", { name: "Deshacer", exact: true }).click();
+  await expect.poll(local).toBeNull();
+  await expect(bench.locator(".monitor .cutawayStill")).toHaveCount(1);
+  await expect(
+    bench.getByRole("button", { name: "Rehacer", exact: true }),
+  ).toBeEnabled();
+  await expect(input).toHaveCount(0);
+  expect(requests.join(" ")).not.toMatch(
+    /heirloom.screening-response.v1|prueba-no-enviar|%22preference%22/,
+  );
+}
