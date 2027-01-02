@@ -103,6 +103,10 @@ test("elige otra foto del cierre al ver el montaje y recupera el mismo corte", a
   );
   const alt = catalog[Number(label?.match(/^Foto (\d+)$/)?.[1]) - 1];
   expect(alt.photo).toBe(true);
+  await expect(choice).toHaveAccessibleDescription(alt.description);
+  await expect(dialog.getByRole("img")).toHaveAccessibleDescription(
+    alt.description,
+  );
   expect(cuts.some((c) => c.clipId === alt.clipId)).toBe(false);
   const radio = dialog.getByRole("radio", { name: label!, exact: true });
   await expect(dialog.getByRole("img")).toHaveAttribute(
@@ -143,6 +147,7 @@ test("elige otra foto del cierre al ver el montaje y recupera el mismo corte", a
     update.run(JSON.stringify(changed), id);
     await use.click();
     await expect(dialog.getByRole("alert")).toContainText("El montaje cambió");
+    await expect(dialog.getByRole("alert")).toContainText("catálogo");
   } finally {
     update.run(row, id);
     db.close();
