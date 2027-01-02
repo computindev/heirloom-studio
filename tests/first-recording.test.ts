@@ -165,12 +165,8 @@ test("la grabación se propone solo para una primera versión publicada y compro
 
 test("la primera escucha conserva una pausa parcial elegida por la familia", () => {
   const p = muted();
-  p.edl = {
-    ...p.edl!,
-    acts: p.edl!.acts.map((act) =>
-      act.map((c) => ({ ...c, musicPause: { inFrame: 12, outFrame: 82 } })),
-    ),
-  };
+  for (const cut of p.edl!.acts.flat())
+    Object.assign(cut, { musicPause: { inFrame: 12, outFrame: 82 } });
   expect(firstVoiceCue(p)).toBeDefined();
   expect(firstRecording(p)).toBeUndefined();
 });
