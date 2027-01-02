@@ -8,7 +8,8 @@ import {
 } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
-  announceNotebookChange,
+  announceVoiceChange,
+  useVoiceChanges,
   useNotebookChanges,
 } from "./notebook-notifications";
 import { useNavigate } from "@tanstack/react-router";
@@ -711,6 +712,10 @@ function InlinePreview({
 function VoiceSuggestion({ projects, active, onListen }: ListenProps) {
   const [open, setOpen] = useState(false);
   const settings = useRef<HTMLButtonElement>(null);
+  const prompt = useRef<HTMLElement>(null);
+  const requested = useRef<{ token: string; opener: Element | null } | null>(
+    null,
+  );
   const navigate = useNavigate();
   const [heard, setHeard] = useState<string>();
   const audibleFrom = useRef<number | undefined>(undefined);
@@ -748,9 +753,20 @@ function VoiceSuggestion({ projects, active, onListen }: ListenProps) {
       : null;
   const token = current?.playback;
   const visible = active && !!token && playing === token;
-  useNotebookChanges(() => {
+  useEffect(() => {
+    if (busy || !requested.current) return;
+    const { token: next, opener } = requested.current;
+    requested.current = null;
+    if (
+      next === token &&
+      (document.activeElement === document.body ||
+        document.activeElement === opener)
+    )
+      prompt.current?.focus();
+  }, [busy, token]);
+  useVoiceChanges(() => {
     setPlaying(undefined);
-    void query.refetch();
+    void query.refetch({ cancelRefetch: !request.current });
   });
   useEffect(() => () => request.current?.abort(), []);
   useEffect(() => {
@@ -766,6 +782,7 @@ function VoiceSuggestion({ projects, active, onListen }: ListenProps) {
     if (request.current) return;
     const controller = new AbortController();
     request.current = controller;
+    const opener = document.activeElement;
     setPlaying(undefined);
     setError("");
     setBusy(true);
@@ -785,9 +802,18 @@ function VoiceSuggestion({ projects, active, onListen }: ListenProps) {
       } else {
         if (change.kind === "dismiss") {
           setOpen(true);
-          settings.current?.focus({ preventScroll: true });
+          if (
+            document.activeElement === document.body ||
+            document.activeElement === opener
+          )
+            settings.current?.focus({ preventScroll: true });
         }
-        announceNotebookChange();
+        if (
+          (change.kind === "another" || change.kind === "restore") &&
+          saved.suggestion
+        )
+          requested.current = { token: saved.suggestion.playback, opener };
+        announceVoiceChange();
         await query.refetch();
       }
     } catch {
@@ -825,7 +851,9 @@ function VoiceSuggestion({ projects, active, onListen }: ListenProps) {
           aria-label="Una voz fuera del montaje"
           className="voiceIdea memoryFinderBody"
         >
-          <strong>¿Reconoces este momento?</strong>
+          <strong tabIndex={-1} ref={prompt}>
+            ¿Reconoces este momento?
+          </strong>
           <p>
             {selected.label} · Clip {current.clipNumber}
           </p>
@@ -968,27 +996,52 @@ function VoiceSuggestion({ projects, active, onListen }: ListenProps) {
             </label>
             <p>
               Elige una película terminada para ver en Inicio un fragmento que
-              quedó fuera. Tú decides cuándo escuchar. Desactiva esta opción
-              para olvidar la selección en este equipo.
+              quedó fuera. Tú decides cuándo escuchar. Si cambias de película o
+              desactivas esta opción, se olvidarán los descartes.
             </p>
-            {data.hidden && selected ? (
+            {data.paused && selected ? (
               <>
                 <p role="status">
-                  Ocultamos este fragmento. Puedes recuperarlo aquí.
+                  {!data.hidden
+                    ? data.another
+                      ? "Ya no se puede recuperar ese fragmento. Puedes buscar otro sin reproducirlo."
+                      : "Ya no se puede recuperar ese fragmento. Para borrar los descartes, elige Desactivado."
+                    : data.another
+                      ? "Ocultamos este fragmento. Puedes recuperar la última sugerencia o buscar otra sin reproducirla."
+                      : "Por ahora no hay otro fragmento disponible. Puedes recuperar la última sugerencia."}
                 </p>
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={() =>
-                    void act({
-                      kind: "restore",
-                      version: data.version,
-                      key: data.hidden!,
-                    })
-                  }
-                >
-                  Recuperar sugerencia
-                </button>
+                <div className="actions">
+                  {data.another && (
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() =>
+                        void act({
+                          kind: "another",
+                          version: data.version,
+                          key: data.another!,
+                        })
+                      }
+                    >
+                      Buscar otro fragmento
+                    </button>
+                  )}
+                  {data.hidden && (
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() =>
+                        void act({
+                          kind: "restore",
+                          version: data.version,
+                          key: data.hidden!,
+                        })
+                      }
+                    >
+                      Recuperar sugerencia
+                    </button>
+                  )}
+                </div>
               </>
             ) : (
               data.project &&

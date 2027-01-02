@@ -14,8 +14,9 @@ import {
   Tv,
 } from "lucide-react";
 import { QRCodeSVG } from "qrcode.react";
-import type { Film, Session } from "./contract";
+import type { Film, Session, VoiceReplay } from "./contract";
 import { Brand, clock, subtitles } from "./client";
+import { sameVoiceReplay } from "./selection";
 import { FamilyNight } from "./family-night";
 import { playbackFrame, Player } from "./player";
 import { progress, remote, useRemote, useSession } from "./remote";
@@ -163,6 +164,18 @@ function savedCaptionGrant() {
   }
 }
 
+// React detaches the ref before removing the shortcut. Preserve remote focus
+// when this specific action was selected at the moment of withdrawal.
+function replayFocus(button: HTMLButtonElement | null) {
+  if (!button) return;
+  return () => {
+    if (document.activeElement === button)
+      button.parentElement
+        ?.querySelector<HTMLButtonElement>("[data-start]")
+        ?.focus({ preventScroll: true });
+  };
+}
+
 function resumeFrame(film: Film) {
   const position = progress.position(film);
   return position > 0 && position < film.frames ? position : 0;
@@ -202,7 +215,11 @@ function Cinema({
 }) {
   const [selected, select] = useState<string>();
   const [view, set] = useState<View>("home");
-  const [start, from] = useState({ frame: 0, playing: true });
+  const [start, from] = useState<{
+    frame: number;
+    playing: boolean;
+    replay?: VoiceReplay;
+  }>({ frame: 0, playing: true });
   const video = useRef<HTMLVideoElement>(null);
   const [ids, setIds] = useState<string[]>([]);
   const byId = new Map(data.films.map((f) => [f.id, f]));
@@ -216,7 +233,15 @@ function Cinema({
   const browsingProgram = view === "program" || view === "review";
   const keepView =
     browsingProgram || view === "stopped" || view === "program-end";
-  const screen = lostGrant ? "stopped" : removed && !keepView ? "home" : view;
+  const replayWithdrawn =
+    start.replay &&
+    ["checking", "player", "retry"].includes(view) &&
+    !sameVoiceReplay(start.replay, film?.voiceReplay);
+  const screen = lostGrant
+    ? "stopped"
+    : (removed && !keepView) || replayWithdrawn
+      ? "home"
+      : view;
   const position = film ? resumeFrame(film) : 0;
   useEffect(() => {
     if (screen !== view) set(screen);
@@ -224,13 +249,25 @@ function Cinema({
     select(film?.id);
   }, [film?.id, screen, ids.length, view]);
 
-  // Reuse the session poller so a queued film can only mount after a fresh
-  // response. Leaving this view invalidates the continuation.
+  // Confirm the selected grants before starting a program or replay.
+  // Leaving this view invalidates the continuation.
   useEffect(() => {
     if (screen !== "checking") return;
     let current = true;
     void revalidate().then((session) => {
       if (!current || document.hidden) return;
+      if (start.replay) {
+        const allowed =
+          session?.state === "ready" &&
+          sameVoiceReplay(
+            start.replay,
+            session.films.find((f) => f.id === selected)?.voiceReplay,
+          );
+        set((view) =>
+          view === "checking" ? (allowed ? "player" : "home") : view,
+        );
+        return;
+      }
       const allowed =
         session?.state === "ready" &&
         ids.length >= 2 &&
@@ -244,7 +281,7 @@ function Cinema({
     return () => {
       current = false;
     };
-  }, [screen, selected, ids, revalidate]);
+  }, [screen, selected, ids, revalidate, start.replay]);
 
   function play(frame: number) {
     from({ frame, playing: true });
@@ -287,7 +324,7 @@ function Cinema({
       // Home renders before Player's cleanup. A quick exit after a seek
       // must focus the action for the frame visible now, even when the
       // receiver is still waiting for the next session response.
-      if (screen === "player" && film && video.current) {
+      if (screen === "player" && !start.replay && film && video.current) {
         const v = video.current;
         v.pause();
         const frame = playbackFrame(v, film);
@@ -338,7 +375,11 @@ function Cinema({
     return (
       <main className="neutral">
         <Brand />
-        <p role="status">Comprobando el programa…</p>
+        <p role="status">
+          {start.replay
+            ? "Comprobando el fragmento…"
+            : "Comprobando el programa…"}
+        </p>
         <div data-row>
           <button data-start onClick={back}>
             <ArrowLeft /> Atrás
@@ -401,7 +442,9 @@ function Cinema({
         <div data-row>
           <button
             data-start
-            onClick={() => set(ids.length ? "checking" : "player")}
+            onClick={() =>
+              set(ids.length || start.replay ? "checking" : "player")
+            }
           >
             <RotateCcw /> Reintentar
           </button>
@@ -427,12 +470,14 @@ function Cinema({
         film={film}
         start={start.frame}
         playing={start.playing}
+        replay={start.replay}
         interrupted={(frame, playing) => {
-          from({ frame, playing });
+          from({ ...start, frame, playing });
           set("retry");
         }}
         leave={back}
         end={() => {
+          if (start.replay) return set("home");
           if (!ids.length) return set("finished");
           const next = ids[ids.indexOf(film.id) + 1];
           if (next) playProgram(next);
@@ -530,6 +575,7 @@ function Cinema({
         </div>
       </main>
     );
+  const replay = film.voiceReplay;
   const poster = "/watch/" + film.id + "/" + film.cover + ".jpg";
   if (screen === "finished")
     return (
@@ -578,6 +624,21 @@ function Cinema({
             <Play fill="currentColor" />
             {position ? "Continuar" : "Ver juntos"}
           </button>
+          {replay && (
+            <button
+              ref={replayFocus}
+              onClick={() => {
+                from({
+                  frame: replay.start,
+                  playing: true,
+                  replay,
+                });
+                set("checking");
+              }}
+            >
+              <RotateCcw /> Volver a la voz
+            </button>
+          )}
           {position > 0 && (
             <button onClick={() => play(0)}>
               <RotateCcw />

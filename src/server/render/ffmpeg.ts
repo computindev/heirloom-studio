@@ -1,3 +1,5 @@
+import { mixBytes } from "../../workspace-space";
+import { checkSpace } from "../media/space";
 import { privateTags, viewingTags } from "../media/metadata";
 import { completeSilentSamples } from "../../archival-silence";
 import {
@@ -13,7 +15,6 @@ import {
   answerAudioCuts,
   overlapsAnswer,
   endingRamp,
-  firstReturnShot,
   quietReturn,
   musicPauses,
   downFrames,
@@ -612,7 +613,7 @@ export function trackEncoder(p: Project, tmp: string) {
           "]",
       );
     }
-    const pauses = musicPauses(cuts);
+    const pauses = musicPauses(shots);
     const windows = ducking(cuts, audible, softened);
     const ramps = windows.map(
       ({ start, end, down = 0.05, up = 0.15 }) =>
@@ -679,7 +680,7 @@ export function trackEncoder(p: Project, tmp: string) {
       !reducedMic &&
       (tail ||
         curves.length > 0 ||
-        (p.finish?.quietReturn && firstReturnShot(cuts) >= 0));
+        (p.finish?.quietReturn && pauses.some((w) => w.end < total)));
     const reference =
       reducedMic || anchorBed ? join(tmp, "reference.wav") : undefined;
     const original =
@@ -742,6 +743,8 @@ export function trackEncoder(p: Project, tmp: string) {
       "2",
       path,
     ];
+    // The mastering reference, when present, is written with the mix.
+    await checkSpace(tmp, mixBytes(total) * (reference ? 2 : 1), "mix");
     await ff(
       [
         ...audio,
@@ -985,11 +988,13 @@ export function FfmpegEngineLive(p: Project, tmp: string, picture?: string) {
     Effect.tryPromise({
       try: task,
       catch: (e) =>
-        isStorageFailure(e)
-          ? new StorageError({ reason: "Error de almacenamiento." })
-          : new FfmpegRenderError({
-              reason: e instanceof Error ? e.message : "Error al exportar.",
-            }),
+        e instanceof StorageError
+          ? e
+          : isStorageFailure(e)
+            ? new StorageError({ reason: "Error de almacenamiento." })
+            : new FfmpegRenderError({
+                reason: e instanceof Error ? e.message : "Error al exportar.",
+              }),
     });
   return Layer.succeed(RenderEngine)({
     render: (plan) => wrap((s) => render(plan, s)),

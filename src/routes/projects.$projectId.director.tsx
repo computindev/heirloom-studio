@@ -4,13 +4,17 @@ import { ProjectView } from "../studio";
 export const Route = createFileRoute("/projects/$projectId/director")({
   validateSearch: (search) => {
     const ownerReview = readOwnerReview(search);
-    return ownerReview ? { ownerReview } : {};
+    if (ownerReview) return { ownerReview };
+    return typeof search.sonido === "string" && search.sonido.length <= 256
+      ? { sonido: search.sonido }
+      : {};
   },
   component: () => (
     <ProjectView
       id={Route.useParams().projectId}
       view="director"
       ownerReview={Route.useSearch().ownerReview}
+      voiceOrigin={Route.useSearch().sonido}
     />
   ),
 });

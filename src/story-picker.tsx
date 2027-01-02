@@ -9,6 +9,7 @@ import {
 } from "./story-photos";
 import { clean } from "./arrange";
 import { exchanges } from "./dialogue";
+import { firstVoiceCue, FirstVoiceNotice } from "./first-voice";
 import { ClipPreview } from "./clip-explorer";
 import { previewNeedsReview } from "./clip-search";
 import type { Project } from "./schemas/commands";
@@ -270,6 +271,7 @@ export function StoryPicker({
     }),
     [story, groups, choices, p.finish],
   );
+  const voiceCue = useMemo(() => firstVoiceCue(p, selected + 1), [p, selected]);
   const excerpt = story.voiceExcerpt ?? story.soundExcerpt;
   const hasAmbience = ideas.some((s) => s.soundExcerpt);
   const source = excerpt && lookup.get(excerpt.clipId);
@@ -287,10 +289,13 @@ export function StoryPicker({
       (v) => v.inFrame < c.outFrame && v.outFrame > c.inFrame,
     );
   const spoken = story.kind === "voice" ? 1 : cuts.findIndex(recorded);
+  const reviewSequence =
+    !!voiceCue && story.kind === "sequence" && lookup.size === 1;
   const continuous =
     (story.kind === "voice" ||
       story.kind === "ambience" ||
-      (story.kind === "sequence" && hasAmbience)) &&
+      (story.kind === "sequence" && hasAmbience) ||
+      reviewSequence) &&
     lookup.size === 1 &&
     cuts.every(
       (x, i) =>
@@ -303,7 +308,7 @@ export function StoryPicker({
   // technical acts would otherwise restart the player twice and make
   // "Repetir toma" loop just the first third. Keep the real EDL untouched.
   const preview = useMemo(() => {
-    if (!continuous || !hasAmbience || story.kind !== "sequence") return draft;
+    if (!continuous || story.kind !== "sequence") return draft;
     const takes = draft.acts.flat();
     if (
       takes.some(
@@ -316,7 +321,7 @@ export function StoryPicker({
       ...draft,
       acts: [[{ ...takes[0], outFrame: takes.at(-1)!.outFrame }]],
     };
-  }, [continuous, hasAmbience, story.kind, draft]);
+  }, [continuous, story.kind, draft]);
   const duration = (story.edl.durationFrames / 30).toLocaleString("es", {
     maximumFractionDigits: 1,
   });
@@ -485,7 +490,7 @@ export function StoryPicker({
               </small>
             </div>
           )}
-          <p>{story.detail}</p>
+          {!reviewSequence && <p>{story.detail}</p>}
           <small>
             {continuous ? (
               "1 tramo continuo de vídeo"
@@ -499,7 +504,15 @@ export function StoryPicker({
               </>
             )}
           </small>
-          {cuts[1] && !continuous && (
+          {voiceCue && (
+            <FirstVoiceNotice
+              cue={voiceCue}
+              p={p}
+              story={selected + 1}
+              keepStoryOpen={selected > 0 || pendingStories.length > 0}
+            />
+          )}
+          {cuts[1] && !continuous && !voiceCue && (
             <small>
               Segunda toma ·{" "}
               {recorded(cuts[1])

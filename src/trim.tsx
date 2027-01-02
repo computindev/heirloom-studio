@@ -324,6 +324,8 @@ export function Trim({
         {at < cuts.length - 1
           ? "Mover el corte reparte el tiempo entre las dos tomas. "
           : ""}
+        {limits.musicPauseLimited &&
+          "El corte solo se puede mover hasta donde se conserve la pausa de la música. "}
         Cada paso equivale a 1 o 5 fotogramas a 30 fps. La duración total se
         mantiene.
       </small>

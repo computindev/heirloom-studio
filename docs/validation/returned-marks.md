@@ -37,3 +37,5 @@ Before trying an edit, Studio checks the viewing copy again. Replacing the respo
 Run the repository tests for `screening-response`, `screening-copy` and `tests/whole-answer.spec.ts`. The browser journey uses the actual offline viewer. It also holds a successful copy check while another response withdraws the mark. The editor must remain unchanged.
 
 Automated contracts, licensed media, visual review and listening exercised this workflow. The test used a public park recording and a simulated relative. Physical device transfers, family comprehension and creative preference need human validation. Only the active published edition has the draft action. Older editions can be reviewed directly in the offline viewer.
+
+For an eligible answer, [compare both pictures on the same voice](picture-audition.md) before trying a draft change.

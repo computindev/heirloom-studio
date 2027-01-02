@@ -235,6 +235,7 @@ export function reorderedShots(p: Project, after: Edl) {
       c.cutawayPhotoId,
       c.keepOriginalAudio,
       c.originalReduction ?? 0,
+      ...(c.musicPause ? [[c.musicPause.inFrame, c.musicPause.outFrame]] : []),
       !!c.muteMusic,
     ]);
   const left = a.map(token).sort(),

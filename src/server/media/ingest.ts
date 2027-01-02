@@ -1,3 +1,4 @@
+import { checkSpace } from "./space";
 import { privateTags } from "./metadata";
 import {
   auditionDigest,
@@ -21,9 +22,9 @@ import {
   renameSync,
   readFileSync,
 } from "node:fs";
-import { copyFile, rm } from "node:fs/promises";
+import { copyFile, rm, stat } from "node:fs/promises";
 import { createHash } from "node:crypto";
-import { extname, join } from "node:path";
+import { dirname, extname, join } from "node:path";
 import { pipeline } from "node:stream/promises";
 import { Effect, Layer, Schema as S } from "effect";
 import { artifact, atomic, inside, root } from "../jobs/db";
@@ -47,11 +48,12 @@ export async function fingerprint(file: string, signal?: AbortSignal) {
 
 class OriginalReadError extends Error {}
 
-async function snapshotOriginal(
+export async function snapshotOriginal(
   path: string,
   destination: string,
   sourceHash: string,
   signal: AbortSignal,
+  purpose: "original" | "score" = "original",
 ) {
   try {
     let copiedHash: string | undefined;
@@ -70,6 +72,7 @@ async function snapshotOriginal(
         !["ENOTSUP", "EOPNOTSUPP", "EXDEV", "ENOSYS", "EINVAL"].includes(code)
       )
         throw error;
+      await checkSpace(dirname(destination), (await stat(path)).size, purpose);
       const digest = createHash("sha256");
       await pipeline(
         createReadStream(path),

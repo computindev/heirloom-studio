@@ -26,6 +26,8 @@ import type {
   Entrust,
   OwnerAction,
   Publish,
+  Publication,
+  VoiceReplay,
 } from "./contract";
 import { Arrivals, Folder, PermissionDays, type Admit } from "./arrivals";
 import { sameExport } from "./selection";
@@ -378,6 +380,60 @@ function Share({
   );
 }
 
+function ReplayChoice({
+  grant,
+  screen,
+  range,
+}: {
+  grant: Publication;
+  screen: string;
+  range: VoiceReplay;
+}) {
+  const client = useQueryClient();
+  const mutationKey = ["voice-replay", grant.film.id];
+  // A different screen can be open while this grant is being checked.
+  const pending = useIsMutating({ mutationKey, exact: true }) > 0;
+  const change = useMutation({
+    mutationKey,
+    mutationFn: (input: Extract<OwnerAction, { action: "voice-replay" }>) =>
+      post(manage, input),
+    onSettled: () => client.invalidateQueries({ queryKey: ["house"] }),
+  });
+  return (
+    <>
+      <small>
+        Respuesta en la película · {clock(range.start / 30)}–
+        {clock(range.end / 30)}. Incluye hasta un segundo antes de la voz.
+      </small>
+      <button
+        className="replay-choice"
+        disabled={pending}
+        onClick={() =>
+          change.mutate({
+            action: "voice-replay",
+            screen,
+            film: grant.film.id,
+            replay: grant.film.voiceReplay ? null : range,
+            replayRevision: grant.replayRevision ?? 0,
+          })
+        }
+      >
+        {grant.film.voiceReplay
+          ? "Retirar Volver a la voz"
+          : "Ofrecer Volver a la voz"}
+      </button>
+      {pending && <small role="status">Guardando la elección…</small>}
+      {change.isError && (
+        <small role="alert">
+          {change.error instanceof RequestError && change.error.status === 409
+            ? "La elección cambió en otra pestaña. Revisa el estado de esta pantalla."
+            : "No se pudo guardar la elección. Comprueba la película y el permiso de esta pantalla."}
+        </small>
+      )}
+    </>
+  );
+}
+
 function Profile({
   busy,
   screen,
@@ -414,28 +470,42 @@ function Profile({
       {screen.grants.length === 0 ? (
         <p>Aún no has compartido ninguna película.</p>
       ) : (
-        screen.grants.map(({ film: f, artifactId, rendition }) => (
-          <div className="grant" key={f.id}>
-            <Film />
-            <div>
-              <strong>{f.title}</strong>
-              <small>
-                Versión {f.revision}
-                {artifactId && " · " + artifactId.slice(0, 8)}
-                {rendition && " · Copia ligera"}
-                {f.subtitles && " · Con subtítulos"} · Hasta el{" "}
-                {localDate(f.expires)}
-              </small>
+        screen.grants.map((grant) => {
+          const { film: f, artifactId, rendition } = grant;
+          const range =
+            f.voiceReplay ??
+            (artifactId &&
+              data.candidates.find((c) => sameExport(grant, c))?.voiceReplay);
+          return (
+            <div className="grant" key={f.id}>
+              <Film />
+              <div>
+                <strong>{f.title}</strong>
+                <small>
+                  Versión {f.revision}
+                  {artifactId && " · " + artifactId.slice(0, 8)}
+                  {rendition && " · Copia ligera"}
+                  {f.subtitles && " · Con subtítulos"} · Hasta el{" "}
+                  {localDate(f.expires)}
+                </small>
+                {range && (
+                  <ReplayChoice
+                    screen={screen.id}
+                    grant={grant}
+                    range={range}
+                  />
+                )}
+              </div>
+              <button
+                onClick={() =>
+                  send({ action: "withdraw", screen: screen.id, film: f.id })
+                }
+              >
+                Retirar
+              </button>
             </div>
-            <button
-              onClick={() =>
-                send({ action: "withdraw", screen: screen.id, film: f.id })
-              }
-            >
-              Retirar
-            </button>
-          </div>
-        ))
+          );
+        })
       )}
       <hr />
       {data.shelf ? (
@@ -565,7 +635,7 @@ function Manager() {
     !!data?.shelf && (selected === "shelf" || selected === undefined);
   const gift = selected === "gift" && !!data?.outbox;
   function change(id: string) {
-    mutation.reset();
+    if (mutation.isError) mutation.reset();
     if (data?.screens.some((s) => s.id === id)) prefer(id);
     select(id);
   }
