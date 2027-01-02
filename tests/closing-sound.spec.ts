@@ -216,6 +216,9 @@ test("al cerrar con una foto se puede escuchar la grabación, guardarla y volver
     );
   expect(digest(fresh, "0:v")).toEqual(digest(p, "0:v"));
   expect(digest(fresh, "0:a")).not.toEqual(digest(p, "0:a"));
+  await expect(page.locator(".cut").last()).toContainText(
+    "Continúa la grabación",
+  );
   await tab("Resumen").click();
   await button("Actualizar catálogo").click();
   await expect.poll(() => read().run.id).not.toEqual(fresh.run.id);
@@ -230,4 +233,37 @@ test("al cerrar con una foto se puede escuchar la grabación, guardarla y volver
   await expect(monitor).toHaveAttribute("src", /^blob:/);
   await remove.click();
   await expect(get("Música en toma 3")).toHaveAttribute("aria-pressed", "true");
+  const revision = read().revision;
+  await get("Guardar y exportar").click();
+  await exported(revision + 1);
+  await page.getByText("Historial de edición").click();
+  await page.getByLabel("Versión anterior").selectOption(String(revision));
+  await button("Proponer versión " + revision).click();
+  await page.getByText("Comparar cortes y sonido", { exact: true }).click();
+  const panel = page.getByRole("region", { name: "Comparación de montaje" });
+  const pick = (name: string) =>
+    panel.getByRole("button", { name, exact: true }).click();
+  const player = panel.locator("video");
+  const passage = page.waitForRequest((r) => r.url().includes("closing="), {
+    timeout: 15000,
+  });
+  await pick("Versión guardada");
+  await pick("Propuesta");
+  await expect(player).toHaveAttribute("src", /^blob:/, { timeout: 13000 });
+  await expect(player).toHaveJSProperty("muted", false);
+  await page.getByText("Detalle de las tomas por acto").click();
+  await expect(
+    page
+      .locator(".proposalNotice li")
+      .filter({ hasText: "Continúa la grabación" })
+      .first(),
+  ).toBeAttached();
+  const req = await passage;
+  await button("Descartar").click();
+  await expect(panel).toHaveCount(0);
+  const retry = await page.request.get(req.url(), {
+    headers: { "X-Heirloom-Selection": req.headers()["x-heirloom-selection"] },
+  });
+  expect(retry.status()).toBe(404);
+  expect(read().edl!.acts.flat().at(-1)?.closingSound).toBeUndefined();
 });
