@@ -163,6 +163,13 @@ test("la grabación se propone solo para una primera versión publicada y compro
     expect(firstRecording({ ...p, ...patch })).toBeUndefined();
 });
 
+test("la primera escucha conserva una pausa parcial elegida por la familia", () => {
+  const p = muted();
+  for (const cut of p.edl!.acts.flat())
+    Object.assign(cut, { musicPause: { inFrame: 12, outFrame: 82 } });
+  expect(firstVoiceCue(p)).toBeDefined();
+  expect(firstRecording(p)).toBeUndefined();
+});
 test("la última palabra transcrita no demuestra dónde termina lo que falta", () => {
   const tail = {
     inFrame: 400,
