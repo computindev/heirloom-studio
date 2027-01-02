@@ -1795,9 +1795,30 @@ test("una frase marcada abre el original y la película actual en su fotograma",
   mkdirSync(dir, { recursive: true });
   const source = join(root, lakeId, "artifacts", clip.proxyId);
   copyFileSync(source, join(dir, clip.proxyId));
-  const digest = createHash("sha256")
-    .update(readFileSync(source))
-    .digest("hex");
+  const movieId = hash(id + "film") + ".mp4";
+  const movieFile = join(dir, movieId);
+  // Remove the first 15 source frames from the picture and matching sound.
+  execFileSync("ffmpeg", [
+    "-loglevel",
+    "error",
+    "-i",
+    source,
+    "-vf",
+    "trim=start_frame=15,setpts=PTS-STARTPTS",
+    "-af",
+    "atrim=start_sample=24000,asetpts=PTS-STARTPTS",
+    "-threads",
+    "1",
+    "-c:v",
+    "libx264",
+    "-c:a",
+    "aac",
+    "-movflags",
+    "+faststart",
+    movieFile,
+  ]);
+  const movieBytes = readFileSync(movieFile);
+  const digest = createHash("sha256").update(movieBytes).digest("hex");
   p.grid = {
     method: "none",
     musicHash: hash("synthetic score"),
@@ -1807,11 +1828,15 @@ test("una frase marcada abre el original y la película actual en su fotograma",
   };
   p.edl = compile(
     {
-      acts: [0, 40, 80].map((inFrame) => [
+      acts: [
+        [15, 40],
+        [40, 80],
+        [80, 120],
+      ].map(([inFrame, outFrame]) => [
         {
           clipId: clip.clipId,
           inFrame,
-          outFrame: inFrame + 40,
+          outFrame,
           keepOriginalAudio: true,
         },
       ]),
@@ -1821,9 +1846,9 @@ test("una frase marcada abre el original y la película actual en su fotograma",
   );
   const receipt = captionProject().output!.receipt!;
   p.output = {
-    id: hash(id + "film") + ".mp4",
+    id: movieId,
     revision: p.revision,
-    frames: 120,
+    frames: 105,
     receipt: {
       ...receipt,
       mixId: mixIdentity(p.musicId, p.grid.musicHash, p.edl.acts),
@@ -1831,13 +1856,11 @@ test("una frase marcada abre el original y la película actual en su fotograma",
         ...receipt.final,
         width: 160,
         height: 90,
-        frames: 120,
+        frames: 105,
         sha256: digest,
       },
     },
   };
-  const movieFile = join(dir, p.output.id);
-  copyFileSync(source, movieFile);
   db.prepare("INSERT INTO projects VALUES(?,?)").run(id, JSON.stringify(p));
   db.prepare("INSERT INTO revisions(project,rev,data) VALUES(?,?,?)").run(
     id,
@@ -1897,7 +1920,7 @@ test("una frase marcada abre el original y la película actual en su fotograma",
             : -1,
         ),
       )
-      .toBeCloseTo(32 / 30, 3);
+      .toBeCloseTo(17 / 30, 3);
     expect(
       await oldVideo!.evaluate(
         (v) => v instanceof HTMLVideoElement && v.paused && !v.isConnected,
@@ -1915,11 +1938,49 @@ test("una frase marcada abre el original y la película actual en su fotograma",
     const partial = await range();
     expect(partial.status()).toBe(206);
     expect(partial.headers()["cache-control"]).toContain("no-store");
+    const live = db.prepare("UPDATE projects SET data=? WHERE id=?");
+    const checkpoint = db.prepare(
+      "UPDATE revisions SET data=? WHERE project=? AND rev=?",
+    );
+    // A proposed cut mutes the line. Only the already published edition is open here.
+    const proposal = {
+      ...p.edl!,
+      revision: p.revision + 1,
+      acts: p.edl!.acts.map((act) =>
+        act.map((cut) => ({ ...cut, keepOriginalAudio: false })),
+      ),
+    };
+    live.run(JSON.stringify({ ...p, proposal, proposalId: "pending" }), id);
+    expect.soft((await range()).status()).toBe(206);
+    const failed = { ...p, run: { ...p.run, status: "failed" } };
+    live.run(JSON.stringify(failed), id);
+    expect.soft((await range()).status()).toBe(206);
+    // A matching file name alone cannot repair a failed checkpoint or a changed edit.
+    checkpoint.run(JSON.stringify(failed), id, p.revision);
+    expect((await range()).status()).toBe(404);
+    checkpoint.run(JSON.stringify(p), id, p.revision);
+    live.run(
+      JSON.stringify({ ...failed, edl: { ...proposal, revision: p.revision } }),
+      id,
+    );
+    expect((await range()).status()).toBe(404);
+    live.run(JSON.stringify(p), id);
     // A cached delivery, an old checkpoint, or a replacement mark cannot authorize this link.
+    await list.getByRole("button", { name: "Cerrar película" }).click();
     writeFileSync(movieFile, "damaged synthetic film");
     expect((await range()).status()).toBe(404);
-    copyFileSync(source, movieFile);
-    const live = db.prepare("UPDATE projects SET data=? WHERE id=?");
+    await movie.click();
+    await expect(
+      list.getByText(
+        "No se pudo abrir esta película. Puedes escuchar el original.",
+      ),
+    ).toBeVisible({ timeout: 5000 });
+    await expect(movie).toBeDisabled();
+    await expect(query).toHaveValue("vuelve el colibrí");
+    await expect(list).toContainText(words);
+    await list.getByRole("button", { name: "Escuchar el original" }).click();
+    await expect(video).toHaveAttribute("src", /^blob:/);
+    writeFileSync(movieFile, movieBytes);
     live.run(
       JSON.stringify({ ...p, revision: p.revision + 1, history: [p.output] }),
       id,
@@ -1933,13 +1994,29 @@ test("una frase marcada abre el original y la película actual en su fotograma",
       p.revision,
       JSON.stringify(p),
     );
-    mark(36);
-    expect((await range()).status()).toBe(404);
-    await page.evaluate(() => {
-      const channel = new BroadcastChannel("heirloom-year-notes");
-      channel.postMessage("changed");
-      channel.close();
+    // Hold the browser's film request until another profile has moved the mark.
+    await query.press("Enter");
+    await expect(movie).toBeEnabled();
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
     });
+    const pending = page.waitForRequest((req) =>
+      new URL(req.url()).searchParams.has("markedFilm"),
+    );
+    await page.route(
+      "**/*markedFilm=*",
+      async (route) => {
+        await held;
+        await route.continue();
+      },
+      { times: 1 },
+    );
+    await movie.click();
+    await pending;
+    mark(36);
+    release();
+    expect((await range()).status()).toBe(404);
     await expect(list).toHaveCount(0);
     await expect(query).toHaveValue("");
     await expect(video).toHaveCount(0);
