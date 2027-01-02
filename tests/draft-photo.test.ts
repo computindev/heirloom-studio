@@ -183,3 +183,42 @@ test("numbered still requests require one target and never fall back to covering
   };
   expect(() => ask("Termina con la foto 4")).toThrow();
 });
+
+test("changing back to the saved photograph clears the preview, unless another finish is pending", () => {
+  const p = numberedAlbum();
+  const initial = applyPlan(
+    p,
+    localPlan("Termina con la foto 4", 1, 3),
+  ).candidate!;
+  const back = localPlan("Termina con la foto 3", 1, 3);
+  const undo = applyPlan(p, back, initial);
+  expect(undo.candidate).toBeUndefined();
+  expect(undo.restoredSaved).toBe(true);
+  const titled = applyPlan(
+    p,
+    localPlan("Título: Río", 1, 3),
+    initial,
+  ).candidate!;
+  const same = applyPlan(p, back, titled);
+  expect(same.candidate?.finish.title).toBe("Río");
+  expect(same.candidate?.acts).toEqual(clean(p.edl!));
+  expect(same.restoredSaved).toBeUndefined();
+});
+test("a cumulative still request can change the same photo but keeps the review to one interval", () => {
+  const p = numberedAlbum();
+  const initial = applyPlan(
+    p,
+    localPlan("Termina con la foto 4", 1, 3),
+  ).candidate!;
+  const replace = applyPlan(
+    p,
+    localPlan("Termina con la foto 5", 1, 3),
+    initial,
+  );
+  expect(replace.candidate?.acts[2][0].clipId).toEqual("still-5");
+  const swap = localPlan("Cambia la foto de la toma 2 por la foto 5", 1, 3);
+  expect(() => applyPlan(p, swap, initial)).toThrow(/revisa|revisión/i);
+  expect(() =>
+    applyPlan(p, localPlan("Acorta la toma 2 en 3 fotogramas", 1, 3), initial),
+  ).toThrow(/revisa|revisión/i);
+});

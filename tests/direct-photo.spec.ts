@@ -53,12 +53,23 @@ test("the family can direct one album photo in chat and review its movie interva
     await chat
       .getByText("Cambiar la foto de la toma 3", { exact: true })
       .click();
-    await chat.getByRole("button", { name: "Foto 4", exact: true }).click();
+    const choice = chat.getByRole("button", { name: "Foto 4", exact: true });
+    await expect(choice).toHaveAccessibleDescription("Descripción privada 4");
+    await choice.press("Enter");
     await expect(message).toHaveValue(
       "Cambia la foto de la toma 3 por la foto 4",
     );
     await message.press("Enter");
     await expect(chat.getByText(/Toma 3.*foto 3.*foto 4/i)).toBeVisible();
+    const stage = chat.getByRole("button", { name: "Pasar a revisión" });
+    await expect(stage).toBeVisible();
+    await message.fill("Termina con la foto 3");
+    await message.press("Enter");
+    await expect(chat.getByText(/No quedan cambios por revisar/)).toBeVisible();
+    await expect(stage).toHaveCount(0);
+    await message.fill("Termina con la foto 4");
+    await message.press("Enter");
+    await expect(stage).toBeVisible();
     await message.fill(
       "Termina con la foto 5 y acorta la toma 2 en 3 fotogramas",
     );
@@ -77,6 +88,9 @@ test("the family can direct one album photo in chat and review its movie interva
         .filter({ hasText: label })
         .locator("img");
       await expect(image).toHaveJSProperty("naturalWidth", 96);
+      await expect(image).toHaveAccessibleName(
+        "Descripción privada " + label.at(-1),
+      );
     }
     expect(
       await pending.evaluate((el) => el.scrollWidth <= el.clientWidth),

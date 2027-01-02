@@ -10,6 +10,7 @@ import { ResourceUpdatedNotificationSchema } from "@modelcontextprotocol/sdk/typ
 import { assemble, compile, hash } from "../src/server/editorial/bounds";
 import type { Project } from "../src/schemas/commands";
 import { ownerDestination, readOwnerReview } from "../src/agent/owner-review";
+import { clean } from "../src/arrange";
 import { keepShot } from "../src/kept-moment";
 import { DatabaseSync } from "node:sqlite";
 import { numberedAlbum } from "./numbered-album";
@@ -2344,6 +2345,7 @@ test("a numbered still swap passes from CLI director to proposal-only MCP and ex
   numberedAlbum(p);
   p.edl = {
     ...p.edl!,
+    keptMoment: keepShot(p.edl!.acts[0][0], p.catalog!, p.edl!.acts.flat()),
     acts: p.edl!.acts.map((act, i) =>
       Arr.map(act, (cut) => ({ ...cut, locked: i === 2, cutId: "owner-" + i })),
     ),
@@ -2387,6 +2389,14 @@ test("a numbered still swap passes from CLI director to proposal-only MCP and ex
     await call("director", { ...request, expectedCatalogHash: "viejo" }),
   ).toMatchObject(rejected("catalog_changed"));
   const saved = db.get(projectId);
+  expect(
+    await send({
+      ...prepared.command,
+      commandId: "same-photo",
+      draft: { acts: clean(saved.edl!) },
+    }),
+  ).toMatchObject(rejected("no_change"));
+  expect(db.get(projectId).proposalId).toBeUndefined();
   changeProject({ ...saved, indexErrors: { "still-4": "análisis pendiente" } });
   expect(await send(prepared.command)).toMatchObject(
     rejected("stale_revision"),
@@ -2396,6 +2406,7 @@ test("a numbered still swap passes from CLI director to proposal-only MCP and ex
   expect(await send(prepared.command)).toMatchObject({ ok: true });
   const staged = db.get(projectId);
   expect(staged.edl).toEqual(p.edl);
+  expect(staged.proposal!.keptMoment).toEqual(saved.edl!.keptMoment);
   expect(staged.proposal!.acts).toEqual([
     p.edl!.acts[0],
     p.edl!.acts[1],
