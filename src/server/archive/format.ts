@@ -19,6 +19,7 @@ import { captionsFor, captionFile } from "../../captions";
 import { Finish, type Project } from "../../schemas/commands";
 import { BeatGrid, Catalog, Edl, QaReport } from "../../schemas/contracts";
 import { scoreFor } from "../../scores";
+import { PhotoAccountRecords } from "../../photo-accounts";
 import { FamilyEntries } from "../../family-contribution";
 import { YearEntries } from "../editorial/years";
 import { hash, validate } from "../editorial/bounds";
@@ -79,6 +80,7 @@ const Manifest = S.Struct({
   familyLocal: S.optionalKey(S.Literal(true)),
   localOnly: S.optionalKey(S.Literal(true)),
   contributions: S.optionalKey(FamilyEntries),
+  photoAccounts: S.optionalKey(PhotoAccountRecords),
   voiceNote: S.optionalKey(
     S.Struct({
       photos: S.Int.check(S.isBetween({ minimum: 3, maximum: 5 })),
@@ -265,6 +267,17 @@ export function readManifest(value: unknown) {
       requireArchive(prepared, "Falta el vídeo preparado con la voz.");
       voiceRanges(prepared.frames, m.voiceNote.photos, m.voiceNote.cuts);
     }
+  }
+  if (m.photoAccounts) {
+    const photos = new Set(
+      m.revisions.flatMap((r) =>
+        r.catalog.clips.filter((c) => c.photo).map((c) => c.sourceHash),
+      ),
+    );
+    requireArchive(
+      m.familyLocal && m.photoAccounts.every((r) => photos.has(r.sourceHash)),
+      "Un relato no corresponde a una foto de este proyecto familiar.",
+    );
   }
   if (m.contributions) {
     const sources = sourceHashes(m);
@@ -495,6 +508,11 @@ export function texts(m: Manifest) {
       m.includeTranscripts
         ? "Esta copia puede contener conversaciones privadas completas de los clips con voz seleccionada."
         : "Esta copia omite las transcripciones y los subtítulos. La película y el sonido pueden contener voces.",
+      ...(m.photoAccounts
+        ? [
+            "project.json guarda los relatos de fotos elegidos sin cifrar. Las fichas retiradas conservan solo su referencia. Al recuperar, abre Clips → Aportes familiares.",
+          ]
+        : []),
       ...(m.contributions
         ? [
             `project.json contiene ${m.contributions.length} aportes familiares sin cifrar. Cada sourceHash vincula el crédito, el relato y las aclaraciones a su original. Al recuperar, abre Clips → Aportes familiares.`,

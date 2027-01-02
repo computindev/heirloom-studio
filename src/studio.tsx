@@ -2099,6 +2099,9 @@ export function ProjectView({
           />
         </section>
       )}
+      {view === "catalog" && !voiceStory && p.familyLocal && (
+        <FamilyCredits key={p.id + "-aportes"} p={p} />
+      )}
       {view === "catalog" &&
         (voiceStory ? (
           <OriginalVoiceReview
@@ -2527,9 +2530,6 @@ function ClipTable({ p, listen }: { p: Project; listen: boolean }) {
   return (
     <>
       <FollowupBookmark key={p.id + "-followup"} p={p} />
-      {p.familyLocal && p.catalog && (
-        <FamilyCredits key={p.id + "-aportes"} p={p} />
-      )}
       {p.catalog!.clips.filter((c) => c.photo && !c.hasAudio).length >= 2 && (
         <OneDayReview p={p} key={p.id + "-day"} />
       )}

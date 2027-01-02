@@ -3,6 +3,7 @@ import {
   createReadStream,
   lstatSync,
   realpathSync,
+  renameSync,
   type BigIntStats,
   type ReadStream,
 } from "node:fs";
@@ -176,6 +177,7 @@ export async function outside(destination: string, ...roots: string[]) {
 export async function newDirectory<T>(
   dest: string,
   action: (dir: string) => Promise<T>,
+  guardPublication?: (publish: () => void) => void,
 ) {
   const path = resolve(dest);
   // Reserve the destination exclusively. Only the private sibling staging
@@ -196,7 +198,12 @@ export async function newDirectory<T>(
     const value = await action(stage);
     await rm(marker);
     marked = false;
-    await rename(stage, path);
+    if (guardPublication) {
+      const ready = stage;
+      guardPublication(() => renameSync(ready, path));
+    } else {
+      await rename(stage, path);
+    }
     return value;
   } catch (error) {
     if (stage) await rm(stage, { recursive: true, force: true });

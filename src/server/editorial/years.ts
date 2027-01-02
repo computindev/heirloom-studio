@@ -5,6 +5,13 @@ import {
   familyContext,
   familyCredit,
 } from "../../family-contribution";
+import {
+  PhotoAccountRecords,
+  PhotoSlip,
+  photoAccountLimit,
+  type PhotoAccountRecord,
+} from "../../photo-accounts";
+import { createHash } from "node:crypto";
 import { localMixedAlbumLimit, mixedAlbumLimit } from "../../album";
 import type { Catalog } from "../../schemas/contracts";
 import { StoryProject } from "../../chapters";
@@ -112,6 +119,7 @@ const State = S.Struct({
     ),
   ),
   contributions: S.optionalKey(FamilyEntries),
+  photoAccounts: S.optionalKey(PhotoAccountRecords),
   albumEvents: S.optionalKey(
     S.Array(digest).check(S.isMaxLength(mixedAlbumLimit)),
   ),
@@ -178,6 +186,16 @@ const Update = S.Struct({
   expectedRevision: S.Natural,
   action: S.Union([
     S.Struct({ kind: S.Literal("save"), entry: Entry }),
+    S.Struct({
+      kind: S.Literal("photo-slip"),
+      slip: PhotoSlip,
+      beforeArrival: S.optionalKey(S.Literal(true)),
+    }),
+    S.Struct({
+      kind: S.Literal("withdraw-photo-account"),
+      sourceHash: digest,
+      id: digest,
+    }),
     S.Struct({ kind: S.Literal("markVoice"), mark: VoiceMark }),
     S.Struct({ kind: S.Literal("unmarkVoice"), sourceHash: digest }),
     S.Struct({
@@ -211,6 +229,12 @@ export function readUpdate(input: unknown): YearUpdate {
   try {
     return S.decodeUnknownSync(Update, strict)(input);
   } catch {
+    const kind = (input as { action?: { kind?: unknown } } | null)?.action
+      ?.kind;
+    if (kind === "photo-slip" || kind === "withdraw-photo-account")
+      throw new NoteError(
+        "Revisa la ficha, la foto y el permiso del relato recibido.",
+      );
     throw new NoteError(
       "Revisa la fecha, la fuente y el evento, tema o lugar de la nota.",
     );
@@ -279,10 +303,50 @@ const withDefaults = (note: YearNote) => ({
 
 export function applyYearChange(
   state: YearState,
-  catalog: Catalog,
+  catalog: Catalog | undefined,
   action: Exclude<YearUpdate["action"], { kind: "dismissAlbumEvent" }>,
 ): YearState {
-  function revised(entries: readonly YearNote[]) {
+  // Removal belongs to the verified notebook record. Its original can be
+  // offline, absent from the newest edition, or awaiting a fresh catalog.
+  if (action.kind === "withdraw-photo-account")
+    return withdrawPhotoAccount(state, action.sourceHash, action.id);
+  if (action.kind === "photo-slip") {
+    const slip = action.slip;
+    if (slip.format === "heirloom-photo-withdrawal") {
+      const id = createHash("sha256").update(slip.key, "utf8").digest("hex");
+      if (!action.beforeArrival)
+        return withdrawPhotoAccount(state, slip.sourceHash, id);
+      // The owner saw a text-free request. Never remove an account that
+      // wasn't displayed at confirmation, even if it shares this reference.
+      const records = state.photoAccounts ?? [];
+      const existing = records.find((record) => record.id === id);
+      if (existing) {
+        if (existing.sourceHash === slip.sourceHash && "withdrawn" in existing)
+          return state;
+        throw new NoteError(
+          "Vuelve a revisar la ficha junto al relato guardado.",
+        );
+      }
+      if (
+        !catalog?.clips.some((c) => c.photo && c.sourceHash === slip.sourceHash)
+      )
+        throw new NoteError("Elige una foto del catálogo de este proyecto.");
+      return addPhotoRecord(state, {
+        id,
+        sourceHash: slip.sourceHash,
+        withdrawn: true,
+      });
+    }
+    if (action.beforeArrival)
+      throw new NoteError("Se necesita la ficha de retirada.");
+    if (
+      !catalog?.clips.some((c) => c.photo && c.sourceHash === slip.sourceHash)
+    )
+      throw new NoteError("Elige una foto del catálogo de este proyecto.");
+    return savePhotoSlip(state, catalog.projectId, slip);
+  }
+  if (!catalog) throw new NoteError("El catálogo no está disponible.");
+  const revised = (entries: readonly YearNote[]) => {
     const editions = new Set(matchingIdeas(entries, catalog).map(edition));
     const next = new Map(entries.map((n) => [n.sourceHash, n]));
     const previous = new Map(state.entries.map((n) => [n.sourceHash, n]));
@@ -308,12 +372,15 @@ export function applyYearChange(
       }),
       opened: state.opened.filter((id) => editions.has(id)),
     };
-  }
+  };
   switch (action.kind) {
     case "clear":
-      return state.contributions
-        ? { ...emptyNotes, contributions: state.contributions }
-        : emptyNotes;
+      if (!state.contributions && !state.photoAccounts) return emptyNotes;
+      return {
+        ...emptyNotes,
+        ...(state.contributions && { contributions: state.contributions }),
+        ...(state.photoAccounts && { photoAccounts: state.photoAccounts }),
+      };
     case "clarify": {
       if (
         !state.contributions?.some((c) => c.sourceHash === action.sourceHash) ||
@@ -431,4 +498,68 @@ export function applyYearChange(
       return revised([...next.values()]);
     }
   }
+}
+
+function savePhotoSlip(
+  state: YearState,
+  projectId: string,
+  slip: Extract<PhotoSlip, { format: "heirloom-photo-account" }>,
+): YearState {
+  if (slip.projectId !== projectId)
+    throw new NoteError(
+      "Este relato corresponde a la invitación de otro proyecto.",
+    );
+  const { sourceHash, id, author, text, permission } = slip;
+  const record = { sourceHash, id, author, text, permission };
+  const records = state.photoAccounts ?? [];
+  const existing = records.find((r) => r.id === id);
+  if (existing) {
+    if ("withdrawn" in existing)
+      throw new NoteError(
+        "Este relato se retiró. Para volver a contarlo, pide una ficha nueva.",
+      );
+    if (
+      existing.sourceHash === sourceHash &&
+      existing.author === author &&
+      existing.text === text
+    )
+      return state;
+    throw new NoteError(
+      "Esta ficha difiere de la que se guardó. Confírmala con quien contó el recuerdo.",
+    );
+  }
+  return addPhotoRecord(state, record);
+}
+
+function addPhotoRecord(
+  state: YearState,
+  record: PhotoAccountRecord,
+): YearState {
+  const records = state.photoAccounts ?? [];
+  if (records.length >= photoAccountLimit)
+    throw new NoteError(
+      `Este proyecto ya conserva ${photoAccountLimit} fichas entre relatos y retiradas.`,
+    );
+  return { ...state, photoAccounts: [...records, record] };
+}
+
+function withdrawPhotoAccount(
+  state: YearState,
+  sourceHash: string,
+  id: string,
+): YearState {
+  const records = state.photoAccounts;
+  const existing = records?.find(
+    (r) => r.id === id && r.sourceHash === sourceHash,
+  );
+  if (!existing || !records)
+    throw new NoteError(
+      "Esta retirada no corresponde a un relato de esta foto.",
+    );
+  if ("withdrawn" in existing) return state;
+  const withdrawn: PhotoAccountRecord = { sourceHash, id, withdrawn: true };
+  return {
+    ...state,
+    photoAccounts: records.map((r) => (r === existing ? withdrawn : r)),
+  };
 }

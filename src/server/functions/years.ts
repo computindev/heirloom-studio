@@ -8,6 +8,13 @@ export const projectYears = createServerFn({ method: "POST" })
     return api.privateResponse(() => api.getYearNotes(data, true));
   });
 
+export const familyProjectNotes = createServerFn({ method: "POST" })
+  .validator((input: string) => input)
+  .handler(async ({ data }) => {
+    const api = await import("./years.server");
+    return api.privateResponse(() => api.getFamilyNotes(data));
+  });
+
 export const changeYears = createServerFn({ method: "POST" })
   .validator((input: YearUpdate) => input)
   .handler(async ({ data }) => {

@@ -1,3 +1,4 @@
+import { accountCounts } from "../../photo-accounts";
 import { changedRecording } from "../media/editing-files";
 import { mkdir, realpath, readdir, lstat } from "node:fs/promises";
 import { homedir } from "node:os";
@@ -92,11 +93,13 @@ export async function saveBackup(choice: BackupChoice) {
             transcripts: choice.transcripts,
             notes: choice.notesRevision !== undefined,
             contributions: choice.familyRevision !== undefined,
+            photoAccounts: choice.accountsRevision !== undefined,
             expected: {
               revision: choice.revision,
               outputId: choice.outputId,
               notesRevision: choice.notesRevision,
               familyRevision: choice.familyRevision,
+              accountsRevision: choice.accountsRevision,
             },
           }),
     });
@@ -284,6 +287,7 @@ export async function backupSummary(folder: string) {
     transcripts: m.includeTranscripts,
     notes: m.notes?.length ?? 0,
     contributions: m.contributions?.length ?? 0,
+    ...(m.photoAccounts && { photoAccounts: accountCounts(m.photoAccounts) }),
   };
 }
 

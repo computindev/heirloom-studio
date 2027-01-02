@@ -1,3 +1,4 @@
+import { accountCounts } from "../../photo-accounts";
 import { copiedDigests } from "../media/editing-files";
 import { archivalSilence } from "../../archival-silence";
 import type { ArchiveProgress } from "../../backup-progress";
@@ -99,6 +100,9 @@ export async function verifyProject(
     files: record.sums.size,
     notes: record.m.notes?.length ?? 0,
     contributions: record.m.contributions?.length ?? 0,
+    ...(record.m.photoAccounts && {
+      photoAccounts: accountCounts(record.m.photoAccounts),
+    }),
   };
 }
 // The story verifier runs this final check after reading all its chapters.
@@ -307,13 +311,20 @@ export async function restoreProject(directory: string, destination: string) {
     const versions = assemble(m, sums);
     writeViews(db, versions, join(work, m.id));
     record.recheck();
-    db.registerRecovery(versions, m.notes, undefined, m.contributions);
+    db.registerRecovery(
+      versions,
+      m.notes,
+      undefined,
+      m.contributions,
+      m.photoAccounts,
+    );
     db.flushNewWorkspace();
     return {
       revisions: m.revisions.length,
       files: sums.size,
       notes: m.notes?.length ?? 0,
       contributions: m.contributions?.length ?? 0,
+      ...(m.photoAccounts && { photoAccounts: accountCounts(m.photoAccounts) }),
     };
   });
 }
@@ -338,6 +349,7 @@ export async function duplicateProject(directory: string, digest: string) {
       record.m.notes,
       prepared.protect,
       record.m.contributions,
+      record.m.photoAccounts,
     );
     prepared.complete();
     return prepared.id;

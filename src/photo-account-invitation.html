@@ -1,0 +1,329 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src blob:; connect-src 'none'; form-action 'none'; base-uri 'none'"
+    />
+    <title>Un relato sobre esta foto · Heirloom</title>
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        background: #f6f3eb;
+        color: #282620;
+        margin: 0;
+        font:
+          17px/1.5 system-ui,
+          sans-serif;
+      }
+      main {
+        max-width: 36rem;
+        margin: 0 auto;
+        padding: clamp(1.2rem, 5vw, 3rem);
+      }
+      h1 {
+        font:
+          2.5rem/1.08 Georgia,
+          serif;
+        margin: 0 0 0.65rem;
+      }
+      p {
+        margin: 0.5rem 0 1rem;
+      }
+      label {
+        display: block;
+        margin: 0.9rem 0 0.35rem;
+        font-weight: 600;
+      }
+      input,
+      textarea,
+      button {
+        font: inherit;
+      }
+      input[type="text"],
+      textarea {
+        width: 100%;
+        border: 1px solid #9b9789;
+        padding: 0.65rem;
+        border-radius: 0.35rem;
+        background: #fffdf7;
+      }
+      #photo {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        clip-path: inset(50%);
+        overflow: hidden;
+      }
+      #photo + label {
+        display: inline-block;
+        padding: 0.6rem 0.9rem;
+        margin: 0.2rem 0;
+        border: 1px solid #565347;
+        border-radius: 0.4rem;
+        color: #38382d;
+        cursor: pointer;
+      }
+      #photo:focus-visible + label {
+        outline: 3px solid #826924;
+        outline-offset: 2px;
+      }
+      textarea {
+        resize: vertical;
+        min-height: 6rem;
+      }
+      img {
+        display: block;
+        width: 100%;
+        max-height: 16rem;
+        object-fit: contain;
+        background: #e6e1d4;
+        margin: 0.8rem 0;
+      }
+      [hidden] {
+        display: none !important;
+      }
+      .permission {
+        display: flex;
+        align-items: flex-start;
+        gap: 0.55rem;
+        font-weight: 400;
+      }
+      .permission input {
+        margin-top: 0.4rem;
+      }
+      button {
+        min-height: 44px;
+        border: 1px solid #423f36;
+        border-radius: 0.4rem;
+        padding: 0.6rem 1rem;
+        background: #37382b;
+        color: white;
+        cursor: pointer;
+      }
+      #receipt {
+        margin-top: 1rem;
+        padding-top: 0.5rem;
+        border-top: 1px solid #bab5a7;
+      }
+      #receipts button {
+        display: block;
+        margin: 0.6rem 0;
+        overflow-wrap: anywhere;
+        background: transparent;
+        color: #37382b;
+      }
+      small {
+        display: block;
+      }
+      :focus-visible {
+        outline: 3px solid #826924;
+        outline-offset: 2px;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>¿Qué recuerdas de esta foto?</h1>
+      <p>
+        Tus palabras se guardarán junto a la foto en el proyecto familiar. Cada
+        persona puede contar lo que recuerda.
+      </p>
+      <noscript
+        >Abre la invitación en un navegador con JavaScript para preparar tu
+        relato.</noscript
+      >
+      <input id="photo" type="file" accept=".jpg,.jpeg,.png,.webp" />
+      <label for="photo">Elegir la foto de la invitación</label>
+      <small
+        >Busca el original en tu equipo. La invitación comprueba la foto sin
+        enviarla.</small
+      >
+      <img id="preview" alt="Foto elegida para tu relato" hidden />
+      <p id="match" role="status" aria-live="polite"></p>
+      <div id="story" hidden>
+        <label for="author">Tu nombre o apodo</label>
+        <input id="author" type="text" maxlength="80" autocomplete="off" />
+        <label for="words">Tu recuerdo</label>
+        <textarea id="words" maxlength="400" rows="4"></textarea>
+        <label class="permission">
+          <input id="consent" type="checkbox" />
+          <span
+            >Autorizo a guardar mi nombre y mis palabras en este proyecto
+            familiar y en sus copias privadas.</span
+          >
+        </label>
+        <p>
+          <small
+            >La ficha contiene tu texto sin cifrar. El permiso de uso de la foto
+            se acuerda con quien aportó el original.</small
+          >
+        </p>
+        <button id="save" type="button">Guardar mi relato para enviar</button>
+      </div>
+      <p id="status" role="status" aria-live="polite"></p>
+      <div id="receipt" hidden>
+        <p>
+          Envía la ficha del relato a quien organiza el proyecto. Guarda también
+          tu ficha de retirada. Podrás enviarla más adelante para pedir que
+          retire tus palabras.
+        </p>
+        <small
+          >Elige el código que aparece en el nombre de cada archivo de relato.
+          Guarda las fichas antes de cerrar o recargar esta página.</small
+        >
+        <div id="receipts"></div>
+        <small
+          >También puedes pedir la retirada directamente. Las copias guardadas
+          anteriormente conservan tus palabras.</small
+        >
+      </div>
+    </main>
+    <script>
+      const invitation = __PHOTO_ACCOUNT_INVITATION__;
+      const byId = (id) => document.getElementById(id);
+      const input = byId("photo"),
+        author = byId("author"),
+        words = byId("words"),
+        consent = byId("consent");
+      const preview = byId("preview"),
+        story = byId("story"),
+        match = byId("match"),
+        receipt = byId("receipt"),
+        status = byId("status");
+      const hex = (bytes) =>
+        Array.from(new Uint8Array(bytes), (n) =>
+          n.toString(16).padStart(2, "0"),
+        ).join("");
+      const digest = async (bytes) =>
+        hex(await crypto.subtle.digest("SHA-256", bytes));
+      let generation = 0;
+      // A correction must not strand the receipt of an earlier download.
+      // Keep pairs only for the life of this invitation tab.
+      const pairs = [];
+      function changed() {
+        consent.checked = false;
+        status.textContent = "";
+      }
+      input.onchange = async () => {
+        const turn = ++generation;
+        changed();
+        if (preview.src) URL.revokeObjectURL(preview.src);
+        preview.removeAttribute("src");
+        preview.hidden = story.hidden = true;
+        match.textContent = "";
+        const file = input.files[0];
+        if (!file) return;
+        match.textContent = "Comprobando la foto…";
+        try {
+          if (
+            !file.size ||
+            file.size > 32 * 1024 * 1024 ||
+            (await digest(await file.arrayBuffer())) !== invitation.sourceHash
+          )
+            throw Error();
+          if (turn !== generation) return;
+          preview.src = URL.createObjectURL(file);
+          preview.hidden = story.hidden = false;
+          match.textContent = "Es la foto de la invitación.";
+        } catch {
+          if (turn === generation)
+            match.textContent =
+              "La foto no coincide. Pide el original que se usó para esta invitación.";
+        }
+      };
+      author.oninput = words.oninput = changed;
+      consent.onchange = () => {
+        status.textContent = "";
+      };
+      function download(value, name) {
+        const url = URL.createObjectURL(
+          new Blob([JSON.stringify(value, null, 2)], {
+            type: "application/json",
+          }),
+        );
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = name;
+        document.body.append(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 15000);
+      }
+      const plain = (t) =>
+        !/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/u.test(t);
+      byId("save").onclick = async () => {
+        const name = author.value.trim(),
+          text = words.value.trim().replace(/\r?\n/g, " ");
+        if (
+          story.hidden ||
+          !name ||
+          !text ||
+          !plain(name) ||
+          !plain(text) ||
+          !consent.checked
+        ) {
+          status.textContent =
+            "Escribe tu nombre y tu recuerdo y confirma el permiso.";
+          return;
+        }
+        const turn = generation;
+        byId("save").disabled = true;
+        try {
+          let saved = pairs.find((s) => s.author === name && s.text === text);
+          if (!saved) {
+            const key = crypto.randomUUID();
+            const id = await digest(new TextEncoder().encode(key));
+            if (
+              turn !== generation ||
+              !consent.checked ||
+              name !== author.value.trim() ||
+              text !== words.value.trim().replace(/\r?\n/g, " ")
+            )
+              return;
+            saved = {
+              format: "heirloom-photo-account",
+              version: 1,
+              projectId: invitation.projectId,
+              sourceHash: invitation.sourceHash,
+              id,
+              permission: "private-project-and-backup-v1",
+              author: name,
+              text,
+            };
+            const withdrawal = {
+              format: "heirloom-photo-withdrawal",
+              version: 1,
+              sourceHash: invitation.sourceHash,
+              key,
+            };
+            const code = id.slice(0, 8);
+            const button = document.createElement("button");
+            button.type = "button";
+            button.textContent = "Guardar mi ficha de retirada · " + code;
+            button.onclick = () => {
+              download(withdrawal, "retirada-" + code + ".json");
+              status.textContent =
+                "Ficha de retirada " + code + " preparada. Consérvala contigo.";
+            };
+            pairs.push(saved);
+            byId("receipts").prepend(button);
+          }
+          download(saved, "relato-" + saved.id.slice(0, 8) + ".json");
+          receipt.hidden = false;
+          status.textContent =
+            "Ficha del relato " + saved.id.slice(0, 8) + " preparada.";
+        } catch {
+          status.textContent =
+            "No pude preparar la ficha. Abre la invitación en un navegador de escritorio.";
+        } finally {
+          byId("save").disabled = false;
+        }
+      };
+    </script>
+  </body>
+</html>
