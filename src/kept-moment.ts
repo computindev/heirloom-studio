@@ -1,4 +1,10 @@
-import { pausedSource, validMusicPause } from "./mix";
+import {
+  pausedSource,
+  validMusicPause,
+  downFrames,
+  upFrames,
+  musicPauses,
+} from "./mix";
 import type { Piece } from "./arrange";
 import { Schema as S } from "effect";
 import {
@@ -66,6 +72,47 @@ function passageMix(cuts: readonly Piece[], first: number, range: Span) {
   return states;
 }
 
+// A pause outside the marked interval can still fade music over the
+// first or last words. Only the closest pause on either side matters.
+// Distances travel with the recording, independent of its movie position.
+function scoreEdges(cuts: readonly Piece[], first: number, range: Span) {
+  const start = cuts
+    .slice(0, first)
+    .reduce(
+      (n, c) => n + c.outFrame - c.inFrame,
+      range.inFrame - cuts[first].inFrame,
+    );
+  const end = start + range.outFrame - range.inFrame;
+  const windows = musicPauses(cuts);
+  const before = windows.findLast((w) => w.start <= start);
+  const after = windows.find((w) => w.end >= end);
+  const edges: { previous?: number; next?: number } = {};
+  if (before && before.end <= start && start - before.end < upFrames)
+    edges.previous = start - before.end;
+  // Export starts the downward ramp one 5 ms block before the monitor.
+  if (after && after.start >= end && after.start - end <= downFrames)
+    edges.next = after.start - end;
+  return edges;
+}
+
+function compatibleEdges(
+  cuts: readonly Piece[],
+  first: number,
+  mark: KeptMoment,
+) {
+  const edges = scoreEdges(cuts, first, mark);
+  // Libraries predating partial pauses allowed any neighbouring whole-shot
+  // mute. Preserve that behaviour while preventing a new partial fade.
+  const expected =
+    mark.scoreEdges ??
+    scoreEdges(
+      cuts.map(({ musicPause, ...cut }) => cut),
+      first,
+      mark,
+    );
+  return edges.previous === expected.previous && edges.next === expected.next;
+}
+
 function captureAnswer(
   cuts: readonly Piece[],
   first: number,
@@ -78,6 +125,7 @@ function captureAnswer(
     clipId: clip.clipId,
     sourceHash: clip.sourceHash,
     ...range,
+    scoreEdges: scoreEdges(cuts, first, range),
     keepOriginalAudio: true,
     muteMusic: !!start.muteMusic,
     ...(start.originalReduction && {
@@ -143,11 +191,17 @@ export function answerChoices(
   });
 }
 
-export function keepShot(cut: Piece, catalog: Catalog): KeptMoment {
+export function keepShot(
+  cut: Piece,
+  catalog: Catalog,
+  cuts: readonly Piece[] = [cut],
+): KeptMoment {
   const source = catalog.clips.find((c) => c.clipId === cut.clipId);
-  if (!source) throw Error(momentConflict);
+  const first = cuts.indexOf(cut);
+  if (!source || first < 0) throw Error(momentConflict);
   return S.decodeUnknownSync(KeptMoment)({
     ...cut,
+    scoreEdges: scoreEdges(cuts, first, cut),
     sourceHash: source.sourceHash,
   });
 }
@@ -179,6 +233,10 @@ export function validMoment(mark: KeptMoment, catalog: Catalog) {
   return (
     source?.sourceHash === mark.sourceHash &&
     validMusicPause(mark, source) &&
+    (mark.scoreEdges?.previous === undefined ||
+      mark.scoreEdges.previous < upFrames) &&
+    (mark.scoreEdges?.next === undefined ||
+      mark.scoreEdges.next <= downFrames) &&
     mark.outFrame - mark.inFrame >= (mark.answer ? 1 : 15) &&
     mark.outFrame <= editableFrames(source) &&
     (!mark.keepOriginalAudio || source.hasAudio)
@@ -191,7 +249,7 @@ export function validMoment(mark: KeptMoment, catalog: Catalog) {
 export function momentAt(cuts: readonly Piece[], mark: KeptMoment) {
   if (mark.answer) {
     const first = completeAudioAt(cuts, mark.clipId, mark);
-    if (first < 0) return -1;
+    if (first < 0 || !compatibleEdges(cuts, first, mark)) return -1;
     const [start, ...changes] = passageMix(cuts, first, mark);
     return sameMix(start, mark) &&
       changes.length === mark.answer.mixChanges.length &&
@@ -217,7 +275,7 @@ export function momentAt(cuts: readonly Piece[], mark: KeptMoment) {
       (!mark.cutawayPhotoId ||
         (c.inFrame === mark.inFrame && c.outFrame === mark.outFrame)),
   );
-  if (first < 0) return -1;
+  if (first < 0 || !compatibleEdges(cuts, first, mark)) return -1;
   const expected = passageMix([mark], 0, mark);
   const actual = passageMix(cuts, first, mark);
   return expected.length === actual.length &&
@@ -232,7 +290,13 @@ const equalMark = S.toEquivalence(KeptMoment);
 
 export function sameMoment(a?: KeptMoment, b?: KeptMoment) {
   if (a?.answer || b?.answer) return !!a && !!b && equalMark(a, b);
-  return a && b
-    ? a.sourceHash === b.sourceHash && momentAt([a], b) === 0
-    : a === b;
+  if (!a || !b) return a === b;
+  const { scoreEdges: edges, ...shot } = b;
+  return (
+    a.sourceHash === b.sourceHash &&
+    !!a.scoreEdges === !!edges &&
+    a.scoreEdges?.previous === edges?.previous &&
+    a.scoreEdges?.next === edges?.next &&
+    momentAt([a], shot) === 0
+  );
 }

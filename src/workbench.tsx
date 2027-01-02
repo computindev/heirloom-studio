@@ -1639,7 +1639,7 @@ export function Workbench({
                 {
                   ...active,
                   name: "Mi versión",
-                  keptMoment: keepShot(cuts[at], p.catalog!),
+                  keptMoment: keepShot(cuts[at], p.catalog!, cuts),
                 },
                 at,
               )

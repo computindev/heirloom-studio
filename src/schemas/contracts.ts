@@ -105,6 +105,13 @@ const Answer = S.Struct({
 export const KeptMoment = S.Struct({
   ...Pick.fields,
   sourceHash: Id,
+  // Gaps between the protection and nearby score fades. Absent on older pins.
+  scoreEdges: S.optionalKey(
+    S.Struct({
+      previous: S.optionalKey(Frame),
+      next: S.optionalKey(Frame),
+    }),
+  ),
   answer: S.optionalKey(Answer),
 });
 export type KeptMoment = typeof KeptMoment.Type;
