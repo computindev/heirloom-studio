@@ -155,6 +155,7 @@ export type Arrival = {
   captionLanguage?: "en" | "es";
 };
 export type ReceivingShelf = {
+  relay?: true;
   offline?: true;
   external?: true;
   folder: string;

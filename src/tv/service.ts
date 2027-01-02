@@ -27,6 +27,7 @@ import {
 import { localDirectory, receivingShelf, receive } from "./viewing-copy";
 import { libraryProof, ownerAddress, port, studioPath } from "./ports";
 import { Streams } from "./stream";
+import type { Relay } from "./relay";
 
 const decodeOwner = S.decodeUnknownSync(ownerAction, {
   onExcessProperty: "error",
@@ -59,12 +60,18 @@ function json(res: ServerResponse, data: unknown) {
     .end(JSON.stringify(data));
 }
 
-export async function start(receiving?: { home: string; shelf?: string }) {
+export async function start(
+  source?: { home: string; shelf?: string } | { relay: Relay },
+) {
+  const relay = source && "relay" in source ? source.relay : undefined;
+  const receiving = source && "home" in source ? source : undefined;
   // Studio's library module opens jobs.sqlite as soon as it is evaluated.
   // A viewing-only household must never initialize that library.
-  const studio = receiving ? undefined : await import("./library");
+  const studio = source ? undefined : await import("./library");
   const home =
-    studio?.studioRoot ?? (await localDirectory(resolve(receiving!.home)));
+    studio?.studioRoot ??
+    relay?.home ??
+    (await localDirectory(resolve(receiving!.home)));
   let shelf: string | undefined;
   if (receiving) {
     const path = receiving.shelf
@@ -97,7 +104,7 @@ export async function start(receiving?: { home: string; shelf?: string }) {
     ownerPort = Number(new URL(manager).port),
     receiverPort = port(process.env.TV_PORT, 3221);
   const lan = process.env.TV_LAN_IPV4;
-  if (lan && !privateAddress(lan)) throw Error();
+  if (lan && (relay || !privateAddress(lan))) throw Error();
   const tls = lan
     ? {
         cert: readFileSync(process.env.TV_CERT!),
@@ -108,8 +115,10 @@ export async function start(receiving?: { home: string; shelf?: string }) {
     (lan ? "https://" + lan : "http://localhost") + ":" + receiverPort;
   const owner = await bundle("owner"),
     receiver = await bundle("receiver");
-  const house = new House(join(home, receiving ? ".pantallas" : ".television")),
-    streams = new Streams(house, studio?.delivery);
+  const house =
+      relay?.openHouse() ??
+      new House(join(home, receiving ? ".pantallas" : ".television")),
+    streams = new Streams(house, studio?.delivery, relay);
   let publishing:
     | {
         controller: AbortController;
@@ -137,6 +146,7 @@ export async function start(receiving?: { home: string; shelf?: string }) {
           ...house.dashboard(),
           candidates: studio?.candidates() ?? [],
           ...(studio ? { outbox: studio.outbox } : {}),
+          ...(relay ? { shelf: relay.shelf } : {}),
           ...(shelf
             ? {
                 shelf: {
@@ -203,7 +213,6 @@ export async function start(receiving?: { home: string; shelf?: string }) {
         publishing = { controller, finished };
         try {
           if (input.action === "admit") {
-            if (!shelf) throw Error();
             const screen = house.screen(input.screen);
             if (screen.grants.some((g) => g.project === input.copy))
               throw Error();
@@ -213,12 +222,20 @@ export async function start(receiving?: { home: string; shelf?: string }) {
               done: 0,
               frames: 0,
             };
-            const item = (await receivingShelf(shelf)).packages.get(input.copy);
-            if (!item || item.manifest !== input.manifest) throw Error();
             const expires = Math.min(
               screen.expires,
               Date.now() + input.days * day,
             );
+            if (relay) {
+              house.publish(
+                input.screen,
+                relay.grant(input.copy, input.manifest, expires),
+              );
+              break;
+            }
+            if (!shelf) throw Error();
+            const item = (await receivingShelf(shelf)).packages.get(input.copy);
+            if (!item || item.manifest !== input.manifest) throw Error();
             const grant = await receive(
               house.root,
               item,
@@ -351,7 +368,7 @@ export async function start(receiving?: { home: string; shelf?: string }) {
         if (local && req.method === "HEAD" && req.url === "/")
           return res
             .writeHead(204, {
-              "X-Heirloom-TV": studio ? "owner" : "household",
+              "X-Heirloom-TV": studio ? "owner" : relay ? "relay" : "household",
               ...(proof
                 ? { "X-Heirloom-Session": session, "X-Heirloom-Library": proof }
                 : {}),
