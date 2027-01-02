@@ -48,19 +48,30 @@ export function RecordingTrial({
         player.focus();
         void player.play().catch(() => {});
       }
-    } else if (initial.current || back.current) {
-      initial.current = false;
-      back.current = false;
-      start.current?.focus();
     }
     return () => {
       if (preview) URL.revokeObjectURL(preview.url);
     };
   }, [preview]);
   useLayoutEffect(() => {
+    if (!busy && !preview && (initial.current || back.current)) {
+      initial.current = false;
+      back.current = false;
+      start.current?.focus();
+    }
+  }, [preview, busy]);
+  useLayoutEffect(() => {
     const pause = (event?: Event) => {
-      if (!(event instanceof CustomEvent && event.detail === video.current))
-        video.current?.pause();
+      if (
+        video.current &&
+        event instanceof CustomEvent &&
+        event.detail === video.current
+      )
+        return;
+      // The most recent playback gesture wins, even when a reply to the
+      // earlier request or its file checks are still on the way.
+      if (job.current) reset();
+      else video.current?.pause();
     };
     const leave = () => {
       if (document.hidden) pause();
@@ -78,9 +89,9 @@ export function RecordingTrial({
   }, []);
   async function review(confirm?: string) {
     if (job.current || (confirm && !ready)) return;
+    document.dispatchEvent(new Event("heirloom:pause"));
     const request = new AbortController();
     job.current = request;
-    document.dispatchEvent(new Event("heirloom:pause"));
     warn("");
     wait(true);
     try {
@@ -144,7 +155,7 @@ export function RecordingTrial({
         <p>
           {added ? (
             <>
-              Para que la voz no quede cortada, se añadirán{" "}
+              Para incluir la voz detectada, se añadirán{" "}
               {before > 0 && clipTime(before) + " al principio"}
               {before > 0 && after > 0 && " y "}
               {after > 0 && clipTime(after) + " al final"} de este tramo. La
@@ -155,8 +166,10 @@ export function RecordingTrial({
           )}
         </p>
         <small>
-          La prueba incluye todo el sonido de este tramo. Solo se guarda al
-          exportar otra versión.
+          {plan.earlierOnly &&
+            "Este tramo incluye la voz anterior al salto. El final de la grabación queda fuera. "}
+          Escucha el tramo antes de usarlo. Solo se guarda al exportar otra
+          versión.
         </small>
       </div>
       {preview && (
@@ -174,7 +187,23 @@ export function RecordingTrial({
               new CustomEvent("heirloom:pause", { detail: e.currentTarget }),
             )
           }
-          onPlaying={() => heard(true)}
+          onPlaying={(e) => {
+            if (
+              e.currentTarget === video.current &&
+              !e.currentTarget.muted &&
+              e.currentTarget.volume > 0
+            )
+              heard(true);
+          }}
+          onVolumeChange={(e) => {
+            if (
+              e.currentTarget === video.current &&
+              !e.currentTarget.paused &&
+              !e.currentTarget.muted &&
+              e.currentTarget.volume > 0
+            )
+              heard(true);
+          }}
           onError={(e) => {
             if (e.currentTarget === video.current) {
               back.current = true;

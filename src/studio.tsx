@@ -2080,6 +2080,7 @@ export function ProjectView({
             p={p}
             story={voiceStory}
             origin={voiceOrigin}
+            drafting={drafting}
           />
         ) : (
           p.catalog && (
@@ -2246,8 +2247,10 @@ function OriginalVoiceReview({
   p,
   story,
   origin,
+  drafting,
 }: {
   p: Project;
+  drafting: boolean;
   story: number;
   origin?: string;
 }) {
@@ -2307,7 +2310,12 @@ function OriginalVoiceReview({
               </button>
             </>
           )}
-          {p.edl && firstRecording(p) && (
+          {p.edl && drafting && (
+            <a className="btn" href={url(p, "director")}>
+              Volver a mi borrador
+            </a>
+          )}
+          {p.edl && !drafting && firstRecording(p) && (
             <a
               className="btn"
               href={

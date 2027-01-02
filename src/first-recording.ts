@@ -88,6 +88,19 @@ export function firstRecording(p: Project) {
   // already in frame. Admit only the missing edges of those same exchanges.
   const inFrame = Math.min(from, pictured[0].inFrame);
   const outFrame = Math.max(to, pictured.at(-1)!.outFrame);
+  // A surviving word can mark the edge of missing text. Ending on that
+  // same edge, without any evidence on the missing side, risks clipping
+  // the very sound the editor came here to hear.
+  if (
+    clip.transcript?.some(
+      (line) =>
+        (line.omissionBefore && line.inFrame === inFrame) ||
+        (line.omissionAfter && line.outFrame === outFrame),
+    )
+  )
+    return;
+  const earlierOnly =
+    cue.evidence === "omission" && (cue.at < inFrame || cue.at > outFrame);
   const added = from - inFrame + outFrame - to;
   const span = { inFrame, outFrame };
   if (
@@ -108,6 +121,7 @@ export function firstRecording(p: Project) {
   return {
     first,
     last,
+    earlierOnly,
     inFrame,
     outFrame,
     added,
