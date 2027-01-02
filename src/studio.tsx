@@ -1252,6 +1252,21 @@ function Thumb({ p }: { p: Project }) {
 }
 export function Home() {
   const { data, isError, refetch, isFetching } = useLibrary();
+  // The Finder, first listening suggestion and private films share one room.
+  useEffect(() => {
+    function listen(event: Event) {
+      const next = event.target;
+      if (!(next instanceof HTMLMediaElement) || next.paused) return;
+      if (document.hidden) return next.pause();
+      for (const media of document.querySelectorAll<HTMLMediaElement>(
+        "main audio,main video",
+      )) {
+        if (media !== next && !media.paused) media.pause();
+      }
+    }
+    document.addEventListener("play", listen, true);
+    return () => document.removeEventListener("play", listen, true);
+  }, []);
   const [connections, setConnections] = useState(false);
   const [pendingGoogle, signing] = useState<GoogleAction>();
   const settings = () => setConnections(true);

@@ -13,7 +13,7 @@ Someone remembers two occasions when the same words were spoken. They want to se
 
 ## Keep the reviewed pair on this Mac
 
-H133 · IMPLEMENTED · AUTOMATED_TESTS_PASSED · HUMAN_VALIDATION_PENDING
+H133 · IMPLEMENTED · AUTOMATED_TESTS_PASSED · REAL_MEDIA_VERIFIED · VISUALLY_INSPECTED · AUDIO_VERIFIED · HUMAN_VALIDATION_PENDING
 
 1. Watch the entire preview and choose **Guardar estos fragmentos en este Mac**. The copy includes speech from both excerpts, including any names or dates already audible or visible in the recordings.
 2. Close Finder or restart Studio. Open **Mis proyectos → Películas privadas en este Mac** and choose **Ver película privada** beside the numbered copy. Press play. The shelf displays the copy number and duration. Opening the shelf requires neither the remembered phrase nor permission to search the notebook again.
@@ -22,6 +22,16 @@ H133 · IMPLEMENTED · AUTOMATED_TESTS_PASSED · HUMAN_VALIDATION_PENDING
 The keep action accepts a server-issued preview receipt. Studio retains up to two rendered MP4s in memory for up to 30 minutes. A restart or a newer preview can retire a receipt sooner. Use **Reintentar película** and watch again when a receipt expires. Studio verifies the source editing files and the current marks again, reserves write access to the catalog and notebook for the final check and commits the checked bytes to an owner-only local shelf. The shelf stores the film, frame count, digest, random ID and copy number. Multiple approvals of the same bytes return the same existing copy.
 
 The private shelf lives in `private-pairs.sqlite` under Studio's workspace. Listing films reads just their display fields. Each playback checks the stored film digest. Studio project archives and the TV export catalog omit this shelf. A separate [temporary permission](#show-one-saved-pair-on-one-tv) lets a single paired TV play one saved film. Removing a film enables SQLite's secure deletion for its row. SQLite can retain allocated space for reuse. No third party receives a copy through these actions.
+
+### Return after a restart
+
+A fresh copy of the [restored projects](carry-words.md) supplied both NASA speech excerpts. In a 320 px window I prepared the film from the two marks, played to the end and confirmed **Guardar estos fragmentos en este Mac**. I then shut Studio down and started a new server process. With Finder closed at 1280 px, the saved copy appeared with a number and duration. **Ver película privada** opened a paused player in 67 ms on this machine. It played with sound to the end in 8.867 s with one reported dropped frame. Full SHA-256 matched the earlier H120 download and both reviewed MP4s. All 19 checked media and notebook files stayed identical. No external request and no search term in any observed URL.
+
+A replay exposed two overlapping voices. Returning to the original preview now pauses the copy, and switching back does the reverse. In the second run the saved player stopped at 0.293 s while the preview continued through 0.331 s. The first full pass through this preview reported zero dropped frames.
+
+In two local owner tabs I cancelled the first removal. Confirming on the second attempt while the other player was active stopped and detached it within 54 ms. The shelf stayed empty on reload. Open pages on the same origin announce only that a change occurred. A visible open player also rechecks its list every 2.2 s. The check cannot recall bytes a browser has received. The same footage can be kept again under a new number after fresh review.
+
+A separate test suspended a duplicate save at the free-space check, then removed the film in another Node process. Previously the late save recreated the film. Each real removal now rotates a single token in the same transaction. Final validation checks it while holding the write lock. All older pending save receipts expire together, including those for unrelated previews. This avoids recording a history of deleted films. Both late attempts returned 410. A new review and save succeeded with a different ID. The control is for the local Studio owner. The playback check is browser guidance, and no assistant receives a new permission through this action.
 
 ### Reproduce the acceptance check
 

@@ -1761,6 +1761,28 @@ test("dos grabaciones marcadas salen con una pausa y dejan de ofrecerse tras ret
     await keep.click();
     await expect(screen.getByRole("status")).toContainText("Guardada en");
     await expect(shelf).toContainText("Dos grabaciones · Copia");
+    await shelf.getByRole("button", { name: "Ver película privada" }).click();
+    const stored = shelf.getByLabel("Película privada guardada");
+    await stored.evaluate((v: HTMLVideoElement) => v.play());
+    await player.evaluate((v: HTMLVideoElement) => v.play());
+    await expect(stored).toHaveJSProperty("paused", true, { timeout: 2000 });
+    await expect(player).toHaveJSProperty("paused", false);
+    await stored.evaluate((v: HTMLVideoElement) => v.play());
+    await expect(player).toHaveJSProperty("paused", true, { timeout: 2000 });
+    await page.evaluate(() => window.dispatchEvent(new Event("pagehide")));
+    await expect(stored).toHaveJSProperty("paused", true);
+    await stored.evaluate(async (v: HTMLVideoElement) => {
+      Object.defineProperty(document, "hidden", {
+        configurable: true,
+        get: () => true,
+      });
+      try {
+        await v.play().catch(() => {});
+      } finally {
+        Reflect.deleteProperty(document, "hidden");
+      }
+    });
+    await expect(stored).toHaveJSProperty("paused", true, { timeout: 2000 });
     update(1, String(notes[1]));
     const blocked = page.waitForResponse(
       (r) => r.request().postData()?.includes("prepared") ?? false,
@@ -1792,9 +1814,29 @@ test("dos grabaciones marcadas salen con una pausa y dejan de ofrecerse tras ret
     await shelf.getByRole("button", { name: "Quitar copia" }).click();
     await shelf.getByRole("button", { name: "Conservar copia" }).click();
     await expect(savedPlayer).toHaveCount(1);
-    await shelf.getByRole("button", { name: "Quitar copia" }).click();
-    await shelf.getByRole("button", { name: "Sí, quitar esta copia" }).click();
-    await expect(shelf).toHaveCount(0);
+    // Keep one live player in front while another owner tab removes that copy.
+    const other = await page.context().newPage();
+    try {
+      await other.goto("/");
+      await other.getByRole("button", { name: "Ver película privada" }).click();
+      const active = other.getByLabel("Película privada guardada");
+      await other.bringToFront();
+      await active.evaluate((v: HTMLVideoElement) => v.play());
+      const handle = await active.elementHandle();
+      await shelf
+        .getByRole("button", { name: "Quitar copia" })
+        .evaluate((b: HTMLButtonElement) => b.click());
+      await shelf
+        .getByRole("button", { name: "Sí, quitar esta copia" })
+        .evaluate((b: HTMLButtonElement) => b.click());
+      await expect(shelf).toHaveCount(0);
+      await expect(active).toHaveCount(0, { timeout: 4500 });
+      expect(
+        await handle!.evaluate((v) => (v as HTMLVideoElement).paused),
+      ).toBe(true);
+    } finally {
+      await other.close();
+    }
     await page.reload();
     await expect(
       page.getByRole("heading", { name: "Mis proyectos" }),
